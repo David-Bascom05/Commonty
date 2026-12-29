@@ -7,11 +7,17 @@ use zeroize::Zeroize;
 /// The most characters taken at once
 pub const MOST: usize = 5000;
 
+/// A text of so many characters or fewer is translated back for the one who
+/// typed it: a few sentences for somebody to read, where a wrong word matters
+const BACK: usize = 500;
+
 struct Part {
     /// the white space before it, as typed
     gap: String,
     text: String,
     made: Option<String>,
+    /// `made` in the language of the one who typed it
+    back: Option<String>,
 }
 
 /// One piece to translate
@@ -21,6 +27,8 @@ pub struct Next {
     pub at: usize,
     pub text: String,
     pub to: &'static Tongue,
+    /// a translation, to be put back into the person's own language
+    pub back: bool,
 }
 
 impl Drop for Next {
@@ -35,6 +43,8 @@ pub struct Typed {
     of: u64,
     text: String,
     to: Option<&'static Tongue>,
+    /// the person's own language, when what they typed is put back into it
+    own: Option<&'static Tongue>,
     parts: Vec<Part>,
     /// the piece in work, as far as it is made
     draft: String,
@@ -68,8 +78,9 @@ impl Typed {
         self.parts = pieces(text)
             .into_iter()
             .map(|(gap, text)| {
-                let made = old.iter().find(|p| p.text == text).and_then(|p| p.made.clone());
-                Part { gap: gap.into(), text: text.into(), made }
+                let had = old.iter().find(|p| p.text == text);
+                let (made, back) = (had.and_then(|p| p.made.clone()), had.and_then(|p| p.back.clone()));
+                Part { gap: gap.into(), text: text.into(), made, back }
             })
             .collect();
         // a changed piece's old translation is shown until the new one comes
@@ -83,6 +94,7 @@ impl Typed {
         self.text.zeroize();
         self.text = text.into();
         self.to = Some(to);
+        self.own = Some(yours.into()).filter(|own| *own != to && text.chars().count() <= BACK);
         self.error = None;
         self.of += 1;
         !std::mem::replace(&mut self.working, true)
@@ -101,36 +113,79 @@ impl Typed {
         let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || to.has(&p.text) || (chinese && detect(&p.text) == Lang::En);
         for p in self.parts.iter_mut().filter(|p| p.made.is_none() && stays(p)) {
             p.made = Some(p.text.clone());
+            p.back = Some(p.text.clone());
         }
         let at = self.parts.iter().position(|p| p.made.is_none()).filter(|_| self.error.is_none());
         let Some(at) = at else {
             self.draft.zeroize();
-            self.working = false;
-            return None;
+            // all of it is there to read: now back, for the one who typed it
+            let back = self.own.filter(|_| self.error.is_none()).and_then(|own| Some((own, self.parts.iter().position(|p| p.back.is_none())?)));
+            let Some((to, at)) = back else {
+                self.working = false;
+                return None;
+            };
+            return Some(Next { of: self.of, at, text: self.parts[at].made.clone().unwrap_or_default(), to, back: true });
         };
-        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), to })
+        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), to, back: false })
     }
 
     /// The piece in work so far; whether the rest of it is wanted
-    pub fn drafted(&mut self, of: u64, made: &str) -> bool {
-        if of == self.of && !made.is_empty() {
+    pub fn drafted(&mut self, next: &Next, made: &str) -> bool {
+        if !next.back && next.of == self.of && !made.is_empty() {
             self.draft.zeroize();
             self.draft = made.into();
         }
         !self.stop
     }
 
+    /// Whether the text is still the one `next` is of
+    pub fn stands(&self, next: &Next) -> bool {
+        next.of == self.of
+    }
+
     pub fn made(&mut self, next: &Next, made: String) {
-        if next.of == self.of {
-            self.draft.zeroize();
-            self.parts[next.at].made = Some(made);
+        if next.of != self.of {
+            return;
+        }
+        if next.back {
+            self.parts[next.at].back = Some(made);
+            return;
+        }
+        self.draft.zeroize();
+        self.parts[next.at].made = Some(made);
+    }
+
+    pub fn failed(&mut self, next: &Next, why: String) {
+        if next.of != self.of {
+            return;
+        }
+        if next.back {
+            // the translation stands without it
+            self.own = None;
+        } else {
+            self.error = Some(why);
         }
     }
 
-    pub fn failed(&mut self, of: u64, why: String) {
-        if of == self.of {
-            self.error = Some(why);
+    /// Whether some of the translation is still to come
+    pub fn translating(&self) -> bool {
+        self.working && (self.parts.is_empty() || self.error.is_none() && self.parts.iter().any(|p| p.made.is_none()))
+    }
+
+    /// The translation in the person's own language again, once all of it is
+    /// there: how they see a wrong word in a language they don't read
+    pub fn back(&self) -> Option<String> {
+        let own = self.own.filter(|_| !self.parts.is_empty())?;
+        let mut out = String::new();
+        for p in &self.parts {
+            if p.gap.contains('\n') {
+                out += &p.gap;
+            } else if !out.is_empty() && own.spaced {
+                out.push(' ');
+            }
+            out += p.back.as_ref()?;
         }
+        Some(out)
     }
 
     pub fn text(&self) -> &str {
@@ -173,6 +228,7 @@ fn wipe(p: &mut Part) {
     p.gap.zeroize();
     p.text.zeroize();
     p.made.zeroize();
+    p.back.zeroize();
 }
 
 #[cfg(test)]
@@ -183,7 +239,9 @@ mod tests {
     fn work(t: &mut Typed) -> Vec<String> {
         let mut asked = Vec::new();
         while let Some(n) = t.next() {
-            asked.push(n.text.clone());
+            if !n.back {
+                asked.push(n.text.clone());
+            }
             t.made(&n, format!("[{}]", n.text));
         }
         asked
@@ -219,16 +277,16 @@ mod tests {
         t.set("Good morning.", None, Lang::En);
         let late = t.next().unwrap();
         assert!(!t.set("Good evening.", None, Lang::En), "whoever works sees it");
-        assert!(t.drafted(late.of, "no"));
+        assert!(t.drafted(&late, "no"));
         t.made(&late, "no".into());
-        t.failed(late.of, "no".into());
+        t.failed(&late, "no".into());
         assert_eq!((t.said(), t.error.clone()), ((String::new(), String::new()), None));
         assert_eq!(work(&mut t), ["Good evening."]);
         let late = { t.set("Good night.", None, Lang::En); t.next().unwrap() };
         t.clear();
-        assert!(!t.drafted(late.of, "no"), "the piece in work is not finished");
+        assert!(!t.drafted(&late, "no"), "the piece in work is not finished");
         t.set("Good day.", None, Lang::En);
-        assert!(!t.drafted(late.of, "no") && t.next().is_some() && t.drafted(late.of, "no"));
+        assert!(!t.drafted(&late, "no") && t.next().is_some() && t.drafted(&late, "no"));
         t.clear();
         t.made(&late, "no".into());
         assert!(t.next().is_none() && !t.working && t.text().is_empty() && t.said().0.is_empty());
@@ -248,5 +306,46 @@ mod tests {
         assert_eq!(into("Where is the station?", en, Lang::En), (1, Tongue::of("zh")));
         assert_eq!(into("车站在哪儿？", Tongue::of("zh"), Lang::En), (1, en));
         assert_eq!(into("¿Dónde está la estación?", en, Lang::En), (1, en));
+    }
+
+    #[test]
+    fn what_was_typed_for_somebody_else_comes_back_in_the_persons_own_language() {
+        let mut t = Typed::default();
+        let es = Tongue::of("es");
+        t.set("Peanuts too. It is serious.\n12:30", es, Lang::En);
+        while t.translating() {
+            assert_eq!(t.back(), None);
+            let n = t.next().unwrap();
+            assert!(!n.back);
+            t.made(&n, format!("[{}]", n.text));
+            // it is there to read, and nobody waits for the rest
+            let _ = t.said();
+            if n.at + 1 == 2 { break; }
+        }
+        let n = t.next().unwrap();
+        assert!(n.back && !t.translating() && t.working && n.to.code == "en" && n.text.starts_with('['), "{}", n.text);
+        // one more word: what is on its way back comes too late. It is finished
+        // all the same: a piece stopped midway costs the models being read again
+        t.set("Peanuts too. It is serious.\n12:30!", es, Lang::En);
+        assert!(t.drafted(&n, "no") && !t.stands(&n));
+        t.made(&n, "no".into());
+        t.failed(&n, "no".into());
+        assert_eq!(work(&mut t), Vec::<String>::new());
+        let back = t.back().unwrap();
+        assert!(back.contains("Peanuts too.") && back.ends_with("\n12:30!"), "{back}");
+        // read by the person themselves, or long: not put back
+        t.set("¿Dónde está la estación?", Tongue::of("en"), Lang::En);
+        work(&mut t);
+        assert_eq!(t.back(), None);
+        t.set(&"All of it. ".repeat(60), es, Lang::En);
+        work(&mut t);
+        assert_eq!(t.back(), None);
+        // it broke on the way back: the translation stands, with no error
+        t.set("Thank you.", es, Lang::En);
+        let n = t.next().unwrap();
+        t.made(&n, "Gracias.".into());
+        let n = t.next().unwrap();
+        t.failed(&n, "broke".into());
+        assert!(t.next().is_none() && t.error.is_none() && t.back().is_none() && t.said().0 == "Gracias.");
     }
 }

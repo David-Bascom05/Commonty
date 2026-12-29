@@ -28,8 +28,9 @@ if (!globalThis.commonty?.box) {
   };
   const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const PLAIN = { opacity: "1", filter: "none", transform: "none", clipPath: "none", maskImage: "none", mixBlendMode: "normal", visibility: "visible", rotate: "none", scale: "none", translate: "none", zoom: "1" };
-  const covered = (host, before) => {
-    if (window !== top || !host.matches(":popover-open")) return true;
+  const covered = (host, before, full) => {
+    // the browser tells of full screen a moment after it changed: looked at too
+    if (window !== top || !host.matches(":popover-open") || document.fullscreenElement !== full) return true;
     const css = getComputedStyle(host), r = host.getBoundingClientRect();
     if (Object.entries(PLAIN).some(([k, v]) => (css[k] ?? v) !== v) || host.getAnimations().length || r.height < 20) return true;
     if ([[0.5, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].some(([x, y]) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y) !== host)) return true;
@@ -53,17 +54,18 @@ if (!globalThis.commonty?.box) {
     over(by).append(host);
     // in Chromium the menu hears it from the browser (seen.js)
     const says = "isVisible" in IntersectionObserverEntry.prototype;
-    let before, since = 0, looked = 0;
+    let before, full, since = 0, looked = 0;
     const raise = () => {
       if (host.matches(":popover-open")) host.hidePopover();
       before = says ? null : new Set(tops().map(({ e }) => e));
       for (const e of before ?? []) globalThis.commontyRaised?.delete(e);
       host.showPopover();
+      full = document.fullscreenElement;
       since = 0;
     };
     raise();
     const clear = () => {
-      if (!covered(host, before)) { since ||= performance.now(); return performance.now() - since > 250; }
+      if (!covered(host, before, full)) { since ||= performance.now(); return performance.now() - since > 250; }
       raise();
       return false;
     };

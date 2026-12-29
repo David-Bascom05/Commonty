@@ -153,10 +153,11 @@ crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>,
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
+crate::commands: pub fn rewrite(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn scan_code() -> Result<String, String>
 crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Device>, name: String, value: serde_json::Value) -> Result<Settings, String>
 crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
-crate::commands: pub fn status(device: State<'_, Device>) -> Status
+crate::commands: pub fn status(app: tauri::AppHandle, device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
@@ -184,11 +185,13 @@ crate::files_pictures: impl Pictures
 crate::files_pictures: impl Place
 crate::files_pictures: pub fn picture(device: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::frametest: pub fn live(url: String) -> String
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)
 crate::frametest: pub fn seen_status()
 crate::frametest: pub fn start()
 crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
+crate::frametest: pub static LIVE: Mutex<crate::live::Waiting>
 crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
@@ -209,6 +212,16 @@ crate::leaving: pub fn hand_over(app: &tauri::AppHandle, most: Duration)
 crate::leaving: pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
+crate::live: #[derive(Default)] pub struct Waiting(Vec<(String, String, Instant)>)
+crate::live: impl OfSitting for Waiting
+crate::live: impl Waiting
+crate::live: impl Waiting :: pub const NONE: Waiting
+crate::live: impl Waiting :: pub fn keep(&mut self, url: String) -> String
+crate::live: pub const SCHEME: &str
+crate::live: pub fn allow<R: tauri::Runtime>(context: &mut tauri::Context<R>)
+crate::live: pub fn answer<R: tauri::Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>>
+crate::live: pub fn asked(url: &str) -> Result<String, String>
+crate::live: pub fn open(device: &Device, url: &str) -> Result<serde_json::Value, String>
 crate::livecheck: impl T
 crate::livecheck: pub fn device(dir: &Path) -> Device
 crate::livecheck: pub fn frame(action: &Value) -> Result<Value, String>
@@ -281,6 +294,10 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::policy: pub const HOLDS: &str
+crate::policy: pub const TRY: &str
+crate::policy: pub fn of(config: &tauri::Config) -> Option<HeaderValue>
+crate::policy: pub fn on_answer(asked: &Request<Vec<u8>>, answer: &mut Response<Cow<'static, [u8]>>, policy: Option<&HeaderValue>)
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits
@@ -295,6 +312,9 @@ crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::projects: pub struct Beside
+crate::rewrite: impl OfSitting for Turn
+crate::rewrite: pub fn command(turn: &AtomicU64, by: &dyn Answers, action: &Value) -> Result<Value, String>
+crate::rewrite: pub fn turn(s: &Sitting) -> Result<Arc<AtomicU64>, String>
 crate::save: #[cfg(not(target_os = "android"))] pub fn pick(app: &tauri::AppHandle, title: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
 crate::save: #[cfg(target_os = "android")] pub fn pick(_: &tauri::AppHandle, _: &str) -> Result<Vec<(String, std::path::PathBuf)>, String>
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
@@ -303,6 +323,7 @@ crate::save: pub fn of_passwords(action: &Value) -> Option<&str>
 crate::save: pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
 crate::save: pub fn write(place: &std::path::Path, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
+crate::services: pub fn front_dictation(app: tauri::AppHandle)
 crate::services: pub fn register()
 crate::services: pub fn tell_ai(app: tauri::AppHandle)
 crate::services: pub mod prelude
@@ -320,7 +341,8 @@ crate::services::prelude: pub use commonty_app_people::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
-crate::smoke: pub fn seen_status()
+crate::smoke: pub fn on() -> bool
+crate::smoke: pub fn seen_status(app: &tauri::AppHandle)
 crate::smoke: pub fn shipped() -> Vec<String>
 crate::smoke: pub fn start()
 crate::tell: pub fn account(app: &tauri::AppHandle)
@@ -366,6 +388,7 @@ crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
 crate::walk_dialog: pub fn answer(folder: Option<PathBuf>, name: &'static str)
 crate::walk_dictation: pub fn dictation(action: &Value) -> Result<Value, String>
+crate::walk_dictation: pub fn rewrite(action: &Value) -> Result<Value, String>
 crate::walk_emoji: pub fn emoji(action: &Value) -> Result<Value, String>
 crate::walk_emoji: pub fn picture(id: &str) -> Option<(String, String)>
 crate::walk_files: pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>>

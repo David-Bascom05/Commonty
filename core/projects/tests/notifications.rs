@@ -343,3 +343,52 @@ fn a_team_just_shared_says_what_they_were_given() {
     assert_eq!(found(true), ["assigned", "mentioned"]);
     assert_eq!(found(false), [""; 0]);
 }
+
+// an issue is one unread, whatever is said of it, and shows how it stands
+#[test]
+fn an_issue_is_one_row_of_the_inbox() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    ask(&mut p.ann, json!({ "do": "comment", "id": a, "text": "The left one" }));
+    p.sync();
+    let inbox = ask(&mut p.bob, json!({ "do": "inbox" }));
+    assert_eq!((inbox["notes"].as_array().unwrap().len(), &inbox["unread"]), (2, &json!(1)));
+    assert_eq!(inbox["notes"][0]["status"], json!({ "name": "Todo", "kind": "unstarted", "later": false }));
+    // snoozed, it waits apart; put back, it is there again
+    let ids = json!([inbox["notes"][0]["id"], inbox["notes"][1]["id"]]);
+    let at = |w: &mut Workspace, a: Value| { let v = ask(w, a); (v["notes"].as_array().unwrap().len(), v["later"].as_array().unwrap().len(), v["unread"].clone()) };
+    assert_eq!(at(&mut p.bob, json!({ "do": "inbox" })), (2, 0, json!(1)));
+    assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "snooze", "until": NOW + 60 })), (0, 2, json!(0)));
+    assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "unsnooze" })), (2, 0, json!(1)));
+}
+
+// whoever gave an issue away hears of an answer, of its end, and that it came back
+#[test]
+fn who_gave_an_issue_hears_what_becomes_of_it() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    assert_eq!(p.ann.to_say(NOW), vec![]);
+    let team = ask(&mut p.ann, json!({ "do": "team", "team": p.team }));
+    let done = team["statuses"].as_array().unwrap().iter().find(|s| s["kind"] == "completed").unwrap()["id"].clone();
+    let said = |p: &mut Pair, what: Value| {
+        ask(&mut p.bob, what);
+        p.sync();
+        p.ann.to_say(NOW).into_iter().map(|s| s.title).collect::<Vec<_>>()
+    };
+    assert_eq!(said(&mut p, json!({ "do": "comment", "id": a, "text": "On it" })), ["bob commented on ENG-1"]);
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "status", "value": done })), ["bob set ENG-1 to Done"]);
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "assignee", "value": null })), ["bob handed ENG-1 back"]);
+    let inbox = ask(&mut p.ann, json!({ "do": "inbox" }));
+    assert_eq!(inbox["notes"].as_array().unwrap().iter().filter(|n| n["what"] == "passed" && n["kind"] == "status").count(), 1);
+    // given back to the one who made it, that is all that is said
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    assert_eq!(said(&mut p, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "ann" })), ["bob assigned you ENG-1"]);
+    // what they chose stands
+    ask(&mut p.ann, json!({ "do": "setReach", "kind": "comments", "reach": "inbox" }));
+    assert_eq!(said(&mut p, json!({ "do": "comment", "id": a, "text": "Good" })), Vec::<String>::new());
+}

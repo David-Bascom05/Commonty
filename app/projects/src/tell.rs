@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+// how often it is looked whether a reminder's time has come
+const LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The issues told of as due today, by this device only
 const TOLD: &str = ".commonty/projects/told";
 
@@ -46,6 +49,38 @@ pub fn news(sitting: &Sitting) {
     }
     if !said.is_empty() {
         device.say(said.into_iter().map(note).collect());
+    }
+    wait(device);
+}
+
+/// Waits for the reminders to come, while there are any, and says each at its
+/// time. A look every few seconds, not one sleep: another may be chosen
+/// meanwhile, the computer may have slept, and a lock ends it
+pub(crate) fn wait(device: &Device) {
+    let Some(s) = device.this_sitting() else { return };
+    let next = |o: &mut Open| o.ws.as_ref().and_then(|w| w.next_reminder(now()));
+    if s.memory(|o: &mut Open| next(o).is_none() || std::mem::replace(&mut o.waiting, true)).unwrap_or(true) {
+        return;
+    }
+    let looked = now();
+    let began = device.behind(APP, move |s| {
+        let mut looked = looked;
+        loop {
+            std::thread::sleep(LOOK);
+            let from = std::mem::replace(&mut looked, now());
+            let Some(come) = s.memory(|o: &mut Open| o.ws.as_ref().and_then(|w| w.next_reminder(from)).is_some_and(|t| t <= now())) else { return };
+            if come {
+                news(s);
+                s.device().tell_page(APP);
+            }
+            if s.memory(|o: &mut Open| { o.waiting = next(o).is_some(); o.waiting }) != Some(true) {
+                return;
+            }
+        }
+    });
+    // else told at the next look
+    if !began {
+        let _ = s.memory(|o: &mut Open| o.waiting = false);
     }
 }
 

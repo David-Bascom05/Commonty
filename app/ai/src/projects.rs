@@ -37,12 +37,12 @@ pub fn of(d: &Device, meta: &Meta) -> Result<Project, String> {
     if !id_ok(id) || gone(d)?.contains(id) {
         return Ok(Project::default());
     }
-    let told = match about(d, id) {
-        Loaded::Value(a) => a.told,
+    let About { name, told, .. } = match about(d, id) {
+        Loaded::Value(a) => a,
         Loaded::Missing => return Ok(Project::default()),
         Loaded::Unreadable => return Err(UNREAD.into()),
     };
-    Ok(Project { told, files: files_of(d, id).map_err(|_| UNREAD)?.into_iter().map(|f| f.1).collect() })
+    Ok(Project { id: id.clone(), name, told, remembered: vec![], files: files_of(d, id).map_err(|_| UNREAD)?.into_iter().map(|f| f.1).collect() })
 }
 
 /// For a chat that is put into one: it is there

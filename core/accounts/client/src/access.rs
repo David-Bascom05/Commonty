@@ -4,10 +4,11 @@
 // Nothing the Worker says about who may do what is taken on its word.
 
 use crate::users::{hex32, Speaker, Users};
-use commonty_accounts_core::access::{Access, Kind};
+use commonty_accounts_core::access::{act, Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, page_bytes, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
+use commonty_accounts_worker::invited::{read_bytes, step_bytes, About, taken_in, taken_since, Invitation, Say};
+use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, op_from, page_bytes, Parsed, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -17,6 +18,19 @@ pub struct Listed {
     pub record: Key,
     pub whose: Key,
     pub kind: String,
+    /// somebody said yes to being in it and is not in yet
+    pub accepted: bool,
+}
+
+/// An invitation, as the Worker lists it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invited {
+    pub record: Key,
+    pub whose: Key,
+    pub kind: String,
+    pub person: Key,
+    /// the change it is to, who invited, and the person's yes
+    pub what: Invitation,
 }
 
 fn now() -> u64 {
@@ -90,6 +104,117 @@ impl Users {
         Ok(id)
     }
 
+    /// Whether this service takes nobody into an organisation without their
+    /// own yes (invited.rs); one from before it says nothing, and adds at once
+    pub fn invites(&self) -> Result<bool, String> {
+        Ok(self.info()?["invitations"] == true)
+    }
+
+    /// `account` invites `person` to
+    /// what `op` gives, the record having had `next` changes
+    pub fn access_invite(&self, record: &Key, next: u64, person: &Key, op: &Value, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        self.invitation(record, person, Say::Invite, &op.to_string(), About::Record(next), account, by)
+    }
+
+    /// The account answers an invitation of its own, or withdraws one of its record's
+    pub fn access_answer(&self, i: &Invited, say: Say, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        self.invitation(&i.record, &i.person, say, &i.what.op, About::Invitation(&i.what.said.signature), account, by)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invitation(&self, record: &Key, person: &Key, say: Say, op: &str, about: About, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
+        let sig = by.sign(&step_bytes(&self.owner(), record, person, say, op, about, account, &by.public(), at));
+        let mut body = json!({ "record": hex::encode(record), "person": hex::encode(person), "say": say, "op": op,
+            "account": hex::encode(account), "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+        match about {
+            About::Record(changes) => body["since"] = changes.into(),
+            About::Invitation(signature) => body["to"] = signature.into(),
+        }
+        self.raw("POST", "/v1/access/invite", body.to_string().as_bytes()).map(|_| ())
+    }
+
+    /// The invitations a record waits on, for who may invite; without a
+    /// record the account's own. Each is as its inviter signed it, else left
+    /// out, and shows a yes only as the person signed it
+    pub fn access_invited(&self, record: Option<&Key>, account: &Key, by: &dyn Speaker) -> Result<Vec<Invited>, String> {
+        let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
+        let sig = by.sign(&read_bytes(&self.owner(), record, account, &by.public(), at));
+        let mut body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+        if let Some(r) = record {
+            body["record"] = hex::encode(r).into();
+        }
+        let v = self.raw("POST", "/v1/access/invited", body.to_string().as_bytes())?;
+        let st = self.state()?;
+        let word = |v: &Value| hex32(v.as_str().unwrap_or_default());
+        v.as_array()
+            .ok_or("the users service's invitations are not a list")?
+            .iter()
+            .map(|r| {
+                let i = Invited {
+                    record: word(&r["record"])?,
+                    whose: word(&r["whose"])?,
+                    kind: r["kind"].as_str().unwrap_or_default().into(),
+                    person: word(&r["person"])?,
+                    what: serde_json::from_value(r["invitation"].clone()).map_err(|_| "the users service's invitation is not one")?,
+                };
+                // its own, or that record's, and the record that organisation's
+                let asked = record.map_or(i.person == *account, |x| *x == i.record);
+                if !asked || i.record != record_id(&self.owner(), &i.whose) {
+                    return Err("the users service's invitations are not the ones asked for".into());
+                }
+                Ok(i)
+            })
+            .filter_map(|i| {
+                let checked = |i: Invited| Some(Invited { what: i.what.clone().checked(&self.owner(), &st, &i.record, &i.person)?, ..i });
+                i.map(checked).transpose()
+            })
+            .collect()
+    }
+
+    /// Whoever said yes to an invitation of this record is taken in, by
+    /// `account`. Both signatures count, not the service's word: the inviter
+    /// may make the change now, and nothing was taken from the person since.
+    /// How many came in; none at a service from before there were invitations
+    pub fn access_take_in(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<usize, String> {
+        let mut came = 0;
+        let all = match self.access_invited(Some(record), account, by) {
+            Err(e) if e.contains("(404)") => return Ok(0),
+            other => other?,
+        };
+        for i in all.into_iter().filter(|i| i.what.yes.is_some()) {
+            let ch = self.access_read(record, account, by)?;
+            let Ok(Parsed::Op(op)) = op_from(&i.what.op) else { continue };
+            let inviter = hex32(&i.what.account)?;
+            let after = |who: &Key| {
+                let mut a = ch.access.clone();
+                act(&mut a, who, &op, now(), &[]).ok().map(|()| a)
+            };
+            // it takes this person in and nobody else
+            let takes = |a: &Access| taken_in(&ch.access, a, &op) == [i.person];
+            if i.what.since > ch.changes.len() as u64 || taken_since(&ch.changes, i.what.since, &i.person) || after(&inviter).is_none() || !after(account).as_ref().is_some_and(takes) {
+                continue;
+            }
+            let op: Value = serde_json::from_str(&i.what.op).map_err(|e| e.to_string())?;
+            self.access_change(record, ch.changes.len() as u64, account, by, &op)?;
+            came += 1;
+        }
+        Ok(came)
+    }
+
+    // for tests elsewhere: somebody is invited to `op`, says yes and is taken in
+    #[doc(hidden)]
+    pub fn comes_in(&self, record: &Key, boss: (&Key, &dyn Speaker), who: (&Key, &dyn Speaker), op: &Value) -> Result<(), String> {
+        let (_, next) = self.access_state(record, boss.0, boss.1)?;
+        self.access_invite(record, next, who.0, op, boss.0, boss.1)?;
+        let i = self.access_invited(None, who.0, who.1)?.into_iter().find(|i| i.record == *record).ok_or("no invitation")?;
+        self.access_answer(&i, Say::Accept, who.0, who.1)?;
+        match self.access_take_in(record, boss.0, boss.1)? {
+            1 => self.access_read(record, boss.0, boss.1).map(|_| ()),
+            n => Err(format!("{n} came in")),
+        }
+    }
+
     // The records the account belongs to.
     pub fn access_mine(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<Listed>, String> {
         let sig = by.sign(&mine_bytes(&self.owner(), account, &by.public(), now));
@@ -109,6 +234,7 @@ impl Users {
                     record: hex32(r["record"].as_str().unwrap_or_default())?,
                     whose: hex32(r["whose"].as_str().unwrap_or_default())?,
                     kind: r["kind"].as_str().unwrap_or_default().to_string(),
+                    accepted: r["accepted"] == true,
                 })
             })
             .collect()

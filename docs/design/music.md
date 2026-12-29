@@ -669,7 +669,19 @@ As Movies' TMDB, from the device only:
   with the edit right; others keep theirs on the device.
 - Each look-up service learns, from the device's address, what it was
   asked. Off until the person turns it on, where the first songs are added
-  or in Music settings; off, nothing is asked.
+  or in Music settings; off, nothing is asked. Covers and lyrics are two
+  choices. While albums without a picture are there and nothing was chosen
+  for covers, Home asks in one line: "Look up missing covers? MusicBrainz and
+  the Cover Art Archive learn which albums they are.", Yes or No; the answer
+  is kept on all devices and never asked for again. It is a record of its own
+  (`music/p/covers`): an app from before the question writes the settings
+  without it and so cannot drop it. No record is never a yes, whatever is
+  chosen for lyrics. A version from before the question knows one choice for
+  both and goes by the one for lyrics.
+- One run asks for up to 150 covers, then for the lyrics of up to 40 songs,
+  and each cover is shown as it comes. That a service has nothing is
+  remembered; that it did not answer is not, and it is asked at the next
+  visit.
 
 ## History
 
@@ -739,6 +751,13 @@ As Movies' TMDB, from the device only:
   would learn every subscription. RSS read with `quick-xml` (no DTDs, no
   entities, size capped), Podcasting 2.0 chapters and transcripts kept.
   Episode places synced in the person's storage; OPML import and export.
+  Built: a description is shown as plain lines (its tags left out, no
+  picture or address in it asked), two lines of it in the list and the whole
+  on the episode's own page. Home has "New episodes": up to three of each
+  podcast followed, none older than 30 days or heard to its end. It is drawn
+  from what the device kept, sealed; a feed is asked behind it when that is
+  three hours old, and one that does not answer at a visit ten minutes
+  later (`podcast_news.rs`).
 - **Free catalogues.** Jamendo (stream only, credit and link per track;
   the client id handed by the users Worker), the Internet Archive with the
   Live Music Archive (search and metadata, honouring stream-only files),
@@ -832,7 +851,10 @@ in the file's tag. The first 8 KB name where the sound begins behind a picture
 longer than that answer: that place is asked for at once, and the rest of the
 picture is let go. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
-of the three songs before it plays: a press then waits for nothing. The last
+of the three songs before it plays: a press then waits for nothing. The first
+eight songs and records on the screen are made ready too, once the page stands
+still for 400 ms: one after the other, behind what plays, no more of them when
+the page shows others, and none on a metered network. The last
 40 such starts are kept in memory. The next song, whatever its source, is also
 opened as soon as the one before it plays with half its buffer behind it, and
 Next plays what was opened. A record's songs are asked for once, however many
@@ -1226,7 +1248,7 @@ T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
     the device's address, the words searched, what is played and what is
-    asked for ahead (opened, touched or pointed at).
+    asked for ahead (opened, touched, pointed at or on the screen).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.
@@ -1483,11 +1505,18 @@ Beside Spotify alone, looked at as a new person with no music of their own
 12. **Nothing empty at the first visit.**
     - Does: the side offers what is popular, or what begins each kind, until
       something is saved. Without a network at the very first opening there is
-      only "Add your music": nothing to play is on the device.
+      only "Add your music": nothing to play is on the device. While Music is
+      open a catalogue that did not answer is asked again by itself, every 20
+      seconds and later once a minute, not before the time it named itself,
+      and as soon as the network is back; Home fills while it is looked at.
     - State: built.
 13. **Podcasts as Spotify has them**: speed, chapters, an episode's
     description, new episodes on Home.
-    - State: not begun. A podcast is found by its name or followed by its address, and goes on where it was left.
+    - State: built. The speed (0.5 to 3) is this device's, for all episodes and
+      never for songs, at the voice's own pitch (`play/src/stretch.rs`).
+      Chapters come from the feed (Podlove) or the file it names (Podcasting
+      2.0), asked when the episode's page or the player is opened; those
+      written into the sound's own file are not read. A podcast is found by its name or followed by its address, and goes on where it was left.
 14. **Finding and sorting within a playlist.** State: not begun.
 15. **A playlist several people add to.**
     - Stands on: shared content, as the family library.

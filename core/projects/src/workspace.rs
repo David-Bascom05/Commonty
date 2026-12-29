@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod extras;
+mod issue_moved;
 mod moved;
 pub use extras::State;
 
@@ -402,6 +403,11 @@ impl Workspace {
         let team = &self.teams[t].team;
         let labels = team.labels();
         let mut s = format!("{} {} {}", self.key(t, i), i.title, i.description);
+        // found by what it was called in the team it came from
+        if let Some(k) = self.came(t, &i.id).and_then(|f| f.get("key")?.as_str()) {
+            s.push(' ');
+            s.push_str(k);
+        }
         for k in self.was(t, i) {
             s.push(' ');
             s.push_str(&k);
@@ -428,7 +434,7 @@ impl Workspace {
                 continue;
             }
             let team_id = self.teams[t].team.id.clone();
-            let issues = self.teams[t].team.issues();
+            let issues: Vec<Issue> = self.teams[t].team.issues().into_iter().filter(|i| !self.away(i)).collect();
             let live: HashSet<String> = issues.iter().map(|i| i.id.clone()).collect();
             for i in &issues {
                 let text = self.text_of(t, i);
@@ -470,7 +476,7 @@ impl Workspace {
 
     fn sub_counts(team: &Team, issues: &[Issue]) -> HashMap<String, (usize, usize)> {
         let mut m: HashMap<String, (usize, usize)> = HashMap::new();
-        for i in issues {
+        for i in issues.iter().filter(|i| i.moved.is_none()) {
             if let Some(p) = &i.parent {
                 let e = m.entry(p.clone()).or_default();
                 e.0 += 1;
@@ -533,6 +539,7 @@ impl Workspace {
         let deleted = scope == "deleted";
         if deleted { team.deleted_issues() } else { team.issues() }
             .into_iter()
+            .filter(|i| deleted || !self.away(i))
             .filter(|i| deleted || archived_wanted || i.archived.is_none())
             .filter(|i| {
                 let kind = team.status_kind(&i.status);
@@ -589,8 +596,10 @@ impl Workspace {
             "set" => self.set(a, now),
             "label" => self.label(a, now),
             "move" => self.move_issue(a, now),
+            "moveIssue" => self.move_to_team(a, now),
             "comment" => self.comment(a, now),
             "react" => self.react(a, now),
+            "resolve" => self.resolve(a, now),
             "editComment" | "deleteComment" => self.edit_comment(a, now, what == "deleteComment"),
             "relate" if s(a, "kind") == "follows" => self.relate_follows(a, now),
             "relate" => self.relate(a, now),
@@ -688,7 +697,7 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "links": { "git": self.git.here(), "library": self.library.here() }, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites(), "shapes": self.shapes() })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "links": { "git": self.git.here(), "library": self.library.here() }, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites(), "shapes": self.shapes(), "drafts": self.personal.drafts().map(|(of, at, words)| (of.to_string(), json!([at, words]))).collect::<serde_json::Map<_, _>>() })
     }
 
     // how lists were last shown, by place: when it was chosen, and how
@@ -810,6 +819,8 @@ impl Workspace {
     }
 
     fn issue_view(&mut self, id: &str, now: i64) -> Result<Value, String> {
+        // one that moved leads on to what it is now
+        let id = &*self.leads(id);
         let t = self.find(id)?;
         let day = today(now);
         let team = &self.teams[t].team;
@@ -817,7 +828,7 @@ impl Workspace {
         let all = team.issues();
         let subs = Self::sub_counts(team, &all);
         let cycles = team.cycles();
-        let mut kids: Vec<&Issue> = all.iter().filter(|x| x.parent.as_deref() == Some(id)).collect();
+        let mut kids: Vec<&Issue> = all.iter().filter(|x| x.parent.as_deref() == Some(id) && !self.away(x)).collect();
         views::sort(&mut kids, Order::Manual);
         let rels: Vec<Value> = team
             .relations()
@@ -831,7 +842,7 @@ impl Workspace {
                         "status": o.as_ref().map(|o| o.status.clone()) })
             })
             .collect();
-        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.teams[t].me, "to": c.to,
+        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.teams[t].me, "to": c.to, "copied": c.copied.as_ref().map(|c| &c.name), "resolved": c.resolved.as_ref().map(|p| self.name_of(p)),
             "reactions": if c.deleted { vec![] } else { self.reacted(t, &c.reactions) } })).collect();
         let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
@@ -860,6 +871,7 @@ impl Workspace {
             "issue": self.row(t, &i, &cycles, day, &subs), "description": i.description, "creator": i.creator, "creatorName": self.name_of(&i.creator),
             "subs": kids.iter().map(|k| self.row(t, k, &cycles, day, &subs)).collect::<Vec<_>>(),
             "relations": rels, "comments": comments, "activity": activity, "branch": branch, "parentIssue": parent,
+            "came": self.came(t, id), "went": i.moved.is_some(), "reminder": self.personal.reminders().find(|r| r.0 == id && r.1 > now).map(|r| r.1),
             "declineReason": i.decline_reason, "team": self.team_meta(t), "extras": self.issue_extras(t, id, now),
         }))
     }
@@ -1039,10 +1051,16 @@ impl Workspace {
         let people = self.people(t);
         let cannot: Vec<String> = crate::words::mentions(&text).into_iter().filter(|m| !people.iter().any(|p| p.is(m))).collect();
         let mut made = json!({ "issue": issue, "text": text, "nonce": nonce });
+        let mut w = vec![];
         if let Some(to) = to {
+            // answered, a settled thread is open again
+            if self.teams[t].team.comments(&issue).iter().any(|c| c.id == to && c.resolved.is_some()) {
+                w.push((Key::new(Entity::Comment, &to, "resolved"), json!(false)));
+            }
             made["to"] = json!(to);
         }
-        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), made)]);
+        w.push((Key::new(Entity::Comment, &id, "created"), made));
+        self.write(t, now, w);
         Ok(json!({ "id": id, "cannotRead": cannot }))
     }
 
@@ -1083,6 +1101,17 @@ impl Workspace {
         Ok(json!({}))
     }
 
+    // a thread of an issue settled, or (`on` false) open again
+    fn resolve(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let (issue, id, on) = (s(a, "issue"), s(a, "id"), a.get("on").and_then(|o| o.as_bool()) != Some(false));
+        let t = self.find(&issue)?;
+        let c = self.teams[t].team.comments(&issue).into_iter().find(|c| c.id == id && c.to.is_none() && !c.deleted).ok_or("That comment is not here")?;
+        if c.resolved.is_some() != on {
+            self.write(t, now, vec![(Key::new(Entity::Comment, &id, "resolved"), json!(on))]);
+        }
+        Ok(json!({}))
+    }
+
     fn edit_comment(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {
         // on an issue, or an answer to an update
         let t = match a.get("update").and_then(|u| u.as_str()) {
@@ -1090,6 +1119,10 @@ impl Workspace {
             None => self.find(&s(a, "issue"))?,
         };
         let id = s(a, "id");
+        let whose = |all: Vec<Comment>| all.into_iter().any(|c| c.id == id && c.copied.is_some());
+        if !delete && a.get("update").is_none() && whose(self.teams[t].team.comments(&s(a, "issue"))) {
+            return Err("Somebody else wrote this".into());
+        }
         let w = if delete {
             (Key::new(Entity::Comment, &id, "deleted"), json!(true))
         } else {

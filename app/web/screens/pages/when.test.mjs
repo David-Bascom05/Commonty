@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atOf, lastOf, moved, resized, whenOf, whenSeen } from "./when.js";
+import { atOf, isWhen, lastOf, moved, resized, whenOf, whenSeen } from "./when.js";
 import { spanOf } from "./groups.js";
 
 const D = Date.UTC(2026, 11, 28), DAY = 86_400_000;
+
+test("people in a cell are no date", () => {
+  assert.equal(isWhen({ date: D, at: "2026-12-28 15:00" }), true);
+  for (const v of [[{ name: "ann" }], [], { date: D }, "at", null]) assert.equal(isWhen(v), false);
+});
 
 test("a day alone is kept as a day alone", () => {
   assert.deepEqual(whenOf("2026-12-28"), { date: D });

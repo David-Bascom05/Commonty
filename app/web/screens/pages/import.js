@@ -67,6 +67,24 @@ export async function withPictures(ask, base64, more, files, from, out, used = n
   return ask({ ...more, page: more.page ?? r.id, files: kept });
 }
 
+// Files each made into a page of its own, a CSV into a table: the first of them, and what
+// did not come in, in words
+export async function bringFiles(list, section, { ask: run, base64 }) {
+  let first = null;
+  const said = [];
+  for (const f of list) {
+    const out = [];
+    try {
+      if (f.size > MOST) throw new Error("larger than 20 MB");
+      const r = await withPictures(run, base64, { do: "import", section, name: f.name, markdown: await f.text() }, new Map(), f.name, out);
+      first ??= r.id;
+      if (out.length) said.push(`${f.name}: ${count(out.length, "picture")} did not come in, as a file beside the text comes in with its folder`);
+      for (const note of r.notes ?? []) said.push(`${f.name}: ${note}`);
+    } catch (e) { said.push(`${f.name} did not come in: ${String(e.message ?? e)}`); }
+  }
+  return { first, said: said.join(". ") };
+}
+
 export async function bringFolder(list, section, { ask: run, base64, open, fail }) {
   const files = new Map(list.map((f) => [f.webkitRelativePath || f.name, f]));
   let plan;

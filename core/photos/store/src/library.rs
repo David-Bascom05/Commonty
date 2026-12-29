@@ -504,6 +504,16 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     })
 }
 
+/// Stored uploads named in storage, with no library held as that can wait for
+/// a sync, then given to `commit`
+pub fn finish(b: &dyn Blobs, ready: Vec<Ready>, commit: impl FnOnce(Vec<Ready>) -> Result<Vec<Added>, String>) -> Result<Vec<Added>, String> {
+    if ready.is_empty() { return Ok(Vec::new()); }
+    if let Err(e) = b.sources_done() {
+        return Ok(ready.iter().map(|r| Added::Failed(format!("{}: {e}", r.name))).collect());
+    }
+    commit(ready)
+}
+
 /// A placed upload's original (when it is a new copy) and screen pictures
 /// sent, with no library held; what its entry needs comes back.
 pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
@@ -861,11 +871,7 @@ impl Photos {
 
     /// Stored uploads named in storage (`sources_done`), then committed.
     pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
-        if ready.is_empty() { return Ok(Vec::new()); }
-        if let Err(e) = b.sources_done() {
-            return Ok(ready.iter().map(|r| Added::Failed(format!("{}: {e}", r.name))).collect());
-        }
-        self.commit(b, ready, now)
+        finish(b, ready, |ready| self.commit(b, ready, now))
     }
 
     /// A file too large to hold whole (BIG and up), read twice through

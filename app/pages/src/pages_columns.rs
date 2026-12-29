@@ -40,6 +40,23 @@ fn a_line_keeps_its_column_and_a_copy_has_it_too() {
 }
 
 #[test]
+fn a_column_keeps_its_width() {
+    let mut p = pages();
+    let (page, b) = first(&mut p);
+    edit(&mut p, &page, house(&b));
+    edit(&mut p, &page, json!([{ "do": "set_prop", "block": "k", "key": "colwidth", "value": 70 }, { "do": "set_prop", "block": "g", "key": "colwidth", "value": 30 }]));
+    let wide = |p: &mut Pages, page: &str| read(p, page).iter().map(|b| b["colwidth"].as_u64().unwrap_or(0)).collect::<Vec<_>>();
+    assert_eq!(wide(&mut p, &page), [0, 70, 0, 0, 30, 0, 0]);
+    let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(wide(&mut p, &copy), [0, 70, 0, 0, 30, 0, 0]);
+    edit(&mut p, &page, json!([{ "do": "set_prop", "block": "k", "key": "colwidth", "value": null }]));
+    assert_eq!(wide(&mut p, &page)[1], 0);
+    for n in [json!(4), json!(96), json!("50"), json!(33.3)] {
+        assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_prop", "block": "k", "key": "colwidth", "value": n }] })).is_err(), "{n}");
+    }
+}
+
+#[test]
 fn a_page_inside_stands_in_a_column_too() {
     let mut p = pages();
     let (page, _) = first(&mut p);

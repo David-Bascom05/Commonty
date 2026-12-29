@@ -26,6 +26,8 @@
 .dic-row { display: flex; align-items: flex-start; gap: 4px; padding: 12px 14px; background: var(--paper); border-radius: var(--r-md); }
 .dic-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dic-say { font-size: var(--t); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dic-righting { display: flex; flex-direction: column; gap: 8px; }
+.dic-edit.dic-right { min-height: 0; field-sizing: content; }
 .dic-meta { font-size: var(--t-sm); color: var(--ink-4); }
 
 .dic-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -40,6 +42,10 @@
 .dic-doc { display: flex; flex-direction: column; gap: 12px; }
 .dic-name-edit input { font-size: var(--t-lg); font-weight: 600; }
 .dic-edit { min-height: 52vh; resize: vertical; font: 400 var(--t)/1.65 var(--sans); border: 1px solid var(--edge); border-radius: var(--r-md); padding: 14px 16px; background: var(--paper); color: var(--ink); }
+
+.dic-edit.dic-try { min-height: 30vh; }
+.dic-answer { align-items: center; flex-wrap: wrap; }
+.dic-answer[hidden] { display: none; }
 
 .dic-models { display: flex; flex-direction: column; gap: 8px; }
 .dic-models:empty { display: none; }
@@ -62,7 +68,7 @@
 /* its settings page */
 .dic-setting { width: 220px; }
 .dic-own { overflow-wrap: anywhere; }
-.dic-fix { display: flex; flex-wrap: wrap; gap: 8px; }
+.dic-fix { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 720px) {
   .dic-page { flex-direction: column; }

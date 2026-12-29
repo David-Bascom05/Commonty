@@ -618,6 +618,13 @@ keeps Owner.
   row's is not given again. Two devices apart can give the same number: the next
   change of rows or columns gives all but one of them a new one, on every device
   the same.
+- When a row was made or changed last, and by whom, are columns of `text` with
+  `as` "madeat", "madeby", "changedat" or "changedby" (`pages_stamps.rs`). Only
+  the kind is stored: the table's history says the rest, and for a row with a
+  page of its own that page's last change too, once this device has the page.
+  An ID the app gives is no change. An older version shows an empty column of
+  text; a word typed there is passed over. A name is known only to the window,
+  so rows are not filtered or put in order by who.
 - A button is a column of `text` with `as` "button" and `sets`, up to 10
   `{ prop, value }`; its own cells stay empty. A press writes those cells of its row
   as if they were typed, `{ "today": true }` as the day it is pressed.
@@ -934,6 +941,13 @@ the document model in JavaScript).
   knows no columns shows them one below the other, keeps the property when it
   saves, and loses it only in a page or a line it copies. A line it puts between
   them stands in the column before it (`pages_columns.rs`, with files 0.14 saved).
+- The edge between two columns is drawn with the pointer or moved with the arrow
+  keys; pressed twice, all are alike again. How wide a column is stands on its
+  lines as `colwidth`, a whole number from 5 to 95: its part of a hundred beside
+  the others'. The first line that says one counts, and a column without one has an
+  even part. Two devices that draw one group at once leave widths that need not be
+  a hundred together; they are shared out as they stand. A line that goes to
+  another column leaves its own behind.
 - A line inside a toggle cannot be parted: `/columns` there stands below the
   toggle. On a phone, and in an exported file, columns are one below the other.
 - A heading in a column folds what is in that column; one above columns folds them whole.
@@ -1091,6 +1105,63 @@ the document model in JavaScript).
   and keep the rest, as files saved by 0.14 and a later one show in the tests;
   their Duplicate drops the card.
 
+## Live content
+
+A video, a map or another website shown in the page itself, as Notion's Embed
+(decided 2026-12-29: only after a click, each one by itself).
+
+- A web link's card has "Show here"; "/embed" makes such a card of an address
+  and asks nobody. The card names the website. Opening a page loads nothing,
+  and nothing is stored: who opens the page, on this device or another, sees
+  the card again. "Show as a card" and leaving the page end it.
+- **The window's policy names no website.** Mail's frame has the same policy
+  and must not be able to leave for one. The window may load one more thing than
+  before: a page of the app's own (`live:`, `app/tauri/src/live.rs`), at an
+  address of 128 random bits that the press makes, good once and for 20
+  seconds. That page has no script and holds the website's frame; its own
+  policy is the only one with `https:`.
+- **The website** has the sandbox `allow-scripts allow-same-origin`: its
+  scripts and its own origin, which is never one of the app's, and no forms,
+  popups, downloads or moving of the window. Its origin is what players and maps
+  need to work at all; with it the site can keep cookies on this device, as in a
+  browser. The camera, the microphone, the place, the clipboard, the full screen
+  and the rest are refused by name in `live.rs`'s page. It is sent no referrer. https alone, a
+  public name, no port, no sign-in in the address.
+- **No command.** The website is on the other side of an origin from the
+  window, the isolation frame and the commands' door, which also asks for a key
+  that only the window's page has. The framework would hand on a message that
+  looks like one of its own frame's, whoever sent it; `shared/embed-frame.js`
+  stops every message of a shown site, and of any frame in it, before any other
+  listener. `commonty-app --frame-test` holds a page to this that
+  tries them all, in the real engine.
+- `shared/embed-frame.js` alone makes a frame, and only its own button's press
+  does. The audit (`smoke.rs`, `audit.rs`) names that one file, pins it by its
+  bytes and reads in it: one frame, the fixed sandbox, an address of `live.rs`'s
+  and so never the window's origin, no `allow`, no referrer, https alone, a press,
+  not Android. `allow-same-origin` is there because the frame's page would
+  otherwise take the website's own origin from it too. In every other file all
+  the words of a frame stay forbidden, also in Pages' tests beside its code.
+- Some sites have an address of their own for this (YouTube, Vimeo, Loom,
+  Spotify, CodePen, Figma, Google Maps, OpenStreetMap): the card leads there,
+  with no key and no account of ours. Others are loaded as they are, and many
+  refuse to stand in another page; the line under the frame says so.
+- YouTube asks for a referrer and shows an error without one, so its videos may
+  not play here; "Open in the browser" does.
+
+- **Not on Android** until the frame test passes there: its engine runs the
+  framework's start scripts in every frame. The card has "Open in the browser"
+  instead of "Show here", the app refuses the command and serves nothing, and
+  the window's policy names no frame for it (`HERE` in `live.rs`).
+- Not run yet on Windows or a Mac: the test needs xdotool. **It must run once on
+  Windows before a release has this.** There the engine gives the framework's start scripts to
+  frames too, so a website may learn the key the door asks for. What holds there
+  is the rest: the door goes by the origin, no capability names a remote one,
+  and what a command is given is sealed with a key that never leaves the
+  isolation frame, which answers to the window's origin alone.
+
+For the second reader: `live.rs` (all), `shared/embed-frame.js` (all), `frame_src` and
+`LIVE` in `audit.rs`, and the tries in `frametest.rs`.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
@@ -1101,6 +1172,13 @@ the document model in JavaScript).
   title the page had then, and each drawing says beside them what it is
   called now: a page that is renamed writes in no other. One that is deleted
   is shown as that, and as before once it is back.
+- "Copy link to line" in a line's menu gives `commonty://page/<page>#<line>`, by
+  the line's lasting name. Pasted, it is the same link with a second mark,
+  `pageline`, over the same words: pressing it goes to the page, brings the line
+  into sight, opens what hides it and marks it for a moment. A line that is
+  deleted is said, and the page opens all the same. An older app keeps the second
+  mark and opens the page. In a copy that leads to a copied page the line is left
+  out, since the lines there have names of their own.
 - A page lists the pages that link to it, with the words that do. They are
   found by reading the blocks of every page, as the search does.
 - In a copy, links between the pages copied lead to the copies.
@@ -1121,6 +1199,39 @@ the document model in JavaScript).
   wherever they are by then. When those letters are gone the words are looked
   for, in their line and then in the page, and count only where they stand once;
   else the thread is the line's. An older app shows it at the line and keeps `on`.
+- Who wrote a comment, and who made a change in the history, is said by name: the
+  device it came from is looked up in the names log, only where it is another's, and
+  nothing is stored. With no answer from the users service it says "Someone else". A
+  comment's device is what the comment itself says, so the name is worth what the
+  people who can edit the page are; the history's comes from the change's own number.
+- Whoever wrote a comment can change it, and it then says "(edited)", or delete it;
+  the owner of a page can delete any comment on it. In a space nobody but the
+  writer can. A thread whose last comment is deleted is shown no more.
+  Each answer stands by itself in the comments' document, under `entries`, by its
+  thread, device and time, with `edited` where it was changed and only `gone`
+  where it was deleted: two people who answer, change or delete at once lose
+  nothing of each other's. The thread is still written as before beside it, so an
+  older app shows the comments and answers them. Who may change what is checked
+  by the app, not by storage. The words of a deleted comment leave the document,
+  but the updates that wrote them stay in storage, sealed, until pages can be
+  deleted for good.
+- An emoji under an answer is an entry of its own in the comments' document, under
+  `reactions`: `<thread>/<answer>/<device>/<emoji>`, with `at`, or only `gone` once
+  it is taken away. So two people who react at once lose nothing. A person's devices
+  count once, and take each other's away. At most 20 different ones stand under an
+  answer. One's own emoji cannot be used there yet: they are files of the page, and
+  its comments are not looked through when unused files go. An older app keeps the
+  entries and shows none. As with a comment, the device is what the entry itself says.
+- "@" in a comment offers the people who can open the page: those it is shared with,
+  or the members of its space; for a page nobody else has, no one. An answer has
+  `people` beside its words, each name with that person's account, and only names
+  that stand in the words count. An older app shows "@name" as words and keeps
+  `people`. A device that takes such an answer in tells its person once, through the
+  shared notifications (`app/pages/src/tell.rs`), under a switch in Pages'
+  settings; a press opens the thread. What was written before the device first took
+  a shared page in is not told, nor what one wrote on another device of one's own.
+  What it has told of is kept on that device alone. A device with Commonty shut is
+  not woken by it yet: that is the inbox below.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -1201,6 +1312,11 @@ thread, as in Notion, or only its writer and the page's writers?
 - Built now: one entry in the page's menu, and a window that asks for PDF,
   HTML or Markdown and whether the pages inside go along, in the same file;
   a database is a list of its rows there.
+  - A database opened by itself goes out as CSV, or as its table in a PDF or HTML
+    file: every row and column, in the first view's order, with the words its
+    cells show. Brought in again, numbers and checkboxes are those once more.
+    Words that begin with =, +, -, @ or a tab get a ' before them, so that no
+    spreadsheet works them out as a formula; it goes again when they come in.
   - The system's own dialog asks where to save, each time, in the folder of
     the last one or the person's documents; closed, the choice is still
     there. Then the file is made and written whole or not at all, with a
@@ -1449,7 +1565,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 176 are the same, 46 differ, 75 are missing. A pull request that closes
+297 lines: 193 are the same, 52 differ, 52 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1475,7 +1591,7 @@ then the rest from the top.
 | `~` around words strikes them | same |  |
 | Markdown typed in front of words that are there | same |  |
 | A web address pasted over chosen words makes them a link | same |  |
-| A pasted address asks: mention, bookmark or embed | missing | a preview is asked for by a command |
+| A pasted address asks: mention, bookmark or embed | differs | in an empty line; among words it is a link at once |
 | Tab and Shift+Tab nest and un-nest | same |  |
 | Ctrl+B, I, U, E | same |  |
 | Ctrl+Shift+S strikes through | same |  |
@@ -1486,7 +1602,7 @@ then the rest from the top.
 | Ctrl+D duplicates the line | same |  |
 | Ctrl+Shift+arrow moves the line | same |  |
 | Ctrl+Shift+0 to 9 turn the line into a kind | same |  |
-| Ctrl+/ opens the line's menu, with a search field | differs | without the field |
+| Ctrl+/ opens the line's menu, with a search field | same |  |
 | Ctrl+Enter ticks, opens a page or folds a toggle | differs | opens no page |
 | Ctrl+Alt+T folds or opens all toggles | same |  |
 | Ctrl+Z, Ctrl+Shift+Z | same |  |
@@ -1518,7 +1634,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Opens at "/" and finds as one types | same |  |
-| Used last and most stand first | missing |  |
+| Used last and most stand first | same | the four used last on this device |
 | "/" with a colour's name | same |  |
 | "/turn" and a kind | same |  |
 | Duplicate, Delete, Move to, Comment | same |  |
@@ -1536,13 +1652,13 @@ then the rest from the top.
 | Quote | same |  |
 | Divider | same |  |
 | Callout with an icon and a colour | same |  |
-| Other lines inside a callout | missing |  |
+| Other lines inside a callout | same |  |
 | Page in a page | same |  |
 | Link to a page as a line | differs | ours is a link in the text, and is not under the page in the sidebar |
 | Table of contents as a line | same |  |
 | Table of contents at the page's right edge | missing |  |
 | Columns by dragging | same |  |
-| Width of a column drawn by its edge | missing |  |
+| Width of a column drawn by its edge | same |  |
 | Code | same |  |
 | Language and colours of code, with a search | same |  |
 | Copy, wrap and caption on code | differs | Copy, and lines always wrap; no caption |
@@ -1558,7 +1674,7 @@ then the rest from the top.
 | File from the device | same |  |
 | Files dropped into the page from the desktop | same |  |
 | Bookmark of a web page | differs | ours is called Show preview |
-| Live embed of a video, map or another site | missing |  |
+| Live embed of a video, map or another site | differs | loaded by a click each time; its size is not one's own; YouTube may refuse |
 | Size of a picture drawn by its edges | same |  |
 | Alignment of a picture | same |  |
 | Caption | differs | on pictures, not on films, sounds or files |
@@ -1603,8 +1719,8 @@ then the rest from the top.
 | Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
 | Turn into a page | same |  |
 | Turn into a synced block, an equation | differs | a synced block, yes; no equations |
-| Copy link to the line | missing |  |
-| Search field in the menu | missing |  |
+| Copy link to the line | same |  |
+| Search field in the menu | same |  |
 | Count of words and letters of what is selected | same |  |
 | Suggest edits | missing |  |
 
@@ -1629,7 +1745,7 @@ then the rest from the top.
 | Add comment at the top | differs | it opens the comments beside the page |
 | Pages above this one, as a path | same |  |
 | Linked from | differs | ours stands under the page, not above the title |
-| When it was changed last and by whom | missing |  |
+| When it was changed last and by whom | same | in the page's menu |
 | New page offers a template, a table, an import | differs | it offers one's own templates; a table and an import are elsewhere |
 | Star for the favourites | same |  |
 | Share button | same |  |
@@ -1648,20 +1764,20 @@ then the rest from the top.
 | Count of words of the page | same |  |
 | Present | missing |  |
 | Archive | missing |  |
-| Search field in the menu | missing |  |
+| Search field in the menu | same |  |
 
 ### Export and import
 
 | In Notion | Here | |
 |---|---|---|
 | PDF, HTML, Markdown, with the pages inside | same |  |
-| CSV of a database | missing |  |
+| CSV of a database | same |  |
 | Paper size and scale of a PDF | missing |  |
 | Comments in the HTML | missing |  |
 | All pages at once | missing |  |
 | Import of Markdown, a folder, Evernote | same |  |
-| Import of CSV, Word, HTML, PDF, Google Docs | missing |  |
-| Import of a Notion export | differs | its Markdown is taken, its databases become no tables |
+| Import of CSV, Word, HTML, PDF, Google Docs | differs | CSV and HTML |
+| Import of a Notion export | differs | its pages, pictures and tables; relations and rollups come in as text |
 
 ### The sidebar
 
@@ -1678,10 +1794,10 @@ then the rest from the top.
 | Sections folded, moved and hidden | differs | folded, not moved or hidden |
 | Sorted by last change | missing |  |
 | Views under a database | missing |  |
-| Width drawn by its edge, hidden and shown | differs | its width cannot be drawn |
+| Width drawn by its edge, hidden and shown | same |  |
 | Trash with a search and a filter | differs | ours is a list for each section |
 | Delete for good; gone by itself after 30 days | missing |  |
-| Drag into the trash | missing |  |
+| Drag into the trash | same |  |
 | Inbox | missing |  |
 | Templates | differs | each stands in the list of pages, and empty pages offer them; there is no gallery |
 
@@ -1691,9 +1807,9 @@ then the rest from the top.
 |---|---|---|
 | Titles and text of all pages | same |  |
 | Opens over the page, with the pages seen last | same |  |
-| Sorted by match, change or making | missing |  |
-| Only titles, in a page, by a person, by date | missing |  |
-| Exact words in quotes | missing |  |
+| Sorted by match, change or making | same |  |
+| Only titles, in a page, by a person, by date | differs | only titles, and by when a page was changed |
+| Exact words in quotes | same |  |
 
 ### Comments
 
@@ -1703,11 +1819,11 @@ then the rest from the top.
 | Resolve and reopen | same |  |
 | On chosen words | same |  |
 | Beside the line it is about | differs | ours is a count, and a panel |
-| Edit and delete | missing |  |
-| Filter: open, resolved, a person | differs | not by a person |
-| Reactions | missing |  |
-| Mention in a comment | missing |  |
-| Name and picture of who wrote it | missing |  |
+| Edit and delete | same |  |
+| Filter: open, resolved, a person | same |  |
+| Reactions | differs | without one's own emoji |
+| Mention in a comment | differs | people, not yet pages or dates |
+| Name and picture of who wrote it | differs | the name and its first letter, no picture |
 | On a property of a row | missing |  |
 
 ### History
@@ -1717,7 +1833,7 @@ then the rest from the top.
 | Bar with the times, the page as it was | same |  |
 | What changed is marked | same |  |
 | Restore, copy out of it | same |  |
-| Who made each change | missing |  |
+| Who made each change | same |  |
 | Name a version | missing |  |
 | Database put back with its rows | missing |  |
 
@@ -1734,7 +1850,7 @@ then the rest from the top.
 | Publish as a site | missing |  |
 | Who is on the page, and where | missing |  |
 | Letters of others as they type | differs | between a person's own devices, some seconds later |
-| Told of a mention, an answer, an assignment, an invitation | missing |  |
+| Told of a mention, an answer, an assignment, an invitation | differs | of a mention in a comment, while Commonty runs |
 
 ### Databases
 
@@ -1754,7 +1870,7 @@ then the rest from the top.
 | Dependencies | missing |  |
 | Automations | missing |  |
 | Forms | missing |  |
-| CSV brought in | missing |  |
+| CSV brought in | same | as a new database |
 | Limit on properties, rows shown in steps | same |  |
 
 ### Views
@@ -1828,7 +1944,7 @@ then the rest from the top.
 | Formula | differs | smaller: no let, ifs, style, links or people |
 | Link to another table | differs | no limit to a single row |
 | Sum of linked rows | same |  |
-| Made at, made by, changed at, changed by | missing |  |
+| Made at, made by, changed at, changed by | differs | No filter and no order by who; both by time |
 | Button | differs | sets cells of its row; adds no pages and opens none |
 | ID | same |  |
 | Place | missing |  |
