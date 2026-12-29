@@ -20,7 +20,7 @@ pub const PREFIXES: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "photos/o
 const AT_UNLOCK: &[&str] = &["photos/p/"];
 // files a recent cache keeps whose other copy is a storage file of the
 // same name: only these wait for their plan to say Stored
-const STORED_FIRST: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "movies/art/"];
+pub(crate) const STORED_FIRST: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "movies/art/"];
 
 // each device's plans, with the sitting (lock epoch) they were taken in
 fn plans() -> &'static Mutex<HashMap<PathBuf, (u64, Plans)>> {

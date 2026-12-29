@@ -38,7 +38,8 @@ is named with a slash after it.
 
 - `ARRANGES` is off: earlier versions store no folder's own entry, no version
   that goes on under another name and no reserved name (Names), so none is
-  written until David has agreed to them. Then New folder, rename and move are
+  written until a file that was changed and then moved is still there on other
+  devices while its new contents are on their way. Until then New folder, rename and move are
   not offered, a folder is there as long as a file is in it, a new file whose
   name would be reserved is refused, and a file put back beside one that took
   its name is a new file. What another device wrote of them is read, and never
@@ -60,7 +61,9 @@ is named with a slash after it.
   beside the file that has its name.
 - A file changed and then renamed is shown as it was, under its old name,
   until its new contents are on the boxes (storage's `arrival.rs`).
-- Only the person's own files, for now; not those in a shared space.
+- Only the person's own files. In a shared space files are added, renamed and
+  moved within a shared folder, and deleted into that space's own Trash (Shared
+  spaces, below).
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -97,6 +100,16 @@ file. A new viewer is one line in `kinds.js`.
   are told apart by a number, the earlier taken first. Nothing stored is
   renamed. Hidden photos and Trash are left out. One opens in Photos' viewer
   with nothing there that changes it.
+- Movies and Music the same way (`movies_named.rs`, `music_named.rs`): a film
+  is `Movies/Arrival (2016)/<its file's name>`, an episode is in
+  `Movies/<show>/Season 1`, a song is `Music/<artist>/<album>/01 <title>`, by
+  its tags as last edited. The first added keeps the plain name. Trash and the
+  apps' own records are left out. One opens in Movies or Music.
+- A search that finds nothing offers to show the apps' folders: a photo added
+  in Photos is looked for in Files too. New is beside every list of the
+  person's own; from a search, Recent or Trash it puts things in My files.
+- A folder has the size of what is in it. Today's files have their hour. In
+  the grid and on a phone, where no columns are, Sort is a menu.
 - Names and lists are dropped at a lock.
 - Nothing is drawn over a name being typed or things being carried.
 
@@ -114,7 +127,17 @@ file. A new viewer is one line in `kinds.js`.
 behind the window, each step by step (storage.md, Taking in a large file).
 
 - The paths come from the system's own dialog or a drop. The page names none.
-- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
+- The queue is also a sealed list on this device's disk
+  (`uploads_list.rs`): paths, names, answers and how far it is, never the
+  bytes. After a crash, a power cut, a lock or a restart it goes on by itself
+  at the next unlock. One that is no longer on the computer says so in its row,
+  and can be tried again when it is back.
+- The list may be behind what is in, by the quarter of a second between two
+  writes, or by what a power cut took off its end. So a file taken up again is
+  first compared with the one in storage of its name: the same bytes are in.
+- A folder goes in whole. A link inside it is never followed; an empty folder
+  is made with `ARRANGES`, and stays out without. What stays out is named at
+  the end, until the person closes the line.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
 - One that fails says why in its row, and can be tried again. So does one
@@ -124,13 +147,13 @@ behind the window, each step by step (storage.md, Taking in a large file).
   person may go on with it all the same, as some of it may be here already.
 - A sync holds nothing up: what is dropped shows at once, and goes in when the
   storage is free.
-- A lock ends the queue and forgets its names. What was in stays, and Files
-  says after the unlock how many came in: numbers, no names. Before a
-  person locks, closes or quits with files still to come in, they are asked;
-  the app locks by itself all the same.
+- A lock ends the queue in memory. Before a person locks, closes or quits
+  with files still to come in, they are asked; the app locks by itself all the
+  same.
 - The page looks at the queue by itself, and that counts as nobody's doing.
   A look changes the uploads' own rows and the line below, no other.
-- A phone's picker gives whole files in memory: 500 MB at once.
+- A phone's picker gives whole files in memory: 500 MB at once. After a lock
+  or a crash those not in yet are named, to be picked again.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
 |---|---|---|
@@ -145,7 +168,14 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| a folder is renamed or moved while files are still to come into it, here or on another device | the queue knows the folder by one stored version in it (`uploads_folder.rs`) and follows where that went, before each file and after it; what is still to come is renamed in the list | `an_upload_goes_on_in_its_folder_wherever_that_is_called_to`, `a_file_half_in_when_its_folder_is_renamed_goes_with_it`, `a_folder_another_device_renames_takes_the_rest_of_the_upload_with_it`, `an_upload_into_a_folder_renamed_before_any_of_it_is_in_goes_there` |
+| one file moved out of the folder takes the upload with it | only a whole folder is followed | `an_upload_does_not_follow_a_file_out_of_its_folder` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
+| the app is killed in the middle of a folder: part of it is there and nothing says so | the list on the disk | `a_folder_goes_on_after_the_app_was_killed_in_the_middle`, `a_folder_not_looked_through_yet_comes_whole_after_a_crash` |
+| after a crash a file is in twice, or asked about though it is the same | it is compared with the one there | `a_list_cut_off_anywhere_puts_nothing_in_twice` |
+| what was answered or stopped is forgotten | on the disk before the page has its answer | `answers_and_a_stop_stand_after_a_crash` |
+| names of the computer's files are read off the disk | each record is sealed to the device's key | `what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed` |
+| a link or an empty folder is left out and nobody knows | they are named at the end | `links_are_named_at_the_end_and_empty_folders_kept_or_named` |
 
 ## Opening
 
@@ -197,6 +227,19 @@ system's dialog, several or a folder into the folder chosen.
 | a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
 | a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |
 
+## Stars
+
+A star is a small file of its own, `.commonty/files/stars/<hash of the name>`,
+that holds the name it is on. The list tells by the hash alone what has one, and
+reads none of them. A Commonty from before Files hid the apps' own files shows
+them under `.commonty`. A star goes along when that is renamed or moved, and
+waits while it is in Trash.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| two devices star at once and one star is lost | each star is its own file | by its form |
+| a rename or a move loses it | the change that moves the file moves its star after | `a_star_stays_with_what_it_is_on` |
+
 ## Copies and versions
 
 - A copy points at the same content: nothing is read or sent again
@@ -210,3 +253,103 @@ system's dialog, several or a folder into the folder chosen.
 | a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
 | some of the files are copied and not the rest | one commit or none | the same |
 | another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
+
+## Two versions
+
+A file that two people, or two devices, changed at once is kept twice. The
+one that came later stands beside the other, shown as
+`plan (ann's version, 26 Dec 16.20).txt`: whose it is, and when it was saved,
+where this computer is. The time has a full stop: Windows takes no colon in a
+name. A second one of the same person and minute ends in `, 2`.
+
+- In a shared space that is the file's name, given once by the device that
+  saved it, so every device and every version of the app shows the same one.
+- App 0.14 and earlier named it `plan.txt.conflict-` and a long number, and
+  those that still run do. Such a file keeps that name; the list has a `label`
+  for it, by its signed author, and Files and Search show that. No screen
+  shows the number.
+- In one's own files nothing is stored: storage's
+  `plan (conflict from laptop).txt` (index.rs, `conflict_name`) is shown as
+  `plan (laptop's version, 26 Dec 16.20).txt`. It is still asked for by
+  storage's name.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a save goes over another person's | it gets a name of its own, never one that is taken | `a_file_two_people_changed_is_kept_twice_under_names_a_person_reads` (`app/org`); `durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently` |
+| a save whose answer was lost is stored twice | a file of that name with the same bytes is that save | the second of these |
+| one's own second version cannot be opened by the name it is shown by | the page asks by the name it has | `a_file_changed_on_two_devices_is_listed_twice_by_names_a_person_reads` |
+| the long number is seen before the list is read | the name itself is read without it | `files-test.js` |
+
+## Shared spaces
+
+`SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
+their lists in parts: nothing is put into a space, renamed, moved or
+deleted there, or taken back out of it, from the window, the drive or the terminal, and the window does not offer it.
+Reading a space, and Who has it, are as they are. Off, each way in is refused
+and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
+The rest of this part is how it is once it is on.
+
+"Share with" gives a space a copy of a file or folder as it is now; uploads
+and drops go into the space that is open. Only where the person may
+write. Each file goes through the uploads' queue, is sealed on this device
+(shared-content.md), and is sent behind the window; one that cannot be sent now
+goes with the space's next round, also after a restart.
+
+- "Share with" asks first: the space, and who can read each file or folder
+  there. A folder that is there already has its own readers.
+- The page sends the space it shows with every file it adds. Another one is
+  open by then: nothing is added.
+- The question also says who can change what is given and who can only open
+  it. In the space, Details lists the same under Who has it. Someone who was
+  given a file without being in the space is told of nobody else.
+- Pages and Projects keep a space's pages and issues in the same service, under
+  `.commonty/pages/` and `.commonty/projects/`. Files does not list them (nor
+  `.commonty/computers/`, a computer's backups, were they in a space), say
+  who has them, take them back or put anything there (given.rs, `an_apps`;
+  `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
+- Delete is there once the device says `bins` in the space's list. It goes to
+  that space's Trash, where whoever may write there puts it back
+  (shared-content.md, Trash).
+- Take back is not offered: Delete does it. The page shows it once the device
+  says `takesBack`; no device does. What was asked for before still goes.
+- Take back puts in the space's Trash what this person put there, by the signed
+  author of each file, and only the very file that was shown. What others added
+  stays. What someone opened or saved before, they may keep. Cut off, it is
+  kept sealed on this device (`shared/taken`), shown as gone, and goes with a
+  later round.
+  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
+  last, so one who only changed another's file counts as having put it there.
+  Nothing in the entry says who added it first.
+- Nothing new is stored in a space: a file given or taken back is the same
+  edit of its list as in app 0.14. That version shows a given file and opens
+  it, and no longer shows one that was taken back. It offers neither itself.
+- A change saved offline whose file somebody else deleted or renamed by then
+  waits, and a line in Files says so in every list, whichever space is open,
+  until the person chooses. The device's queue holds it and tells the page:
+  `uploads` has `waits: [{ id, space, name, now }]`, `now` the name the file
+  has since, null when it is deleted. The page answers with
+  `{ do: "place", id, to }`: `now` a new version of the renamed one, `again`
+  a file of its old name there, `mine` My files, `none` thrown away (asked
+  twice). The answer is what `uploads` answers, without that save once it is
+  placed. One that cannot be placed stays in `waits`. It holds up no other,
+  and is there again after a restart.
+- Rename, F2, Move and dragging work in a space as in one's own files, where
+  the person may write, and Undo takes a move back. The page asks
+  `{ do: "name", space, names: [{ thing, from, to }] }` by the item's id; a
+  folder of several items is one entry for each. The answer has the names they
+  got. A device that can says `renames` in the space's list. How it is kept
+  and sent: shared-content.md, Renaming.
+- One the space refuses keeps its row, with why, to try again or let go. It
+  holds up no other, and is tried once more in the next sitting.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a file there is written over | a taken name becomes "name (2)"; one taken meanwhile is kept beside by the space | `files_given_to_a_shared_space_arrive_whole_and_over_nothing` (`app/org`) |
+| more is given than was picked | exactly the picked files are read, one by one, by the names the person sees; an app's file has none | the same; `an_apps_own_names_are_not_the_persons` |
+| one new folder gets two places in the space, and later files of it none | what this device is still sending into the folder counts; where two devices did it, a file is refused with why, not kept unsent | the same (the refusal by its form) |
+| a file goes into another space than the one shown | the page names it, the device refuses any other | `files_go_into_the_space_the_page_names_or_nowhere` (`uploads.rs`); `files-test.js` |
+| one click gives files to people the person did not think of | the readers are asked of the space's record and shown first | the first; `files-test.js` |
+| somebody else's file is deleted with one's own | only files whose signed author is this person, looked at again as each goes | `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back` (`app/org`); `files-test.js` |
+| a newer file of the name goes in place of the one shown | its size and time are compared too | the same |
+| taking back is lost when the network goes | it is kept until the space has it | the same |
+| a refused file counts as given | its row says why until the person answers | `a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other` (`app/org`) |

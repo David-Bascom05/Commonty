@@ -12,6 +12,7 @@ import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
+import * as device from "../../here.js";
 import { currentSpace } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
@@ -978,6 +979,8 @@ function menuOf(page, spaces, aside = false) {
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
+    // its files, and those of the pages inside it: the words are here anyway
+    node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
     !aside && node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);

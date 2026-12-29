@@ -162,6 +162,16 @@ impl Bitmap {
     /// The bitmap as a PNG, packed quickly: it goes to the window beside it, and packing it small took longer
     /// than drawing the page. A page without colours, as most are, is one value a dot instead of four
     pub fn to_png(&self) -> Result<Vec<u8>> {
+        // up to a few million bytes the window takes them sooner as they are than it unpacks them
+        self.png(|bytes| if bytes < 4 << 20 { png::Compression::NoCompression } else { png::Compression::Fast })
+    }
+
+    /// The same in as few bytes as it goes, for a file that is kept
+    pub fn to_small_png(&self) -> Result<Vec<u8>> {
+        self.png(|_| png::Compression::Balanced)
+    }
+
+    fn png(&self, how: impl Fn(usize) -> png::Compression) -> Result<Vec<u8>> {
         let dots = self.data.chunks_exact(4);
         let clear = dots.clone().any(|p| p[3] != 255);
         let (kind, dots): (_, std::borrow::Cow<[u8]>) = if clear {
@@ -176,9 +186,7 @@ impl Bitmap {
             let mut e = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
             e.set_color(kind);
             e.set_depth(png::BitDepth::Eight);
-            // up to a few million bytes the window takes them sooner as they are than it unpacks them
-            let small = dots.len() < 4 << 20;
-            e.set_compression(if small { png::Compression::NoCompression } else { png::Compression::Fast });
+            e.set_compression(how(dots.len()));
             let mut w = e.write_header().map_err(|_| Error::Limit("the picture could not be written"))?;
             w.write_image_data(&dots).map_err(|_| Error::Limit("the picture could not be written"))?;
         }
