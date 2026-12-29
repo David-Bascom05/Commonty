@@ -322,12 +322,21 @@ function phraseList() {
     means.textContent = theirs;
     means.lang = other();
     one.hidden = false;
+    unsaid.hidden = true;
     all.hidden = true;
     page.scrollTop = 0;
   };
   const turn = button("Turn back", () => { means.classList.toggle("turned"); turn.label = means.classList.contains("turned") ? "Turn back" : "Turn to them"; }, { variant: "secondary", full: true });
-  const say = button("Say it", () => act({ do: "phrase", text: means.textContent, lang: other() }), { full: true, className: "tr-say" });
-  const one = el("div", { className: "tr-phrase", hidden: true }, means, own, say, turn,
+  // why it was not said, and where a voice is added
+  const unsaid = el("div", { className: "tr-phrase", hidden: true });
+  const say = button("Say it", async () => {
+    let why = "";
+    try { await call({ do: "phrase", text: means.textContent, lang: other() }); } catch (e) { why = String(e?.message ?? e); }
+    unsaid.hidden = !why;
+    unsaid.replaceChildren(...(why ? [el("c-notice", { tone: "warn", text: why }),
+      button("Voice settings", () => act({ do: "voiceSettings" }), { variant: "secondary", full: true })] : []));
+  }, { full: true, className: "tr-say" });
+  const one = el("div", { className: "tr-phrase", hidden: true }, means, own, say, unsaid, turn,
     button("All phrases", () => { one.hidden = true; all.hidden = false; }, { variant: "secondary", full: true }));
   const all = el("div", { className: "tr-phrase" },
     button("Swap", () => act({ do: "set", yours: other() }), { variant: "quiet", size: "small", className: "tr-swap" }), list,

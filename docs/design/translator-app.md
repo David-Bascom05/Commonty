@@ -49,7 +49,7 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
 - **Phrases.** 19 short phrases, English and Mandarin, built in: there before
   the download and while it runs, and beside Type text after it. One tapped is
   large and turned to the person opposite; Say it says it with the phone's own
-  offline voice, slowly. They were written for this list and no native speaker
+  offline voice, slowly; without one it says so, with Voice settings. They were written for this list and no native speaker
   has read them yet (`app/web/screens/translate/phrases.js`).
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.

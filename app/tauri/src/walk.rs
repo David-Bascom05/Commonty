@@ -5298,8 +5298,12 @@ fn desktop() -> Vec<Step> {
         // phrases, with nothing downloaded yet
         s("TranslatePhrases", "__w.click('.tr-screen c-button button', 'Phrases')", "=document.querySelectorAll('.tr-row').length === 19 && document.querySelector('.tr-row').textContent === 'Hello.你好。'"),
         s("TranslatePhrase", "__w.click('.tr-row', 'Thank you.谢谢。')", "=document.querySelector('.tr-phrase:not([hidden]) .tr-means.turned')?.textContent === '谢谢。'"),
-        s("TranslatePhraseSaid", "import('./app.js').then(({ invoke }) => { __w.click('.tr-say button'); setTimeout(() => invoke('translate', { action: { do: 'walk', again: true } }).then((a) => __w.phrase = a.again), 300); })", "=__w.phrase === '谢谢。'"),
-        s("TranslatePhrasesBack", "__w.click('.tr-phrase:not([hidden]) button', 'All phrases'); __w.click('.tr-phrase:not([hidden]) button', 'Back')", "=!document.querySelector('.tr-row') && /to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
+// this phone has an English voice and no Mandarin one: said why, with the way to add it
+        s("TranslatePhraseNoVoice", "__w.click('.tr-say button')", "=document.querySelector('.tr-phrase .tr-phrase:not([hidden]) c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-phrase .tr-phrase button')].some((b) => b.textContent === 'Voice settings')"),
+        s("TranslatePhrasesSwap", "__w.click('.tr-phrase:not([hidden]) button', 'All phrases'); __w.click('.tr-phrase:not([hidden]) .tr-swap button')", "=document.querySelector('.tr-row').textContent === '你好。Hello.'"),
+        s("TranslatePhraseSaid", "import('./app.js').then(({ invoke }) => { __w.click('.tr-row', '谢谢。Thank you.'); __w.click('.tr-say button'); setTimeout(() => invoke('translate', { action: { do: 'walk', again: true } }).then((a) => __w.phrase = a.again), 300); })", "=__w.phrase === 'Thank you.' && !document.querySelector('.tr-phrase .tr-phrase:not([hidden])')"),
+        s("TranslatePhrasesSwapBack", "__w.click('.tr-phrase:not([hidden]) button', 'All phrases'); __w.click('.tr-phrase:not([hidden]) .tr-swap button')", "=document.querySelector('.tr-row').textContent === 'Hello.你好。'"),
+        s("TranslatePhrasesBack", "__w.click('.tr-phrase:not([hidden]) button', 'Back')", "=!document.querySelector('.tr-row') && /to download\\.$/.test(document.querySelector('.tr-screen .tr-said')?.textContent ?? '')"),
         // no network: said, and gone on by itself when it is back; cancelled half
         // way, and gone on from there
         s("TranslateOffline", "import('./app.js').then((m) => m.invoke('translate', { action: { do: 'walk', net: 'gone' } })).then(() => __w.click('.tr-screen c-button button', 'Download'))", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No connection. It goes on by itself.') && [...document.querySelectorAll('.tr-screen button')].some((b) => b.textContent === 'Cancel')"),
