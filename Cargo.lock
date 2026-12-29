@@ -1600,6 +1600,7 @@ dependencies = [
  "commonty-shapes",
  "commonty-shared-notify",
  "commonty-shared-pdf",
+ "commonty-shared-take",
  "commonty-sheets",
  "commonty-storage",
  "commonty-storage-net",
@@ -1762,6 +1763,7 @@ dependencies = [
  "commonty-held",
  "commonty-network",
  "commonty-shared-notify",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1906,6 +1908,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-mail-core",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -2091,6 +2094,7 @@ dependencies = [
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-ffmpeg",
  "commonty-storage-net",
@@ -3193,6 +3197,17 @@ dependencies = [
  "commonty-pdf",
  "commonty-pdf-edit",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-shared-take"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
