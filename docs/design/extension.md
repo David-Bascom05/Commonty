@@ -81,6 +81,8 @@ Each has a test of that name before the part ships: in
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
 | A login's note and own fields are read in bulk, or by a page | Only in the popup, after a press on that login; by its own site, and counted as a login filled. A list says only that there are some. Of a hidden field the popup has the name alone: the app copies it. One that asks for the PIN is looked at in the app alone. Another program that poses as the browser gets what a login filled gives it, and the note | `a_note_and_own_fields_are_shown_and_a_hidden_one_is_not`, `copied from the popup` |
+| A page's picture is made to harm the app, or to change a login | The size is checked before anything is made of it; no `unsafe`; every loop has a bound that the picture does not set; what cannot be put right is not read. Words that set up no codes are told to nobody. What the picture calls itself is the page's word: it is shown beside the login a person chose, and codes already there are never written over | `hostile_pictures_end_soon`, `a_damaged_picture_is_read_right_or_not_at_all`, `a_picture_adds_codes_to_a_login_without`, `a code's QR picture, from the popup` |
+| A person pastes a saved password on another site | The script there sees a person's paste into a password field and gives it to the app, which says for which other site it is kept; the question names both sites, and one press empties the field. A warning, not a lock: the page has the password by then, and the words say so. No word where a login of this site has it too, below eight letters, of a login that asks for the PIN, or while Passwords is closed. Ten a minute over all sites, as an answer is a yes or no to "is this a password here?": the page can see that the question came up, and a program that poses as the browser is told the login's name and site. It can be turned off | `a_password_of_another_site_is_known_by_that_site`, `a_pasted_password_is_looked_for_a_few_times_a_minute`, `a password pasted on another site` |
 | A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight (in a company's frame on a shop's page, as far as the shop is honest); https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
@@ -205,6 +207,19 @@ page, every no alike, the site by the browser's word.
   proven" is said as above, after the PIN for that one request: the PIN to make
   one is not good to sign in, nor the other way round.
 
+**A code's QR picture.** A site that sets up one-time codes shows their key as
+a QR code. In the popup, a login without codes offers "Add a code from this
+page". After that press the square pictures in sight on the page, six at most
+and 1024 dots a side, go to the app as dark and light dots. The app reads them
+(`core/passwords/src/qr.rs`, our own: flat and upright, as pages draw them, no
+camera's) and tells the popup the site and the account that the picture names,
+never the key. A second press keeps that same picture's codes in the login,
+whatever the page shows by then. Only `otpauth://totp` is taken, on https, for
+a login of that site. A login that has codes keeps them, and one that asks for
+the PIN is changed in the app. A picture from another address is not the
+page's to read, nor is one in a frame: there, and for all that is not read,
+the popup says to type the key in Commonty. No new permission.
+
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,
 Copying): a browser lets an extension do the second only with leave to read
@@ -215,8 +230,8 @@ the window in front copy, the popup says so and nothing is copied.
 **Settings** (`settings.js`) are the one thing the extension stores, in the
 browser on this computer: whether it signs in by itself, off until a person
 turns it on in the popup; which kinds it does not offer by itself, by our own
-six words for them (logins with their codes, passkeys, new passwords, cards,
-addresses, the question to save); and the names of the sites where a person pressed
+seven words for them (logins with their codes, passkeys, new passwords, cards,
+addresses, the question to save, the warning of a password of another site); and the names of the sites where a person pressed
 "Not on this site", as `shop.example`, never a page's address. There no menu,
 code or question to save comes by itself, and the app is not asked; the popup
 and a right-click work as before: a right-click is the person asking, and
@@ -277,6 +292,10 @@ In `app/extension/`:
 - **Sent** (`sent.js`; the same frames): reads the user name and password as
   a person sends them, never while they are typed, and gives them to the
   worker.
+- **Pasted** (`pasted.js`; the same frames): a password that a person pastes
+  into a password field, given to the worker for the app to compare; it is
+  held by neither. No clipboard permission: the browser hands a paste to the
+  page's scripts.
 - **The question to save** has the names of the person's own folders for a new
   login, so that one can be picked. The site's page never has them; the
   browser's extension does, and so would a program that poses as the browser.

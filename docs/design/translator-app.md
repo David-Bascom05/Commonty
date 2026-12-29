@@ -11,22 +11,55 @@ modes. The tile is there only on a phone with 11 GB of reported memory or
 more; a computer has none until the translator works there. On a phone with
 less it is neither on Home nor in Settings, and nothing is downloaded.
 
-- **Before a talk.** Your language and theirs, with one button to swap them;
+- **Before a talk.** The two as they sit: Them above ("Top half, turned to
+  them"), You below ("Bottom half"), each with its language, by its own name and
+  in English; one button swaps them. Under Them the list also has the languages
+  that nobody listens for yet, as "To type": picking one opens Type text with it.
   Listen only; Speak; Start. The choices are remembered. The first time, a
-  line says to tell the other person.
+  line says to tell the other person. The models are read as soon as this
+  screen opens (7.8 to 10.0 s on the Pixel 9), so that Start and the first typed
+  text wait only for what is left of that; a second later, so that somebody who
+  opens Phrases reads none. They stay in memory between talks while the screen
+  is open, and are given back when it is left or Phrases is opened, the app goes
+  out of sight with no talk on, the phone says its memory is short (asked every
+  2 s while they lie idle; then none are read ahead either), the device locks or
+  the files are deleted. A talk going on keeps them.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Listen only has one pane. Stop, text size, Speak; once stopped,
+  original, Say again and Copy, in its reader's language. Say again is slow
+  whatever the voice's speed, comes next after what is being said, and works
+  with Speak off and after Stop: theirs in the earbuds, or else on the phone;
+  yours on the phone. Not into a call, and with Listen only never aloud. One's own words stand small on the right of one's own half as they
+  are understood, so that each sees being heard, and a word misheard; a tap
+  shows what the other reads. Each half stays at its newest line until its reader goes back;
+  then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
   Save and Close.
+- **Turn.** Two people opposite each other read with the top half turned round;
+  side by side, Turn makes it face the same way as the bottom half. Kept for
+  the next talk.
 - **Type text.** Text typed or pasted, up to 5,000 characters, in any
   language, into the one picked from a list of 16 (Languages for typed text).
   It is translated when nothing was
   typed for 0.4 s, whole sentences at a time and its lines kept, and a change
-  translates again only the piece it is in. Copy takes the translation. The
+  translates again only the piece it is in. Copy takes the translation, Turn
+  to them turns it round for the person opposite. Swap is for their answer: the
+  translation is now the text, marked to be typed over, and goes back into the
+  first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
+- **Phrases.** 19 short phrases in the 16 languages of typed text, built in:
+  there before the download and while it runs, and beside Type text after it.
+  The other person's language is picked above them, and Swap turns the two
+  round for their answer. One tapped is large and turned to the person opposite;
+  Say it says it with the phone's own offline voice, slowly; without one it says
+  so, with Voice settings. **Not read by a native speaker yet, in any of the
+  16**: they were written for this list
+  (`app/web/screens/translate/phrases.js`). Portuguese is as in Brazil, and its
+  thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
+  All were translated back into English by the app's own model (2026-12-29): no line
+  meant something else, apart from slips of the model itself; three were reworded.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
   It waits for no sync: while one has the storage, the text is kept sealed on
@@ -37,12 +70,14 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   data is chosen; a cut download goes on from where it stopped; a lock cuts it,
   and it goes on by itself when Translate is next opened; each file is
   checked against the pack's sha256 before it is used. Translate settings,
-  deletes them. The address is one constant, `apps::TRANSLATE_FILES`
+  deletes them. Without a network, or on mobile data that was not allowed, it says
+  so and waits; it looks again every 3 s and goes on by itself, until Cancel. A
+  full phone is told how much room is missing. The address is one constant, `apps::TRANSLATE_FILES`
   (app/core): a release of this repository, which sends on to another host, so
   a cut download asks anew and goes on there by a Range request. No answer is
   read for more than 20 s: a connection that went silent is asked anew by
   itself.
-- **The other way in.** Choose folder takes the files from a folder the person
+- **The other way in.** Add from a folder takes the files from a folder the person
   picks, and holds each to the same sha256. It needs no address.
 
 Pictures, from the walk with scripted words and two small made-up files (so
@@ -72,8 +107,8 @@ so David first.
 | Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
 | Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
 | Text in a picture one has | Not built | large: the same reader; the screen after it is small |
-| Hear a translation | Built in a talk, by the phone's own voices; not for typed text, and no line can be heard again | small |
-| Copy or share one line of a talk | Not built; Save keeps the whole talk | small |
+| Hear a translation | Built in a talk, by the phone's own voices; any line again with a tap; not for typed text | small |
+| Copy one line of a talk | Built: a tap on the line, Copy | none |
 | Phrasebook: translations starred and kept | Not built | medium: kept sealed in the person's storage and on their other devices |
 | History | Not built, on purpose so far: words are gone on Close or a lock, and only Save keeps a talk | medium: the phrasebook's storage, off until the person turns it on; whether to have it is David's |
 | Text selected in other apps, "Translate" in Android's menu | Not built | medium: Android's side, and the lock before anything shows |
@@ -81,6 +116,42 @@ so David first.
 | Handwriting | Not built; the phone's keyboard may have it | large: a model that reads strokes |
 | Documents and websites | Not built | medium: text files and the app's own Pages first |
 | On a computer | Not built: the tile is on phones only | large: the engine for each system |
+
+### A talk's screen, beside Google's and Apple's
+
+From their help pages (2026-12-29: support.google.com/translate/answer/6142474,
+support.apple.com/guide/iphone/translate-in-person-conversations-n4pjjxr31uel);
+neither app was tried.
+
+| What | Theirs | Ours |
+| --- | --- | --- |
+| Each reads the whole talk in their own language | Google, face to face | Built: the other's words large, one's own small |
+| A half turned to the person opposite | Both | Built; Turn for two side by side |
+| Who speaks is told by itself | Both | Built, by the language |
+| Hear a line again, slowly | Apple: Play, held for its speed | Built: Say again, always slow |
+| Large words | Apple: one translation over the whole screen, for words and phrases | Four sizes (Aa), up to 37 px, in both halves; not one line over the whole screen |
+| Going back while the talk goes on | Not said | Built |
+| Finished talks kept | Google: a transcript is shown; keeping it is not said | Save only; a history is David's to decide |
+
+### From Home to the first sentence, the first time
+
+Counted in the page. The download's time is its size over the line's speed; the
+rest is what was measured or calculated for the Pixel 9 (translator-live.md).
+
+| To | Taps from Home | Downloaded | Waits |
+| --- | --- | --- | --- |
+| a phrase read | 3: Translate, Phrases, the phrase | nothing | none |
+| the same, heard | 4: and Say it | nothing, if the phone has that offline voice | none |
+| a typed sentence | 3: Translate, Download, Type text | 1.18 GB | the download, then up to 10 s |
+| a talk on the screen | 4: Translate, Download, Start, Android's question for the microphone | the same | the download, then up to 10 s less what Start came later |
+| a talk heard | 5: and Speak before Start | the same | the same |
+
+1.18 GB takes 95 s at 100 Mbit/s, 3 min 9 s at 50 and 7 min 53 s at 20.
+
+Languages one by one would save nothing: one file of 1,013 MB translates all of
+them, and the 169 MB that listen know both spoken ones together. Typing alone
+needs the 1,013 MB, 86% of the whole, so it could begin 27 s earlier at 50
+Mbit/s; not built, as the engine reads both halves together.
 
 ## Languages for typed text
 
@@ -207,7 +278,9 @@ closed the translator.
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
-The permission is asked at the first Start; the service starts only while the
+The permission is asked at the first Start, before the models are read. Refused,
+the screen says where to allow it, with a button to that page of the phone's
+settings: after two refusals Android asks no more. The service starts only while the
 app is in front; the screen stays awake. A lock closes the microphone, drops
 the engine and wipes every word.
 
@@ -215,6 +288,13 @@ While a talk runs and the app is on the screen, the talk counts as use: the
 idle time does not end it. With the screen off or the app left, the lock's
 rules are as they are everywhere else
 (`contract::a_running_talk_counts_as_use_and_nothing_else_of_it_does`).
+
+**A call.** Android gives an answered call the microphone, and any other app
+silence. The service sees that (`isClientSilenced`, Android 10 and later): the
+voice falls silent, the screen says "A call or another app has the microphone.
+This goes on after it.", and the talk goes on when the sound is back. The words
+stay, unless the lock's idle time (30 minutes at first) passes with the app off
+the screen. A microphone that fails ends the talk, and the screen says so.
 
 A release carries no scripted words: the engine's stand-in is in the
 emulator's build alone (the `stand-in` feature).
@@ -289,9 +369,11 @@ write down what is said and translate nothing. The voice is the phone's own,
 and nothing is downloaded for it here.
 
 Until they are there the screen has no Start. It says "Translation files:
-1.2 GB to download.", with Use mobile data (off), Download and Choose folder.
-While it downloads: how much of the 1.2 GB is here, a bar, Cancel. Cut off, it
-says how much is left, and Resume.
+1.2 GB to download.", with Use mobile data (off), Download and Add from a folder.
+While it downloads: how much of the 1.2 GB is here, a bar, Cancel. With the
+network gone: "No connection. It goes on by itself.", or "Waiting for Wi-Fi."
+where only mobile data is left. After Cancel it says how much is left, and
+Resume.
 
 ## Trying the engine alone
 

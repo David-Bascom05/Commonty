@@ -190,7 +190,7 @@ pub(crate) fn carry(dir: &Path) -> io::Result<()> {
         }
         done = done.and(moved.and_then(|()| emptied(&old)));
     }
-    saves::folder(&live).replaced();
+    saves::folder(&live).look_again();
     done
 }
 
@@ -248,12 +248,19 @@ fn emptied(old: &Path) -> io::Result<()> {
 pub(crate) fn give(dir: &Path, c: &mut Client) -> Result<(), String> {
     let text = |e: io::Error| e.to_string();
     let mut done = Ok(());
-    for old in olds(dir).map_err(text)? {
+    let olds = olds(dir).map_err(text)?;
+    let live = saves::folder(&dir.join(STORAGE));
+    if !olds.is_empty() {
+        // what waits here first: what this device then makes of the same
+        // version would be taken for its own
+        live.give(c, true);
+    }
+    for old in olds {
         done = done.and(saves::wait_again(&old).map_err(text));
         for f in [INBOX, INBOX_HELD, saves::HERE] {
             done = done.and(move_all(&old.join(f), &dir.join(STORAGE).join(f)).map_err(text));
         }
-        done = done.and(saves::give_left(&old, c)).and_then(|()| emptied(&old).map_err(text));
+        done = done.and(saves::give_left(&old, &live, c)).and_then(|()| emptied(&old).map_err(text));
     }
     done
 }
@@ -432,7 +439,7 @@ mod tests {
         copy(&d.storage_dir(), &fresh);
         d.save_locked("one.txt", b"one").unwrap();
         d.save_locked("two.txt", b"two").unwrap();
-        d.saves("notes").save_now(DRAFT, b"typed while locked", None).unwrap();
+        d.saves("notes").save(DRAFT, b"typed while locked", None).unwrap();
         (Kept(tmp, fresh), d)
     }
 
@@ -584,7 +591,7 @@ mod tests {
             let give = |d: &Device| d.with_client_mut(|c| Ok(saves::folder(&d.storage_dir()).give(c, true))).unwrap();
             give(&d);
             let was = d.saves("notes").read(DRAFT).unwrap().unwrap().stamp;
-            d.saves("notes").save_now(DRAFT, b"typed unlocked", Some(was)).unwrap();
+            d.saves("notes").save(DRAFT, b"typed unlocked", Some(was)).unwrap();
             give(&d);
             d.lock(Why::Asked);
             assert_eq!((d.status().files_alone, d.status().apps_alone), (Some(2), Some(0)), "the two files saved while locked");
@@ -593,10 +600,41 @@ mod tests {
             let mut there = vec!["typed unlocked"];
             if newer {
                 // another device's of that name, there first
-                d.with_client_mut(|c| c.put(DRAFT, b"typed elsewhere").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                crate::testing::typed_elsewhere(&d, DRAFT, b"typed elsewhere");
                 there.insert(0, "typed elsewhere");
             }
             reads(&d, &[], &there, &format!("newer {newer}"));
+        }
+    }
+
+    // Changed twice before any box had it: the storage that takes the old one's
+    // place never had what the second change was made from, which is no removal
+    #[test]
+    fn a_record_changed_again_before_the_boxes_had_it_comes_along() {
+        const RECORD: &str = "notes/record";
+        for given in [false, true] {
+            let (Kept(tmp, fresh), d) = with_saves();
+            let dir = tmp.path().join("app");
+            unlock(&d, OLD_PIN).unwrap();
+            let add = |more: &str| {
+                // a sync has the storage: it waits in its file
+                let sync = crate::testing::hold_client(&d);
+                d.saves("notes").update_joined(RECORD, |_, a, b| Some(if a.len() > b.len() { a } else { b }.to_vec()), &mut |was| Ok(Some([was.unwrap_or_default(), more.as_bytes()].concat()))).unwrap();
+                drop(sync);
+            };
+            let give = || d.with_client_mut(|c| Ok(saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+            add("one");
+            give();
+            add(" two");
+            if given {
+                give();
+            }
+            d.lock(Why::Asked);
+            signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+            take(&d, NEW_PIN).unwrap();
+            give();
+            let there = d.with_client(|c| c.get(RECORD).map_err(|e| e.to_string()));
+            assert_eq!(there.as_deref(), Ok(&b"one two"[..]), "taken in {given}");
         }
     }
 
@@ -625,11 +663,12 @@ mod tests {
             let (Kept(tmp, fresh), d) = with_saves();
             let dir = tmp.path().join("app");
             signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
-            FAILS.set(Some(format!("{STORAGE}/{}/", saves::FOLDER)));
+            FAILS.set(Some(format!("/{}/", saves::FOLDER)));
             take(&d, NEW_PIN).unwrap();
             FAILS.set(None);
+            assert!(!olds(&dir).unwrap().is_empty(), "the one carried waits");
             d.lock(Why::Asked);
-            d.saves("notes").save_now(DRAFT, b"typed since", None).unwrap();
+            d.saves("notes").save(DRAFT, b"typed since", None).unwrap();
             drop(d);
             if cut {
                 let _ = std::panic::catch_unwind(|| {
@@ -643,6 +682,14 @@ mod tests {
             unlock(&d, NEW_PIN).unwrap();
             reads(&d, FILES, &["typed since", "typed while locked"], &format!("cut {cut}"));
             assert!(olds(&dir).unwrap().is_empty());
+            // typed on after another start: the one carried stays beside it
+            drop(d);
+            let d = device(&dir);
+            d.saves("notes").save(DRAFT, b"typed on", None).unwrap();
+            unlock(&d, NEW_PIN).unwrap();
+            d.with_client_mut(|c| Ok(saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+            let left = d.with_client(|c| Ok(c.heads_of(DRAFT).into_iter().map(|v| String::from_utf8(c.read_version(&v).unwrap()).unwrap()).collect::<Vec<_>>())).unwrap();
+            assert!(left.iter().any(|t| t == "typed while locked") && left.iter().any(|t| t == "typed on"), "cut {cut}: {left:?}");
         }
     }
 

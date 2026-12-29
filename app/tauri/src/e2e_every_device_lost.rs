@@ -21,6 +21,7 @@
 mod away;
 #[cfg(target_os = "linux")]
 mod phone;
+mod chats;
 mod shared;
 
 use crate::services::prelude::*;
@@ -213,6 +214,13 @@ fn loses(at: &Path, device: &str) {
     for e in std::fs::read_dir(at).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("home-")) {
         std::fs::remove_dir_all(e.path()).unwrap();
     }
+}
+
+/// Devices of several people in this very process, one test at a time: a lock
+/// of any takes away the order of Git's records that another set (order::forget)
+static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn here() -> std::sync::MutexGuard<'static, ()> {
+    HERE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// `play` once for every test that looks at it, also when it fails
@@ -464,7 +472,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     for (n, name) in ["First song", "Second song", "Third song"].iter().enumerate() {
         std::fs::write(songs.join(format!("{name}.wav")), wav(0.1 + n as f64 / 10.0)).unwrap();
     }
-    d.music_import_picked(vec![songs]).unwrap();
+    d.music_import_picked(vec![songs], &Value::Null).unwrap();
     until("the songs are not in", || d.music_import_state()["running"] == false);
     assert_eq!(d.music_import_state()["added"], 3, "{}", d.music_import_state());
     let lib = music(d, json!({ "do": "open" }));
@@ -529,7 +537,7 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
     mail(d, json!({ "do": "send", "to": "ann", "subject": "To myself", "body": "buy paint" }));
     let file: Vec<DraftFile> = serde_json::from_value(d.attach_files(&[], vec![("list.txt".into(), b"paint, brushes".to_vec())]).unwrap()).unwrap();
     let text = DraftText { to: "bob".into(), subject: "Half written".into(), body: "I was thinking".into(), files: file, ..Default::default() };
-    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None, now: true }).unwrap();
+    d.mail(&Mail::DraftSave { id: "0123456789abcdef0123456789abcdef".into(), text, on: None }).unwrap();
 }
 
 // what a box does: the mail service's hold for this account, into its space

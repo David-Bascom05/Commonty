@@ -17,16 +17,23 @@ impl Users {
         let mut read = Read { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
             nonce: hex::encode(nonce), signature: String::new() };
         read.signature = hex::encode(by.sign(&read.bytes(&self.owner())));
+        let slot = namespace.storage_key().map_err(|e| e.message())?;
+        let began = self.content_at(&slot);
         let answer = self.raw("POST", "/v1/content/read", json!(read).to_string().as_bytes())?;
         let view: View = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         view.verify(&self.owner(), &names, &read).map_err(|e| e.message())?;
         if let Some(receipt) = &view.receipt {
             self.check_content_policy(receipt, &names, account, by)?;
-            self.note_content(std::slice::from_ref(receipt), true)?;
-        } else if self.content_seen.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&namespace.storage_key().map_err(|e| e.message())?) {
+            self.note_content(std::slice::from_ref(receipt), Some(began.as_ref()))?;
+        } else if began.is_some() {
             return Err("the users service omitted a shared head already seen".into());
         }
-        Ok(view.receipt)
+        // late, where another reading brought a newer one meanwhile: that one
+        let now = self.content_at(&slot);
+        if let Some(newer) = now.as_ref().filter(|n| view.receipt.as_ref() != Some(n)) {
+            self.check_content_policy(newer, &names, account, by)?;
+        }
+        Ok(now)
     }
 
     /// Commit an already sealed manifest. The caller must durably store its
@@ -42,12 +49,13 @@ impl Users {
             previous: hex::encode(previous), operation: match operation { Operation::Edit => "edit", Operation::Reseal => "reseal", Operation::Delete => "delete" }.into(),
             version: Version::from_head(head), signature: String::new() };
         request.signature = hex::encode(by.sign(&request.bytes(&self.owner())));
+        let began = self.content_at(&namespace.storage_key().map_err(|e| e.message())?);
         let answer = self.raw("POST", "/v1/content/commit", json!(request).to_string().as_bytes())?;
         let receipt: Receipt = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         if receipt.request != request { return Err("the users service changed the content commit".into()); }
         receipt.verify(&self.owner(), &names).map_err(|e| e.message())?;
         self.check_content_policy(&receipt, &names, account, by)?;
-        self.note_content(std::slice::from_ref(&receipt), true)?;
+        self.note_content(std::slice::from_ref(&receipt), Some(began.as_ref()))?;
         Ok(receipt)
     }
 
@@ -71,32 +79,49 @@ impl Users {
     /// rely on the ordering authority; this does not claim a Merkle consistency
     /// proof for every intervening version.
     pub fn remember_content(&self, receipts: &[Receipt]) -> Result<(), String> {
-        self.note_content(receipts, false)
+        self.note_content(receipts, None)
     }
-    fn note_content(&self, receipts: &[Receipt], strict: bool) -> Result<(), String> {
+    fn content_at(&self, slot: &str) -> Option<Receipt> {
+        self.content_seen.lock().unwrap_or_else(|e| e.into_inner()).get(slot).cloned()
+    }
+    // `asked`: for an answer of the service, the head known as it was asked.
+    // An answer older than that is refused; one older only than what another
+    // reading brought meanwhile is late, and the newer one stays
+    fn note_content(&self, receipts: &[Receipt], asked: Option<Option<&Receipt>>) -> Result<(), String> {
         let names_key = self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or("the fleet has no pinned users names key")?;
         let mut seen = self.content_seen.lock().unwrap_or_else(|e| e.into_inner());
         for receipt in receipts {
             receipt.verify(&self.owner(), &names_key).map_err(|e| e.message())?;
             let key = receipt.request.namespace.storage_key().map_err(|e| e.message())?;
             if let Some(old) = seen.get(&key) {
-                let before = &old.request.version;
-                let next = &receipt.request.version;
-                if !strict && next.sequence < before.sequence { continue; }
-                if next.sequence < before.sequence || (next.sequence == before.sequence && receipt != old)
-                    || (before.sequence.checked_add(1) == Some(next.sequence) && receipt.request.previous != before.ciphertext) {
-                    return Err("the users service's shared content head rolled back or forked".into());
+                if receipt.request.version.sequence < old.request.version.sequence {
+                    if let Some(began) = asked {
+                        if let Some(began) = began { follows(began, receipt)?; }
+                        follows(receipt, old)?;
+                    }
+                    continue;
                 }
-                // nor may its epoch, generation or policy positions go back
-                let (b, n) = (before.parsed().map_err(|e| e.message())?, next.parsed().map_err(|e| e.message())?);
-                if !commonty_accounts_core::content::monotone(&b, &n) {
-                    return Err("the users service's shared content key epoch rolled back".into());
-                }
+                follows(old, receipt)?;
             }
             seen.insert(key, receipt.clone());
         }
         Ok(())
     }
+}
+
+// Whether `next` can stand after `old` in one history, or is it
+fn follows(old: &Receipt, next: &Receipt) -> Result<(), String> {
+    let (before, after) = (&old.request.version, &next.request.version);
+    if after.sequence < before.sequence || (after.sequence == before.sequence && next != old)
+        || (before.sequence.checked_add(1) == Some(after.sequence) && next.request.previous != before.ciphertext) {
+        return Err("the users service's shared content head rolled back or forked".into());
+    }
+    // nor may its epoch, generation or policy positions go back
+    let (b, n) = (before.parsed().map_err(|e| e.message())?, after.parsed().map_err(|e| e.message())?);
+    if !commonty_accounts_core::content::monotone(&b, &n) {
+        return Err("the users service's shared content key epoch rolled back".into());
+    }
+    Ok(())
 }
 
 impl Users {

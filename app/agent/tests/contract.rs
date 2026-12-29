@@ -46,6 +46,20 @@ fn a_browsers_request_is_one_site_and_one_login() {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    assert!(!parse(json!({ "do": "passwords.elsewhere", "origin": "https://example.com", "password": "made-up-one" })).unwrap().writes());
+    for (origin, password) in [("null", "made-up-one"), ("https://example.com", ""), ("https://example.com", &*"x".repeat(1001))] {
+        assert!(parse(json!({ "do": "passwords.elsewhere", "origin": origin, "password": password })).is_err());
+    }
+    let picture = |wide: u32, high: u32, dots: usize| json!({ "do": "passwords.picture", "origin": "https://example.com", "id": "a", "wide": wide, "high": high, "dots": "A".repeat(dots) });
+    assert!(!parse(picture(21, 21, 84)).unwrap().writes());
+    let mut keep = picture(1024, 1024, 174_764);
+    keep["keep"] = true.into();
+    assert!(parse(keep.clone()).unwrap().writes(), "the largest fits in a request");
+    keep["dots"] = format!("{}!", "A".repeat(174_763)).into();
+    assert!(parse(keep).is_err());
+    for (wide, high, dots) in [(20, 21, 84), (21, 1025, 4100), (21, 21, 83), (21, 21, 88), (0, 0, 0), (u32::MAX, u32::MAX, 4)] {
+        assert!(parse(picture(wide, high, dots)).is_err(), "{wide} {high} {dots}");
+    }
     assert!(!parse(json!({ "do": "passwords.more", "origin": "https://example.com", "id": "a" })).unwrap().writes());
     assert!(parse(json!({ "do": "passwords.copyField", "origin": "https://example.com", "id": "a", "at": 0 })).unwrap().writes());
     assert!(parse(json!({ "do": "passwords.copyField", "origin": "https://example.com", "id": "a", "at": -1 })).is_err());

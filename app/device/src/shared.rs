@@ -18,6 +18,16 @@ mod placed;
 mod waiting;
 pub use names::Rename;
 pub use placed::To;
+/// Music's kind in an access record: the first four have names there, a later one its number
+pub const MUSIC: commonty_accounts_core::access::Service = commonty_accounts_core::access::Service::Later(5);
+
+/// The services `k` reaches anything in that this app has a screen for
+pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service> {
+    use commonty_accounts_core::access;
+    let mut out = access::sections(a, k);
+    if access::reaches_service(a, k, MUSIC) { out.push(MUSIC); }
+    out
+}
 
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
@@ -629,8 +639,8 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
-                    if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
+                    if !sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;

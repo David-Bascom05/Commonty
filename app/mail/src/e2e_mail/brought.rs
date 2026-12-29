@@ -50,6 +50,7 @@ fn old_mail_comes_once_and_its_labels_are_folders() {
     assert!(inbox.contains(&"old 1".into()) && inbox.contains(&"old 3".into()) && inbox.len() == 3, "{inbox:?}");
     assert_eq!((folder(d, "work/Acme"), folder(d, "a/b/c - d"), folder(d, "Trips").len()), (vec!["old 2".to_string()], vec!["old 6".to_string()], 0));
     assert_eq!(at(d, MailFilter { archived: true, ..MailFilter::default() }), ["old 7", "old 8"]);
+    assert_eq!(at(d, MailFilter { label: Some(" starred".into()), ..MailFilter::default() }), ["old 6"], "a star there is a star here");
     assert_eq!(at(d, MailFilter { label: Some("Todo".into()), ..MailFilter::default() }).len(), 2, "a label the person has stays one");
     assert_eq!(at(d, MailFilter { sent: true, ..MailFilter::default() }), ["old 9"]);
     // found by its words, opened, and vouched for by nobody

@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
+import { watchSizes } from "../kit/sizes.js";
 import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
@@ -63,13 +64,13 @@ export const home = {
       b.dataset.name = label;
       return b;
     };
-    // the apps turned on (Settings, Apps) that this space has: Files, Git and
-    // Movies are a space's services, where the person has them, and its pages are
+    // the apps turned on (Settings, Apps) that this space has: Files, Git,
+    // Movies and Music are a space's services, where the person has them, and its pages are
     // among its files; every other
     // app is the person's own and has nothing in an organisation's space
     const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (SPACE_APPS.includes(a.key) ? hasService(a.key) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
+      && (SPACE_APPS.includes(a.key) ? hasService(a.key) && (org || status.account || !own.includes(a.key)) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     const asking = el("span", { className: "count", hidden: true });
@@ -159,7 +160,7 @@ export const home = {
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
     rows?.disconnect();
-    rows = new ResizeObserver(() => evenRows(apps));
+    rows = watchSizes(() => evenRows(apps));
     // told by a line as wide as the page, whose size the rows never change
     const across = el("div", { className: "home-across" });
     drawn.append(across);

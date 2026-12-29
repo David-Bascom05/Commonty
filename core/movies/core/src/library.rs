@@ -62,6 +62,9 @@ pub struct Video {
     pub unread: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed: Option<i64>,
+    /// what a later version writes here and this one does not know: kept
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A film or a show.
@@ -87,6 +90,9 @@ pub struct Title {
     pub still: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed: Option<i64>,
+    /// what a later version writes here and this one does not know: kept
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,10 +209,13 @@ impl Library {
         for v in self.videos.values_mut().filter(|v| v.title == id && v.trashed == when) { v.trashed = None; }
         Ok(())
     }
-    /// Files whose time in Trash is up, by its days.
+    /// Files whose time in Trash is up, by its days. One another device added
+    /// to a title in Trash, which carries no mark of its own, goes with the
+    /// title: its days begin when it was added, if that was later.
     pub fn expired(&self, now: i64, days: u32) -> Vec<&Video> {
         let limit = i64::from(days) * 86_400;
-        self.videos.values().filter(|v| v.trashed.is_some_and(|t| now.saturating_sub(t) >= limit)).collect()
+        let since = |v: &Video| v.trashed.or_else(|| Some(self.titles.get(&v.title)?.trashed?.max(v.added)));
+        self.videos.values().filter(|v| since(v).is_some_and(|t| now.saturating_sub(t) >= limit)).collect()
     }
     /// Whether any entry still refers to this stored original (or copy).
     pub fn refers(&self, content: &str) -> bool {

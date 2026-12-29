@@ -11,7 +11,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use crate::movies_cast_film::{Film, Showing};
-use crate::movies_convert::MoviesConvertExt;
+use crate::movies_convert::{MoviesConvertExt, Tracks};
 use commonty_app_device::device::Device;
 use commonty_movies_convert::plan::Target;
 use commonty_shared_cast::{airplay, discover, lan_address, Kind, Order, Pairings, Playing, Plays, Receiver, Subs, Tv};
@@ -145,7 +145,7 @@ impl MoviesCastExt for Device {
                 let got = tauri::Manager::state::<Device>(&a2).movies(&json!({ "do": "subtitle", "video": v2, "n": n }))?;
                 got["vtt"].as_str().map(str::to_string).ok_or_else(|| "no such subtitle".into())
             }),
-            convert: Arc::new(move |from, copy, burn| tauri::Manager::state::<Device>(&a3).movie_convert_begin(&a3, &v3, from, Target::for_link(12_000), copy, burn).map(|c| (c.0, c.1))),
+            convert: Arc::new(move |from, copy, burn| tauri::Manager::state::<Device>(&a3).movie_convert_begin(&a3, &v3, from, Target::for_link(12_000), copy, Tracks { sound: 0, burn }).map(|c| (c.0, c.1))),
             container: v.container,
         })
     }

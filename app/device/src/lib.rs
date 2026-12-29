@@ -41,6 +41,7 @@ pub mod notify;
 pub mod on_tv;
 pub mod online;
 pub mod openfiles;
+pub mod outside;
 pub mod ownership;
 pub mod plans;
 pub mod played;
@@ -86,6 +87,8 @@ mod careless;
 mod e2e_no_lock;
 #[cfg(all(test, unix))]
 mod e2e_adding;
+#[cfg(all(test, unix))]
+mod e2e_back;
 #[cfg(all(test, unix))]
 mod e2e_take;
 #[cfg(all(test, unix))]

@@ -342,8 +342,19 @@ impl Personal {
         out
     }
 
+    /// What waits until a time to come back, the first to come back first
+    pub fn snoozed(&self, now: i64) -> Vec<(&Note, NoteState)> {
+        let state = |n: &Note| self.state.get(&n.id).cloned().unwrap_or_default();
+        let mut out: Vec<_> = self.inbox.iter().map(|n| (n, state(n))).filter(|(_, s)| !s.archived && s.snoozed.is_some_and(|t| t > now)).collect();
+        out.sort_by_key(|x| x.1.snoozed);
+        out
+    }
+
+    /// How many of the inbox's rows are unread: an issue is one, whatever is
+    /// said of it
     pub fn unread(&self, now: i64) -> usize {
-        self.shown(now, false).iter().filter(|(_, s)| !s.read).count()
+        let unread = self.shown(now, false).into_iter().filter(|(_, s)| !s.read);
+        unread.map(|(n, _)| n.issue.as_ref().unwrap_or(&n.id)).collect::<HashSet<_>>().len()
     }
 
     /// At most `MAX_FILE`: past it the oldest automatic subscriptions are left
@@ -471,10 +482,12 @@ struct Was {
 }
 
 /// What this device last saw of a team, to tell what changed since. Kept
-/// on the device; the first look notes nothing
+/// in memory; the first look notes nothing, but in a team just shared with
+/// the person what they were given and where they were mentioned
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
     ready: bool,
+    pub(crate) given: bool,
     version: u64,
     issues: HashMap<String, Was>,
     comments: HashSet<String>,
@@ -514,6 +527,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
     let (rung, role) = team.rung_of(me, crate::store::NOW);
     let triages = rung >= Rung::Write && !role.forbids(Limit::Triage) && team.access().kind(me) != Kind::Guest;
     let first = !seen.ready;
+    let given = first && seen.given;
     let mut made: Vec<Note> = Vec::new();
     let tid = team.id.clone();
     let note = |kind: NoteKind, what: &str, issue: &crate::model::Issue, by: &str, at: i64, about: String, detail: String| Note {
@@ -544,7 +558,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         if mentions.iter().any(means_me) {
             p.auto_sub(&i.id, i.updated);
         }
-        if !first {
+        if !first || given && !closed {
             let (a_by, a_at) = stamp_of(team, Entity::Issue, &i.id, "assignee");
             let before = was.and_then(|w| w.assignee.as_deref());
             if i.assignee.as_deref() == Some(me) && before != Some(me) && a_by != me && !(was.is_none() && i.creator == me) {
@@ -577,6 +591,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
                         }
                     }
                 }
+                None if given => {}
                 None => {
                     if let Some(par) = i.parent.as_ref() {
                         if i.creator != me && p.subscribed(par) {
@@ -620,7 +635,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
             if mentioned {
                 p.auto_sub(&i.id, c.at);
             }
-            if first {
+            if first && !(given && mentioned) {
                 continue;
             }
             if mentioned {

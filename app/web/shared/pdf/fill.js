@@ -11,6 +11,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 
 const OTHER = "\u0000other";   // in a list one may add to: words of the person's own
@@ -31,7 +32,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   let closed = false;
 
   // how large a point of the PDF is on the screen, for the letters
-  const wide = new ResizeObserver(() => near.forEach((p) => p.layer.style.setProperty("--pt", `${p.layer.clientWidth / p.size.w}px`)));
+  const wide = watchSizes(() => near.forEach((p) => p.layer.style.setProperty("--pt", `${p.layer.clientWidth / p.size.w}px`)));
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);

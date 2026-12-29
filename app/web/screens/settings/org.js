@@ -68,7 +68,7 @@ async function act(id, action) {
 const tabOf = (id) => ({ tab: "orgs", org: id });
 const roleLabel = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest" };
 const roleTone = { owner: "green", admin: "blue" };
-const serviceIcon = { files: "folder", git: "branch", photos: "photos" };
+const serviceIcon = { files: "folder", git: "branch", photos: "photos", movies: "film", music: "music" };
 const rungLevel = { read: 1, comment: 2, write: 3, manage: 4, owner: 5 };
 const RUNGS = [
   { value: "read", label: "Read", line: "See it" },

@@ -328,7 +328,19 @@ pub const PASSWORDS: Service = Service::Later(4);
 
 /// The apps an organisation may hide in its space, by bit (org::Settings's
 /// `hidden`; the app's apps.rs names them the same)
-pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
+pub const HIDEABLE: [&str; 8] = ["files", "photos", "git", "games", "computers", "sites", "movies", "pages"];
+
+/// Those a `hide` change names in its `apps`, for good: every app and box replays a
+/// record from its start, and one from before Pages could be hidden refuses the whole
+/// record at a name there it does not know. The later ones stand in `more`, which such
+/// a version does not read: it goes on showing them
+const FIRST: usize = 7;
+
+/// The change that hides these apps and shows the rest
+pub fn hide_json(names: &[String]) -> Value {
+    let (first, more): (Vec<&String>, Vec<&String>) = names.iter().partition(|n| !HIDEABLE[FIRST..].contains(&n.as_str()));
+    if more.is_empty() { json!({ "do": "hide", "apps": first }) } else { json!({ "do": "hide", "apps": first, "more": more }) }
+}
 
 /// A hidden mask as the apps' names
 pub fn hidden_names(mask: u8) -> Vec<&'static str> {
@@ -442,7 +454,10 @@ pub fn op_from(text: &str) -> Result<Parsed, Failure> {
         }),
         "hide" => {
             let names = v["apps"].as_array().ok_or_else(bad)?.iter().map(|n| n.as_str().ok_or_else(bad)).collect::<Result<Vec<_>, _>>()?;
-            Op::Hide(hidden_mask(&names).ok_or_else(bad)?)
+            let first = hidden_mask(&names).filter(|m| m >> FIRST == 0).ok_or_else(bad)?;
+            // one this version has no name for is left out, as older ones do with all of these
+            let more = v["more"].as_array().into_iter().flatten().filter_map(|n| n.as_str());
+            Op::Hide(more.filter(|n| HIDEABLE[FIRST..].contains(n)).fold(first, |m, n| m | hidden_mask(&[n]).unwrap_or(0)))
         }
         "grant" => Op::Grant(Grant {
             who: who_from(&v["who"])?,
@@ -1268,6 +1283,13 @@ mod hiding {
         assert!(matches!(op_from(r#"{"do":"open","service":"movies"}"#), Ok(Parsed::Op(Op::Open(Service::Movies)))));
         assert!(op_from(r#"{"do":"open","service":"music"}"#).is_err());
         assert!(matches!(op_from(r#"{"do":"hide","apps":["movies"]}"#), Ok(Parsed::Op(Op::Hide(0b100_0000)))));
+        assert!(matches!(op_from(r#"{"do":"hide","apps":["git"],"more":["pages"]}"#), Ok(Parsed::Op(Op::Hide(0b1000_0100)))));
+        // never among the first ones: a version from before refuses the record for it
+        assert!(op_from(r#"{"do":"hide","apps":["pages"]}"#).is_err());
+        // nor does this version refuse one for what a later one adds
+        for more in [r#"["chess"]"#, r#"["files"]"#, "7", "null", r#"[1,"chess"]"#] {
+            assert!(matches!(op_from(&format!(r#"{{"do":"hide","apps":["git"],"more":{more}}}"#)), Ok(Parsed::Op(Op::Hide(0b100)))), "{more}");
+        }
         assert!(op_from(r#"{"do":"hide","apps":["mail"]}"#).is_err());
         assert!(op_from(r#"{"do":"hide"}"#).is_err());
     }
@@ -1283,7 +1305,45 @@ mod hiding {
         old.as_object_mut().unwrap().remove("hidden");
         assert_eq!(crate::snapshot::from_json(&old).unwrap().org.settings.hidden, 0);
         let mut bad = v;
-        bad["hidden"] = json!(255);
-        assert!(crate::snapshot::from_json(&bad).is_none());
+        for no in [json!(256), json!(-1), json!("files")] {
+            bad["hidden"] = no.clone();
+            assert!(crate::snapshot::from_json(&bad).is_none(), "{no}");
+        }
+    }
+
+    // `op_from` for a hide change as it was while seven apps had a name
+    fn before(text: &str) -> Option<Op> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let names: Vec<&str> = v["apps"].as_array()?.iter().map(|n| n.as_str()).collect::<Option<_>>()?;
+        names.iter().try_fold(0u8, |m, n| Some(m | 1 << HIDEABLE[..7].iter().position(|h| h == n)?)).map(Op::Hide)
+    }
+
+    #[test]
+    fn a_version_from_before_pages_was_hideable_reads_every_change() {
+        use commonty_accounts_core::access::{act, new_access, Kind};
+        let founder = [1; 32];
+        let (mut old, mut new) = (new_access(founder, Kind::Work, 0), new_access(founder, Kind::Work, 0));
+        for (names, theirs, ours) in [(vec!["pages"], 0, 0x80), (vec!["git", "pages"], 0b100, 0x84), (vec!["pages", "git"], 0b100, 0x84), (vec!["git"], 0b100, 0b100), (vec![], 0, 0)] {
+            let text = hide_json(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).to_string();
+            act(&mut old, &founder, &before(&text).expect(&text), 1, &[]).expect("the older version takes it");
+            let Ok(Parsed::Op(op)) = op_from(&text) else { panic!("{text}") };
+            act(&mut new, &founder, &op, 1, &[]).expect("this one too");
+            assert_eq!((old.org.settings.hidden, new.org.settings.hidden), (theirs, ours), "{text}");
+            // and in everything else they are one
+            let mut same = new.clone();
+            same.org.settings.hidden = old.org.settings.hidden;
+            assert_eq!(crate::snapshot::to_json(&same), crate::snapshot::to_json(&old));
+        }
+    }
+
+    #[test]
+    fn every_app_that_can_be_hidden_is_read_back() {
+        // the mask is one byte, and all eight of its bits have a name
+        for mask in 0..=u8::MAX {
+            assert_eq!(hidden_mask(&hidden_names(mask)), Some(mask));
+            let mut a = commonty_accounts_core::access::new_access([1; 32], commonty_accounts_core::access::Kind::Work, 0);
+            a.org.settings.hidden = mask;
+            assert_eq!(crate::snapshot::from_json(&crate::snapshot::to_json(&a)).unwrap().org.settings.hidden, mask);
+        }
     }
 }

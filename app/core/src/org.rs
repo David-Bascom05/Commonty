@@ -300,7 +300,7 @@ impl Org {
             }
             Org::Open { id: i, service } => {
                 id(i)?;
-                if !matches!(service.as_str(), "movies" | PASSWORDS) { return Err("not a service an organisation opens".into()); }
+                if !matches!(service.as_str(), "movies" | PASSWORDS | "kind-5") { return Err("not a service an organisation opens".into()); }
                 Ok(())
             }
             Org::Hide { id: i, apps } => {

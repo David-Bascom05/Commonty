@@ -311,3 +311,55 @@ fn what_is_told_outside_the_app_is_told_once() {
     ask(&mut p.bob, json!({ "do": "setReach", "kind": "due", "reach": "inbox" }));
     assert!(p.bob.due_on(day("2025-12-21"), NOW).is_empty());
 }
+
+// a team just shared says what the person was given in it; a new device of
+// theirs, which finds the same team, says nothing
+#[test]
+fn a_team_just_shared_says_what_they_were_given() {
+    let acc = access();
+    let mut ann = ws(acc.clone(), "ann");
+    let team = ask(&mut ann, json!({ "do": "newTeam", "name": "Eng", "prefix": "ENG" }))["id"].as_str().unwrap().to_string();
+    let mut make = |title: &str, more: Value| {
+        let id = ask(&mut ann, json!({ "do": "create", "team": team, "title": title }))["id"].clone();
+        for (field, value) in more.as_object().unwrap() {
+            ask(&mut ann, json!({ "do": "set", "ids": [id], "field": field, "value": value }));
+        }
+        id
+    };
+    make("Fix the gate", json!({ "assignee": "bob" }));
+    make("Long done", json!({ "assignee": "bob", "status": "done" }));
+    make("Nobody's", json!({}));
+    let c = make("Oil the hinge", json!({}));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "@bob which oil?" }));
+    ask(&mut ann, json!({ "do": "comment", "id": c, "text": "Any" }));
+    let found = |given: bool| {
+        let mut bob = ws(acc.clone(), "bob");
+        bob.join(&team, "", ann.teams[0].team.changes().to_vec(), NOW);
+        bob.given(given.then(|| team.clone()));
+        let mut said = whats(&mut bob);
+        said.sort();
+        said
+    };
+    assert_eq!(found(true), ["assigned", "mentioned"]);
+    assert_eq!(found(false), [""; 0]);
+}
+
+// an issue is one unread, whatever is said of it, and shows how it stands
+#[test]
+fn an_issue_is_one_row_of_the_inbox() {
+    let mut p = Pair::new();
+    let a = p.issue("Fix the gate");
+    ask(&mut p.ann, json!({ "do": "set", "ids": [a], "field": "assignee", "value": "bob" }));
+    p.sync();
+    ask(&mut p.ann, json!({ "do": "comment", "id": a, "text": "The left one" }));
+    p.sync();
+    let inbox = ask(&mut p.bob, json!({ "do": "inbox" }));
+    assert_eq!((inbox["notes"].as_array().unwrap().len(), &inbox["unread"]), (2, &json!(1)));
+    assert_eq!(inbox["notes"][0]["status"], json!({ "name": "Todo", "kind": "unstarted", "later": false }));
+    // snoozed, it waits apart; put back, it is there again
+    let ids = json!([inbox["notes"][0]["id"], inbox["notes"][1]["id"]]);
+    let at = |w: &mut Workspace, a: Value| { let v = ask(w, a); (v["notes"].as_array().unwrap().len(), v["later"].as_array().unwrap().len(), v["unread"].clone()) };
+    assert_eq!(at(&mut p.bob, json!({ "do": "inbox" })), (2, 0, json!(1)));
+    assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "snooze", "until": NOW + 60 })), (0, 2, json!(0)));
+    assert_eq!(at(&mut p.bob, json!({ "do": "note", "ids": ids, "action": "unsnooze" })), (2, 0, json!(1)));
+}
