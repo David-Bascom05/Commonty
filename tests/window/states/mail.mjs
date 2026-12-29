@@ -38,8 +38,9 @@ const APP = `(() => {
       // the first word of its password is what comes of it
       bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
+      pictures: a.do === "pictures" && { html: window.__html.replace("Words", "Drawn"), blocked: 1, came: window.__came ?? 2 },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob", unsubscribe: 0,
-        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
+        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : a.id === "30" ? window.__pictures ?? 0 : 0, pictures: a.id === "30" ? window.__pictures ?? 0 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
@@ -889,6 +890,24 @@ await look({
         p.key("k", 75, "k").catch(() => {});
         await see(`document.querySelector(".reader h2")?.textContent === "What Ann wrote"`, "after a click into an HTML message the keys do nothing");
         const key = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+        // pictures on other servers: only by the press, for this message
+        const asked = `window.__mail.filter((a) => a.do === "pictures").length`;
+        const load = async (came) => { await p.run(`window.__pictures = 3; window.__came = ${came}`); await mail(); await row("30"); await see(`document.querySelector(".mail-pictures c-button")?.checkVisibility()`, "no Show pictures"); };
+        await load(0);
+        if (await p.run(asked)) found.push("pictures are asked for without a press");
+        if (!await p.run(`document.querySelector(".mail-pictures").textContent.includes("The sender can see that you opened it.")`)) found.push("Show pictures does not say what the sender sees");
+        const showThem = `document.querySelector(".mail-pictures c-button").click()`;
+        await p.run(showThem);
+        await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("The pictures did not load"))`, "pictures that did not come are not said");
+        if (!await p.run(`Boolean(document.querySelector(".mail-pictures"))`)) found.push("Show pictures is gone though none came");
+        await load(2);
+        await p.run(showThem);
+        await see(`document.getElementById("mail-html").srcdoc.includes("Drawn") && !document.querySelector(".mail-pictures") && document.querySelector(".pictures-left")?.textContent === "1 remote image not loaded"`, "Show pictures does not draw them");
+        await p.run("window.__pictures = 0");
+        await mail();
+        await row("30");
+        await see(`document.getElementById("mail-html")?.checkVisibility()`, "no HTML message");
+        if (await p.run(`Boolean(document.querySelector(".mail-pictures"))`)) found.push("Show pictures stands where there are none");
         await mail();
         await see(there("1"), "the first message is not listed");
         await p.run("document.activeElement?.blur()");

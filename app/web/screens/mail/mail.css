@@ -107,6 +107,7 @@
 .sender { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
 .sender .names { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mail-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
 .sender .line b { min-width: 0; overflow-wrap: anywhere; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
