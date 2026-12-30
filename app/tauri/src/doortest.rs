@@ -448,7 +448,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "set_view", "db_deleted",
             "add_table", "add_col", "open_row", "form_add", "form_set", "own_form", "unsync", "from_form", "copy_blocks", "keep_lines", "fill", "move_row", "move_col",
-            "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview", "live",
+            "links_to", "reminders", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "take_own", "star", "set_look", "emoji_use", "web_preview", "web_picture", "live",
         ]),
         ("pdf", &["info", "unlock", "lock", "unlocked", "lighter", "text", "links", "contents", "comments", "openLink", "search", "marks", "words", "lay", "fields", "totals", "typed", "retype", "shiftable", "shift", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "past", "add", "parts", "runs", "details", "layers", "layer", "blanks", "edges", "bared", "mended", "flat", "sheets", "album", "each", "numberable", "numbered", "asPicture", "attached", "attach", "detach", "attachment", "places", "compare", "compareLook", "pictures", "picture", "pickPicture", "copy", "close"]),
         ("passwords", &[

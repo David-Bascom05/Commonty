@@ -14,6 +14,9 @@ const PAGE_MOST: usize = 512 * 1024;
 const PICTURE_MOST: usize = 5 * 1024 * 1024;
 // as many points as a picture may have: what it takes to open it is known before
 const POINTS_MOST: u64 = 16_000_000;
+// a picture asked for by its own address: as it may come, and as large as a page shows one
+const ALONE_MOST: usize = 15 * 1024 * 1024;
+const ALONE: usize = 1600;
 // how large it is kept: a card shows it at most half as wide
 const WIDE: usize = 480;
 const HIGH: usize = 480;
@@ -40,9 +43,22 @@ pub fn read(f: &dyn Fetch, url: &str) -> Result<Preview, String> {
     let host = host_of(&url).unwrap_or_default();
     let (body, _, to) = begin(f, &url, PAGE_MOST).ok_or_else(|| format!("{host} gave no preview"))?;
     let said = told(&words(&body));
-    let picture = said.picture.and_then(|p| resolve(&to, &p)).and_then(|p| get(f, &p, PICTURE_MOST)).and_then(|(b, _)| drawn(&b));
+    let picture = said.picture.and_then(|p| resolve(&to, &p)).and_then(|p| get(f, &p, PICTURE_MOST)).and_then(|(b, _)| drawn(&b, WIDE, HIGH));
     let title = said.title.unwrap_or_else(|| short(url["https://".len()..].trim_end_matches('/'), TITLE_MOST));
     Ok(Preview { title, about: said.about.unwrap_or_default(), picture })
+}
+
+/// The picture at this address, for a page: what to call it, and a JPEG made here
+pub fn picture(f: &dyn Fetch, url: &str) -> Result<(String, Vec<u8>), String> {
+    let url = at(url).ok_or("Only a website's address leads to a picture")?;
+    let host = host_of(&url).unwrap_or_default();
+    let (b, to) = get(f, &url, ALONE_MOST).ok_or_else(|| format!("{host} gave no picture, or one of more than 15 MB"))?;
+    let made = drawn(&b, ALONE, ALONE).ok_or("There is no JPEG or PNG picture at that address")?;
+    let path = to.split(['?', '#']).next().unwrap_or_default();
+    let last = path.splitn(4, '/').nth(3).and_then(|p| p.rsplit('/').next()).unwrap_or_default();
+    let last = last.replace("%20", " ");
+    let stem: String = last.rsplit_once('.').map_or(last.as_str(), |(s, _)| s).chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' }).take(60).collect();
+    Ok((format!("{}.jpg", if stem.trim().is_empty() { "picture" } else { stem.trim() }), made))
 }
 
 // the page as text: UTF-8, or Latin where it says so; of another writing nothing is read
@@ -163,11 +179,11 @@ pub(crate) fn short(t: &str, most: usize) -> String {
 
 // a JPEG or a PNG opened, made small, and written as a new JPEG; None: not a picture
 // that can be shown
-fn drawn(b: &[u8]) -> Option<Vec<u8>> {
+fn drawn(b: &[u8], wide: usize, high: usize) -> Option<Vec<u8>> {
     let (rgb, w, h) = if b.starts_with(&[0xff, 0xd8, 0xff]) { jpeg(b)? } else if b.starts_with(b"\x89PNG\r\n\x1a\n") { png(b)? } else { return None };
     // (a point that only counts who looked is no picture)
     if w < 32 || h < 32 { return None; }
-    let (small, w, h) = smaller(&rgb, w, h);
+    let (small, w, h) = smaller(&rgb, (w, h), (wide, high));
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode(&small, w as u32, h as u32, image::ExtendedColorType::Rgb8).ok()?;
     Some(out)
@@ -204,8 +220,8 @@ fn png(b: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
 }
 
 // each point the mean of those it stands for
-fn smaller(rgb: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
-    let by = (w as f64 / WIDE as f64).max(h as f64 / HIGH as f64);
+fn smaller(rgb: &[u8], (w, h): (usize, usize), (wide, high): (usize, usize)) -> (Vec<u8>, usize, usize) {
+    let by = (w as f64 / wide as f64).max(h as f64 / high as f64);
     if by <= 1.0 { return (rgb.to_vec(), w, h); }
     let (nw, nh) = (((w as f64 / by) as usize).max(1), ((h as f64 / by) as usize).max(1));
     let mut out = Vec::with_capacity(nw * nh * 3);
@@ -225,6 +241,7 @@ fn smaller(rgb: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn drawn_small(b: &[u8]) -> Option<Vec<u8>> { super::drawn(b, WIDE, HIGH) }
     use commonty_web::Fetched;
     use std::sync::Mutex;
 
@@ -299,24 +316,38 @@ mod tests {
 
     #[test]
     fn a_picture_is_drawn_anew() {
-        assert_eq!(seen(&drawn(&a_jpeg(100, 960)).unwrap()).1, 50);
+        assert_eq!(seen(&drawn_small(&a_jpeg(100, 960)).unwrap()).1, 50);
         // see-through on white, and grey
-        assert_eq!(seen(&drawn(&a_png(40, 40, png::ColorType::Rgba, &[0, 0, 0, 0])).unwrap()), ([255; 3], 40, 40));
-        assert_eq!(seen(&drawn(&a_png(40, 40, png::ColorType::GrayscaleAlpha, &[0, 255])).unwrap()).0, [0; 3]);
+        assert_eq!(seen(&drawn_small(&a_png(40, 40, png::ColorType::Rgba, &[0, 0, 0, 0])).unwrap()), ([255; 3], 40, 40));
+        assert_eq!(seen(&drawn_small(&a_png(40, 40, png::ColorType::GrayscaleAlpha, &[0, 255])).unwrap()).0, [0; 3]);
         // what a file has beside its points does not come along
         let mut noted = a_jpeg(64, 64);
         noted.extend_from_slice(b"<script>GPS 52.1");
-        assert!(!drawn(&noted).unwrap().windows(8).any(|w| w == b"<script>"));
+        assert!(!drawn_small(&noted).unwrap().windows(8).any(|w| w == b"<script>"));
         // not one: too small, broken, of another kind
         let whole = a_png(64, 64, png::ColorType::Rgb, &[1, 2, 3]);
-        for bad in [&a_png(1, 1, png::ColorType::Rgb, &[1, 2, 3])[..], &whole[..60], b"<svg/>", b"GIF89a", b""] { assert!(drawn(bad).is_none()); }
+        for bad in [&a_png(1, 1, png::ColorType::Rgb, &[1, 2, 3])[..], &whole[..60], b"<svg/>", b"GIF89a", b""] { assert!(drawn_small(bad).is_none()); }
         // more points than may be, said by a small file: refused before it is opened
         let mut huge = whole.clone();
         huge[16..24].copy_from_slice(&[0, 0, 0x40, 0, 0, 0, 0x40, 0]);
         let mut crc = !0u32;
         for b in &huge[12..29] { crc ^= u32::from(*b); for _ in 0..8 { crc = if crc & 1 == 1 { crc >> 1 ^ 0xedb8_8320 } else { crc >> 1 } } }
         huge[29..33].copy_from_slice(&(!crc).to_be_bytes());
-        assert!(drawn(&huge).is_none());
+        assert!(drawn_small(&huge).is_none());
         assert!(!may(4001, 4000) && may(4000, 4000));
+    }
+
+    #[test]
+    fn a_picture_by_its_address_is_drawn_anew_and_named() {
+        let f = Fake::default().page("https://example.com/a", 302, Some("https://cdn.example.com/x/Our%20house.png?w=2"), b"")
+            .page("https://cdn.example.com/x/Our%20house.png?w=2", 200, None, &a_png(3200, 1600, png::ColorType::Rgb, &[10, 200, 10]))
+            .page("https://example.com/", 200, None, &a_jpeg(64, 64)).page("https://example.com/page", 200, None, b"<html>");
+        let (name, b) = picture(&f, "http://example.com/a").unwrap();
+        assert_eq!((name.as_str(), seen(&b).1, seen(&b).2), ("Our house.jpg", 1600, 800));
+        assert_eq!(picture(&f, "https://example.com/").unwrap().0, "picture.jpg");
+        assert_eq!(picture(&f, "https://example.com/page").unwrap_err(), "There is no JPEG or PNG picture at that address");
+        assert!(picture(&f, "https://example.com/gone").unwrap_err().starts_with("example.com gave no picture"));
+        for bad in ["ftp://example.com/a.png", "https://127.0.0.1/a.png", "https://localhost/a.png", "a.png"] { assert!(picture(&f, bad).is_err(), "{bad}"); }
+        assert!(f.1.lock().unwrap().iter().all(|u| u.contains("example.com")), "nobody else was asked");
     }
 }

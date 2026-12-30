@@ -1173,14 +1173,18 @@ fn page_export(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
     let s = device.this_sitting().ok_or("locked")?;
     match action["do"].as_str() {
         Some("export_place") => {
-            let name = device.pages(action)?["name"].as_str().ok_or("no name")?.to_string();
+            let name = if action["all"] == true { commonty_app_pages::whole::NAME.to_string() } else { device.pages(action)?["name"].as_str().ok_or("no name")?.to_string() };
             let place = x::ask(app, &name, s.memory(|e: &mut Export| e.folder()).flatten())?;
             s.memory(|e: &mut Export| e.choose(place)).ok_or("locked".into())
         }
         Some("export") => {
             let place = s.memory(|e: &mut Export| e.take(&action["at"])).ok_or("locked")??;
-            x::write(&place, &commonty_app_pages::exported(&device.pages(action)?)?.1)?;
-            s.memory(|e: &mut Export| e.wrote(place)).ok_or("locked".into())
+            // every page there is, with its files: written as it is read
+            let said = if action["all"] == true { x::fill(&place, |f| commonty_app_pages::all_pages(device, action["format"].as_str().unwrap_or_default(), f))? } else {
+                x::write(&place, &commonty_app_pages::exported(&device.pages(action)?)?.1)?;
+                serde_json::json!({})
+            };
+            s.memory(|e: &mut Export| e.wrote(place)).map(|w| x::with(w, said)).ok_or("locked".into())
         }
         way => x::open(app, &s.memory(|e: &mut Export| e.saved()).ok_or("locked")??, way == Some("export_show")),
     }
@@ -1191,11 +1195,19 @@ fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value
     use commonty_app_device::android as phone;
     device.unlocked_here()?;
     match action["do"].as_str() {
+        Some("export_place") if action["all"] == true => Ok(serde_json::json!({ "ok": true, "name": commonty_app_pages::whole::NAME })),
         Some("export_place") => Ok(serde_json::json!({ "ok": true, "name": device.pages(action)?["name"] })),
         Some("export") => {
-            let (name, bytes) = commonty_app_pages::exported(&device.pages(action)?)?;
+            let (name, bytes, said) = if action["all"] == true {
+                let mut all = std::io::Cursor::new(vec![]);
+                let said = commonty_app_pages::all_pages(device, action["format"].as_str().unwrap_or_default(), &mut all)?;
+                (commonty_app_pages::whole::NAME.to_string(), all.into_inner(), said)
+            } else {
+                let (name, bytes) = commonty_app_pages::exported(&device.pages(action)?)?;
+                (name, bytes, serde_json::json!({}))
+            };
             match phone::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
-                Ok(()) => Ok(serde_json::json!({ "ok": true, "name": name })),
+                Ok(()) => Ok(crate::page_export::with(serde_json::json!({ "ok": true, "name": name }), said)),
                 Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
                 Err(e) => Err(format!("{name} was not saved: {e}")),
             }

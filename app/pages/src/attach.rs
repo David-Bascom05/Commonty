@@ -172,6 +172,12 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             if let Some(b) = p.picture { out["name"] = d.page_file_add(page, "preview.jpg", &mut b.as_slice())?["name"].clone(); }
             Ok(out)
         })(),
+        // a picture by its web address, asked for in the same way: the page's own from here on
+        Some("web_picture") => (|| {
+            let page = s("page")?;
+            let (name, b) = crate::preview::picture(&commonty_web::Web::within(crate::preview::WAIT), s("url")?)?;
+            Ok(json!({ "files": [d.page_file_add(page, &name, &mut b.as_slice())?] }))
+        })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
         // a picture, a film or a sound for the page itself, by its name alone
         Some("file_show") => (|| {

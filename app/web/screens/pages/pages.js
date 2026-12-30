@@ -54,6 +54,7 @@ import { showButton } from "../../shared/embed-frame.js";
 import { picker } from "./move.js";
 import { writers } from "./writers.js";
 import { sideEdge } from "./edge.js";
+import { outline } from "./outline.js";
 import { clock, dayName } from "./history.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -915,6 +916,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   holder.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && rowsOn.on()) { e.preventDefault(); rowsOn.clear(); } });
   const show = (d) => {
     state.views = d.views;
+    viewsNow(page, d.views);
     state.view = d.view;
     const v = now();
     state.mode = formOf(v, d.columns);
@@ -1036,7 +1038,7 @@ async function databaseView(page, wrap, month) {
 async function rowPage(page, r) {
   await saveCell();
   const { id } = await ask({ do: "open_row", page, row: r.id });
-  if (!tree.some((n) => n.id === id)) hear(await ask({ do: "open" }));
+  if (!tree.some((n) => n.id === id)) hear(await asOpen());
   return id;
 }
 async function openRow(page, r) {
@@ -1052,7 +1054,7 @@ async function openRow(page, r) {
 const forms = new Map(); // of each table on the screen
 const firstForm = (page) => forms.get(page)?.find((f) => f.first)?.id;
 async function openForm(id) {
-  hear(await ask({ do: "open" }));
+  hear(await asOpen());
   go("pages", { page: id });
 }
 const formNote = (db) => el("p", { className: "pformnote" }, "A template for new rows in ",
@@ -1220,18 +1222,53 @@ function childrenOf(parent, section) {
   return tree.filter((n) => !n.row && !n.form && (n.parent ?? null) === parent && (parent !== null || n.section === section));
 }
 
+// the order of a section's pages on this device: as they stand, or the last changed first
+const ORDER = "pages-order", ORDERS = [["", "As they stand"], ["changed", "Last changed"], ["name", "Name"]];
+const orders = (() => { try { return JSON.parse(localStorage.getItem(ORDER)) ?? {}; } catch { return {}; } })();
+const timed = () => Object.values(orders).includes("changed");
+// the pages as the app has them, with when each was changed where a list goes by that
+const asOpen = () => ask({ do: "open", ...(timed() ? { times: true } : {}) });
+const inOrder = (list, section) => {
+  if (orders[section] === "changed") return list.toSorted((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  return orders[section] === "name" ? list.toSorted((a, b) => (a.title || "Untitled").localeCompare(b.title || "Untitled", undefined, { numeric: true, sensitivity: "base" })) : list;
+};
+async function orderBy(section, how) {
+  if (how) orders[section] = how; else delete orders[section];
+  try { localStorage.setItem(ORDER, JSON.stringify(orders)); } catch { /* this run only */ }
+  if (how === "changed") tree = tree.map(((at) => (n) => ({ ...n, at: at.get(n.id) }))(new Map((await asOpen()).tree.map((n) => [n.id, n.at]))));
+}
+
 const STARS = "stars";
 const starred = () => stars.map((id) => tree.find((n) => n.id === id)).filter(Boolean);
+
+const VIEW_ICONS = { list: "list", gallery: "photos", calendar: "clock", timeline: "clock" };
+// each table's views under it in the list: { its id: its views }, asked for when it is
+// opened there and as the table last had them
+const under = new Map();
+const viewRows = (page) => under.get(page).map((v) => ({ name: nameOf(v), path: `${page}/${v.id}`, icon: VIEW_ICONS[v.type] ?? "all", fixed: true, of: page, view: v.id }));
+const kidsOf = (n) => [...(under.has(n.id) ? viewRows(n.id) : []), ...inOrder(childrenOf(n.id, n.section), n.section).map(entry)];
+const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads),
+  ...(n.kind === "database" ? { dir: true } : {}), ...(n.kind !== "database" || under.has(n.id) ? { kids: kidsOf(n) } : {}) });
+// (the list asks for every entry that is open, a plain page too)
+const viewsUnder = async (page) => { if (tree.find((n) => n.id === page)?.kind === "database") under.set(page, (await ask({ do: "db_read", page, inside: true })).views); return kidsOf(tree.find((n) => n.id === page)); };
+function viewsNow(page, views) {
+  const n = under.has(page) && tree.find((x) => x.id === page);
+  if (!n) return;
+  const was = JSON.stringify(viewRows(page));
+  under.set(page, views);
+  if (JSON.stringify(viewRows(page)) !== was) inSide(page, { kids: kidsOf(n) });
+}
 
 // a section's pages, each with those inside it
 function sideTree(section, title, page) {
   const first = section === STARS;
-  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: childrenOf(n.id, n.section).map(entry) });
-  return el("c-tree", { label: title, items: (first ? starred() : childrenOf(null, section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last]), .ptrash", // (Recent is no place to put a page)
-    pick: (e) => go("pages", { page: e.path }),
-    acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
-      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean),
-    move: (id, into, head) => {
+  return el("c-tree", { label: title, items: (first ? starred() : inOrder(childrenOf(null, section), section)).map(entry), open, current: page, drag: ".pghead:not([data-section=last]), .ptrash", // (Recent is no place to put a page)
+    load: viewsUnder,
+    pick: (e) => { if (e.view) lookAt(e.of, e.view); go("pages", { page: e.of ?? e.path }); },
+    acts: (e) => (e.view ? null : [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: (x) => moving.menuFor(e.path, { at: x.currentTarget.closest(".leaf") }) }, icon("more", 14)),
+      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, tree.find((n) => n.id === e.path).section) }, icon("plus", 14))].filter(Boolean)),
+    move: (id, path, head) => {
+      const into = path?.split("/")[0]; // (let go on a view: into its table)
       if (head.classList.contains("ptrash")) deletePage(id);
       else if (head.dataset.section === STARS || (first && into && isStar(id))) star(id, true, into);
       else if (into) movePage(id, into, page);
@@ -1369,12 +1406,14 @@ function sidebar(page, spaces) {
         if (key === "shared" && !top.length) continue;
         const reads = key === "shared" || top.some((n) => n.reads && n.section !== PRIVATE_SECTION);
         parts.push(head(section, title,
-            reads ? null : el("span", { className: "pgacts" },
+            el("span", { className: "pgacts" }, top.length < 2 && !orders[section] ? null : el("button", { type: "button", className: "ptadd ptorder", ariaLabel: `Order of ${title}`, ariaHasPopup: "menu", title: "Order", // small and quiet, as the plus beside it
+              onclick: (e) => openMenu(e.currentTarget, ORDERS.map(([how, name]) => ({ label: name, checked: (orders[section] ?? "") === how, onpick: () => orderBy(section, how).then(draw).catch(fail) })), { label: `Order of ${title}` }) }, icon("sort", 14)),
+              reads ? null :
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14))),
           top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
           // (there from the first page on: a page is also drawn onto it)
-          deleted[section] || (top.length && !reads) ? el("button", { type: "button", className: "plain-btn ptrash", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
+          deleted[section] || (top.length && !reads) ? el("button", { type: "button", className: "plain-btn ptrash", onclick: (e) => deletedPages(e.currentTarget, inSpace ? [[here.id, here.title]] : [[PRIVATE_SECTION, "Private"], ...spaces.map((s) => [s.id, s.title]), ["shared", "Shared"]], section) }, icon("trash", 14), "Deleted") : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -1392,6 +1431,10 @@ function exportPopup(page) {
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
   exportPage(page, { ask, ready: flush, fail, toast, inside: table ? 0 : under(page), table,
     pictureOf: async (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0])?.ed.pictureOf(file),
+    async namesOf(devices) {
+      await who.load(page, { devices });
+      return Object.fromEntries(devices.map((d) => [d, who.device(d)?.name]).filter(([, name]) => name));
+    },
     async sourceOf(p) {
       if (p.photo) { await photosReady(); return screenUrl(p.photo); }
       if (p.small) return pictureOf(ask, p.file);
@@ -1403,14 +1446,14 @@ function exportPopup(page) {
 // a page new ones are made of, or no longer
 async function ownTemplate(page, on) {
   try { await flush(); await ask({ do: "own_form", page, on }); } catch (e) { fail(e); return; }
-  hear(await ask({ do: "open" }));
+  hear(await asOpen());
   // (drawn anew: it says over its lines what it is)
   go("pages", { page });
   if (on) toast("Every empty page offers it now");
 }
 // an empty page becomes a copy of a template
 async function startWith(page, form) {
-  try { await flush(); await ask({ do: "from_form", page, form }); hear(await ask({ do: "open" })); go("pages", { page }); } catch (e) { fail(e); }
+  try { await flush(); await ask({ do: "from_form", page, form }); hear(await asOpen()); go("pages", { page }); } catch (e) { fail(e); }
 }
 async function madeOf(form) {
   const n = tree.find((x) => x.id === form);
@@ -1666,20 +1709,40 @@ const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`,
 
 // what was deleted, each with its way back, beside the button for it: { icon, title, more, back }
 async function goneList(at, title, list) {
-  const { popover } = await import("../../kit/popover.js");
-  const p = popover(at, { label: title, className: "pages-pop", body: el("div", { className: "pgone" }, list.length ? null : el("span", { className: "empty", text: "Nothing is deleted" }), ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
+  const [{ popover }] = await Promise.all([import("../../kit/popover.js"), import("../../kit/search.js")]);
+  // from two on they are looked for: by a word of their name, and where they were
+  const wheres = [...new Set(list.map((g) => g.where).filter(Boolean))];
+  let where = wheres.includes(title.where) ? title.where : "";
+  const find = list.length > 1 ? el("c-search", { label: "Search what is deleted", size: "small", autofocus: true, oninput: () => sift() }) : null;
+  const pick = wheres.length > 1 ? el("c-select", { bare: true, size: "small", label: "Where it was", value: where, options: [{ value: "", label: "Everywhere" }, ...wheres.map((w) => ({ value: w, label: w }))], onchange: (e) => { where = e.detail; sift(); } }) : null;
+  const none = el("span", { className: "empty", text: "Nothing is deleted", hidden: list.length > 0 });
+  const rows = list.map((g) => el("div", { className: "pgonerow" }, g.icon,
     el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
     el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       try { await g.back(); } catch (err) { b.disabled = false; fail(err); return; }
       p.close();
-    } })))) });
+    } })));
+  const sift = () => {
+    const words = (find?.value ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let seen = 0;
+    for (const [i, g] of list.entries()) {
+      const name = (g.title || "Untitled").toLowerCase(), on = (!where || g.where === where) && words.every((w) => name.includes(w));
+      rows[i].hidden = !on;
+      seen += on;
+    }
+    none.hidden = seen > 0;
+    none.textContent = words.length ? "Nothing deleted matches" : "Nothing is deleted";
+  };
+  const p = popover(at, { label: title.name ?? title, className: "pages-pop", body: el("div", { className: "pgone" }, find || pick ? el("div", { className: "pgonefind" }, find, pick) : null, none, ...rows) });
+  sift();
 }
-async function deletedPages(section, at) {
+// of every section there, those of the one it was asked in first
+async function deletedPages(at, sections, section) {
   try {
-    const { pages: list } = await ask({ do: "deleted", section });
-    await goneList(at, "Deleted pages", list.map((g) => ({ title: g.title,
+    const all = (await Promise.all(sections.map(async ([id, name]) => (await ask({ do: "deleted", section: id })).pages.map((g) => ({ ...g, where: name }))))).flat();
+    await goneList(at, { name: "Deleted pages", where: sections.find(([id]) => id === section)?.[1] }, all.sort((a, b) => b.at - a.at).map((g) => ({ title: g.title, where: g.where,
       icon: pageIcon(g),
       more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
       back: async () => { cameBack(await ask({ do: "put_back", page: g.id })); go("pages", { page: g.id }); } })));
@@ -2069,6 +2132,17 @@ async function askPreview(b, mirror) {
   const { askLink } = await import("../../shared/editor/bar.js");
   askLink(mirror.v.ed.rowOf(b.id), { label: "Show preview", done: (to) => to && showPreview(b, mirror, to) });
 }
+// a picture by its address: fetched once, now, and the page's own from here on
+async function webPicture(b, mirror, url) {
+  const said = el("div", { className: "pwait", role: "status", text: `Getting the picture from ${siteOf(url)}…` });
+  mirror.v.ed.rowOf(b.id)?.closest(".blk")?.after(said);
+  try { await mirror.v.own.add(mirror, mirrors.get(mirror.id)?.blocks.find((x) => x.id === b.id) ?? b, { do: "web_picture", url }); } finally { said.remove(); }
+}
+async function askWebPicture(b, mirror) {
+  const { askLink } = await import("../../shared/editor/bar.js");
+  askLink(mirror.v.ed.rowOf(b.id), { label: "Add the picture", done: (to) => to && webPicture(b, mirror, to) });
+}
+const isPicture = (url) => /\.(jpe?g|png)$/i.test(new URL(url).pathname);
 // a web address pasted into an empty line is a link, and the line asks what else it could
 // be. Nobody is asked for anything until one is picked
 function addressAlone(e, into, at, mirror) {
@@ -2078,6 +2152,7 @@ function addressAlone(e, into, at, mirror) {
   const line = () => mirror.blocks.find((b) => b.id === into.id && linkIn(b) === words);
   openMenu(v.ed.rowOf(into.id), [{ heading: "Show it as" },
     { label: "Link", icon: "link", onpick: () => {} },
+    ...(isPicture(words) ? [{ label: "Picture", icon: "photos", onpick: () => { const b = line(); if (b) webPicture(b, mirror, words).catch(fail); } }] : []),
     { label: "Card with a preview", icon: "globe", onpick: () => { const b = line(); if (b) showPreview(b, mirror, words); } },
     ...(showing(words) ? [{ label: "Embed", icon: "full", onpick: () => { const b = line(); if (b) askLive(b, mirror).catch(fail); } }] : [])], { label: "The pasted address" });
   return true;
@@ -2388,6 +2463,7 @@ const hostOf = (v, aside) => ({
     get person() { return spacesOf().length ? (b) => { v.asks = { of: "people", from: v.ed.putHere(b, "@") }; v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
+    webpicture: (b, mirror) => askWebPicture(b, mirror).catch(fail),
     live: (b, mirror) => askLive(b, mirror).catch(fail),
     show: (b, mirror) => showTable(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
@@ -2559,7 +2635,7 @@ export const pages = {
       composing = false;
       if (late) takeIn();
     }));
-    ask({ do: "open" }).then(async (o) => {
+    asOpen().then(async (o) => {
       // the person is on another page by now
       if (!wrap.isConnected) return;
       const inSpace = Boolean(currentSpace()?.id);
@@ -2572,7 +2648,7 @@ export const pages = {
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
-      for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) open.add(n.parent);
+      for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) if (tree.find((x) => x.id === n.parent)?.kind !== "database") open.add(n.parent); // (a row does not stand in the list)
       putList(wrap, sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
@@ -2608,7 +2684,8 @@ export const pages = {
         if (!got) return;
         const { data, copy } = got;
         const whole = pageView(page, data), fixed = only || data.look?.lock, body = fixed ? await readEl(page, data) : whole;
-        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), tops.get(page).cover, body].filter(Boolean));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page),
+          outline(fixed ? { mirror: { blocks: data.blocks }, ed: { body, rowOf: (id) => body.querySelector(`[data-id="${CSS.escape(id)}"]`), focusAt() {} } } : view), tops.get(page).cover, body].filter(Boolean));
         if (p.line) showLine(body, p.line, fixed ? null : view.mirror);
         if (fixed) return;
         // from a notification: the thread it is about
@@ -2645,7 +2722,7 @@ export const pages = {
   async changed(services) {
     if (!services.includes("pages")) return;
     const wrap = document.querySelector(".pages-screen");
-    const o = await ask({ do: "open" }).catch(() => null);
+    const o = await asOpen().catch(() => null);
     if (!o || !wrap?.isConnected) return;
     const spaces = hear(o);
     const on = view?.title.isConnected ? view.mirror.id : redrawTable ? shown : null;

@@ -213,7 +213,7 @@ impl Pages {
 
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
-            Some("open") => { self.free_pages()?; Ok(self.open()) }
+            Some("open") => { self.free_pages()?; Ok(self.open(action["times"] == true)) }
             Some("titles") => Ok(self.titles()),
             Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read_for(action),
@@ -292,10 +292,11 @@ impl Pages {
         json!({ "pages": self.all_nodes().into_iter().map(|(_, n, _)| json!({ "id": n.page, "title": rows.get(&n.page).unwrap_or(&n.title) })).collect::<Vec<_>>() })
     }
 
-    fn open(&mut self) -> Value {
+    // `times`: when each was changed last too, for a list in that order
+    fn open(&mut self, times: bool) -> Value {
         let rows = self.row_names();
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "form": form::of_rows(&n), "template": form::is_own(&n), "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "at": unhex(&n.page).filter(|_| times).and_then(|id| self.pages.get(&id)).and_then(|d| d.ends()).map(|(v, _)| v.at), "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "own": own_icon(&n.own), "kind": n.kind, "form": form::of_rows(&n), "template": form::is_own(&n), "parent": parent, "section": section }))
             .collect();
         let stars = self.sidebars.get(PRIVATE).map(|d| d.starred()).unwrap_or_default();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
@@ -574,10 +575,11 @@ impl Pages {
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        if a["comments"] == true { self.with_comments(page, &mut blocks)?; }
         // the pages inside it, each below its own title, in the sidebar's order
         if a["inside"] == true {
             let (_, node) = self.find(page).ok_or("no such page")?;
-            self.inside(&node, &mut blocks)?;
+            self.inside(&node, a["comments"] == true, &mut blocks)?;
             // reading those is not looking at them
             self.last = Some(page.to_string());
         }
@@ -595,13 +597,17 @@ impl Pages {
         for b in blocks.iter_mut().filter(|b| b["type"] == LINE) {
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled");
             let name = format!("{} {title}", b["icon"].as_str().unwrap_or_default());
-            *b = json!({ "type": "text", "text": name.trim() });
+            let mut line = json!({ "type": "text", "text": name.trim(), "said": b["said"] });
+            // (among all pages in one file it leads to that page's own: whole.rs)
+            if let (Some(mark), Some(to)) = (a["mark"].as_str(), b["page"].as_str()) { line["spans"] = json!([{ "text": name.trim(), "marks": [], "href": format!("{mark}p{to}") }]); }
+            *b = line;
         }
         for b in blocks.iter_mut() {
             if let Some(key) = crate::pages_pictures::of(b) { b["picture"] = json!(key); }
         }
         // a file put into it by its own
         for b in blocks.iter_mut() {
+            if a["mark"].is_string() && b["name"].as_str().is_some_and(|n| file_parts(n).is_some()) { b["stored"] = b["name"].clone(); }
             if let Some(name) = b["name"].as_str().filter(|n| file_parts(n).is_some()).map(|n| file_name(n).to_string()) { b["name"] = json!(name); }
         }
         Ok((title, blocks))
@@ -613,7 +619,7 @@ impl Pages {
         let (title, mut blocks) = self.exports(a)?;
         let web = a["format"] == "html";
         let pictures = crate::pages_pictures::wanted(&blocks, web);
-        if web { return Ok(json!({ "signs": [], "pictures": pictures })); }
+        if web { return Ok(json!({ "signs": [], "pictures": pictures, "devices": comments::devices(&blocks) })); }
         let own = own_emoji(&mut blocks);
         let signs = crate::pages_pdf::signs(&title, &blocks, &own).into_iter();
         Ok(json!({ "signs": signs.map(|(s, bold)| if own.iter().any(|o| o.0 == s) { json!({ "file": s, "bold": bold }) } else { json!({ "text": s, "bold": bold }) }).collect::<Vec<_>>(), "pictures": pictures }))
@@ -629,6 +635,13 @@ impl Pages {
         let (title, mut blocks) = self.exports(a)?;
         let name = export_name(&title, a["format"].as_str())?;
         let pictures = crate::pages_pictures::given(&a["pictures"])?;
+        if let Some(mark) = a["mark"].as_str().filter(|m| unhex(m).is_some()) {
+            let web = a["format"] == "html";
+            let (files, photos) = crate::pages_pictures::beside(&mut blocks, mark, web);
+            let text = if web { crate::pages_md::export_html(&title, &blocks) } else { crate::pages_md::export_markdown(&title, &blocks) };
+            return Ok(json!({ "name": name, "text": text, "files": files, "photos": photos }));
+        }
+        comments::named(&mut blocks, &a["names"]);
         Ok(match a["format"].as_str() {
             // a PDF is bytes: it goes as base64, the name saying so
             Some("pdf") => {
@@ -651,17 +664,19 @@ impl Pages {
         })
     }
 
-    fn inside(&mut self, node: &PageNode, out: &mut Vec<Value>) -> Result<(), String> {
+    fn inside(&mut self, node: &PageNode, comments: bool, out: &mut Vec<Value>) -> Result<(), String> {
         for n in &node.children {
             // a table that stands in its page is there already
-            if out.iter().any(|b| b["inline"] == true && b["page"] == n.page) { self.inside(n, out)?; continue; }
+            if out.iter().any(|b| b["inline"] == true && b["page"] == n.page) { self.inside(n, comments, out)?; continue; }
             let title = if n.title.is_empty() { "Untitled" } else { &n.title };
             out.push(json!({ "type": "divider", "text": "" }));
             out.push(json!({ "type": "h1", "text": title }));
             if n.kind == "database" { self.rows_as_lines(&n.page, out)?; } else {
-                out.extend(self.read(&n.page)?["blocks"].as_array().cloned().unwrap_or_default());
+                let mut lines = self.read(&n.page)?["blocks"].as_array().cloned().unwrap_or_default();
+                if comments { self.with_comments(&n.page, &mut lines)?; }
+                out.extend(lines);
             }
-            self.inside(n, out)?;
+            self.inside(n, comments, out)?;
         }
         Ok(())
     }
@@ -1231,7 +1246,7 @@ fn export_name(title: &str, format: Option<&str>) -> Result<String, String> {
 }
 
 // a file name made of letters, digits, dashes and spaces only
-fn file_stem(title: &str) -> String {
+pub(crate) fn file_stem(title: &str) -> String {
     let stem: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(60).collect();
     if stem.trim().is_empty() { "Untitled".to_string() } else { stem.trim().to_string() }
 }

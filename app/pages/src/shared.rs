@@ -410,7 +410,7 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
         // whether `share` would wait: asked until it would not
         Some("share_ready") => return Some(not_whole(d, s, a).map(|w| w.unwrap_or_else(|| json!({ "waits": null })))),
         // files: attach.rs, which asks here where they are
-        Some("file_put" | "file_show" | "files" | "emoji_use" | "web_preview") => return None,
+        Some("file_put" | "file_show" | "files" | "emoji_use" | "web_preview" | "web_picture") => return None,
         // a star is the person's own, on whosever page
         Some("star") => return None,
         // several pages stand there, each in a shared content of its own

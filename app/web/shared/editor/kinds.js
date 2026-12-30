@@ -45,6 +45,7 @@ const KIND = [
   { does: "template", label: "Template", icon: "clip", words: "ready-made boilerplate meeting notes week plan recipe trip project" },
   { does: "show", quiet: true, label: "Show an existing table", icon: "all", words: "linked view of database source same elsewhere" },
   { group: "Photos and files", type: "attach", only: "image", label: "Photo from this device", icon: "photos", hint: "", words: "image picture pic img upload insert" },
+  { does: "webpicture", quiet: true, label: "Picture from a web address", icon: "globe", words: "image photo img pic url link address embed" },
   { type: "photo", label: "Photo from Photos", icon: "photos", hint: "", words: "image picture pic img insert" },
   { type: "attach", only: "video", quiet: true, label: "Video", icon: "film", hint: "", words: "film movie clip mp4 upload" },
   { type: "attach", only: "audio", quiet: true, label: "Sound", icon: "sound", hint: "", words: "audio music recording voice mp3 upload" },

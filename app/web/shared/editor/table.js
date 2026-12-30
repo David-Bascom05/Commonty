@@ -67,6 +67,20 @@ export function sheet(text, html, inside) {
   return rows.length > 1 || rows[0].length > 1 ? rows : null;
 }
 
+// Several cells chosen, from the one it began in to another, whichever way
+export const spanOf = (a, b) => ({ top: Math.min(a.r, b.r), left: Math.min(a.c, b.c), bottom: Math.max(a.r, b.r), right: Math.max(a.c, b.c) });
+// their words, row by row
+export const wordsIn = (rows, s) => rows.slice(s.top, s.bottom + 1).map((x) => x.cells.slice(s.left, s.right + 1).map((c) => c.text ?? ""));
+// the first row's words in those under it, or the first column's in those beside it: from
+// which cell on, and the words; null: there is one row or column only
+export function fillOf(rows, s, down) {
+  if (down ? s.top === s.bottom : s.left === s.right) return null;
+  const words = wordsIn(rows, s);
+  return down ? { r: s.top + 1, c: s.left, words: words.slice(1).map(() => words[0]) } : { r: s.top, c: s.left + 1, words: words.map((w) => w.slice(1).map(() => w[0])) };
+}
+// as a spreadsheet takes them, read again by `sheet`
+export const asSheet = (words) => words.map((r) => r.map((w) => (/[\t\n]/.test(w) ? `"${w.replaceAll('"', '""')}"` : w)).join("\t")).join("\n");
+
 // What makes a database of a table: its head as the columns' names, a column of
 // numbers alone as numbers, every row in its order. `row()`, `column(i)`: new ids
 const NUMBER = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/; // ("007" is a name, not 7)
@@ -188,13 +202,55 @@ export function tableEl(b, { line, act, turn, remove, become, menu, sides = true
     td.addEventListener("focusin", () => stand(r, c));
     return td;
   }))))));
+  // several cells, chosen by drawing over them, or with Shift: Ctrl+D fills down and Ctrl+R
+  // to the right, Delete empties them, copied they are a table
+  let from = null, span = null;
+  const choose = (to) => {
+    span = to && (to.r !== from.r || to.c !== from.c) ? spanOf(from, to) : null;
+    whole.classList.toggle("many", Boolean(span));
+    for (const [r, tr] of [...scroll.querySelectorAll("tr")].entries()) for (const [c, td] of [...tr.children].entries()) td.classList.toggle("in", Boolean(span) && r >= span.top && r <= span.bottom && c >= span.left && c <= span.right);
+    if (span) getSelection().collapseToStart?.();
+  };
+  const under = (e) => { const td = e.target.closest?.("td, th"); return td && scroll.contains(td) ? { r: td.parentElement.rowIndex, c: td.cellIndex } : null; };
+  scroll.addEventListener("pointerdown", (e) => {
+    const to = under(e);
+    if (e.button || e.pointerType === "touch" || !to) return;
+    if (e.shiftKey && whole.contains(document.activeElement)) { e.preventDefault(); from ??= { ...at }; choose(to); return; }
+    if (span) choose(null);
+    from = to;
+  });
+  scroll.addEventListener("mousedown", (e) => { if (e.shiftKey && span) e.preventDefault(); });
+  scroll.addEventListener("pointermove", (e) => { const to = e.buttons & 1 && from && e.pointerType !== "touch" ? under(e) : null; if (to && (span || to.r !== from.r || to.c !== from.c)) choose(to); });
+  const put = (r, c, words) => { const s = span; choose(null); act({ do: "fill", of: t.rows[r].cells[c].id, words }, (n) => n.rows[s.top]?.cells[s.left]); };
+  const keys = (e) => {
+    if (!span || e.isComposing || ["Shift", "Control", "Meta", "Alt"].includes(e.key)) return;
+    const held = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : "";
+    if (held === "c") return; // (the copy itself comes next)
+    const fill = held === "d" || held === "r" ? fillOf(t.rows, span, held === "d") : null;
+    const empty = e.key === "Delete" || e.key === "Backspace";
+    if (fill || empty || held === "d" || held === "r" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); }
+    if (fill) put(fill.r, fill.c, fill.words);
+    else if (empty) put(span.top, span.left, wordsIn(t.rows, span).map((r) => r.map(() => "")));
+    else choose(null);
+  };
+  const copied = (e) => {
+    if (!span) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const words = wordsIn(t.rows, span);
+    e.clipboardData.setData("text/plain", asSheet(words));
+    e.clipboardData.setData("text/html", new XMLSerializer().serializeToString(el("table", {}, ...words.map((r) => el("tr", {}, ...r.map((w) => el("td", { text: w })))))));
+  };
   const more = (row) => el("c-iconbutton", { icon: "plus", className: row ? "ptplus row" : "ptplus col", label: row ? "Add a row" : "Add a column",
     onclick: () => act({ do: row ? "add_row" : "add_col" }, row ? (n) => n.rows.at(-1).cells[0] : (n) => n.rows[0]?.cells.at(-1)) });
+  const both = el("c-iconbutton", { icon: "plus", className: "ptplus both", label: "Add a row and a column", onclick: () => act([{ do: "add_row" }, { do: "add_col" }], (n) => n.rows.at(-1).cells.at(-1)) });
   const whole = el("div", { className: "ptable", onpointerleave: (e) => {
     if (e.pointerType !== "mouse" || byRow.busy() || byCol.busy()) return;
     // back to the cell with the cursor
     const td = document.activeElement?.closest("td, th");
     if (td && scroll.contains(td)) stand(td.parentElement.rowIndex, td.cellIndex); else whole.classList.remove("on");
-  }, onfocusout: (e) => { if (!whole.contains(e.relatedTarget)) whole.classList.remove("on"); } }, scroll, more(false), more(true), byRow, byCol, mark);
+  }, onfocusout: (e) => { if (!whole.contains(e.relatedTarget)) { whole.classList.remove("on"); if (span) choose(null); } } }, scroll, more(false), more(true), both, byRow, byCol, mark);
+  whole.addEventListener("keydown", keys, true);
+  whole.addEventListener("copy", copied, true);
   return whole;
 }

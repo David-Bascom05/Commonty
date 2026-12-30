@@ -70,6 +70,22 @@ pub fn put(blocks: &mut [Value], given: &BTreeMap<String, Vec<u8>>) {
     }
 }
 
+/// Each picture and file of the page beside it (whole.rs): the files' places, and how many
+/// photos of Photos stay behind. `mark` and what follows it is where one leads, until its
+/// place among all is known
+pub fn beside(blocks: &mut [Value], mark: &str, web: bool) -> (Vec<String>, usize) {
+    let (mut files, mut photos) = (vec![], 0);
+    let mut lead = |f: &str| { files.push(f.to_string()); json!(format!("{mark}f{}", hex::encode(f))) };
+    for b in blocks {
+        if let Some(f) = b["stored"].as_str().map(str::to_string) {
+            let key = if b["picture"] == f.as_str() { "src" } else { "href" };
+            b[key] = lead(&f);
+        } else if b["type"] == "photo" { photos += 1; }
+        if web && b.is_object() { runs(b, &mut |r| if let Some(f) = r["emoji"].as_str().map(str::to_string) { r["src"] = lead(&f); }); }
+    }
+    (files, photos)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

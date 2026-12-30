@@ -95,7 +95,8 @@ fn seed(spaces: &Value) -> Pages {
 pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String> {
     let how = EXPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let dir = std::env::temp_dir().join("walk-exports").join(how["to"].as_str().unwrap_or("here"));
-    let made = pages(action, spaces)?;
+    let whole = action["all"] == true;
+    let made = if whole { json!({ "name": commonty_app_pages::whole::NAME }) } else { pages(action, spaces)? };
     if action["do"] == "export_place" {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let name = made["name"].as_str().ok_or("no name")?;
@@ -112,8 +113,15 @@ pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> V
     std::thread::sleep(std::time::Duration::from_millis(how["wait"].as_u64().unwrap_or(0)));
     if how["to"] == "gone" { std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?; }
     let place = places(|e| e.take(&action["at"]))?;
-    page_export::write(&place, &commonty_app_pages::exported(&made)?.1)?;
-    Ok(places(|e| e.wrote(place)))
+    let said = if whole {
+        page_export::fill(&place, |f| commonty_app_pages::whole::write(&|a| pages(a, || json!({})),
+            &|name, to| { let had = FILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.get(name)).cloned(); to.write_all(&had.ok_or("no box answered")?).map_err(|e| e.to_string()) },
+            action["format"].as_str().unwrap_or_default(), f))?
+    } else {
+        page_export::write(&place, &commonty_app_pages::exported(&made)?.1)?;
+        json!({})
+    };
+    Ok(places(|e| page_export::with(e.wrote(place), said)))
 }
 
 // what is in the files put into a page here, by their names
@@ -221,6 +229,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let url = action["url"].as_str().unwrap_or_default();
             if !url.contains("example.com") { return Err("nowhere.example gave no preview".into()); }
             return Ok(json!({ "title": "Tiles & grout", "about": "How to lay tiles that stay where they are", "name": file_path(action["page"].as_str().unwrap_or_default(), "preview.jpg")? }));
+        }
+        "web_picture" => {
+            if !action["url"].as_str().unwrap_or_default().contains("example.com") { return Err("There is no JPEG or PNG picture at that address".into()); }
+            return Ok(json!({ "files": [{ "name": file_path(action["page"].as_str().unwrap_or_default(), "house.jpg")?, "size": 68 }] }));
         }
         "emoji_use" => {
             let id = action["id"].as_str().unwrap_or_default();

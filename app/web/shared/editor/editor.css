@@ -116,6 +116,8 @@
 .editor .ptdrop { position: absolute; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .editor .ptdrop.row { left: 0; right: 28px; top: var(--at); height: 3px; }
 .editor .ptdrop.col { top: 0; bottom: 28px; left: var(--at); width: 3px; }
+.editor .ptable.many .ptscroll { user-select: none; -webkit-user-select: none; }
+.editor .ptable .in { background: var(--picked); }
 .editor .ptplus { opacity: 0; }
 .editor .ptplus button { width: 100%; height: 100%; min-height: 24px; background: var(--panel); }
 .editor .ptable:hover .ptplus,

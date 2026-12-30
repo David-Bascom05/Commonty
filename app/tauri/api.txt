@@ -277,6 +277,8 @@ crate::page_export: impl Export :: pub fn saved(&self) -> Result<PathBuf, String
 crate::page_export: impl Export :: pub fn take(&mut self, at: &Value) -> Result<PathBuf, String>
 crate::page_export: impl Export :: pub fn wrote(&mut self, place: PathBuf) -> Value
 crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
+crate::page_export: pub fn fill<T>(place: &Path, with: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
+crate::page_export: pub fn with(mut wrote: Value, said: Value) -> Value
 crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
 crate::pdf: impl Drop for Turn
 crate::pdf: impl OfSitting for Open

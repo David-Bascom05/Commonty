@@ -256,7 +256,7 @@ export function editor(host) {
       };
       return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
         menu: openMenu,
-        line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped({ ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
+        line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped(Array.isArray(edit) ? edit.map((e) => ({ ...e, block: b.id })) : { ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
         turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redraw(mirror, null, 0); } }));
     }
     if (b.type === "toc") {

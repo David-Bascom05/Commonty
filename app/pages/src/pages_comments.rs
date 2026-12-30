@@ -238,6 +238,20 @@ impl Pages {
         d.import(&came).map_err(err)
     }
 
+    /// The page's comments with the lines they are on, for a file made of it: `said`. Those
+    /// of the whole page, or of a line that is gone, stand before the first
+    pub(super) fn with_comments(&mut self, page: &str, blocks: &mut Vec<Value>) -> Result<(), String> {
+        let mut top = vec![];
+        for t in self.comment_list(&json!({ "page": page }))?["threads"].as_array().into_iter().flatten() {
+            match blocks.iter_mut().find(|b| b["id"].is_string() && b["id"] == t["block"]) {
+                Some(b) => match b["said"].as_array_mut() { Some(l) => l.push(t.clone()), None => b["said"] = json!([t]) },
+                None => top.push(t.clone()),
+            }
+        }
+        if !top.is_empty() { blocks.insert(0, json!({ "type": "said", "text": "", "said": top })); }
+        Ok(())
+    }
+
     pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (mine, owns) = (self.my_devices(), self.owns(&page));
@@ -351,9 +365,30 @@ pub(super) fn hex_short(d: &DeviceKey) -> String {
     d.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// The devices other people wrote these comments on: the window knows whose they are
+pub(super) fn devices(blocks: &[Value]) -> Vec<&str> {
+    let mut out: Vec<&str> = replies(blocks).filter(|r| r["mine"] != true).filter_map(|r| r["device"].as_str()).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+fn replies(blocks: &[Value]) -> impl Iterator<Item = &Value> {
+    blocks.iter().flat_map(|b| b["said"].as_array().into_iter().flatten()).flat_map(|t| t["replies"].as_array().into_iter().flatten())
+}
+/// Each comment with its writer's name: `names` has the window's, by device
+pub(super) fn named(blocks: &mut [Value], names: &Value) {
+    for t in blocks.iter_mut().filter_map(|b| b["said"].as_array_mut()).flatten() {
+        for r in t["replies"].as_array_mut().into_iter().flatten() {
+            let by = r["device"].as_str().and_then(|d| names[d].as_str()).unwrap_or(if r["mine"] == true { "You" } else { "Someone else" }).to_string();
+            r["by"] = json!(by);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::tests::{first, pages};
     use crate::pages::tests::edit;
 
     fn page() -> (Pages, String) {
@@ -698,5 +733,25 @@ mod tests {
             let mine: Vec<bool> = l["threads"][0]["replies"].as_array().unwrap().iter().map(|r| r["mine"].as_bool().unwrap()).collect();
             assert_eq!(mine, [true, false]);
         }
+    }
+
+    #[test]
+    fn a_web_page_has_the_comments_at_their_lines_when_asked() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "Paint the wall" }, { "do": "set_type", "block": b, "type": "bullet" }]));
+        let on = p.handle(&json!({ "do": "comment_add", "page": page, "block": b, "from": 0, "to": 5, "text": "Which <b>?" })).unwrap()["id"].clone();
+        p.handle(&json!({ "do": "comment_resolve", "page": page, "thread": on, "resolved": true })).unwrap();
+        p.commented_elsewhere(&page, [9; 32], "All of it").unwrap();
+        let mut ask = |a: Value| p.handle(&a).unwrap();
+        let signs = ask(json!({ "do": "export_signs", "page": page, "format": "html", "comments": true }));
+        let ravi = signs["devices"][0].as_str().unwrap().to_string();
+        assert_eq!(signs["devices"].as_array().unwrap().len(), 1, "one's own is known");
+        let html = |r: Value| r["text"].as_str().unwrap().to_string();
+        let t = html(ask(json!({ "do": "export", "page": page, "format": "html", "comments": true, "names": { ravi: "Ravi & co" } })));
+        let at = |w: &str| t.find(w).unwrap_or_else(|| panic!("no {w} in {t}"));
+        assert!(at("Ravi &amp; co") < at("All of it") && at("All of it") < at("<li>Paint") && at("<li>Paint") < at("<i>Paint</i>") && at("Which &lt;b&gt;?") < at("Resolved") && at("Resolved") < at("</li>") && t.contains("<b>You</b> <small>20"));
+        let without = html(ask(json!({ "do": "export", "page": page, "format": "html" })));
+        assert!(!without.contains("All of it") && !without.contains("Which"));
     }
 }
