@@ -1,9 +1,9 @@
 //! Songs kept on this device (docs/design/music.md, Downloads and the smart
 //! cache), on a device whose box goes away
 use crate::music::{change_playlists, forget, opened, Store};
+use crate::turn_test::{again, until_whole, with_slow_box, Alone, Slow, PIN};
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::{again, until_whole, with_slow_box, Slow, PIN};
 use commonty_music_core::tags::Tags;
 use commonty_music_store::{Mine, Music, Quality};
 use serde_json::{json, Value};
@@ -68,7 +68,7 @@ fn away(d: &Device, slow: &Slow) {
     forget(d);
 }
 
-fn home() -> (tempfile::TempDir, Device, Arc<Slow>) {
+fn home() -> (tempfile::TempDir, Alone<Device>, Arc<Slow>) {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let (d, slow) = with_slow_box(&tmp.path().join("d"));
@@ -79,7 +79,6 @@ fn home() -> (tempfile::TempDir, Device, Arc<Slow>) {
 
 #[test]
 fn a_kept_album_plays_with_no_box_and_takes_in_a_song_added_later() {
-    let _one = crate::music::tests::one_at_a_time();
     let (tmp, d, slow) = home();
     let a = add(&d, "Harbour", "Ferry", 0.031);
     let other = add(&d, "Else", "Another", 0.047);
@@ -100,17 +99,16 @@ fn a_kept_album_plays_with_no_box_and_takes_in_a_song_added_later() {
 
 #[test]
 fn a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of() {
-    let _one = crate::music::tests::one_at_a_time();
     let (_tmp, d, _slow) = home();
     let a = add(&d, "Harbour", "Ferry", 0.031);
     let b = add(&d, "Lights", "Ferry", 0.053);
-    let made = with(&d, |m, s| change_playlists(m, &Mine(s), &json!({ "op": "new", "name": "Late", "tracks": [a] }), 100)).unwrap();
+    let made = with(&d, |m, s| change_playlists(m, &Mine(s), &json!({ "op": "new", "name": "Late", "tracks": [a] }), &Default::default(), 100)).unwrap();
     let list = made["id"].as_str().unwrap().to_string();
     let id = format!("p/{list}");
     here(&d, "keep", &id);
     until_whole(&d);
     until("one here", || whole(&d, &id, 1));
-    with(&d, |m, s| change_playlists(m, &Mine(s), &json!({ "op": "add", "id": list, "tracks": [b] }), 200)).unwrap();
+    with(&d, |m, s| change_playlists(m, &Mine(s), &json!({ "op": "add", "id": list, "tracks": [b] }), &Default::default(), 200)).unwrap();
     until("the one added too", || whole(&d, &id, 2));
     with(&d, |m, s| m.remove(s, &a, 300)).unwrap();
     until("one in Trash is not kept", || whole(&d, &id, 1));
@@ -123,7 +121,6 @@ fn a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of() {
 
 #[test]
 fn a_library_not_read_yet_lets_go_of_nothing() {
-    let _one = crate::music::tests::one_at_a_time();
     let (_tmp, d, _slow) = home();
     // on the boxes, and not read here
     commonty_music_store::Blobs::put(&Store(&d), &format!("music/t/{}", "0a".repeat(16)), b"{}").unwrap();

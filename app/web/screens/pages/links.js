@@ -2,8 +2,10 @@
 // what a pasted link leads to
 "use strict";
 
-const PAGE = /^\s*commonty:\/\/page\/([0-9a-f]{32})\s*$/;
-export const linkOf = (page) => `commonty://page/${page}`;
+// (behind the "#" one line of it, by its lasting name)
+const PAGE = /^\s*commonty:\/\/page\/([0-9a-f]{32})(?:#(\d{1,20}@\d{1,20}))?\s*$/;
+export const linkOf = (page, line = null) => `commonty://page/${page}${line ? `#${line}` : ""}`;
+export const lineIn = (text) => PAGE.exec(text)?.[2] ?? null;
 export const pageIn = (text) => PAGE.exec(text)?.[1] ?? null;
 
 // what is being asked for right before the cursor: where it starts, and the words

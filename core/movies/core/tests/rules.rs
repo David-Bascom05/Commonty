@@ -35,6 +35,35 @@ fn folders_give_the_show_and_season() {
 }
 
 #[test]
+fn an_episode_whose_name_has_no_show_is_of_its_folders() {
+    // as people keep them
+    assert_eq!(parse_in(&["Bonanza", "Season 1"], "S01E01.mkv"), p("Bonanza", None, Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza"], "S01E01.mkv"), p("Bonanza", None, Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza (1959)"], "1x01.mkv"), p("Bonanza", Some(1959), Some(1), Some(1), ""));
+    assert_eq!(parse_in(&["Shows", "Bonanza"], "S01E02 A Rose for Lotta.mkv"), p("Bonanza", None, Some(1), Some(2), "A Rose for Lotta"));
+    assert_eq!(parse_in(&["Bonanza"], "s02e10.1080p.mkv"), p("Bonanza", None, Some(2), Some(10), ""));
+    assert_eq!(parse_in(&["Bonanza", "Season 1", "Disc 2"], "S01E05.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza", "Specials"], "S00E01.mkv"), p("Bonanza", None, Some(0), Some(1), ""));
+    assert_eq!(parse_in(&["Bonanza", "Season 1 1080p"], "S01E01.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza.S01.1080p.WEB-DL"], "S01E01.mkv").title, "Bonanza");
+    assert_eq!(parse_in(&["Bonanza (1959) - Season 2"], "S02E01.mkv"), p("Bonanza", Some(1959), Some(2), Some(1), ""));
+    // a name that says its show keeps it, whatever folder it lies in
+    assert_eq!(parse_in(&["Westerns"], "Bonanza S01E01.mkv").title, "Bonanza");
+    // a folder that only holds films and shows names none
+    assert_eq!(parse_in(&["Downloads"], "S01E01.mkv").title, "S01E01");
+    assert_eq!(parse_in(&["TV", "Season 1"], "Bonanza S01E01.mkv").title, "Bonanza");
+}
+
+#[test]
+fn a_shows_folder_of_bare_episodes_is_one_show() {
+    let of = |folders: &[&str], name: &str| Incoming { folders: folders.iter().map(|f| f.to_string()).collect(), name: name.into() };
+    let files = [of(&["Bonanza"], "S01E02 Death on Sun Mountain.mkv"), of(&["Bonanza"], "S01E01 A Rose for Lotta.mkv"), of(&["Bonanza", "Season 2"], "S02E01.mkv"),
+        of(&["Maverick (1957)"], "1x01.mkv")];
+    let pl = plan(&files, false);
+    assert_eq!(pl.iter().map(|t| (t.name.as_str(), t.year, t.files.clone())).collect::<Vec<_>>(), [("Bonanza", None, vec![1, 0, 2]), ("Maverick", Some(1957), vec![3])]);
+}
+
+#[test]
 fn import_groups_films_and_episodes() {
     let files: Vec<Incoming> = [
         (vec!["Slow Horses", "Season 1"], "Slow.Horses.S01E02.mkv"),
@@ -67,10 +96,10 @@ fn import_groups_films_and_episodes() {
 
 fn video(id: &str, title: &str, s: Option<u32>, e: Option<u32>, added: i64) -> Video {
     Video { id: id.into(), content: format!("c{id}"), name: format!("{id}.mkv"), size: 1, duration_ms: 3_000_000, container: "mkv".into(),
-        tracks: vec![], parsed: Parsed::default(), title: title.into(), season: s, episode: e, added, copy: None, subtitles: vec![], unread: vec![], trashed: None }
+        tracks: vec![], parsed: Parsed::default(), title: title.into(), from: None, season: s, episode: e, added, copy: None, subtitles: vec![], unread: vec![], trashed: None, other: Default::default() }
 }
 fn title(id: &str, kind: Kind, name: &str) -> Title {
-    Title { id: id.into(), kind, name: name.into(), year: None, tmdb: None, unmatched: false, added: 0, main: None, still: None, trashed: None }
+    Title { id: id.into(), kind, name: name.into(), year: None, tmdb: None, unmatched: false, added: 0, main: None, still: None, trashed: None, other: Default::default() }
 }
 fn lib() -> Library {
     let mut l = Library::default();
@@ -240,6 +269,29 @@ fn converting_only_on_permitted_boxes() {
     assert_eq!(choose(&fam, &m, &device, &boxes[..1]), Placement::Device);
     let mine = Lib::Personal("kid".into());
     assert_eq!(choose(&mine, &m, &v, &boxes[..2]), Placement::Cannot, "a personal library: only its owner's boxes");
+}
+
+// saved while the clock was a year ahead: what the person does next, with the
+// clock right again, still counts, here and on their other device
+#[test]
+fn what_is_done_after_a_clock_ran_ahead_counts_on_every_device() {
+    let (ahead, now) = (1_800_000_000, 1_770_000_000);
+    let mut here = Record::default();
+    here.set_place("v", Place::new(600, Some(6000), ahead, "laptop"));
+    here.rate(Some(2), ahead).unwrap();
+    let other = here.clone();
+    here.set_place("v", Place::new(300, Some(6000), now, "laptop"));
+    here.rate(Some(5), now).unwrap();
+    for r in [here.clone(), here.merge(&other), other.merge(&here)] {
+        assert_eq!((r.places["v"].at, r.rating), (300, Some(5)));
+    }
+    here.list(true, now);
+    assert!(other.merge(&here).listed);
+    // both changed it while apart: they settle on the same one
+    let (mut a, mut b) = (other.clone(), other);
+    a.rate(Some(1), now).unwrap();
+    b.rate(Some(4), now).unwrap();
+    assert_eq!(a.merge(&b), b.merge(&a));
 }
 
 proptest! {

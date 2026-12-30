@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Phone {
     private const val TAG = "Commonty"
     private const val WAIT_SECONDS = 300L
+    private const val MOST_FILES = 20_000 // of a folder picked, as Import takes
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
     private const val APP_NOTE = 40
@@ -290,6 +292,38 @@ object Phone {
         return JSONObject().put("files", files).toString()
     }
 
+    // A folder the person picks: every file in it and in the folders in it, as pickFiles gives them
+    @JvmStatic
+    fun pickFolder(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val files = org.json.JSONArray()
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("files", files).toString()
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+        val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
+        val seen = folders.toHashSet()
+        while (folders.isNotEmpty() && files.length() < MOST_FILES) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folders.removeFirst())
+            try {
+                context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                    while (c.moveToNext() && files.length() < MOST_FILES) {
+                        val id = c.getString(0) ?: continue
+                        if (c.getString(2) == Document.MIME_TYPE_DIR) {
+                            if (seen.add(id)) folders.add(id)
+                        } else {
+                            val file = JSONObject().put("name", c.getString(1) ?: "file").put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString())
+                            if (!c.isNull(3)) file.put("size", c.getLong(3))
+                            if (!c.isNull(4)) file.put("modified", c.getLong(4))
+                            files.put(file)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "a folder picked: one in it could not be read: ${e.message}")
+            }
+        }
+        return JSONObject().put("files", files).toString()
+    }
+
     // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
     fun openFile(context: Context, uri: String): String = descriptor(context, uri, "r")
@@ -497,6 +531,28 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // Music's controls (Media.kt): the queue's songs, a cover of theirs, and
+    // a look at the player when something of it changed
+    @JvmStatic
+    fun mediaQueue(context: Context, songs: String): String =
+        try {
+            JSONObject().put("have", Media.queue(context, songs)).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+
+    @JvmStatic
+    fun mediaCover(context: Context, art: String, @Suppress("UNUSED_PARAMETER") mime: String, bytes: ByteArray): String {
+        Media.cover(context, art, bytes)
+        return ok()
+    }
+
+    @JvmStatic
+    fun mediaLook(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        Media.look(context)
+        return JSONObject().put("told", Media.songs.isNotEmpty()).toString()
+    }
+
     // Whether the network now counts what is used: what is kept on the phone
     // waits for another, unless the person allows it (here.rs)
     @JvmStatic
@@ -510,6 +566,7 @@ object Phone {
     @JvmStatic
     fun leave(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         context.stopService(Intent(context, UnlockedService::class.java))
+        context.stopService(Intent(context, MediaService::class.java))
         MainActivity.activity()?.let { a ->
             val gone = java.util.concurrent.CountDownLatch(1)
             a.runOnUiThread {
@@ -546,21 +603,39 @@ object Phone {
         }
     }
 
+    // Whether the microphone may be used; the person is asked, until Android
+    // no longer does after refusals
+    @JvmStatic
+    fun translateAsk(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (!front) return failure("Open Commonty to start translating.")
+        val may = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+        return if (may) ok() else failure("Allow the microphone to translate.")
+    }
+
+    // This app's page in the phone's settings, where a refused permission is allowed
+    @JvmStatic
+    fun appSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
     // The translator's microphone (TranslateService.kt): opened only with the
-    // app in front, the permission asked the first time; the screen kept on
-    // while it runs
+    // app in front, once allowed (translateAsk); the screen kept on while it runs
     @JvmStatic
     fun translateMic(context: Context, mode: String): String {
-        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        val service = Intent(context, TranslateService::class.java)
         if (mode == "off") {
             context.stopService(service)
             return ok()
         }
+        val open = JSONObject(mode)
+        service.putExtra(TranslateService.ECHO, open.getBoolean("echo")).putExtra(TranslateService.TALK, open.getLong("talk"))
         if (!front) return failure("Open Commonty to start translating.")
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
-            if (!granted) return failure("Allow the microphone to translate.")
-        }
         askNotifications(context)
         return try {
             ContextCompat.startForegroundService(context, service)
@@ -623,6 +698,13 @@ object Phone {
     }
 
     @JvmStatic
+    fun voicePace(@Suppress("UNUSED_PARAMETER") context: Context, pace: String): String {
+        val p = JSONObject(pace)
+        TranslateVoice.pace(p.getLong("id"), p.getInt("speed"))
+        return ok()
+    }
+
+    @JvmStatic
     fun voiceHush(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         TranslateVoice.hush()
         return ok()
@@ -646,7 +728,17 @@ object Phone {
     fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val info = android.app.ActivityManager.MemoryInfo()
         context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
-        return JSONObject().put("total", info.totalMem).toString()
+        return JSONObject().put("total", info.totalMem).put("short", info.lowMemory).toString()
+    }
+
+    // what the battery has left, in percent, and whether it is on a charger
+    @JvmStatic
+    fun battery(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val now = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return "{}"
+        val level = now.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = now.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0)
+        if (level < 0 || scale <= 0) return "{}"
+        return JSONObject().put("left", level * 100 / scale).put("plugged", now.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0).toString()
     }
 
     // The update Rust checked against the release key, waiting to be put in

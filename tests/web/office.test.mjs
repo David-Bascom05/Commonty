@@ -4,10 +4,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Bad } from "../../app/web/shared/preview/read/bytes.js";
+import { areas, now, sheetsOf } from "../../app/web/shared/preview/read/chart.js";
 import { docx } from "../../app/web/shared/preview/read/docx.js";
 import { format, general } from "../../app/web/shared/preview/read/format.js";
 import { ods } from "../../app/web/shared/preview/read/ods.js";
 import { odt } from "../../app/web/shared/preview/read/odt.js";
+import { plot, pointed, ticks } from "../../app/web/shared/preview/read/plot.js";
+import { filtered, values } from "../../app/web/shared/preview/read/filter.js";
+import { closed, fixes, takes } from "../../app/web/shared/preview/read/typed.js";
 import { xlsx } from "../../app/web/shared/preview/read/xlsx.js";
 import * as made from "./preview/office.mjs";
 import { png, wrapped } from "./preview/pictures.mjs";
@@ -64,6 +68,19 @@ test("what a sheet holds that isn't shown is said", async () => {
   assert.deepEqual(s.left.sort(), ["colours that depend on values", "comments", "formulas saved without their result"]);
   const book = await xlsx(made.xlsx({ names: [["v", "vbaProject", "vbaProject.bin"]] }), DAY);
   assert.deepEqual(book.left, ["macros"]);
+});
+
+test("notes on cells: their words, those of a conversation with who said them, and the sheet reaches to them", async () => {
+  const names = [["c", "comments", "../comments1.xml"], ["t", "threadedComment", "../threadedComments/threadedComment1.xml"]];
+  const talk = '<ThreadedComments><threadedComment ref="B2" personId="{1}" id="{a}"><text>is it?</text></threadedComment><threadedComment ref="B2" personId="{2}" id="{b}" parentId="{a}"><text>yes &amp; no</text></threadedComment></ThreadedComments>';
+  const list = made.noteFile([["C9", "so it is_x000D_\n<b>"].map((t) => t.replace("<b>", "&lt;b&gt;")), ["B2", "[Threaded comment]"], ["A1", " "]]).replace("</text>", "<rPh sb=\"0\" eb=\"1\"><t>aloud</t></rPh></text>");
+  const of = { sheets: [["One", "<sheetData/>", names]], names: [["p", "person", "persons/person.xml"]], more: [["xl/comments1.xml", list], ["xl/threadedComments/threadedComment1.xml", talk], ["xl/persons/person.xml", '<personList><person displayName="Ann" id="{1}"/><person displayName="Bo" id="{2}"/></personList>']] };
+  const s = await (await xlsx(made.xlsx(of), DAY)).sheet(0);
+  assert.deepEqual(s.notes, [[0, 0, "Ann:", false], [1, 1, "Ann: is it?\nBo: yes & no", true], [8, 2, "Ann:\nso it is\n<b>", false]]);
+  assert.ok(s.shown > 8 && s.lefts.length > 3 && !s.left.includes("comments"));
+  // more than are taken is said
+  const many = await (await xlsx(made.xlsx({ sheets: [["One", "<sheetData/>", [names[0]]]], more: [["xl/comments1.xml", made.noteFile(Array.from({ length: 10_001 }, (_, i) => [`A${i + 1}`, "x"]))]] }), DAY)).sheet(0);
+  assert.ok(many.notes.length === 10_000 && many.left.includes("some notes"));
 });
 
 test("a block of a large sheet is the same however it is asked for", async () => {
@@ -188,7 +205,7 @@ test("spoiled files are shown or refused, never worse", async () => {
     }
   };
   const { inflated } = await import("./preview/office-open.mjs");
-  const reads = [["docx", docx, made.report({ picture: blue })], ["odt", odt, made.letter(blue)], ["xlsx", (b) => xlsx(b, DAY), made.budget({ many: 8 })], ["ods", ods, made.accounts()]];
+  const reads = [["docx", docx, made.report({ picture: blue })], ["odt", odt, made.letter(blue)], ["xlsx", (b) => xlsx(b, DAY), made.budget({ many: 8 })], ["xlsx with a chart", (b) => xlsx(b, DAY), made.budget({ many: 8, chart: true })], ["ods", ods, made.accounts()]];
   let shown = 0, not = 0;
   for (const [name, read, whole] of reads) {
     const files = inflated(whole);
@@ -197,7 +214,7 @@ test("spoiled files are shown or refused, never worse", async () => {
       const n = Math.floor(roll() * files.length), b = i % 4 ? packed(files.map(([f, t], k) => [f, k === n ? spoiled(t) : t])) : spoiled(whole), took = worked();
       try {
         const p = await read(b);
-        if (p.sheet) for (let s = 0; s < p.names.length; s++) { const g = await p.sheet(s); for (const c of g.grid.block(0, 64, 0, 32)) assert.equal(typeof c.text, "string"); } else assert.ok(p.pages.length && wordsOf(p.pages.flatMap((x) => x.blocks)).every((x) => typeof x === "string"));
+        if (p.sheet) for (let s = 0; s < p.names.length; s++) { const g = await p.sheet(s); for (const c of g.charts ?? []) plot(now(c, () => ({ grid: g.grid, code: () => null })), 400, 300, measured); for (const c of g.grid.block(0, 64, 0, 32)) assert.equal(typeof c.text, "string"); } else assert.ok(p.pages.length && wordsOf(p.pages.flatMap((x) => x.blocks)).every((x) => typeof x === "string"));
         shown++;
       } catch (e) { assert.ok(e instanceof Bad, `${name} ${i}: ${e.stack}`); not++; }
       assert.ok(took() < 3000, `${name} ${i}: too long`);
@@ -227,11 +244,155 @@ test("cells changed since a sheet was read stand among the others, and are copie
   grid.put([[3, 2, 8, 1, 0]]);
   assert.equal(grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2).kept, undefined);
   // a style made since
-  book.style(99, 0, 9);
+  book.style(99, 0, { format: 9 });
   // and one with a format of the file's own: money
-  book.style(98, 0, [...book.looks.codes].find(([, c]) => c.includes("$"))[0]);
+  book.style(98, 0, { format: [...book.looks.codes].find(([, c]) => c.includes("$"))[0] });
   grid.put([[43, 0, 2.5, 98, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 43, 0), "$2.50");
   grid.put([[42, 0, 0.5, 99, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 42, 0), "50%");
+  // like another but for what is said; null takes it off, and the numbers stay as they were
+  book.style(97, 98, { bold: true, ground: "#fff2b3", across: "right" });
+  book.style(96, 97, { ground: null, across: null, format: 170, code: '"€"#,##0.0' });
+  const { bold, ground, across, seen } = book.looks[97];
+  assert.deepEqual([bold, ground, across, seen, book.looks[96].bold, book.looks[96].ground, book.looks[96].across, book.looks[96].seen], [true, "#fff2b3", "right", true, true, undefined, undefined, false]);
+  grid.put([[44, 0, 2.5, 97, 0], [45, 0, 2.5, 96, 0]]);
+  assert.deepEqual([at(grid.block(0, 64, 0, 32), 44, 0), at(grid.block(0, 64, 0, 32), 45, 0)], ["$2.50", "€2.5"]);
+});
+
+test("a filter wants what cells read as, days by the day, and goes with those of other columns", async () => {
+  const text = (at, t) => `<c r="${at}" t="inlineStr"><is><t>${t}</t></is></c>`;
+  const inside = `<sheetData><row r="1">${text("A1", "Who")}${text("B1", "When")}</row><row r="2">${text("A2", "Ann")}<c r="B2" s="2"><v>46023.5</v></c></row><row r="3">${text("A3", "ann ")}<c r="B3" s="2"><v>46030</v></c></row>`
+    + `<row r="4"><c r="B4"><v>12</v></c></row><row r="5" hidden="1">${text("A5", "Bob")}<c r="B5" s="2"><v>46023</v></c></row></sheetData>`;
+  const by = (columns) => `${inside}<autoFilter ref="A1:B5">${columns}</autoFilter><customSheetViews><customSheetView><autoFilter ref="A1:B2"/></customSheetView></customSheetViews>`;
+  const area = [0, 0, 4, 1], seen = (l) => l.map((v) => `${v.text}*${v.n}${v.on ? "+" : ""}`).join();
+  let { grid } = await one(by('<filterColumn colId="0"><filters blank="1"><filter val="ANN"/></filters></filterColumn>'));
+  assert.equal(grid.filters.length, 1);
+  assert.equal(seen(values(grid, area, 0, false)), "Ann*2+,Bob*1,*1+");
+  // the other column offers what the first lets through
+  const days = values(grid, area, 1, false);
+  assert.equal(days.map((v) => [v.n, v.on, v.days.join("/")].join(" ")).join(), "1 true ,1 true 2026,1,1,1 true 2026,1,8");
+  const ask = filtered(grid, area, 1, [days[1]], false);
+  assert.deepEqual(ask, { area, column: 1, keep: { texts: [], blank: false, days: [[2026, 1, 1]] }, hidden: [[2, 4]] });
+  assert.deepEqual(filtered(grid, area, 0, null, false).hidden, []);
+  assert.deepEqual(filtered(grid, area, null, null, false), { area, column: null, keep: null, hidden: [] });
+  // a year as Excel groups days, and what is not known
+  ({ grid } = await one(by('<filterColumn colId="1"><filters><dateGroupItem year="2026" month="1" dateTimeGrouping="month"/></filters></filterColumn>')));
+  assert.equal(seen(values(grid, area, 0, false)), "Ann*2+,Bob*1+");
+  ({ grid } = await one(by('<filterColumn colId="1"><top10 val="2"/></filterColumn>')));
+  assert.throws(() => values(grid, area, 0, false), /Show all rows first/);
+  assert.deepEqual(filtered(grid, area, null, null, false).hidden, []);
+  grid.edit = true;
+  grid.put([[1, 0, null, 0, 1]]);
+  assert.throws(() => filtered(grid, area, 0, [], false), /not worked out|kind/);
+});
+
+test("cells go into a formula where they can stand, brackets left open are closed, F4 fixes what is at the caret", () => {
+  const at = (t) => takes(t.replace("|", ""), t.indexOf("|"));
+  for (const yes of ["=|", "=SUM(|", "=A1+ |", "=IF(A1>|", "=A1:|", "=1*|2", "+|", '="a"&|']) assert.equal(at(yes), true, yes);
+  for (const no of ["=A1|", "=|SUM(".replace("=|", "|="), "a+|", '="a+|"', "=SUM(A1)|", "|"]) assert.equal(at(no), false, no);
+  assert.deepEqual(["=SUM(A1:A3", "=IF(A1,(2+3", '=LEN("(")', "='a(b'!A1+(1", "=1)", "sum(", '="a('].map(closed), ["=SUM(A1:A3)", "=IF(A1,(2+3))", '=LEN("(")', "='a(b'!A1+(1)", "=1)", "sum(", '="a(']);
+  const f4 = (t) => { const i = t.indexOf("|"), s = t.replace("|", ""), f = fixes(s, i); return f && s.slice(0, f[0]) + f[2] + s.slice(f[1]); };
+  assert.equal(f4("=A1|+B2"), "=$A$1+B2");
+  assert.deepEqual(["$A$1|", "A$1|", "$A1|"].map((t) => f4(`=${t}`)), ["=A$1", "=$A1", "=A1"]);
+  assert.equal(f4("=SUM(b2:c|9)"), "=SUM($b$2:$c$9)");
+  assert.equal(f4("=S!A1|"), "=S!$A$1");
+  for (const no of ['="A1|"', "=LOG10|(2)", "=1|"]) assert.equal(f4(no), null, no);
+});
+
+test("how wide a column must be is told by the longest it says in each look, but for joined cells and those that go on to the next line", async () => {
+  const book = await xlsx(made.budget(), DAY), { grid } = await book.sheet(0), all = new Map(grid.longest(0, 3));
+  assert.ok(all.get(0).some(([t]) => t === "Savings") && all.get(2).some(([t]) => t.startsWith("$1,250")), JSON.stringify([...all]));
+  assert.ok(![...all.keys()].some((c) => c > 3));
+  const joined = await one('<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a title over them all</t></is></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>');
+  assert.deepEqual(joined.grid.longest(0, 5), [[0, [["5", 0]]]]);
+});
+
+test("cells made one have the lines of those at their ends", async () => {
+  const styles = '<fonts><font/></fonts><fills><fill/></fills><borders><border/><border><left style="thin"/><top style="thin"/></border><border><right style="medium"/></border><border><bottom style="thin"/></border></borders><cellXfs><xf/><xf borderId="1"/><xf borderId="2"/><xf borderId="3"/></cellXfs>';
+  const joined = await one('<sheetData><row r="1"><c r="A1" s="1"><v>5</v></c><c r="B1" s="2"/></row><row r="2"><c r="A2" s="3"/></row></sheetData><mergeCells><mergeCell ref="A1:B2"/></mergeCells>', { styles });
+  const [cell] = joined.grid.block(0, 10, 0, 10);
+  assert.deepEqual([cell.look, cell.rim, cell.over], [1, [2, 3], [2, 2]]);
+});
+
+test("a row is as high as its largest letters, those yet to be typed too, unless it has a height", async () => {
+  const styles = '<fonts><font/><font><sz val="36"/></font></fonts><fills><fill/></fills><borders><border/></borders><cellXfs><xf/><xf fontId="1"/></cellXfs>';
+  const s = await one('<sheetData><row r="1"><c r="A1"><v>5</v></c></row><row r="2"><c r="A2" s="1"><v>5</v></c></row><row r="3"><c r="A3" s="1"/></row><row r="4" ht="15" customHeight="1"><c r="A4" s="1"/></row></sheetData>', { styles });
+  const high = [0, 1, 2, 3].map((r) => s.tops[r + 1] - s.tops[r]);
+  assert.deepEqual([high[1], high[2], high[3]], [62, 62, 20], String(high));
+  assert.ok(high[0] < 25);
+});
+
+const charted = async (sheets, all, more = {}) => {
+  const b = await xlsx(made.xlsx({ styles: made.LOOKS, sheets: sheets.map(([n, cells, state], i) => [n, `${cells}${i ? "" : '<drawing r:id="d"/>'}`, i ? null : [["d", "drawing", "../drawings/drawing7.xml"]], state]), more: made.drawing(7, all), ...more }), DAY);
+  return { b, sheet: await b.sheet(0) };
+};
+const NUMBERS = `<sheetData>${made.rows([["Month", "In", "Out"], ["Jan", 10, 4], ["Feb", 30, -6], ["Mar", 20, null]])}</sheetData>`;
+const bars = (more = "", how = '<c:grouping val="clustered"/>') => made.chartFile(`<c:barChart><c:barDir val="col"/>${how}${made.series(0, "One!$B$1", "One!$B$2:$B$4", { cats: "One!$A$2:$A$4", last: [1, 2, 3] })}${made.series(1, "One!$C$1", "One!$C$2:$C$4", { last: [4, 5, 6] })}${made.ON}</c:barChart>${made.AXES}`, { more });
+const measured = { wide: (t, px) => t.length * px * 0.5, written: (code) => { const f = format(code); return (v) => f(v)?.text; } };
+
+test("a chart draws what is in its cells now, and what was last drawn where they can't be found", async () => {
+  const { sheet } = await charted([["One", NUMBERS]], [[[4, 1], [10, 60], bars()]]);
+  const [one] = sheet.charts, of = (n) => (n === "One" ? { grid: sheet.grid, code: () => null } : null);
+  assert.deepEqual([one.from, one.to, sheet.left], [[4, 0, 1, 0], [10, 0, 60, 0], []]);
+  assert.ok(sheet.shown > 60 && sheet.rows === 4, "there is room for all of it");
+  let is = now(one, of).groups[0].series;
+  assert.deepEqual(is.map((s) => [s.name, s.vals]), [["In", [10, 30, 20]], ["Out", [4, -6, null]]]);
+  assert.deepEqual(is[0].cats, ["Jan", "Feb", "Mar"]);
+  sheet.grid.put([[2, 1, 99, 0, 0], [3, 2, null, 0, 1], [1, 0, "Winter", 0, 0]]);
+  is = now(one, of).groups[0].series;
+  assert.deepEqual([is[0].vals, is[1].vals, is[0].cats[0]], [[10, 99, 20], [4, -6, null], "Winter"]);
+  assert.deepEqual(now(one, () => null).groups[0].series.map((s) => s.vals), [[1, 2, 3], [4, 5, 6]]);
+  // rows hidden are left out, unless the chart says otherwise
+  const hidden = await charted([["One", NUMBERS.replace('<row r="3"', '<row r="3" hidden="1"')]], [[[4, 1], [10, 9], bars()], [[4, 11], [10, 19], bars('<c:plotVisOnly val="0"/>')]]);
+  assert.deepEqual(hidden.sheet.charts.map((c) => now(c, () => ({ grid: hidden.sheet.grid, code: () => null })).groups[0].series[0].vals), [[10, 20], [10, 30, 20]]);
+});
+
+test("a hidden sheet's numbers are found for a chart of another", async () => {
+  const { b, sheet } = await charted([["Shown", "<sheetData/>"], ["Kept away", NUMBERS, "hidden"]], [[[0, 0], [6, 9], bars().replaceAll("One!", "'Kept away'!")]]);
+  assert.deepEqual([...sheetsOf(sheet.charts[0])], ["Kept away"]);
+  const away = await b.aside("Kept away");
+  assert.deepEqual(now(sheet.charts[0], () => ({ grid: away.grid, code: () => null })).groups[0].series[0].vals, [10, 30, 20]);
+  assert.equal(await b.aside("None"), null);
+});
+
+test("areas are read as formulas name them, and nothing else is one", () => {
+  assert.deepEqual(areas("One!$B$2:$C$4"), [["One", 1, 1, 3, 2]]);
+  assert.deepEqual(areas("('It''s'!$A$1,Two!B:B)"), [["It's", 0, 0, 0, 0], ["Two", 0, 1, 1_048_575, 1]]);
+  for (const no of ["", null, "[0]!names", "One!", "One!$A$1:", "SUM(One!A1)", "One!A0", "One!B2:A1", "One!A1x"]) assert.equal(areas(no), null, String(no));
+});
+
+test("bars stand on nothing, as high as their numbers, and the axis is written in round ones", async () => {
+  const { sheet } = await charted([["One", NUMBERS]], [[[4, 1], [10, 20], bars()], [[4, 21], [10, 40], bars("", '<c:grouping val="percentStacked"/>')]]);
+  const of = () => ({ grid: sheet.grid, code: () => null }), { out, hits } = plot(now(sheet.charts[0], of), 480, 300, measured);
+  const own = out.filter((m) => m.is === "box" && m.h > 9 && m.w < 400), blue = own.filter((m) => m.fill === "#4472c4"), says = out.filter((m) => m.is === "text").map((m) => m.text);
+  assert.ok(Math.abs(blue[1].h / blue[0].h - 3) < 0.01 && Math.abs(blue[2].h / blue[0].h - 2) < 0.01, JSON.stringify(blue));
+  const orange = own.filter((m) => m.fill === "#ed7d31");
+  assert.ok(orange[1].y >= blue[1].y + blue[1].h - 1, "one below nothing hangs from it");
+  for (const t of ["-10", "0", "30", "35", "Jan", "Mar", "In", "Out"]) assert.ok(says.includes(t), `${t} of ${says}`);
+  assert.deepEqual(hits.map((x) => x.say).slice(0, 2), ["Jan, In: 10", "Feb, In: 30"]);
+  assert.equal(pointed(hits, blue[1].x + 1, blue[1].y + 5).say, "Feb, In: 30");
+  assert.equal(pointed(hits, 479, 1), null);
+  assert.ok(plot(now(sheet.charts[1], of), 480, 300, measured).out.some((m) => m.text === "100%"));
+});
+
+test("ticks are round, and hold every number between them", () => {
+  assert.deepEqual(ticks(0, 97, 300, 40), [0, 20, 40, 60, 80, 100, 120]);
+  assert.deepEqual(ticks(1000, 1010, 200, 40).map((n) => n >= 990), Array(ticks(1000, 1010, 200, 40).length).fill(true));
+  assert.deepEqual(ticks(5, 900, 200, 40, { log: true }), [1, 10, 100, 1000]);
+  for (const [a, b] of [[0, 0], [Infinity, -Infinity], [-3, -1], [1e300, 1.5e300], [-1e-9, 1e-9], [5, 5]]) { const all = ticks(a, b, 200, 30); assert.ok(all.length > 1 && all.length < 400 && all.every(Number.isFinite), `${a} ${b}: ${all}`); if (a <= b) assert.ok(all[0] <= a && all.at(-1) >= b, `${a} ${b}: ${all}`); }
+  assert.ok(ticks(0, 1e9, 200, 30, { step: 1e-6 }).length < 400);
+});
+
+test("a chart that is damaged, or of a kind not drawn, is named and the cells are shown", async () => {
+  const deep = `${"<c:title>".repeat(5000)}`, plain = bars();
+  for (const [what, file] of [["none", ""], ["cut", plain.slice(0, 900)], ["deep", plain.replace("<c:chart>", `<c:chart>${deep}`)], ["radar", plain.replaceAll("barChart", "radarChart")], ["no plot", "<c:chartSpace/>"], ["a type of its own", "<!DOCTYPE x><c:chartSpace/>"]]) {
+    const { sheet } = await charted([["One", NUMBERS]], [[[4, 1], [10, 20], file]]);
+    assert.deepEqual([sheet.charts.length, sheet.left, sheet.rows], [0, ["charts"], 4], what);
+  }
+  // odd ones are drawn, or not, without end or error
+  for (const odd of [plain.replaceAll("$4", "$1048576"), plain.replaceAll("One!$B$2:$B$4", "One!$A:$XFD"), plain.replace('<c:ptCount val="3"/>', '<c:ptCount val="4000000000"/>'), plain.replaceAll(/<c:axId[^>]*>/g, ""), plain.replace("<c:grouping", '<c:gapWidth val="-9"/><c:overlap val="1e9"/><c:grouping'), plain.replaceAll("barChart", "scatterChart"), plain.replaceAll("barChart", "pieChart"), plain.replaceAll("barChart", "areaChart"), plain.replace("<c:axPos val=\"l\"/>", '<c:scaling><c:logBase val="10"/><c:min val="-5"/><c:max val="-9"/><c:orientation val="maxMin"/></c:scaling><c:majorUnit val="1e-9"/>')]) {
+    const { sheet } = await charted([["One", NUMBERS]], [[[4, 1], [10, 20], odd]]);
+    for (const c of sheet.charts) for (const [w, h] of [[480, 300], [20, 20], [1, 3000]]) await soon(async () => { const { out } = plot(now(c, () => ({ grid: sheet.grid, code: () => null })), w, h, measured); assert.ok(out.length < 200_000 && !/null|NaN/.test(JSON.stringify(out.map((m) => [m.x ?? 0, m.y ?? 0, m.w ?? 0, m.h ?? 0, m.points ?? 0]))), odd.slice(300, 700)); });
+  }
 });

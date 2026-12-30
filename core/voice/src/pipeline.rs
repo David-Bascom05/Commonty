@@ -88,7 +88,7 @@ mod tests {
     fn v() -> Vocabulary {
         Vocabulary {
             words: vec![],
-            corrections: vec![Correction { heard: "common tea".into(), written: "Commonty".into(), edited: 0, deleted: false }],
+            corrections: vec![Correction { heard: "common tea".into(), written: "Commonty".into(), edited: 0, deleted: false, learnt: false }],
         }
     }
 

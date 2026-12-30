@@ -494,10 +494,23 @@ Commonty decides; Bitwarden displays.
   Passwords is turned off. A folder or an entry that cannot be read just now
   stays as it was read last, and so do the folders of an organisation whose
   record does not read; only what is really gone goes.
+- An entry made, changed, put into Trash or deleted for good in a folder is kept
+  first and shown at once: in the device's saves, on this device alone
+  (`Saves::keep_here`), sealed like the copy of the folder it stands in. It is not
+  sent to the account's other devices or its storage, and like that copy it opens
+  with Commonty's unlock. Behind the window it goes into the folder: at once,
+  after each sync, after an unlock or a restart, with Passwords closed or turned
+  off too. Nobody waits for it, and nothing is said while it is on its way. What a
+  folder refuses (the person may no longer change it, or there is no room) comes
+  back once as an unfinished entry that says why, and so does what it did not take
+  in a day for another reason than that nobody answered or it is not ready
+  (`away::for_now`). Only moving an entry of one's
+  own into a folder waits for the folder: the own one goes when it is there.
 - A change says which version it was made on (`revisionDate`, as with one's own
   entries). Where somebody else changed the entry since, theirs stays and this
-  one goes beside it, named "(changed at the same time)"; into Trash, out of it
-  and deleted for good are refused then, to be looked at again.
+  one goes beside it, named "(changed at the same time)"; deleted for good is
+  refused then, to be looked at again. Several changes made here before the first
+  is in the folder are one change to it.
 - An entry in a folder is written by other people's devices, so its shape is
   checked when it is read as when it is written (`sharing::check`). One that does
   not pass is left out alone, the folder says how many are, and a save never
@@ -657,8 +670,9 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   and every other device's catalog was read, and if then no version of any
   entry names it, conflict copies and Trash included. An entry that cannot be
   read counts as naming it. Otherwise it stays until the next sync, and nobody
-  is told. A device that was away the whole time and put the entry back without
-  having told any box cannot be known of.
+  is told. An entry that is there has the files it names: one that is only in the
+  storage's history, which keeps what was deleted for at least 30 days, is
+  brought back after a sync while Passwords is open.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
@@ -762,9 +776,11 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   trash, conflicts at the top until resolved.
 - Edit any item type, TOTP codes shown live, password history.
 - Share a folder (the Files dialog), see who has it, stop sharing.
-- Generator: passwords (length, sets, ambiguity), passphrases (the EFF long
-  word list, shipped with the app), usernames; its defaults in
-  `settings.json`.
+- Generator: passwords (length, sets, ambiguity), passphrases (EFF's long
+  word list, shipped with the app: 7776 words, five unless asked, which is
+  about 65 bits; the app picks them from the system's random source, never the
+  page or the browser; with a capital and a digit where a site wants them),
+  usernames; its defaults in `settings.json`.
 - Sends: make, list, copy, delete.
 - Emergency access: grants made, requests to refuse, vaults given to me.
 - Import and export (Bitwarden JSON, plain or password-protected).

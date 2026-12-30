@@ -16,9 +16,12 @@ pub(super) struct Given {
     pub files: BTreeMap<String, Theirs>,
     #[serde(default)]
     pub pictures: BTreeSet<String>,
+    // a guest's: given to them since the last round, and not told of yet
+    #[serde(default)]
+    pub untold: bool,
 }
 
-const WRITE: u8 = 3;
+pub(super) const WRITE: u8 = 3;
 
 impl Seat {
     pub(super) fn level(&self) -> u8 {
@@ -41,6 +44,12 @@ impl Given {
     fn handed<'a>(&'a self, me: &'a str) -> impl Iterator<Item = &'a String> + 'a {
         let of = move |t: &Theirs| t.by == me || self.people.get(&t.by).is_some_and(|p| !p.guest && p.at(t.at).1 >= WRITE);
         self.files.iter().filter(move |f| of(f.1)).map(|f| f.0)
+    }
+
+    /// Who gave it: whoever of the team put the first of it there
+    pub(super) fn giver(&self) -> Option<&Seat> {
+        let theirs = self.files.values().filter_map(|f| Some((f.at, self.people.get(&f.by).filter(|p| !p.guest)?)));
+        theirs.min_by_key(|t| t.0).map(|t| t.1)
     }
 
     fn has_guest(&self) -> bool {
@@ -153,8 +162,9 @@ fn files_of(team: &str, project: &str, space: &str, peer: u64, held: Vec<(Name, 
 }
 
 /// One round of a project's namespace: what others put there read, and this
-/// device's part put. Whether anything of theirs came
-pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known, first: bool) -> Result<bool, String> {
+/// device's part put. Whether anything of theirs came. `first`: made now;
+/// `news`: what is found new is told of
+pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known, first: bool, news: bool) -> Result<bool, String> {
     let device = s.device();
     let ns = namespace(record, project);
     let team_of = |known: &Known| known.0.iter().find(|(_, s)| s.projects.contains_key(project)).map(|(t, _)| t.clone());
@@ -197,7 +207,9 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
     if shared.space.is_empty() {
         (shared.space, shared.me) = (record.into(), hex::encode(device.account_key()?));
     }
+    let whole = shared.whole;
     let g = shared.projects.entry(project.into()).or_default();
+    g.untold |= news && !whole && g.people.is_empty();
     (g.files, g.pictures) = (files, shown);
     came |= people(s, record, project, shared)?;
     let shared = &known.0[&team];
@@ -269,15 +281,16 @@ fn people(s: &Sitting, record: &str, project: &str, shared: &mut Shared) -> Resu
 pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Value, String> {
     let device = s.device();
     let team = s.memory(|o: &mut crate::Open| Some(o.ws.as_ref()?.teams.iter().find(|e| e.team.projects().iter().any(|p| p.id == project))?.team.id.clone())).flatten().ok_or("no such project")?;
-    let mut known = Known::read(device);
+    let began = Known::read(device);
+    let mut known = began.clone();
     let shared = known.0.get(&team).ok_or("A guest is added to a project of a team in a family or an organisation")?.clone();
     if make && !shared.projects.contains_key(project) {
         if !shared.writes() {
             return Err("You can read this project but not share it".into());
         }
         known.0.get_mut(&team).ok_or("no such team")?.projects.insert(project.into(), Given::default());
-        round(s, &shared.space, project, &mut known, true)?;
-        known.keep(device)?;
+        round(s, &shared.space, project, &mut known, true, false)?;
+        known.clone().keep_since(device, &began)?;
     }
     let given = known.0.get(&team).and_then(|s| s.projects.get(project));
     let all: Vec<_> = given.into_iter().flat_map(|g| &g.people).filter(|(_, p)| p.guest && p.level() >= WRITE).map(|(k, p)| serde_json::json!({ "key": k, "name": p.name })).collect();

@@ -1654,12 +1654,15 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blake3",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-ai",
  "commonty-ai-device",
  "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-pdf",
+ "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1820,6 +1823,7 @@ dependencies = [
 name = "commonty-app-files"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
@@ -1830,6 +1834,7 @@ dependencies = [
  "fuser",
  "hex",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "zeroize",
@@ -1938,6 +1943,7 @@ dependencies = [
  "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-web",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
@@ -1993,24 +1999,33 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-loopback",
  "commonty-music-cast",
  "commonty-music-core",
  "commonty-music-play",
  "commonty-music-store",
  "commonty-music-subsonic",
+ "commonty-shared-take",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
  "hex",
  "serde",
  "serde_json",
  "tauri",
  "tempfile",
+ "tokio",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
 ]
 
@@ -2054,6 +2069,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
+ "commonty-shared-notify",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-web",
@@ -2513,6 +2529,21 @@ dependencies = [
  "commonty-monty-api",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-drive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-storage",
+ "commonty-storage-core",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3038,6 +3069,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "p256 0.14.0",
+ "qrcode",
  "quick-xml",
  "rsa",
  "rustls",
@@ -3309,6 +3341,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-sim"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [
@@ -3411,6 +3447,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-storage-sim"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-drive",
+ "commonty-sim",
+ "commonty-storage",
+ "commonty-storage-core",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-translate"
 version = "0.1.0"
 dependencies = [
@@ -3498,6 +3547,8 @@ dependencies = [
 name = "commonty-voice-portal"
 version = "0.1.0"
 dependencies = [
+ "commonty-voice",
+ "libc",
  "serde",
  "zbus",
 ]

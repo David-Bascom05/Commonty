@@ -94,13 +94,14 @@ fn a_request_leaves_at_once_though_a_sync_has_the_storage() {
 /// Only a page the answer itself cites is given to the browser
 #[test]
 fn a_source_opens_and_no_other_address_does() {
+    commonty_app_ai::register();
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
     let (chat, id, other) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
     let record = |id: &str, sources: serde_json::Value| json!({ "id": id, "role": "assistant", "parts": [{ "type": "text", "text": "x https://evil.example/" }], "at": 1, "sources": sources }).to_string();
-    d.saves("ai").save_now(&format!("ai/chats/{chat}/{id}"), record(&id, json!([{ "url": "https://a.example/1", "title": "One" }])).as_bytes(), None).unwrap();
-    d.saves("ai").save_now(&format!("ai/chats/{chat}/{other}"), record(&other, json!([])).as_bytes(), None).unwrap();
+    d.saves("ai").save(&format!("ai/chats/{chat}/{id}"), record(&id, json!([{ "url": "https://a.example/1", "title": "One" }])).as_bytes(), None).unwrap();
+    d.saves("ai").save(&format!("ai/chats/{chat}/{other}"), record(&other, json!([])).as_bytes(), None).unwrap();
     let open = |id: &str, url: &str| handle(&d, &json!({ "do": "openSource", "chat": chat, "id": id, "url": url }));
     assert_eq!(open(&id, "https://a.example/1").unwrap(), json!({ "open": "https://a.example/1" }));
     for (id, url) in [(&id, "https://evil.example/"), (&id, "https://a.example/1?q=secret"), (&other, "https://a.example/1")] {
@@ -149,6 +150,18 @@ fn a_file_given_to_a_chat_is_told_to_the_provider_and_kept_with_its_question() {
     let next = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
     assert!(next.len() == 3 && next[0] == first[0] && next[2].contains("and the lamp?"), "{next:?}");
     done(&r["chat"]);
+    // a picture goes itself, to who answers, and with later questions
+    let pic = json!({ "mime": "image/jpeg", "data": "QUJD" });
+    let r = ok(json!({ "do": "send", "text": "what is it?", "images": [pic], "pin": pin }));
+    let first = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert!(first[0].contains("data:image/jpeg;base64,QUJD"), "{first:?}");
+    done(&r["chat"]);
+    ok(json!({ "do": "send", "chat": r["chat"], "parent": r["answer"], "text": "and beside it?", "pin": pin }));
+    let next = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert_eq!(next[0], first[0]);
+    done(&r["chat"]);
+    let pics: Vec<Value> = (0..21).map(|_| pic.clone()).collect();
+    assert!(handle(&d, &json!({ "do": "send", "text": "x", "images": pics, "pin": pin })).unwrap_err().contains("at most 20"));
     let many: Vec<Value> = (0..11).map(|_| file.clone()).collect();
     assert!(handle(&d, &json!({ "do": "send", "text": "x", "files": many, "pin": pin })).unwrap_err().contains("at most 10"));
     d.lock(Why::Asked);

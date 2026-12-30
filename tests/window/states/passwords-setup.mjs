@@ -3,7 +3,7 @@
 //   node states/passwords-setup.mjs <app/web> <chromium>
 // The app's own page with made-up answers; nothing is asked of any network.
 import assert from "node:assert/strict";
-import { browser, page, serve } from "../corner.mjs";
+import { SETTLES, browser, page, serve } from "../corner.mjs";
 
 const APP = (already, closed = false, away = []) => `(() => {
   window.__did = 0; let up = ${already}, open = ${!closed};
@@ -35,7 +35,7 @@ const row = `[...document.querySelectorAll(".pw-set c-row")].find((x) => x.textC
 const answer = (words) => `[...document.querySelectorAll(".c-popup button")].find((x) => x.textContent.trim() === "${words}")`;
 let failed = 0;
 const test = async (name, already, run, closed, away) => {
-  const p = await page(b, { width: 1280, height: 800, script: APP(already, closed, away) });
+  const p = await page(b, { width: 1280, height: 800, script: SETTLES + APP(already, closed, away) });
   const press = async (what, words) => { await p.until(what, words); await p.run(`(() => { const x = ${what}; (x.querySelector("button") ?? x).click(); })()`); };
   try {
     await p.open(site.url);
@@ -45,7 +45,7 @@ const test = async (name, already, run, closed, away) => {
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
   await p.close();
 };
-const wait = (p) => p.run("new Promise((r) => setTimeout(r, 300))");
+const wait = (p) => p.settled();
 for (const [from, to, button] of [["the first screen", "passwords", first], ["the settings", "passwordsSettings", row]]) {
   await test(`asked first, from ${from}`, false, async (p, press) => {
     await p.run(`import("./app.js").then((m) => { m.go("${to}"); })`);
@@ -89,7 +89,10 @@ await test("open without what is kept: only as chosen, and said", false, async (
   await ask(p, press, "window.__uncounted = true");
   await p.until(`${over}?.textContent.includes("to keep your unfinished entries and the passwords you made lately")`, "asked, where they cannot be counted");
   await press(second("Open without them"), "Open without them");
-  await p.until(`document.querySelector("c-toast, .c-toast, .toast")?.textContent.includes("2 unfinished entries and the passwords you made lately on this device are gone.")`, "what is gone, said");
+  const said = `!!document.querySelector(".c-toasts")?.textContent.includes("2 unfinished entries and the passwords you made lately on this device are gone.")`;
+  await p.until(said, "what is gone, said");
+  await new Promise((r) => setTimeout(r, 5000));
+  assert.ok(await p.run(said), "long enough to be read");
   assert.equal(await p.run(`!!${over}`), false);
 }, true);
 await test("what nothing opens is said before it goes, and Cancel leaves it", false, async (p, press) => {

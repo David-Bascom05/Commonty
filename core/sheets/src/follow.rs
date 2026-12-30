@@ -1,7 +1,7 @@
 //! Cells cut and put elsewhere: every formula goes on meaning the same cells,
 //! as in Excel. An area that was cut whole goes along; one that lost its first
 //! or its last rows (or columns) reaches to where they are now
-use crate::formula::{cell, cut, letters, Area, Coord, Part, ROWS};
+use crate::formula::{cell, cut, letters, Area, Coord, Part, COLUMNS, ROWS};
 
 pub(crate) struct Move {
     pub(crate) from: (usize, Area),
@@ -50,6 +50,15 @@ fn reach((first, last): (u32, u32), (from, to): (u32, u32), by: i64) -> Option<(
     }
 }
 
+/// What becomes of the cells of an area that a formula means
+pub(crate) enum To {
+    Same,
+    Now(usize, Area),
+    Gone,
+}
+/// Told the sheet, the area, and whether it is whole rows or columns, `A:C`
+pub(crate) type By<'a> = &'a dyn Fn(usize, Area, bool) -> To;
+
 /// The sheets, as a formula names them
 pub(crate) struct Sheets<'a> {
     pub(crate) find: &'a dyn Fn(&str) -> Option<usize>,
@@ -58,7 +67,7 @@ pub(crate) struct Sheets<'a> {
 
 /// A formula's text once cells were moved. `was` and `is`: the sheet it stood
 /// on, and the one it stands on now. None where nothing in it changes
-pub(crate) fn followed(s: &str, (was, is): (usize, usize), sheets: &Sheets, by: Option<&Move>) -> Option<String> {
+pub(crate) fn followed(s: &str, (was, is): (usize, usize), sheets: &Sheets, by: By) -> Option<String> {
     let parts = cut(s)?;
     let text = |i: usize| parts.get(i).map_or("", |p| &s[p.from..p.to]);
     let past = |mut i: usize| {
@@ -77,10 +86,28 @@ pub(crate) fn followed(s: &str, (was, is): (usize, usize), sheets: &Sheets, by: 
     let (mut out, mut i, mut other) = (String::with_capacity(s.len() + 16), 0, false);
     while i < parts.len() {
         let Some((sheet, a, mut next)) = one(i) else {
-            // whole columns and rows stay where they are, on their sheet
-            if parts[i].part == Part::Whole && was != is && !(i > 0 && parts[..i].iter().rfind(|p| p.part != Part::Space).is_some_and(|p| p.part == Part::Sheet)) {
-                out.push_str(&(sheets.name)(was));
-                other = true;
+            let (sheet, at) = if parts[i].part == Part::Sheet { (text(i), past(i + 1)) } else { ("", i) };
+            if let Some(a) = parts.get(at).filter(|p| p.part == Part::Whole).and_then(|_| lines(text(at))) {
+                let own = if sheet.is_empty() { Some(was) } else { named(sheet).and_then(|n| (sheets.find)(&n)) };
+                let new = match own.map_or(To::Same, |s| by(s, a.2, true)) {
+                    To::Same => None,
+                    To::Gone => Some("#REF!".to_string()),
+                    To::Now(_, n) => Some(written(a, n)),
+                };
+                other = other || new.is_some();
+                match new {
+                    Some(new) => { out.push_str(sheet); out.push_str(&new); }
+                    None => {
+                        // on their sheet still
+                        if sheet.is_empty() && was != is {
+                            out.push_str(&(sheets.name)(was));
+                            other = true;
+                        }
+                        (i..=at).for_each(|i| out.push_str(text(i)));
+                    }
+                }
+                i = at + 1;
+                continue;
             }
             out.push_str(text(i));
             i += 1;
@@ -96,7 +123,17 @@ pub(crate) fn followed(s: &str, (was, is): (usize, usize), sheets: &Sheets, by: 
         let own = if sheet.is_empty() { Some(was) } else { named(sheet).and_then(|n| (sheets.find)(&n)) };
         let n = |c: Coord| c.n as u32;
         let area = Area { top: n(a.0).min(n(b.0)), left: n(a.1).min(n(b.1)), bottom: n(a.0).max(n(b.0)), right: n(a.1).max(n(b.1)) };
-        let new = own.and_then(|s| by.and_then(|m| m.after(s, area)));
+        let new = match own.map_or(To::Same, |s| by(s, area, false)) {
+            To::Same => None,
+            To::Now(s, a) => Some((s, a)),
+            To::Gone => {
+                out.push_str(sheet);
+                out.push_str("#REF!");
+                other = true;
+                i = next;
+                continue;
+            }
+        };
         if new.is_none() && (was == is || !sheet.is_empty()) {
             (i..next).for_each(|i| out.push_str(text(i)));
             i = next;
@@ -122,6 +159,27 @@ pub(crate) fn followed(s: &str, (was, is): (usize, usize), sheets: &Sheets, by: 
     other.then_some(out)
 }
 
+// "$A:C" or "1:3": its two places as they are written, whether they are rows, and their cells
+type Lines = ((Coord, Coord), bool, Area);
+fn lines(s: &str) -> Option<Lines> {
+    let (a, b) = s.split_once(':')?;
+    let one = |s: &str| {
+        let n = s.trim_start_matches('$');
+        let rows = n.starts_with(|c: char| c.is_ascii_digit());
+        let (r, c, _) = cell(if rows { format!("A{n}") } else { format!("{n}1") }.as_bytes())?;
+        Some((Coord { fixed: s.starts_with('$'), n: if rows { r.n } else { c.n } }, rows))
+    };
+    let ((a, rows), (b, _)) = (one(a)?, one(b)?);
+    let (x, y) = (a.n.min(b.n) as u32, a.n.max(b.n) as u32);
+    Some(((a, b), rows, if rows { Area { top: x, bottom: y, left: 0, right: COLUMNS - 1 } } else { Area { left: x, right: y, top: 0, bottom: ROWS - 1 } }))
+}
+fn written(((a, b), rows, _): Lines, now: Area) -> String {
+    let (x, y) = if rows { (now.top, now.bottom) } else { (now.left, now.right) };
+    let (x, y) = if a.n <= b.n { (x, y) } else { (y, x) };
+    let one = |k: Coord, n: u32| format!("{}{}", if k.fixed { "$" } else { "" }, if rows { (n + 1).to_string() } else { letters(n) });
+    format!("{}:{}", one(a, x), one(b, y))
+}
+
 fn corner((r, c): (Coord, Coord), (row, column): (u32, u32)) -> String {
     let mark = |k: Coord| if k.fixed { "$" } else { "" };
     debug_assert!(row < ROWS);
@@ -129,7 +187,7 @@ fn corner((r, c): (Coord, Coord), (row, column): (u32, u32)) -> String {
 }
 
 // a sheet's name in small letters; None for another file's, and for several sheets
-fn named(s: &str) -> Option<String> {
+pub(crate) fn named(s: &str) -> Option<String> {
     let s = s.strip_suffix('!')?;
     let s = s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).map_or(s.to_string(), |s| s.replace("''", "'"));
     (!s.contains([':', '['])).then(|| s.to_lowercase())
@@ -137,5 +195,6 @@ fn named(s: &str) -> Option<String> {
 
 /// A sheet's name before a cell: in quotes but where none can be needed
 pub(crate) fn before(name: &str) -> String {
-    if name.len() > 3 && name.bytes().all(|c| c.is_ascii_alphabetic()) { format!("{name}!") } else { format!("'{}'!", name.replace('\'', "''")) }
+    let word = name.eq_ignore_ascii_case("true") || name.eq_ignore_ascii_case("false");
+    if name.len() > 3 && !word && name.bytes().all(|c| c.is_ascii_alphabetic()) { format!("{name}!") } else { format!("'{}'!", name.replace('\'', "''")) }
 }

@@ -394,3 +394,5 @@ goes with the space's next round, also after a restart.
 | a newer file of the name goes in place of the one shown | its size and time are compared too | the same |
 | taking back is lost when the network goes | it is kept until the space has it | the same |
 | a refused file counts as given | its row says why until the person answers | `a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other` (`app/org`) |
+| a refused file is tried again by every restart, and its refusal told again | why it was refused is kept with it: its row is there at once, and it is tried when the person says so | `a_refused_file_is_not_tried_again_by_a_restart` (`app/org`) |
+| a space with no room is tried for ever and nobody is told | Files has one line for the space for as long as it is full, "acme is full. film.mp4 waits here."; each round tries again, nothing is thrown away, and files for other spaces go | `a_file_for_a_full_space_waits_and_goes_once_there_is_room` (`app/org`) |

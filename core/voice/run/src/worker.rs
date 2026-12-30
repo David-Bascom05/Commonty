@@ -271,6 +271,7 @@ impl Worker {
         if send(&mut stdin, &Ask::Init(self.init.clone())).is_err() {
             let _ = child.kill();
             let _ = child.wait();
+            self.ended.lock().unwrap_or_else(|e| e.into_inner()).push(child.id());
             self.processor_only.store(true, Relaxed);
             return Err(Error::Engine("the engine process did not take its start-up".into()));
         }

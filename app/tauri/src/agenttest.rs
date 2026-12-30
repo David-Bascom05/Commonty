@@ -44,6 +44,7 @@ pub fn start() {
         return;
     }
     ON.store(true, Ordering::SeqCst);
+    commonty_app_device::outside::shut();
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(900));
         eprintln!("agent test: no verdict within fifteen minutes");
@@ -478,15 +479,15 @@ fn from_a_folder(t: &T) {
     saved("42");
     t.click(".fs-act button[aria-label=\"Files settings\"]", "");
     t.click(".fs-pane c-button button", "On this computer");
-    t.click(".fs-watched c-button button", "Add a folder");
-    t.shows("the folder, by its name", "[...document.querySelectorAll('.fs-watched-line span')].map((s) => s.textContent).join() === 'Trip'");
+    t.click("[data-part=folders] c-button button", "Add a folder");
+    t.shows("the folder, by its name", "!!document.querySelector('[data-part=folders] button[aria-label=\"Stop taking new files from Trip\"]')");
     t.wait("what is in it is in Files", 60, || is("42", 1));
-    t.shows("it says so", "document.querySelector('.fs-watched').textContent.includes('Last looked')");
+    t.shows("it says so", "document.querySelector('[data-part=folders]').textContent.includes('Last looked')");
     saved("42, paid");
-    t.click(".fs-watched c-button button", "Look now");
+    t.click("[data-part=folders] c-button button", "Look");
     t.wait("changed there: the next version", 60, || is("42, paid", 2));
-    t.click(".fs-watched-stop", "Stop");
-    t.shows("no longer looked through", "!document.querySelector('.fs-watched-line') && document.querySelector('.fs-watched').textContent.includes('No folders yet')");
+    t.click("[data-part=folders] button[aria-label^=Stop]", "Stop");
+    t.shows("no longer looked through", "!document.querySelector('[data-part=folders] button[aria-label^=Stop]') && document.querySelector('[data-part=folders]').textContent.includes('No folders yet')");
     if !is("42, paid", 2) || !commonty_storage::kept::read(&at).is_ok_and(|b| b.as_deref() == Some(&b"42, paid"[..])) { fail("stopping the folder changed a file".into()); }
     t.click("c-settings .to button", "Files");
     t.shows("the list", "document.querySelector('.fs-list .fs-row')");
@@ -721,6 +722,30 @@ fn steps(t: &T) {
     let _ = std::fs::write(&go, b"");
     t.answer(&format!("{} wants to use Git", t.term()), false);
     t.finish("stopped, then asked again and said no to", e, false);
+
+    // typed in a draft, and the computer locks at once: the last words are
+    // there after the unlock, from the window through its own save
+    t.eval("import('./app.js').then((a) => a.go('compose'));");
+    t.typed("#compose-body", "half a");
+    let draft = || {
+        let d = t.device();
+        let kept = d.saves("mail");
+        let names = kept.names("mail/drafts/").unwrap_or_default();
+        names.iter().filter_map(|n| kept.read(n).ok()?).map(|x| String::from_utf8_lossy(&x.bytes).into_owned()).collect::<String>()
+    };
+    t.wait("a draft typed in the window is saved", 60, || draft().contains("half a"));
+    t.eval("(() => { const e = document.querySelector('#compose-body'); e.value = 'half a sentence'; e.dispatchEvent(new Event('input', { bubbles: true })); })();");
+    let began = Instant::now();
+    crate::leaving::lock(&t.app, Why::SystemLocked);
+    let took = began.elapsed();
+    if t.device().session().is_some() {
+        fail("the computer locked and the app did not".into());
+    }
+    t.unlock_in_the_window();
+    if !draft().contains("half a sentence") {
+        fail(format!("the last words before the lock are gone (it took {took:?}): {}", draft()));
+    }
+    mark(&format!("the last words typed before the computer locked are kept (the lock took {} ms)", took.as_millis()));
 
     // locking ends every connection and approval
     let app = t.app.clone();

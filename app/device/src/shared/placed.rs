@@ -32,6 +32,30 @@ pub(super) struct Beside {
     /// the kept file this one was saved over: it goes first
     after: Option<String>,
     pub(super) lost: Option<Lost>,
+    /// why the space refused it: not tried until the person says so
+    #[serde(default)]
+    pub(super) refused: Option<String>,
+    /// the space had no room for it: it is tried with every round
+    #[serde(default)]
+    pub(super) full: bool,
+}
+
+/// A kept file its space refused, for its row in Files
+pub(crate) struct Refused {
+    pub(crate) kept: String,
+    pub(crate) space: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) why: String,
+}
+
+/// A space with no room, and what waits here for it: the kept file's name to
+/// the file's
+pub(crate) struct Full {
+    pub(crate) record: String,
+    pub(crate) files: BTreeMap<String, String>,
+    // the first that found no room
+    first: String,
 }
 
 /// Its file is not there any more; `now`: the name it has since
@@ -120,6 +144,59 @@ impl Device {
             s.memory(|k: &mut Known| k.0.insert(kept.into(), b));
         }
         Ok(())
+    }
+
+    /// `kept` is known by another thing. On a disk that takes no more it is
+    /// known until the app is locked
+    pub(super) fn note_beside(&self, kept: &str, change: impl FnOnce(&mut Beside)) {
+        let was = self.beside(kept);
+        let mut b = was.clone();
+        change(&mut b);
+        if b == was { return; }
+        if let Err(e) = self.keep_beside(kept, b.clone()) {
+            eprintln!("shared: what is known of a kept file is not stored: {e}");
+            if let Some(s) = self.this_sitting() { s.memory(|k: &mut Known| k.0.insert(kept.into(), b)); }
+        }
+    }
+
+    /// Why the space refused `kept`, if it did
+    pub(super) fn refused_why(&self, kept: &str) -> Option<String> {
+        self.beside(kept).refused
+    }
+
+    /// Those the spaces refused
+    pub(crate) fn space_refused(&self) -> Result<Vec<Refused>, String> {
+        Ok(self.space_all()?.into_iter().filter_map(|w| self.refused_why(&w.kept).map(|why| Refused { kept: w.kept, space: w.record, name: w.name, size: w.size, why })).collect())
+    }
+
+    /// The space the file kept at `path` is for
+    pub(super) fn space_of(&self, path: &std::path::Path) -> Option<String> {
+        let kept = path.file_name()?.to_str()?;
+        self.space_all().ok()?.into_iter().find(|w| w.kept == kept).map(|w| w.record)
+    }
+
+    /// The spaces with no room, and all that waits for each
+    pub(crate) fn space_full(&self) -> Result<Vec<Full>, String> {
+        let mut full: Vec<Full> = Vec::new();
+        let all = self.space_all()?;
+        for w in &all {
+            if self.beside(&w.kept).full && !full.iter().any(|f| f.record == w.record) {
+                full.push(Full { record: w.record.clone(), files: BTreeMap::new(), first: w.name.clone() });
+            }
+        }
+        if full.is_empty() { return Ok(full); }
+        for w in all {
+            let b = self.beside(&w.kept);
+            if b.lost.is_some() || b.refused.is_some() { continue; }
+            if let Some(f) = full.iter_mut().find(|f| f.record == w.record) { f.files.insert(w.kept, w.name); }
+        }
+        full.retain(|f| !f.files.is_empty());
+        Ok(full)
+    }
+
+    /// The same for Files, one of each by name
+    pub(crate) fn space_full_said(&self) -> Result<Vec<Value>, String> {
+        Ok(self.space_full()?.into_iter().map(|f| json!({ "space": f.record, "name": f.first, "count": f.files.len() })).collect())
     }
 
     // the kept file itself is gone: sent, or let go

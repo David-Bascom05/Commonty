@@ -31,6 +31,7 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
+use crate::groups::{self, Groups, GROUPS};
 use crate::labels::{self, Labels, LABELS};
 use crate::later::{self, Later, LATER};
 use crate::signature::{self, Signature, SIGNATURE};
@@ -161,10 +162,11 @@ pub(crate) fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
             return Ok(raw);
         }
     }
-    let raw = d.get_file(&file).map_err(|err| {
+    let read = crate::drafts::saves(d).read(&file);
+    let raw = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         NOT_HERE.to_string()
-    })?;
+    })?.bytes;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
@@ -277,7 +279,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), starred: labels::starred(e, whole), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
             }).collect(),
             unread: lists::unread(c, &awake),
             addresses: Vec::new(),
@@ -304,7 +306,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
 const LOOKED: usize = 100;
 
 // a message of the list, as the person may open it: not one deleted
-fn entry_in(d: &Device, list: &[&Entry], id: &str) -> Result<Entry, String> {
+pub(crate) fn entry_in(d: &Device, list: &[&Entry], id: &str) -> Result<Entry, String> {
     let e = *list.iter().find(|e| e.id == id).ok_or("no such message")?;
     if d.with_client(|c| Ok(lists::gone(c, e)))? {
         return Err("no such message".into());
@@ -379,6 +381,7 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         start: String::new(),
         snoozed: None,
         back: None,
+        starred: e.starred(),
     }
 }
 
@@ -420,9 +423,14 @@ pub trait MailExt {
     fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>;
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
+    #[cfg(not(target_os = "android"))]
+    fn save_attachments(&self, id: &str, into: &Path) -> Result<usize, String>;
+    #[cfg(any(test, target_os = "android"))]
+    fn zipped_attachments(&self, id: &str) -> Result<(String, Vec<u8>, usize), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn attachment_part(&self, id: &str, index: usize, start: u64, len: u64) -> Result<Played, String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
+    fn mail_page(&self, id: &str, when: &str, pictures: bool) -> Result<String, String>;
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
 }
@@ -675,7 +683,7 @@ impl MailExt for Device {
                     judged.push(id.clone());
                 }
                 keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account, marks)?;
-                said.insert(id.clone(), message::text_of(&opened.raw));
+                said.insert(id.clone(), message::searched(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
@@ -763,12 +771,12 @@ impl MailExt for Device {
         if spam.is_some() {
             let account = self.account_key()?;
             let (index, _) = lists::here(self, &last_list(self, &account))?;
+            let ids: std::collections::HashSet<&String> = ids.iter().collect();
             for e in index.all().into_iter().filter(|e| ids.contains(&e.id)) {
                 raws.insert(e.id.clone(), raw_of(self, e).unwrap_or_default());
             }
         }
-        let one = |index: &mut Index, id: &String, changed: &mut Vec<String>| {
-            let e = index.get_mut(id).ok_or("no such message")?;
+        let one = |e: &mut Entry, changed: &mut Vec<String>| {
             let before = e.clone();
             // the filter would learn from the member's own words
             if e.sent && spam.is_some() && (spam == Some(true) || e.spam != Some(true)) {
@@ -797,15 +805,15 @@ impl MailExt for Device {
                 e.labels.retain(|l| l != "filtered");
             }
             if *e != before {
-                changed.push(id.clone());
+                changed.push(e.id.clone());
             }
-            Ok((was, guessed, spam_text(e, raws.get(id).map_or(&[][..], Vec::as_slice))))
+            Ok((was, guessed, spam_text(e, raws.get(&e.id).map_or(&[][..], Vec::as_slice))))
         };
         let mut all = |index: &mut Index| {
             changed.clear();
-            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id, &mut changed)).partition(Result::is_ok);
+            let (done, not): (Vec<_>, Vec<_>) = lists::those(index, ids).map(|e| one(e, &mut changed)).partition(Result::is_ok);
             match not.into_iter().find_map(Result::err) {
-                Some(why) if done.is_empty() => Err(why),
+                why if done.is_empty() && !ids.is_empty() => Err(why.unwrap_or_else(|| "no such message".into())),
                 _ => Ok(done.into_iter().flatten().collect::<Vec<_>>()),
             }
         };
@@ -837,7 +845,7 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on, now } => return crate::drafts::save(self, id, text, on.as_deref(), *now),
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }
@@ -875,7 +883,7 @@ impl MailExt for Device {
                     false
                 });
                 let looks = records::settled::<Labels>(self, LABELS);
-                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Later>(self, LATER);
+                let signed = records::settled::<Signature>(self, SIGNATURE) | records::settled::<Groups>(self, GROUPS) | records::settled::<Later>(self, LATER);
                 let changed = filed || looks || signed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
@@ -886,7 +894,7 @@ impl MailExt for Device {
                 let all = index.all();
                 let mut e = entry_in(self, &all, id)?;
                 let raw = raw_of(self, &e)?;
-                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::text_of(&raw))]);
+                let mut said = std::collections::BTreeMap::from([(e.id.clone(), message::searched(&raw))]);
                 if !quietly && !e.read && !behind {
                     arrived::settled(self, std::slice::from_ref(id));
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
@@ -898,14 +906,14 @@ impl MailExt for Device {
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
                 let (late, now) = (records::here::<Later>(self, LATER), records::now());
-                let entry = MailEntry { conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
+                let entry = MailEntry { starred: labels::starred(&e, whole), conversation: ids_of(whole), snoozed: late.asleep(&e, now), back: late.back(&e, now), ..seen(self, &e) };
                 let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
                     entry: view(m),
                     // (one not readable here says who and when)
                     start: raw_of(self, m).map(|raw| {
-                        said.insert(m.id.clone(), message::text_of(&raw));
+                        said.insert(m.id.clone(), message::searched(&raw));
                         start_of(&raw)
                     }).unwrap_or_default(),
                 }).collect();
@@ -919,11 +927,13 @@ impl MailExt for Device {
                     text: shown.text,
                     html: shown.html,
                     links: shown.links,
+                    unsubscribe: shown.unsubscribe,
                     parts: shown.parts,
                     emoji: shown.emoji,
                     attachments: shown.attachments,
                     token: self.files_token()?,
                     blocked: shown.blocked,
+                    pictures: if e.spam == Some(true) { 0 } else { shown.remote.len() },
                     note: shown.note,
                     people,
                     answer,
@@ -956,8 +966,7 @@ impl MailExt for Device {
                 lists::change(self, |index| {
                     let mut any = false;
                     // one of several that is gone meanwhile is passed over
-                    for id in ids {
-                        let Some(e) = index.get_mut(id) else { continue };
+                    for e in lists::those(index, ids) {
                         any = true;
                         e.labels.retain(|l| l != label);
                         if *on {
@@ -968,6 +977,10 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
+            Mail::Star { ids, on } => {
+                labels::star(self, ids, *on)?;
+                json!({ "ok": true })
+            }
             Mail::Snooze { emails } => json!({ "was": later::snooze(self, emails)? }),
             Mail::Signature => json!(signature::shown(self)),
             Mail::SignatureSave { text } => {
@@ -976,6 +989,15 @@ impl MailExt for Device {
             }
             Mail::SignatureDrop { text } => {
                 signature::drop_copy(self, text)?;
+                json!({ "ok": true })
+            }
+            Mail::Groups => json!(groups::all(self)),
+            Mail::GroupSave { id, name, people } => {
+                groups::save(self, id.as_deref(), name, people)?;
+                json!({ "ok": true })
+            }
+            Mail::GroupDelete { id } => {
+                groups::let_go(self, id)?;
                 json!({ "ok": true })
             }
             Mail::LabelColour { label, colour } => {
@@ -1019,6 +1041,10 @@ impl MailExt for Device {
                 crate::drafts::send_at(self, id, *when, confirm)?;
                 json!({ "ok": true })
             }
+            Mail::SendSoon { id, confirm } => {
+                crate::drafts::pressed(self, id, confirm.as_ref())?;
+                json!({ "ok": true })
+            }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
             Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
@@ -1030,7 +1056,11 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
-            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
+            Mail::RuleRun { rule } => {
+                let (count, run) = crate::rules::run(self, rule.clone())?;
+                json!({ "count": count, "run": run })
+            }
+            Mail::RuleUndo { run } => json!({ "count": crate::rules::undo(self, *run)? }),
             Mail::FolderRemove { folder } => {
                 let (folders, was) = crate::folders::remove(self, folder)?;
                 json!({ "folders": folders, "was": was })
@@ -1052,11 +1082,12 @@ impl MailExt for Device {
                 let (name, bytes) = self.attachment(id, *index)?;
                 json!(commonty_app_core::commands::view(&name, &bytes))
             }
+            Mail::Pictures { id } => crate::pictures::of(self, id)?,
             Mail::AttachPasted { files, pasted } => {
                 let bytes = |p: &commonty_app_core::commands::Pasted| Ok((p.name.clone(), base64::engine::general_purpose::STANDARD.decode(&p.base64).map_err(|e| e.to_string())?));
                 self.attach_files(files, pasted.iter().map(bytes).collect::<Result<_, String>>()?)?
             }
-            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
+            Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::SaveAll { .. } | Mail::OpenLink { .. } | Mail::Print { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::People => {
@@ -1152,6 +1183,27 @@ impl MailExt for Device {
         f(&raw_of(self, &entry_in(self, &index.all(), id)?)?)
     }
 
+    /// A message as a page for paper, under who it is from and to and `when`
+    /// it came. `pictures`: with those on other servers that the person has
+    /// shown in it now
+    fn mail_page(&self, id: &str, when: &str, pictures: bool) -> Result<String, String> {
+        let account = self.account_key()?;
+        let e = entry_in(self, &lists::here(self, &last_list(self, &account))?.0.all(), id)?;
+        let (raw, v) = (raw_of(self, &e)?, seen(self, &e));
+        let came = if pictures { crate::pictures::shown(self, id) } else { Default::default() };
+        let (shown, people) = (message::show_with(&raw, &came), message::people(&raw));
+        // as over an open message: an address that dresses up as another is said alone
+        let mut from = if v.from_address.is_empty() || v.from == v.from_address { v.from.clone() } else if v.spoofed { v.from_address.clone() } else { format!("{} <{}>", v.from, v.from_address) };
+        if v.label == "unverified" || v.label == "unchecked" {
+            from += " (sender not verified)";
+        }
+        let to = if people.to.is_empty() { v.to.clone() } else { people.to.join(", ") };
+        let files = shown.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+        let all = [("From", from), ("To", to), ("Cc", people.cc.join(", ")), ("Bcc", people.bcc.join(", ")), ("Date", when.chars().take(80).collect()), ("Attached", files)];
+        let said: Vec<_> = all.into_iter().filter(|(_, s)| !s.is_empty()).collect();
+        Ok(message::print_page(if v.subject.is_empty() { "(no subject)" } else { &v.subject }, &said, &shown))
+    }
+
     /// The name an attachment is offered to be saved under
     #[cfg(not(target_os = "android"))]
     fn attachment_name(&self, id: &str, index: usize) -> Result<String, String> {
@@ -1163,6 +1215,38 @@ impl MailExt for Device {
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
         commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
+    }
+
+    /// All of a message's, in the folder the person picked, each beside what is
+    /// there already. Answers how many
+    #[cfg(not(target_os = "android"))]
+    fn save_attachments(&self, id: &str, into: &Path) -> Result<usize, String> {
+        let all = self.with_message(id, |raw| Ok(message::attachments(raw)))?;
+        for (name, bytes) in &all {
+            commonty_app_core::files::add_file(into, name, bytes)?;
+        }
+        Ok(all.len())
+    }
+
+    /// All of a message's as one zip, named as its subject: that name, the zip
+    /// and how many are in it. Kept as they are, not packed smaller: most are
+    /// already
+    #[cfg(any(test, target_os = "android"))]
+    fn zipped_attachments(&self, id: &str) -> Result<(String, Vec<u8>, usize), String> {
+        let account = self.account_key()?;
+        let subject = view(&entry_in(self, &lists::here(self, &last_list(self, &account))?.0.all(), id)?).subject;
+        let all = self.with_message(id, |raw| Ok(message::attachments(raw)))?;
+        let as_is = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let (mut out, mut had) = (zip::ZipWriter::new(std::io::Cursor::new(Vec::new())), std::collections::HashSet::new());
+        for (name, bytes) in &all {
+            // (a disk may take "A.txt" and "a.txt" for one)
+            let name = (1..).map(|n| commonty_app_core::files::numbered(name, n)).find(|n| had.insert(n.to_lowercase())).unwrap_or_default();
+            out.start_file(name, as_is).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut out, bytes).map_err(|e| e.to_string())?;
+        }
+        let bytes = out.finish().map_err(|e| e.to_string())?.into_inner();
+        let name = if subject.trim().is_empty() { "Attachments".into() } else { subject };
+        Ok((message::safe_file_name(&format!("{}.zip", name.chars().take(80).collect::<String>())), bytes, all.len()))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them

@@ -144,7 +144,7 @@ impl Device {
                 return;
             }
             // the apps' saves that are due go into storage first (saves.rs)
-            self.give_saves();
+            let saves_wait = self.give_saves();
             let Ok((writes, count, unsent, waiting, stored)) = self.with_client_mut_bg(|c| {
                 c.upload_elsewhere = true;
                 let writes = c.writes();
@@ -164,7 +164,7 @@ impl Device {
                 wait = 0;
                 self.reclaim_cache(&mut unsure, &mut kept);
                 self.look_a_while(&mut look, !unsure.is_empty(), || writes.now().count != count);
-                writes.wait(count, Duration::from_secs(5));
+                writes.wait(count, Duration::from_secs(if saves_wait { 1 } else { 5 }));
                 continue;
             }
             self.gather(&writes, not_before);
@@ -478,14 +478,19 @@ impl Device {
     /// sent after the next unlock. False when something still waits
     pub fn send_before_close(&self, most: Duration) -> bool {
         crate::hooks::closing(self);
+        let began = Instant::now();
         if self.sender.status().error.is_none() {
             let d = self.clone();
             let _ = crate::reads::within(most, move || {
                 d.give_all_saves();
+                crate::held::give_all(&d);
+                while crate::held::waits(&d) && d.this_sitting().is_some() && began.elapsed() < most {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Ok(())
             });
         }
-        let unsent = || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
+        let unsent = || crate::held::waits(self) || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
         // with the last send failed (offline) there is nothing to wait for
         if !unsent() || self.sender.status().error.is_some() {
             return !unsent();

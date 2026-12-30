@@ -6,7 +6,7 @@
 use crate::lists::{self, List};
 use crate::mail::{message_file, INDEX};
 use crate::texts;
-use commonty_app_core::message;
+use commonty_app_core::message::{self, FILES};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_mail::index::Entry;
@@ -64,6 +64,8 @@ pub(crate) fn of_text(text: &str) -> String {
         !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
             && (!c.is_control() || c.is_whitespace())
     };
+    // (not what its files are called)
+    let text = text.split(FILES).next().unwrap_or_default();
     let (mut out, mut n) = (String::new(), 0);
     for word in text.lines().filter(|l| !l.starts_with('>')).flat_map(str::split_whitespace) {
         let word: String = word.chars().filter(unseen).collect();
@@ -115,7 +117,7 @@ fn heads(c: &Client) -> String {
 
 fn read(s: &Sitting) -> Option<Arc<Words>> {
     let at = s.device().with_client(|c| Ok(heads(c))).ok()?;
-    match crate::records::record::<Words>(s.device(), WORDS) {
+    match crate::drafts::saves(s.device()).record::<Words>(WORDS) {
         Ok(words) => {
             let words = words.unwrap_or_default();
             s.memory(|r: &mut Last| r.0 = Some((at, words.clone())));
@@ -197,8 +199,13 @@ pub(crate) fn met(d: &Device, missing: Vec<Entry>, deleted: Vec<String>, found: 
 /// Messages read, for whatever reason: their texts, by id
 pub(crate) fn seen(d: &Device, read: BTreeMap<String, String>) {
     texts::add(d, &read);
+    begun(d, in_short(read.iter()));
+}
+
+/// The first words of messages, by id
+pub(crate) fn begun(d: &Device, mut found: BTreeMap<String, String>) {
     let Some(known) = here(d) else { return };
-    let found = in_short(read.iter().filter(|(id, _)| !known.words.contains_key(*id)));
+    found.retain(|id, _| !known.words.contains_key(id));
     if let (false, Some(s)) = (found.is_empty(), d.this_sitting()) {
         s.memory(|l: &mut Looking| {
             l.found.extend(found);
@@ -243,7 +250,7 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
         d.tell_page("mail");
     }
     if all {
-        let list = crate::records::record::<List>(d, INDEX)?.unwrap_or_default();
+        let list = crate::drafts::saves(d).record::<List>(INDEX)?.unwrap_or_default();
         let no_text = texts::unknown(d, list.0.entries.iter().map(|e| e.id.as_str()));
         d.with_client(|c| {
             for e in &list.0.entries {
@@ -298,14 +305,14 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
 fn text_here(c: &Client, e: &Entry) -> Option<String> {
     let file = message_file(e);
     let raw = c.is_here(&file).then(|| c.get(&file).ok()).flatten()?;
-    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| message::text_of(&raw))
+    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| message::searched(&raw))
 }
 
 fn save(d: &Device, found: BTreeMap<String, String>, deleted: &BTreeSet<String>) -> Result<(), String> {
     if found.is_empty() && deleted.is_empty() {
         return Ok(());
     }
-    crate::records::update(d, WORDS, |now: Option<&Words>| {
+    crate::drafts::saves(d).update(WORDS, |now: Option<&Words>| {
         let mut all = now.cloned().unwrap_or_default();
         all.words.extend(found);
         all.words.retain(|id, _| !deleted.contains(id));

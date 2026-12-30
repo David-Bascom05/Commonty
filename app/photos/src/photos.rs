@@ -13,7 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_shared_take::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
-use commonty_photos_store::{Added, Blobs, Photos};
+use commonty_photos_store::{joined, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
@@ -132,43 +132,79 @@ pub fn recap(device: &Device) {
 
 pub struct Store<'a>(pub &'a Device);
 
+// Entries and albums: records every device changes, saved through core's
+// saves, with how two sides of one are joined
+fn record(name: &str) -> Option<merged::Join> {
+    let of = |folder: &str| name.starts_with(folder) && !name.contains(" (conflict from ");
+    if of("photos/e/") { return Some(joined::entry); }
+    of("photos/a/").then_some(joined::album as merged::Join)
+}
+
+impl Store<'_> {
+    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("photos") }
+}
+
 impl Blobs for Store<'_> {
-    // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
-    // a small file by Device::save_file (plain screen state into the inbox
-    // while a sync runs, anything else into the client), larger ones as the
-    // uploader does
+    // read with no client held while the boxes answer (plans.rs); a record
+    // changed here and not in storage yet, as changed
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        match record(name) {
+            // no mark, as nearly always: known at once, no file gone through
+            _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
+            Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
+            _ => self.saves().range(name, 0, u64::MAX),
+        }
+    }
+    // by core's saves, which keep it while a sync has the storage; a larger
+    // one they do not take waits for it
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.by("photos").save_file(name, bytes);
+        if name.starts_with("photos/a/") {
+            return self.saves().update_joined(name, joined::album, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
+        }
+        match self.saves().write(name, bytes) {
+            Err(_) if bytes.len() > commonty_app_device::reads::SAVE_FILE_MAX => {}
+            done => return done,
         }
         self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
+        if name.starts_with("photos/a/") {
+            let s = self.saves();
+            while let Some(stamp) = s.stamp(name)? { s.remove(name, stamp).map_err(|e| e.to_string())?; }
+            return Ok(());
+        }
+        self.saves().delete(name)
     }
-    // read, changed and written with the client held, so nothing arrives between
+    // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
+        self.saves().update_joined(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        let stamp = |v: &commonty_storage::VersionId| format!("{}.{}", v.device, v.seq);
+        let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(match &c.heads_of(prefix)[..] {
+            // one file, by its whole name: looked up, the others not gone through
+            [one] => vec![(prefix.to_string(), stamp(&one.id))],
+            _ => c.list_under(prefix).into_iter().map(|l| (l.name, stamp(&l.version))).collect(),
+        }))?;
+        // what storage has not heard of yet: made, changed or let go here
+        self.saves().overlay(prefix, &mut all)?;
         // its own names only: any other file there is the person's, never read,
         // joined or freed as the app's
-        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        all.retain(|(n, _)| commonty_app_core::apps::own_file(n));
+        Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").take_file(name, r)
+        self.saves().add_file(name, None, r).map(drop)
     }
 
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
         self.0.change_age().map(|a| a as i64)
     }
@@ -186,7 +222,9 @@ pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(
 /// An import's writes: its files (originals, screen pictures) sealed from
 /// their source straight to the boxes together, a bundle at a time, never
 /// into this device's cache (storage's direct.rs); the rest as `Store`.
-/// With no boxes in the account yet, files are saved as any other is.
+/// With no boxes in the account yet, files are saved as any other is, and so
+/// is what a person adds and waits for: on this device at once, whatever a
+/// sync or a box does, and on the boxes after the next sync.
 pub struct Sending<'a> {
     d: &'a Device,
     session: Mutex<Option<commonty_storage::client::Direct>>,
@@ -195,10 +233,41 @@ pub struct Sending<'a> {
     aborts: commonty_photos_store::library::Aborts,
     // a send to the boxes failed: the import goes on later by itself
     pub boxes_failed: std::sync::atomic::AtomicBool,
+    waited_for: bool,
 }
 
 impl<'a> Sending<'a> {
-    pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
+    pub fn new(d: &'a Device, waited_for: bool) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default(), waited_for } }
+
+    // to the boxes, nothing of it kept on this device
+    fn straight(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
+        commonty_app_device::plans::changed(&self.d.dir, name);
+        let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
+        let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
+        let mut buf = vec![0u8; 4 << 20];
+        let out = (|| loop {
+            // a killed program, or a lock, stops it here
+            self.d.photos_unlocked()?;
+            let mut n = 0;
+            while n < buf.len() {
+                let k = r.read(&mut buf[n..]).map_err(|e| format!("{name}: {e}"))?;
+                if k == 0 { break; }
+                n += k;
+            }
+            if n == 0 { return Ok(()); }
+            let mut at=0;
+            while at<n {
+                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
+                at+=used;
+                if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
+            }
+        })();
+        drop(g);
+        if out.is_err() { self.abort(); }
+        out
+    }
 
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
@@ -232,33 +301,12 @@ impl Blobs for Sending<'_> {
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
-        if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
-        commonty_app_device::plans::changed(&self.d.dir, name);
-        let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
-        let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
-        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
-        let mut buf = vec![0u8; 4 << 20];
-        let out = (|| loop {
-            // a killed program, or a lock, stops it here
-            self.d.photos_unlocked()?;
-            let mut n = 0;
-            while n < buf.len() {
-                let k = r.read(&mut buf[n..]).map_err(|e| format!("{name}: {e}"))?;
-                if k == 0 { break; }
-                n += k;
-            }
-            if n == 0 { return Ok(()); }
-            let mut at=0;
-            while at<n {
-                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
-                at+=used;
-                if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
-            }
-        })();
-        drop(g);
-        if out.is_err() { self.abort(); }
-        out
+        // straight to the boxes all the same where this device has no room for it
+        if self.waited_for && self.d.room_twice(len) || !self.d.with_client(|c| Ok(c.direct_possible()))? {
+            return self.d.saves("photos").add_file(name, Some(len), r).map(drop);
+        }
+        if !self.waited_for { return self.straight(name, r, len); }
+        self.d.saves("photos").without_room(|| self.straight(name, r, len))
     }
 
     fn sources_done(&self) -> Result<(), String> {
@@ -467,7 +515,7 @@ pub trait PhotosExt {
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn photos_close_hidden(&self) -> Result<Value, String>;
     fn photos_weekly(&self);
-    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
+    fn photos_bring(&self, files: Vec<Bring>, waited_for: bool) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
@@ -547,19 +595,22 @@ impl PhotosExt for Device {
     /// (`make`, `store`), only read to place it; then committed together.
     /// Each result with the original's hash; and whether a send to the
     /// boxes failed (the files then wait to go on by themselves).
-    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> {
+    /// `waited_for`: a person adds them, and waits for no sync and no box.
+    fn photos_bring(&self, files: Vec<Bring>, waited_for: bool) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let fp_key = p.read().fp_key();
-        let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
-        let b = Sending::new(self);
+        // one a person waits for goes on beside an import, which can wait for a
+        // box: at worst the same photo is there twice
+        let _one = if waited_for { WRITERS.try_lock().ok() } else { Some(writer()) };
+        let b = Sending::new(self, waited_for);
         let now = commonty_app_device::device::now() as i64;
         let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
         let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
             let before = self.refused_for_room();
-            let added = p.write().finish(&b, rs, now)?;
+            let added = store::finish(&b, rs, |rs| p.write().commit(&b, rs, now))?;
             let full = self.refused_for_room() != before;
             out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
@@ -653,7 +704,7 @@ impl PhotosExt for Device {
                 Ok(Bring::Big(file, up))
             })();
             // one that fails says so by its name, and the next is tried
-            match prepared.map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file])) {
+            match prepared.map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file], true)) {
                 Err(error) => results.push(not_added(&name, &error)),
                 Ok((added, _)) => results.extend(added.iter().map(|(a, ..)| added_json(&name, a))),
             }
@@ -667,7 +718,7 @@ impl PhotosExt for Device {
         self.photos_unlocked()?;
         let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
-        let (added, _) = self.photos_bring(ups)?;
+        let (added, _) = self.photos_bring(ups, true)?;
         Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
@@ -1191,6 +1242,108 @@ mod tests {
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once
         assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
+    }
+}
+
+// What a sync holding the storage would have refused is kept by core's saves
+#[cfg(all(test, unix))]
+mod kept_when_busy {
+    use super::*;
+    use commonty_app_device::testing::{alone, hold_client, PIN};
+
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (format!("photos/e/{}", "1".repeat(64)), format!("photos/e/{}", "2".repeat(64)));
+        commonty_app_device::testing::a_copy_stays_beside_a_write("photos", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+    }
+
+    #[test]
+    fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        let (changed, gone) = (format!("photos/h/{}", "c".repeat(64)), format!("photos/h/{}", "d".repeat(64)));
+        let listed = || s.list("photos/h/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
+        s.put(&changed, b"one").unwrap();
+        s.put(&gone, b"old").unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"one");
+
+        let sync = hold_client(&d);
+        s.put(&changed, b"two").unwrap();
+        s.delete(&gone).unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"two", "read back at once");
+        assert_eq!(s.get_range(&changed, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+        assert!(s.get_range(&gone, 0, 1).is_err());
+        assert!(s.get(&gone).is_err(), "deleted at once");
+        assert_eq!(listed(), [changed.as_str()]);
+        drop(sync);
+
+        // given to storage before the next change there
+        d.with_client_mut(|c| {
+            assert_eq!(c.get(&changed).map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of(&gone).is_empty(), "the delete reached storage");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"two");
+        assert!(s.get(&gone).is_err());
+        assert_eq!(listed(), [changed.as_str()]);
+    }
+
+    // Small files by core's saves, those `Store` uploads otherwise too: a
+    // photo as it is when nothing of it is in storage yet
+    struct AllKept<'a>(Store<'a>);
+    impl Blobs for AllKept<'_> {
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.get(name) }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.put(name, bytes) }
+        fn delete(&self, name: &str) -> Result<(), String> { self.0.delete(name) }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.0.list(prefix) }
+        fn age(&self) -> Option<i64> { self.0.age() }
+    }
+
+    // A photo saved while a sync holds the storage: a library that never saw
+    // it shows its thumbnail and opens it, whole and by a part, before the
+    // sync ends, and after
+    #[test]
+    fn a_photo_saved_while_a_sync_holds_the_storage_opens_at_once() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("device"));
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        let jpeg = |shade: u8| {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&image::RgbImage::from_pixel(640, 480, image::Rgb([shade, 90, 90]))).unwrap();
+            out
+        };
+        let library = |dir: &str| Photos::open(&tmp.path().join(dir), [1; 32], [2; 32]).unwrap();
+
+        let sync = hold_client(&d);
+        let photo = jpeg(60);
+        let added = library("one").add(&AllKept(Store(&d)), vec![Upload { name: "a.jpg".into(), bytes: photo.clone(), from: None, modified: 1_700_000_000, given: Default::default() }], 1_700_000_000).unwrap();
+        let [Added::Entry { id, .. }] = added[..] else { panic!("not added") };
+        let opens = |dir: &str| {
+            let mut lib = library(dir);
+            lib.refresh(&s).unwrap();
+            assert_eq!(lib.unread(), 0, "{dir}");
+            for size in [Size::Grid, Size::Grid2x, Size::Half, Size::Screen] {
+                assert!(lib.image(&s, size, &id, true).unwrap().starts_with(&[0xff, 0xd8]), "{dir}: {}", size.name());
+            }
+            assert!(lib.original(&s, &id, true).unwrap() == photo, "{dir}");
+            let name = lib.original_at(&id, true).unwrap();
+            assert_eq!(s.get_range(&name, 3, 40).unwrap(), s.get(&name).unwrap()[3..43], "{dir}");
+        };
+        opens("while the sync holds it");
+        drop(sync);
+        opens("after it");
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        opens("in storage");
     }
 }
 

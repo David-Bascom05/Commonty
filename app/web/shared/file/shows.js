@@ -96,11 +96,11 @@ export async function drawn(stage, file) {
   stage.replaceChildren(p);
   // a document is brought to its line once it is drawn; sheets and tables, of
   // which only what is in view is on the page, go there themselves
-  const holds = () => Boolean(p.holds?.());
-  if (!file.found) return Object.assign(() => p.end(), { holds });
+  const does = { holds: (ending) => Boolean(p.holds?.(ending)), flush: () => p.flush?.(), discard: () => p.discard?.() };
+  if (!file.found) return Object.assign(() => p.end(), does);
   const done = new MutationObserver(() => { if (p.dataset.state === "done") { done.disconnect(); bring(p, file.found); } });
   done.observe(p, { attributeFilter: ["data-state"] });
-  return Object.assign(() => { done.disconnect(); unmark(); p.end(); }, { holds });
+  return Object.assign(() => { done.disconnect(); unmark(); p.end(); }, does);
 }
 
 export async function pdf(stage, file) {

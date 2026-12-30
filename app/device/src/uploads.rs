@@ -322,6 +322,21 @@ impl Queue {
         self.pace.clear(); // the pause is no part of the pace
     }
 
+    // the row of one a space refused, once
+    fn refused(&mut self, f: crate::shared::Refused) {
+        let crate::shared::Refused { kept, space, name, size, why } = f;
+        if self.items.iter().any(|i| matches!(&i.source, Source::Kept(k) if *k == kept)) { return; }
+        self.put(Source::Kept(kept), name, Some(space), size, None);
+        if let Some(i) = self.items.back_mut() { i.state = State::Failed(why); }
+        // it had been counted as done
+        if self.done > 0 {
+            self.done -= 1;
+            self.count -= 1;
+            self.sent = self.sent.saturating_sub(size);
+            self.total = self.total.saturating_sub(size);
+        }
+    }
+
     fn drop_item(&mut self, id: u64) {
         if let Some(at) = self.items.iter().position(|i| i.id == id) {
             if let Some(i) = self.items.remove(at) {
@@ -1008,8 +1023,15 @@ impl Device {
 
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
+        // what a space refused before the app was locked has its row still
+        let refused = self.space_refused()?;
+        if !refused.is_empty() {
+            self.uploads_queue(|q| for f in refused { q.refused(f); })?;
+        }
         let mut u = self.uploads_queue(Queue::view)?;
         u["waits"] = json!(self.space_waits()?);
+        let full = self.space_full_said()?;
+        if !full.is_empty() { u["fullSpaces"] = json!(full); }
         // said once
         let refused = self.names_refused();
         if !refused.is_empty() { u["unnamed"] = json!(refused); }
@@ -1100,19 +1122,8 @@ impl Device {
 
     /// One kept for a shared space that the space refused: its row is back,
     /// with why
-    pub(crate) fn upload_refused(&self, kept: &str, space: &str, name: &str, size: u64, why: String) {
-        let _ = self.uploads_change(|q| {
-            q.items.retain(|i| !matches!(&i.source, Source::Kept(k) if k == kept));
-            q.put(Source::Kept(kept.into()), name.into(), Some(space.into()), size, None);
-            if let Some(i) = q.items.back_mut() { i.state = State::Failed(why); }
-            // it had been counted as done
-            if q.done > 0 {
-                q.done -= 1;
-                q.count -= 1;
-                q.sent = q.sent.saturating_sub(size);
-                q.total = q.total.saturating_sub(size);
-            }
-        });
+    pub(crate) fn upload_refused(&self, f: crate::shared::Refused) {
+        let _ = self.uploads_change(|q| q.refused(f));
         self.tell_page("files");
     }
 
@@ -1146,8 +1157,8 @@ impl Device {
 
     pub fn upload_retry(&self, id: u64) -> Result<Value, String> {
         if let Some(kept) = queue(self, |q| q.kept(id))? {
-            self.uploads_change(|q| q.drop_item(id))?;
             self.shared_again(&kept);
+            self.uploads_change(|q| q.drop_item(id))?;
             if let Some(s) = self.this_sitting() { give(&s); }
             return self.uploads();
         }

@@ -31,7 +31,7 @@ function had(t, renamed) {
     beside: t.page ? undefined : async (path) => { const o = other(path); return o ? bytesOf(o) : null; },
     // the person's own Excel files are changed and saved here
     sheet: namespace || t.page || t.app || !/\.xls[xm]$/i.test(name) ? undefined : async (ask) => {
-      const out = await invoke("files", { action: { do: "sheet", ask: ask.do === "open" ? { ...ask, name } : ask } });
+      const out = await invoke("files", { action: { do: "sheet", ask: ask.do === "open" || ask.do === "kept" ? { ...ask, name } : ask } });
       heard(out);
       // opened again, it is the new one that is shown
       if (ask.do === "save") { await read(); const now = list()?.things.find((x) => x.name === (t.of ?? t).name); Object.assign(t.of ?? t, { time: now?.time, size: now?.size }); }
@@ -95,7 +95,7 @@ export const file = {
     };
     const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); this.leave(); remove([t]); up(); };
     const v = fileViewer({ back: up, before: among.length > 1 ? [prev, next] : [], after: mayDrop ? [barButton("Delete", "trash", drop)] : [] });
-    this.unsaved = v.holds;
+    Object.assign(this, { unsaved: v.holds, flush: v.flush, discard: v.discard });
     const letGo = new AbortController();
     this.leave = () => { v.stop(); unsaid?.(); unsaid = null; letGo.abort(); };
     const show = () => {

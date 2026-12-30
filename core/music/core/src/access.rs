@@ -14,7 +14,8 @@ pub enum Library {
 }
 
 /// The rungs of storage access (accounts.md, Access), lowest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Rung {
     Read,
     Write,

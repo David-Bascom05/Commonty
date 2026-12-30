@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(crate) struct Memory {
     // a round is under way, and another was asked for meanwhile
-    busy: bool,
+    pub(crate) busy: bool,
     again: bool,
     // what each box was given: the hash of the passes, the open links
     given: BTreeMap<u64, ([u8; 32], BTreeSet<String>)>,

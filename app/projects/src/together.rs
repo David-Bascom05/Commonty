@@ -4,10 +4,11 @@
 //! files of its own (log.rs), first in its account's own saves; here, behind
 //! the window, they are carried into the namespace and the others' brought.
 //! Who is in a team and what they may do is the space's access record.
+pub mod aside;
 pub mod given;
 pub mod pictures;
 
-use crate::log::Name;
+use crate::log::{Name, MOST_BYTES};
 use crate::APP;
 use commonty_accounts::Speaker;
 use commonty_accounts_core::access::{role_of, rung_level, Access as Record, Service, Where, Who};
@@ -16,7 +17,6 @@ use commonty_accounts_core::log::Key;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::Checker;
 use commonty_app_device::device::Device;
-use commonty_app_device::saves::MOST_BYTES;
 use commonty_app_device::sitting::Sitting;
 use commonty_app_device::signin::Speak;
 use commonty_projects::model::{Kind, Rung};
@@ -27,6 +27,9 @@ use std::sync::{Arc, Mutex};
 
 // what is known of the shared teams, on this device alone
 const KNOWN: &str = ".commonty/projects/shared";
+// there once this device has looked for shared teams: those it finds the first
+// time were shared before it was set up, and are no news
+const LOOKED: &str = ".commonty/projects/looked";
 // another device's commit first: the namespace is opened again and what is
 // still to go goes with it
 const TURNS: usize = 4;
@@ -68,6 +71,9 @@ struct Shared {
     // the pictures in its namespace, by address
     #[serde(default)]
     pictures: BTreeSet<String>,
+    // shared with this person since the last round, and not told of yet
+    #[serde(default)]
+    untold: bool,
 }
 
 fn yes() -> bool {
@@ -81,6 +87,11 @@ pub struct Known(BTreeMap<String, Shared>);
 /// Whether a space's id is an access record's
 pub fn is_space(space: &str) -> bool {
     commonty_accounts::users::hex32(space).is_ok()
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn pictures_of(device: &Device, team: &str) -> BTreeSet<String> {
+    Known::read(device).0.get(team).map(|s| s.pictures.clone()).unwrap_or_default()
 }
 
 fn mark(record: &str, team: &str) -> String {
@@ -174,6 +185,46 @@ impl Known {
         bytes.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
+    /// Changes what is known, one change at a time: two at once lose nothing
+    fn change<T>(device: &Device, f: impl FnOnce(&mut Known) -> T) -> Result<T, String> {
+        let s = device.this_sitting().ok_or("locked")?;
+        s.memory(|_: &mut crate::Open| {
+            let mut known = Known::read(device);
+            let out = f(&mut known);
+            known.keep(device).map(|_| out)
+        })
+        .ok_or("locked")?
+    }
+
+    /// Kept after a round, which began with `began` and took its time
+    fn keep_since(self, device: &Device, began: &Known) -> Result<(), String> {
+        Known::change(device, |now| *now = self.with_since(std::mem::take(now), began))
+    }
+
+    // what a round made of `began`, with what was made, given and told of
+    // meanwhile (`now`); what the round found gone stays gone
+    fn with_since(mut self, now: Known, began: &Known) -> Known {
+        for (team, s) in now.0 {
+            let was = began.0.get(&team);
+            let Some(ours) = self.0.get_mut(&team) else {
+                if was.is_none() {
+                    self.0.insert(team, s);
+                }
+                continue;
+            };
+            ours.untold &= s.untold || !was.is_some_and(|w| w.untold);
+            for (project, g) in s.projects {
+                let given = was.and_then(|w| w.projects.get(&project));
+                match ours.projects.get_mut(&project) {
+                    Some(o) => o.untold &= g.untold || !given.is_some_and(|w| w.untold),
+                    None if given.is_none() => { ours.projects.insert(project, g); }
+                    None => {}
+                }
+            }
+        }
+        self
+    }
+
     fn keep(&self, device: &Device) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         device.saves(APP).keep_here(KNOWN, &bytes).map_err(|e| e.to_string())
@@ -182,6 +233,19 @@ impl Known {
     /// Who the person is in a shared team, its space and its people
     pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)> {
         self.0.get(team).map(|s| (s.me.clone(), s.space.clone(), Arc::new(Seats(Mutex::new(s.seated())))))
+    }
+
+    /// Whether any team is shared
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// What was shared with this person and not told of yet
+    pub fn untold(&self) -> Vec<Untold> {
+        let one = |t: &String, s: &Shared, project, by| Untold { team: t.clone(), me: s.me.clone(), project, by };
+        let teams = self.0.iter().filter(|(_, s)| s.untold && s.whole).map(|(t, s)| one(t, s, None, None));
+        let given = self.0.iter().flat_map(|(t, s)| s.projects.iter().filter(|(_, g)| g.untold).map(move |(p, g)| one(t, s, Some(p.clone()), g.giver().map(|p| p.name.clone()))));
+        teams.chain(given).collect()
     }
 
     /// The others' files
@@ -259,9 +323,9 @@ pub fn begin(device: &Device, who: &str, space: &str) -> Result<(String, Arc<Sea
 
 /// Remembers a team just made, to be there after a lock with no network
 pub fn made(device: &Device, team: &str, seats: &Seats) -> Result<(), String> {
-    let mut known = Known::read(device);
-    known.0.entry(team.into()).or_insert_with(|| seats.held().clone());
-    known.keep(device)
+    Known::change(device, |known| {
+        known.0.entry(team.into()).or_insert_with(|| seats.held().clone());
+    })
 }
 
 // what each person held at every length of the record, at each of `teams`
@@ -310,23 +374,51 @@ pub fn carry(s: &Sitting) -> Result<bool, String> {
         records.extend(o["id"].as_str().map(String::from));
     }
     let mine = mine(device)?;
+    let first = device.saves(APP).read_here(LOOKED)?.is_none();
     let (mut came, mut out) = (false, Ok(()));
     for record in records {
-        match space(s, &record, &mine) {
+        match space(s, &record, &mine, first) {
             Ok(c) => came |= c,
             // the other spaces' still go; this one with the next round
             Err(e) => out = Err(e),
         }
     }
+    if first && out.is_ok() {
+        device.saves(APP).keep_here(LOOKED, b"1").map_err(|e| e.to_string())?;
+    }
     out.map(|_| came)
 }
 
-fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
+/// A team shared with the person, or a project of it they are a guest on
+pub struct Untold {
+    pub team: String,
+    pub project: Option<String>,
+    /// the person's own account's key
+    pub me: String,
+    /// who gave the project
+    pub by: Option<String>,
+}
+
+/// `all` are told of
+pub fn told(device: &Device, all: &[&Untold]) -> Result<(), String> {
+    Known::change(device, |known| {
+        for u in all {
+            let Some(s) = known.0.get_mut(&u.team) else { continue };
+            match &u.project {
+                None => s.untold = false,
+                Some(p) => if let Some(g) = s.projects.get_mut(p) { g.untold = false },
+            }
+        }
+    })
+}
+
+fn space(sitting: &Sitting, record: &str, mine: &Mine, first: bool) -> Result<bool, String> {
     let device = sitting.device();
     let (users, account) = (device.users()?, device.account_key()?);
     let key = device.with_client(|c| Ok(c.device_key()))?;
     let id = commonty_accounts::users::hex32(record)?;
-    let mut known = Known::read(device);
+    let began = Known::read(device);
+    let mut known = began.clone();
     let all = device.shared_namespaces(record, Service::Files)?;
     let listed: BTreeSet<String> = all.iter().filter_map(team_of).collect();
     let projects: BTreeSet<String> = all.iter().filter_map(given::project_of).collect();
@@ -345,7 +437,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
     known.0.retain(|_, s| s.space != record || s.whole || !s.projects.is_empty());
     let mut came = known.0.len() != before;
     if teams.is_empty() && projects.is_empty() {
-        if came { known.keep(device)?; }
+        if came { known.keep_since(device, &began)?; }
         return Ok(came);
     }
     let chain = users.access_read(&id, &account, &Speak(key.as_ref()) as &dyn Speaker)?;
@@ -354,6 +446,8 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
         let things = teams.iter().map(|t| Ok((t.clone(), commonty_accounts::users::hex32(&namespace(record, t).thing)?))).collect::<Result<Vec<_>, String>>()?;
         for (team, people) in fold(&chain, &users, &id, crate::now() as u64, &things)? {
             let s = known.0.entry(team).or_default();
+            // (one this person makes has them in it from the start)
+            s.untold |= s.people.is_empty() && !first;
             (s.space, s.me, s.len, s.people, s.whole) = (record.into(), hex::encode(account), len, people, true);
         }
         came = true;
@@ -384,7 +478,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
     for project in &projects {
         let mut last = Ok(false);
         for _ in 0..TURNS {
-            last = given::round(sitting, record, project, &mut known, false);
+            last = given::round(sitting, record, project, &mut known, false, !first);
             if last.is_ok() {
                 break;
             }
@@ -394,7 +488,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
             Err(e) => out = Err(e),
         }
     }
-    known.keep(device)?;
+    known.keep_since(device, &began)?;
     out.map(|_| came)
 }
 
@@ -503,6 +597,19 @@ mod tests {
         // since does not say it was written before
         assert_eq!(rungs(0, vec![change("ravi", 4)]), [Rung::Manage]);
         assert_eq!(rungs(1, vec![change("ravi", 4), change("ravi", 0), change("ravi", 99), change("ravi", 7)]), [Rung::Write; 4]);
+    }
+
+    #[test]
+    fn a_round_loses_nothing_of_what_was_kept_while_it_ran() {
+        let team = |untold, projects: &[&str]| Shared { untold, projects: projects.iter().map(|p| (p.to_string(), Default::default())).collect(), ..Default::default() };
+        let known = |all: Vec<(&str, Shared)>| Known(all.into_iter().map(|(t, s)| (t.to_string(), s)).collect());
+        let began = known(vec![("told", team(true, &["p"])), ("gone", team(false, &[]))]);
+        // the round finds one gone and one new; meanwhile one was made, one told of and a project given
+        let round = known(vec![("told", team(true, &[])), ("new", team(true, &[]))]);
+        let now = known(vec![("told", team(false, &["p", "given"])), ("gone", team(false, &[])), ("made", team(false, &[]))]);
+        let all = round.with_since(now, &began).0;
+        assert_eq!(all.iter().map(|(t, s)| (t.as_str(), s.untold)).collect::<Vec<_>>(), [("made", false), ("new", true), ("told", false)]);
+        assert_eq!(all["told"].projects.keys().collect::<Vec<_>>(), ["given"]);
     }
 
     #[test]

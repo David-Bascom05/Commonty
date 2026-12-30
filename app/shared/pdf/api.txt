@@ -1,10 +1,11 @@
 # commonty-shared-pdf: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Begun
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Mark(usize, usize)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Page(usize, f64)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Photo(usize)
-crate: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Which :: Whole(usize, f64)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Bare(usize, f64, Vec<usize>)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Begun
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Mark(usize, usize)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Page(usize, f64)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Photo(usize)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Which :: Whole(usize, f64)
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub bounds: [f64; 4]
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub line: usize
@@ -17,6 +18,7 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub warnings: usize
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub cut: bool
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub height: f64
+crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub unit: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub width: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine
 crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine :: pub bounds: [f64; 4]
@@ -80,6 +82,8 @@ crate: impl Viewer :: pub fn made_sheets(&self, how: Sheets, cancel: &Cancel) ->
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
+crate: impl Viewer :: pub fn numberable(&self, cancel: &Cancel) -> Result<usize, Failure>
+crate: impl Viewer :: pub fn numbered(&self, to: &Value, cancel: &Cancel) -> Result<(Vec<u8>, u64), Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn open_with(bytes: impl Into<Arc<Vec<u8>>>, password: &str, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
@@ -95,6 +99,7 @@ crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) ->
 crate: impl Viewer :: pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn totals(&self, action: &Value) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn typed(&self, n: usize) -> Result<Value, Failure>
+crate: impl Viewer :: pub fn watermarked(&self, text: &str, cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn with_file(&self, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn without_password(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure>

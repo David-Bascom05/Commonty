@@ -161,7 +161,10 @@ List and board      grouped, lanes, order, shown symbols, -
                     groups that fold
 An issue            title, text, symbols, comments with   -
                     answers and reactions, activity,
-                    its key copied, a copy made
+                    its key copied, a copy made; what
+                    is begun and not sent stays; moved
+                    to another team; a reminder; a
+                    thread resolved
 Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
@@ -370,8 +373,28 @@ links         Git links, page links, attachments (Integrations)
   - Until then the issue says "Gets a new number"; after, its page says what
     it was, and the activity when. Links in the app hold the issue's id and
     never notice.
-- Moving an issue to another team gives it a number there; the old number
-  keeps pointing to it (a forward record in the old team's `issues`).
+- Moving an issue to another team (Ctrl Shift M) writes it again there, with a
+  number of that team; the old number and links lead to it.
+  - It takes the right to write in both teams, and no guest does it.
+  - The new one is stored first, then the old one is marked: field `moved`,
+    `{team, issue}`. Cut off between the two, the old one is whole, and a
+    second try goes on with the one that was begun. An app that does not know
+    the mark shows the old one as cancelled.
+  - The new one's `created` has `from`: the team, issue and key it was, who
+    wrote it and when. `from.words` is the team it was in when somebody else
+    wrote its text.
+  - What a team has of its own is matched: a status by name, then by kind,
+    labels by name, an estimate on the scale, an assignee who is in the team.
+    Its project, milestone, cycle, parent, sub-issues, relations, own fields,
+    hours and reactions stay behind.
+  - A comment counts only from the account that signed it, so others' cannot
+    go along as theirs. They are copies by whoever moved it: `copied`,
+    `{by, name, team}`, and the text itself begins with who wrote it. The page
+    shows them under the writer, "copied by" the mover, and nobody edits them.
+  - Pictures in others' words go to the new team only when the team they were
+    written in already shows them.
+  - What a person follows, has starred or began to write on it goes after it,
+    and so does what they still said where it was.
 
 ## Screens
 
@@ -716,6 +739,12 @@ nothing about it is stored where others read.
   issue's dates moved by scheduling; a blocking issue closed; a project
   they lead or subscribe to has an update; a guest's issue in triage (for
   those who triage); their due dates (local alarms).
+- What a device last saw is in its memory only. So what it already holds of the
+  shared teams is looked at before anything new is fetched, also when no
+  window of Projects is open: what others did while the app was shut comes
+  after that look, and is told. The first look at a team tells nothing (a new
+  device repeats no old news), but in a team just shared with the person it
+  tells the open issues they were given in it and where they are mentioned.
 - Subscriptions are the person's own: a sealed file in their personal
   storage, synced between their devices, never in the team's documents. A
   person is subscribed to issues they created, are assigned, commented on
@@ -734,6 +763,14 @@ nothing about it is stored where others read.
   person's is said on the day it is due, by the clock of the device, once a
   day: the device keeps, sealed and for itself, which it said. One switch
   turns the pop-ups off on one device; a kind's choice is for all of them.
+- A team shared with a person, or one of a family or organisation they come
+  into, is said once: "ann shared House with you", and a press opens the team.
+  A guest is told of the one project in the same way, and a press opens it.
+  Each of their devices says it when it first finds the team (`tell::shared`).
+  What a new device finds the first time it looks is no news, nor is a team of
+  one's own from another device. It has a switch of its own on each device and
+  no entry in the inbox: an older app could not read the inbox with a new kind
+  in it.
 - Phones, designed and not built. A phone parked on a box is woken by changes
   as feed.md says. A busy team changes all day, and a phone does not need waking for each
   change, so a phone follows Projects spaces quietly: a change makes no
@@ -756,7 +793,15 @@ nothing about it is stored where others read.
   single issue (muting), or for a kind within one of them. The device
   applies them to what it makes: nobody else learns them, and a writer's
   device still seals its preview note for an assignment or a mention, the
-  recipient's phone dropping it when its person turned that off.
+  recipient's phone dropping it when its person turned that off. Unless they
+  chose otherwise, an assignment, a mention, a due date, and a comment or a
+  status on an issue they made, have or wrote on pop up; the rest stays in the
+  inbox. Of one issue one pop-up is said: comments and statuses that follow
+  within five minutes of it wait, and are said as one ("2 more"); what was
+  read meanwhile is not. An assignment or a mention never waits.
+- Whoever made an issue is told when the one who has it hands it back or on to
+  another (a note of the kind `status`, `what: "passed"`). An issue opened from
+  the inbox is opened at the first unread comment, and the new ones are marked.
 - Not Mail (David): no email notifications and no email to issue.
 
 ## Integrations
@@ -847,9 +892,10 @@ issues, and people join the two with links where they want them.
 - Built: links to the person's own pages, files and photos, from an issue
   and a project. "Page, file or photo" in the Link menu finds them by their
   titles; a press on one opens it in its app. The link keeps an id, never a
-  title: a page's and a photo's own, and of a file the version that was
-  linked, which leads to the file wherever it is moved and whatever it is
-  called (`Client::now_of`). Each device reads the title from its own apps,
+  title: a page's and a photo's own, and of a file its first version,
+  which stays its own and leads to the file wherever it is moved and whatever
+  it is called (`lasting`, `Client::now_of`). Not the version linked: one not on
+  a box yet can lose its number to another file. Each device reads the title from its own apps,
   behind the window, so nothing waits for them; a hidden photo has none.
   Projects knows none of those apps: the app hands it a `Beside`
   (app/projects/src/beside.rs, app/tauri/src/projects.rs).
@@ -1181,6 +1227,7 @@ team's changes, and `PersonalFile`, a person's own file.
   the running timer and views not shared. Two devices' texts of it are
   merged. It is at most 1 MiB, past which the oldest subscriptions made by
   themselves are left out; they are made again while their reason stands.
+  Then the oldest drafts go.
 - Only names of exactly these shapes are Projects' (`own_file` in
   app/core/src/apps.rs; a team's id is 32 hex digits, a peer 16), and the
   copies two devices leave of them. Files leaves those out, programs can
@@ -1249,6 +1296,19 @@ the others' files and who may do what, sealed         this device only, made aga
   the text. Only those that the person's own standing words show go: no text of
   another makes a device hand one out. The others' devices bring one when it is
   first looked at, and keep it on that device alone.
+
+### Teams not in your list
+
+Built (`app/projects/src/together/aside.rs`). A team whose files are in its
+maker's own storage, with no namespace made of them and no entry in the
+device's list of shared teams, is offered in the menu under "Teams not in your
+list" with Put back.
+
+- Only its maker is offered it (the author of its `founder`), and only while
+  its space is theirs and they write there. A team with a namespace is brought
+  by the next round instead.
+- Nothing is put back, shared or deleted by itself: Put back says who will see
+  the team, and only then does it go to them.
 
 ### A team moved into a space
 
@@ -1349,6 +1409,32 @@ sections above:
   app that does not know of it keeps it: the later choice wins, 500 places at
   most. A saved view stays as it was saved.
   Fields of that file an app does not know are kept as they are.
+- What is begun and not sent (a new issue with its properties, a comment, an
+  answer, an update) is there again after a lock or a restart, and on the
+  person's other devices. It is stored a second after the last key, and at
+  once when the app is locked, closed or put away. In the person's own file,
+  field `drafts`: what it is for -> `[when, the words]`, the words none once it
+  is sent or discarded. The later of two stands, also where one text was
+  written on two devices at once. At most 200 entries and 200,000 bytes; the
+  oldest go first.
+- A thread is resolved by whoever may comment, and folds to one line that says
+  by whom; opened again by a press or by an answer. Field `resolved` of the
+  comment that began it: true or false. An app that does not know it shows the
+  thread as open.
+- Remind me (Shift H) tells the person of an issue again at a time they choose,
+  in the inbox and as a pop-up, whatever they chose for due dates. It is told
+  while the app is unlocked, and else once it is opened. In the person's own
+  file, field `reminders`: the issue -> `[when it was chosen, the time]`, no
+  time once it is taken back; at most 200. Its note is of the kind `due`, which
+  every app can read, and the same one on each of their devices.
+- An issue has one row in the inbox, by the newest said of it, with how many
+  there are and the symbol of its status; reading, snoozing and archiving the row
+  is for all of them, and the counts are of rows.
+- The inbox is filtered as a list is (F, the same menu and words), by what was
+  said (`type`), status, project and team; the filter is kept as a list's is.
+  What a press does to a row, or to all, is done to what the filter shows. Its
+  Display puts the unread first (one read there keeps its place until the inbox
+  is left) and shows what is snoozed, under its own head, with a way back.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive

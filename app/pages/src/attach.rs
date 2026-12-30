@@ -26,7 +26,7 @@ pub(crate) const SHOW_MOST: u64 = 20_000_000;
 
 fn say(e: impl std::fmt::Display) -> String { e.to_string() }
 
-pub(crate) fn kept(dir: &Path) -> KeptFiles { KeptFiles { app: "pages", dir: dir.to_path_buf(), id: |path| file_parts(path).map(|p| p.1) } }
+pub(crate) fn kept(dir: &Path) -> KeptFiles { KeptFiles { app: "pages", dir: dir.to_path_buf(), id: |path| file_parts(path).map(|p| p.1.to_string()) } }
 fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> { kept(dir).at(path) }
 
 /// The app ended while one was written, a day ago or more: no block names it

@@ -3,11 +3,14 @@
 //! this device. The file is another's, so nothing in it is trusted: no part
 //! is unpacked past a limit, no entity or address in it is followed, and only
 //! its words leave here.
+use commonty_app_device::device::Device;
 use commonty_pdf::{Cancel, Document, Error, Limits};
 use quick_xml::events::{BytesStart, Event};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
+use std::path::PathBuf;
+use std::time::Instant;
 
 /// The largest file read
 pub const MOST_FILE: usize = 32 * 1024 * 1024;
@@ -17,6 +20,9 @@ const MOST_PART: u64 = 64 * 1024 * 1024;
 pub const MOST_WORDS: usize = 400_000;
 /// A PDF's pages are read for this long
 const MOST_MS: u64 = 20_000;
+/// Pages of a scan that go as pictures, and dots of their longer side: more is made smaller by who looks at them
+const MOST_PAGES: usize = 10;
+const PAGE_DOTS: f64 = 1568.0;
 /// Columns of a sheet
 const MOST_COLUMNS: usize = 256;
 
@@ -43,6 +49,50 @@ impl Words {
     }
 }
 
+#[derive(Default)]
+struct Dropped(std::collections::VecDeque<PathBuf>, Option<Instant>);
+
+impl commonty_app_device::sitting::OfSitting for Dropped {
+    const APP: &'static str = "ai";
+}
+
+/// Files dropped on the window, for the page to take while they are fresh: another app's page may have been meant
+pub fn dropped(d: &Device, paths: Vec<PathBuf>) {
+    if let Some(s) = d.this_sitting() {
+        s.memory(|w: &mut Dropped| *w = Dropped(paths.into(), Some(Instant::now())));
+    }
+}
+
+/// The next of them, with its bytes; null when there is none left
+pub(crate) fn take(d: &Device) -> Result<Value, String> {
+    let next = d.this_sitting().and_then(|s| {
+        s.memory(|w: &mut Dropped| {
+            let fresh = w.1.is_some_and(|at| at.elapsed().as_secs() < 60);
+            w.1 = Some(Instant::now());
+            if fresh { w.0.pop_front() } else { w.0.clear(); None }
+        })
+    });
+    let Some(path) = next.flatten() else { return Ok(Value::Null) };
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let read = || -> Result<Vec<u8>, String> {
+        let is = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !is.is_file() {
+            return Err("it is not a file".into());
+        }
+        if is.len() > MOST_FILE as u64 {
+            return Err(format!("it is larger than {} MB", MOST_FILE / 1024 / 1024));
+        }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    };
+    use base64::Engine;
+    Ok(match read() {
+        Ok(bytes) => json!({ "name": name, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }),
+        Err(e) => json!({ "name": name, "error": e }),
+    })
+}
+
+const NO_WORDS: &str = "it has no text in it, only pictures of pages. A provider's model can look at them";
+
 /// The words of `bytes`, and whether they were cut
 pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
     if bytes.len() > MOST_FILE {
@@ -53,7 +103,7 @@ pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
     if bytes[..bytes.len().min(1024)].windows(5).any(|b| b == b"%PDF-") {
         pdf(bytes, &mut w)?;
         if w.text.trim().is_empty() {
-            return Err("it has no text in it, only pictures of pages".into());
+            return Err(NO_WORDS.into());
         }
     } else if bytes.starts_with(b"PK\x03\x04") {
         office(bytes, &mut w)?;
@@ -71,12 +121,60 @@ pub fn words(bytes: &[u8]) -> Result<(String, bool), String> {
 /// The file the page gives an action (`name`, and `data` in base64), read
 pub fn read(action: &Value) -> Result<Value, String> {
     use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
     let data = action["data"].as_str().filter(|d| d.len() <= MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
-    view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+    let (name, bytes) = (action["name"].as_str().unwrap_or("File"), b64.decode(data).map_err(|_| "the file")?);
+    match words(&bytes) {
+        // asked only where the model that answers looks at pictures
+        Err(e) if e == NO_WORDS && action["pictures"] == true => {
+            let (pages, of) = scan(bytes).map_err(|e| format!("{name}: {e}"))?;
+            Ok(json!({ "name": name, "pages": pages.iter().map(|p| b64.encode(p)).collect::<Vec<_>>(), "of": of }))
+        }
+        read => told(name, read),
+    }
+}
+
+/// The first pages of a PDF as JPEG pictures, and how many it has
+fn scan(bytes: Vec<u8>) -> Result<(Vec<Vec<u8>>, usize), String> {
+    let stop = Cancel::new().within(MOST_MS);
+    let odd = |e: Error| format!("it can't be read: {e}");
+    let sizes: Vec<(f64, f64)> = Document::open(bytes.clone(), Limits::default(), &stop).and_then(|d| d.pages(&stop)).map_err(odd)?.iter().map(|p| p.size()).collect();
+    let v = commonty_shared_pdf::Viewer::open(bytes, &stop).map_err(|e| e.to_string())?;
+    let page = |(n, (w, h)): (usize, &(f64, f64))| v.as_picture(n, (PAGE_DOTS * 72.0 / w.max(*h).max(1.0)).clamp(36.0, 600.0), true, &stop).map_err(|e| e.to_string());
+    Ok((sizes.iter().enumerate().take(MOST_PAGES).map(page).collect::<Result<_, _>>()?, sizes.len()))
+}
+
+/// An answer the person keeps, a file at the top of their Files: `name` as it
+/// is given, with a number when there is one of that name. In storage once
+/// this returns, and says its name
+pub fn keep(d: &Device, action: &Value) -> Result<Value, String> {
+    let text = action["text"].as_str().filter(|t| t.len() <= MOST_FILE).ok_or("the text is too long")?;
+    let copy = d.read_copy()?;
+    let had: std::collections::HashSet<String> = commonty_app_device::files::shown(&copy).into_iter().map(|f| f.name.to_lowercase()).collect();
+    let name = free(action["name"].as_str().unwrap_or(""), |n| had.contains(&n.to_lowercase()));
+    // as an upload is stored: at the name's place, which may not be the name,
+    // and never as a new version of a file that has it by then
+    let at = d.place(&copy, &name)?;
+    drop(copy);
+    d.by("files").take_new_file(&at, &mut text.as_bytes())?;
+    Ok(json!({ "name": name }))
+}
+
+// a name every system takes: a model or a person wrote it
+pub fn free(name: &str, had: impl Fn(&str) -> bool) -> String {
+    let (stem, end) = name.rsplit_once('.').unwrap_or((name, "txt"));
+    let stem: String = stem.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    let stem: String = stem.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    let stem = match stem.trim_matches(['.', ' ']) { "" => "Answer", s => s };
+    (1..).map(|n| if n == 1 { format!("{stem}.{end}") } else { format!("{stem} {n}.{end}") }).find(|n| !had(n)).unwrap_or_default()
 }
 
 pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String> {
-    let (text, cut) = words(bytes).map_err(|e| format!("{name}: {e}"))?;
+    told(name, words(bytes))
+}
+
+fn told(name: &str, read: Result<(String, bool), String>) -> Result<Value, String> {
+    let (text, cut) = read.map_err(|e| format!("{name}: {e}"))?;
     Ok(json!({ "name": name, "text": text, "cut": cut }))
 }
 
@@ -378,6 +476,16 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    #[test]
+    fn a_kept_answer_has_a_name_every_system_takes() {
+        let none = |_: &str| false;
+        assert_eq!(free("A plan: Tue/Wed?.md", none), "A plan Tue Wed.md");
+        assert_eq!(free("../../.bashrc.md", none), "bashrc.md");
+        assert_eq!(free(" . .md", none), "Answer.md");
+        assert_eq!(free(&format!("{}.py", "x".repeat(300)), none).len(), 83);
+        assert_eq!(free("Plan.md", |n| ["Plan.md", "Plan 2.md"].contains(&n)), "Plan 3.md");
+    }
+
     fn zipped(parts: &[(&str, &str)]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
         for (n, t) in parts {
@@ -445,9 +553,7 @@ mod tests {
         assert_eq!(said(&zipped(&[("word/document.xml", own)])), "one two");
     }
 
-    #[test]
-    fn a_pdf_says_its_pages() {
-        let text = "BT /F1 12 Tf 72 700 Td (The rent is 900) Tj ET";
+    fn a_pdf(text: &str) -> Vec<u8> {
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut at = vec![];
         for (i, o) in [
@@ -467,6 +573,19 @@ mod tests {
         out.extend(b"xref\n0 6\n0000000000 65535 f \n");
         at.iter().for_each(|a| out.extend(format!("{a:010} 00000 n \n").bytes()));
         out.extend(format!("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").bytes());
-        assert_eq!(said(&out), "[Page 1]\nThe rent is 900");
+        out
+    }
+
+    #[test]
+    fn a_pdf_says_its_pages_and_one_of_pictures_shows_them_only_where_asked() {
+        use base64::Engine;
+        assert_eq!(said(&a_pdf("BT /F1 12 Tf 72 700 Td (The rent is 900) Tj ET")), "[Page 1]\nThe rent is 900");
+        let data = base64::engine::general_purpose::STANDARD.encode(a_pdf("0 0 1 rg 100 100 300 300 re f"));
+        let ask = |pictures: bool| read(&json!({ "name": "scan.pdf", "data": data, "pictures": pictures }));
+        assert!(ask(false).unwrap_err().starts_with("scan.pdf: it has no text in it"));
+        let r = ask(true).unwrap();
+        assert_eq!((r["of"].as_u64(), r["pages"].as_array().unwrap().len()), (Some(1), 1));
+        let page = base64::engine::general_purpose::STANDARD.decode(r["pages"][0].as_str().unwrap()).unwrap();
+        assert!(page.starts_with(&[0xff, 0xd8, 0xff]) && page.len() < 200_000, "{}", page.len());
     }
 }

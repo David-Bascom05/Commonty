@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The person's own pages, files and photos, as Projects links to them: a
-/// page and a photo by its id, a file by the version of it that was linked,
+/// page and a photo by its id, a file by its first version (`lasting`),
 /// which leads to the file wherever it is moved and whatever it is called
 pub struct Beside;
 
@@ -85,6 +85,25 @@ impl commonty_app_projects::Beside for Beside {
         Ok(out)
     }
 
+    // a file by its first version, which stands for it: it was sent before any
+    // other, and one not on a box yet may lose its number to another file (the
+    // storage folder put back from an older copy). Only one that leads to this
+    // file as it is now, and none from before a deletion
+    fn lasting(&self, d: &Device, of: &Thing) -> Result<String, String> {
+        let Some(id) = commonty_storage::client::parse_version(&of.1).filter(|_| of.0 == "file") else { return Ok(of.1.clone()) };
+        let c = d.read_copy()?;
+        let all = c.every_version();
+        let by_id: BTreeMap<_, _> = all.iter().map(|v| (v.id, v)).collect();
+        let (mut line, mut at) = (vec![], Some(id));
+        while let Some(v) = at.and_then(|v| by_id.get(&v)).filter(|v| !v.deleted && !line.contains(&v.id)) {
+            line.push(v.id);
+            at = v.parent;
+        }
+        let now = c.now_of(&line.iter().copied().collect());
+        let first = line.iter().rev().find(|v| now.contains_key(v) && now.get(v) == now.get(&id));
+        Ok(commonty_storage::client::show_version(first.unwrap_or(&id)))
+    }
+
     // the person's own: a shared space's have no pull requests or issues yet
     fn repositories(&self, d: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String> {
         let got = d.git_in(None, commonty_git::app::Action::Records { ids: ids.iter().cloned().collect() })?;
@@ -140,12 +159,13 @@ pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Va
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use commonty_app_device::testing::{alone, PIN};
+    use commonty_app_device::testing::{again, alone, hold_client, PIN};
     use commonty_app_photos::prelude::*;
     use commonty_app_projects::Beside as _;
 
     #[test]
     fn a_page_a_file_and_a_photo_are_offered_and_found_again() {
+        crate::services::register();
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
@@ -167,11 +187,21 @@ mod tests {
         assert_eq!(of("SPEC gate"), [("page", "Gate spec".to_string())]);
         assert!(of("").contains(&("page", "Untitled".into())));
 
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([90, 140, 60]))).unwrap();
-        d.photos_add(vec![("hinge.jpg".into(), jpeg, 1_700_000_000)]).unwrap();
-        let photo = offered("hinge").remove(0).0;
-        assert_eq!(photo.0, "photo");
+        let add = |name: &str, shade: u8| {
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([shade, 140, 60]))).unwrap();
+            let added = d.photos_add(vec![(name.into(), jpeg, 1_700_000_000)]).unwrap();
+            (("photo", added[0]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string()), name.to_string())
+        };
+        let photo = add("hinge.jpg", 90);
+        assert_eq!(offered("hinge"), std::slice::from_ref(&photo));
+        let photo = photo.0;
+        // linked at once, also when a sync takes the storage just then
+        let latch = add("latch.jpg", 200);
+        let sync = hold_client(&d);
+        assert_eq!(offered("latch"), std::slice::from_ref(&latch));
+        assert_eq!(Beside.titles(&d, &[latch.0.clone()].into()).unwrap(), [latch].into());
+        drop(sync);
 
         let file = offered("timings").remove(0).0;
         let all: BTreeSet<Thing> = [("page", spec.clone()), file.clone(), photo.clone(), ("page", "0".repeat(32)), ("file", "ff:9".into()), ("file", "no version".into())].into();
@@ -186,6 +216,71 @@ mod tests {
         assert!(offered("hinge").is_empty());
         d.pages(&json!({ "do": "delete_page", "page": spec })).unwrap();
         assert_eq!(titles(), ["Old/times.csv".to_string()].into());
+    }
+
+    // a file changed with no connection and linked before the change is sent:
+    // the storage folder is put back from before it, and the number the change
+    // had goes to another file
+    #[test]
+    fn a_link_leads_to_its_file_when_the_change_it_was_made_at_has_lost_its_number() {
+        fn copied(from: &std::path::Path, to: &std::path::Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for e in std::fs::read_dir(from).unwrap().flatten() {
+                let to = to.join(e.file_name());
+                if e.path().is_dir() { copied(&e.path(), &to) } else { std::fs::copy(e.path(), to).map(drop).unwrap() }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        let put = |d: &Device, name: &str, bytes: &[u8]| d.with_client_mut(|c| c.put(name, bytes).map_err(|e| e.to_string())).unwrap();
+        let d = alone(&dir);
+        d.unlock(Some(PIN)).unwrap();
+        put(&d, "Docs/plan.txt", b"one");
+        let (storage, older) = (d.storage_dir(), tmp.path().join("older"));
+        d.lock(commonty_app_core::lock::Why::Asked);
+        drop(d);
+        copied(&storage, &older);
+        let d = again(&dir);
+        d.unlock(Some(PIN)).unwrap();
+        let change = put(&d, "Docs/plan.txt", b"two");
+        let offered = Beside.offer(&d, "plan").unwrap().remove(0).0;
+        let link: Thing = ("file", Beside.lasting(&d, &offered).unwrap());
+        let of = |d: &Device, t: &Thing| Beside.titles(d, &[t.clone()].into()).unwrap().remove(t);
+        assert_eq!(of(&d, &link).as_deref(), Some("Docs/plan.txt"));
+        d.lock(commonty_app_core::lock::Why::Asked);
+        drop(d);
+        std::fs::rename(&storage, tmp.path().join("newer")).unwrap();
+        std::fs::rename(&older, &storage).unwrap();
+        let d = again(&dir);
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(put(&d, "Docs/other.txt", b"three"), change, "the number is given again");
+        assert_eq!(of(&d, &link).as_deref(), Some("Docs/plan.txt"));
+    }
+
+    // two files of one history: each link leads to its own
+    #[test]
+    fn a_link_never_leads_to_another_file_of_the_same_beginning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        d.with_client_mut(|c| {
+            let e = |e: commonty_storage::Error| e.to_string();
+            let first = c.put("a.txt", b"one").map_err(e)?;
+            c.put("a.txt", b"two").map_err(e)?;
+            // written on the first one elsewhere, and given a name of its own
+            c.put_on("a.txt", b"other", Some(first)).map_err(e)?;
+            let copy = c.list().into_iter().find(|l| l.conflict).unwrap().name;
+            c.rename(&copy, "b.txt").map_err(e)?;
+            // and one deleted, with another written under its name
+            c.put("c.txt", b"old").map_err(e)?;
+            c.delete("c.txt").map_err(e)?;
+            c.put("c.txt", b"new").map(drop).map_err(e)
+        }).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            let offered = Beside.offer(&d, name).unwrap().remove(0).0;
+            let link: Thing = ("file", Beside.lasting(&d, &offered).unwrap());
+            assert_eq!(Beside.titles(&d, &[link.clone()].into()).unwrap()[&link], name);
+        }
     }
 
     // as Git writes them (app/git/src/e2e_git.rs, another_app_reads…)

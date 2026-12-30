@@ -9,11 +9,10 @@
 .invite-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .invite-form c-field { flex: 1; min-width: 200px; }
 .fleet { display: grid; gap: 12px; }
+@media (max-width: 720px) { .invite-form > c-button { margin-left: auto; } }
 .open-invites > c-row { border-top: 1px solid var(--line-soft); }
 .card c-notice.problem { margin: 0 20px 16px; width: auto; }
-.storage { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
-.storage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.storage-head h2 { font-size: 17px; font-weight: 700; }
+.storage { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .storage .used { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .storage .used span { color: var(--ink-2); font-weight: 500; }
 .storage .meter { height: 10px; border-radius: 5px; background: var(--line-soft); overflow: hidden; }
@@ -64,12 +63,14 @@
 
 /* Apps: a switch a row; turning one off asks under it */
 .app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }
+.app-note { margin: 0; padding: 0 20px 14px 58px; font-size: 14px; color: var(--ink-2); }
 .app-ask p { margin: 0; max-width: 640px; }
 .app-ask .kept { font-weight: 600; }
 .app-ask .running { color: var(--ink-2); }
 .app-ask .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 @media (max-width: 720px) {
   .app-ask { padding: 4px 16px 16px; }
+  .app-note { padding: 0 16px 14px; }
 }
 /* a licence's lines are 80 letters long */
 .flow.licences > * { width: 780px; }
@@ -77,7 +78,7 @@
 
 /* Network: the networks side by side, a forward's fields on one line */
 .network-tab .rows > .at { padding: 0 20px 12px 58px; border-top: 0; }
-.network-tab .address { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--ink-3); }
+.network-tab .address { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--ink-3); }
 .network-tab .address code { font: var(--t-sm)/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .network-tab c-row .meta { white-space: pre-line; }
 @media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 12px; } .network-tab c-row .body { flex-basis: 120px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }

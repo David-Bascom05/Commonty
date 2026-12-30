@@ -61,6 +61,8 @@ To take a password off, open the PDF with it, choose **More** and then **Save wi
 
 To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours, and a picture the first two. Drag a shape or a picture to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
+A mark from another program that Commonty would draw differently, such as a filled shape or a stamp, keeps its look. Click it, then drag it to move it, or choose **Comment** or **Delete**. A stamp also has corners that change its size. Its colours and the words on it stay. A mark that is locked, belongs together with another one or holds a file stays as it is, and says so when you click it.
+
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
@@ -121,6 +123,15 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 
 The words under a link stay as they are. A signed PDF is left alone. A link that opens a program, a script or another file is not shown here, and Commonty never follows it.
 
+## Measure a distance or an area
+
+1. With the PDF open, choose **More** and then **Measure**.
+2. Click where the line begins and at each of its corners. The length is written above the page. To go straight across or down, hold Shift. Drag a point to move it.
+3. For the area it goes around, choose **Area** in place of **Length**.
+4. For a plan, choose **Scale**. Write the scale the plan names, such as 100 for 1 to 100, or draw a line whose length you know and choose **Known by the line I drew**.
+
+What you measure is not saved, and the PDF stays as it is. It is only as exact as your clicks and the plan.
+
 ## Put page numbers, words or a watermark on the pages
 
 1. Open the PDF in Files, then choose **More** and **Page numbers**, **Words on every page** or **Watermark**.
@@ -130,6 +141,23 @@ The words under a link stay as they are. A signed PDF is left alone. A link that
 3. Choose **Save**.
 
 They are part of the PDF, so other programs show and print them. To change them, do the same again. To remove them, choose **Take off** there. After you move or delete pages, save the numbers once more so that they count right.
+
+To let the numbers run on over several PDFs, such as the papers of one case:
+
+1. In Files, put the PDFs in the order you want and pick them all.
+2. Right-click one of them and choose **Number the pages**.
+3. Write what stands before the number, and with which number to begin. The list shows which numbers each PDF gets.
+4. Choose **Save**. Each PDF gets a numbered copy beside it, and stays as it is.
+
+If one of them cannot be numbered, because it is signed, damaged or has a password, Commonty names it and numbers none.
+
+## Do the same to several PDFs
+
+1. In Files, pick the PDFs, right-click one of them and choose **Change several PDFs**.
+2. Choose **Make them smaller**, **Lock them with a password** or **Put a watermark on them**.
+3. Choose **Save**. Each PDF gets a copy beside it, and stays as it is.
+
+One that cannot be changed is named with the reason, and the others are still saved. Commonty does not keep the password: if you forget it, no one can open the copies.
 
 ## Change the text of a PDF
 
@@ -260,7 +288,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 - A letter cannot be written. Text on a page has the letters of Western Europe only, so far. A note takes any letter.
 - A page cannot be redacted. Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
 - The PDF cannot be changed. A damaged PDF can be read, and changed once you have [a mended copy](#mend-a-damaged-pdf). A PDF you open from a mail or a page can only be read.
-- A mark from another program cannot be changed. Stamps, shapes and styled text only show, so far.
+- The colours, lines and words of some marks from other programs cannot be changed. You can move or delete those marks.
 
 ## Related
 

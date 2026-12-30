@@ -1,12 +1,12 @@
 //! Music's queue on two devices of one account: changed on both, each takes
 //! the other's in, both end with the later one; a player that plays keeps its own.
 //! And on a new one, when the only device is lost
+use crate::turn_test::{commonty, pin, ssh_key, world, Alone, World};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
 use commonty_app_authn::Fake;
 use commonty_app_core::commands::SignIn;
-use commonty_app_device::testing::*;
 use commonty_music_core::entry::TrackRef;
 use commonty_music_store::mine::{Queue, Repeat};
 use std::sync::Arc;
@@ -18,7 +18,7 @@ fn queue(ids: &[&str], changed: i64) -> Queue {
 }
 
 /// A person's first device, sending to a box of its own; their recovery key
-fn first_device() -> (World, Arc<commonty_app_device::device::Device>, Zeroizing<String>) {
+fn first_device() -> (Alone<World>, Arc<commonty_app_device::device::Device>, Zeroizing<String>) {
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -26,7 +26,7 @@ fn first_device() -> (World, Arc<commonty_app_device::device::Device>, Zeroizing
     let owner: Key = [3; 32];
     let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
     let url = format!("http://{addr}");
-    let mut w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![], key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let mut w = world(|| World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![], key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp });
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = Arc::new(w.device("laptop"));
@@ -41,7 +41,6 @@ fn first_device() -> (World, Arc<commonty_app_device::device::Device>, Zeroizing
 
 #[test]
 fn the_queue_changed_on_two_devices_ends_the_same_on_both() {
-    let _one = crate::music::tests::one_at_a_time();
     crate::register();
     let (w, laptop, recovery) = first_device();
     let phone = Arc::new(w.device("phone"));
@@ -62,22 +61,21 @@ fn the_queue_changed_on_two_devices_ends_the_same_on_both() {
     };
     // one after the other: each takes the other's in
     let first = queue(&["a1", "a2"], 10);
-    crate::music_queue::write(&laptop, &first, false).unwrap();
+    crate::music_queue::write(&laptop, &first).unwrap();
     until_both(&first);
     let second = queue(&["b1"], 20);
-    crate::music_queue::write(&phone, &second, false).unwrap();
+    crate::music_queue::write(&phone, &second).unwrap();
     until_both(&second);
     // changed on both before either has the other's: both end with the later
     let on_laptop = queue(&["c1"], 40);
     let on_phone = queue(&["d1", "d2"], 30);
-    crate::music_queue::write(&laptop, &on_laptop, false).unwrap();
-    crate::music_queue::write(&phone, &on_phone, false).unwrap();
+    crate::music_queue::write(&laptop, &on_laptop).unwrap();
+    crate::music_queue::write(&phone, &on_phone).unwrap();
     until_both(&on_laptop);
 }
 
 #[test]
 fn the_queue_is_shown_on_a_new_device_when_the_only_one_is_lost() {
-    let _one = crate::music::tests::one_at_a_time();
     crate::register();
     let (w, laptop, recovery) = first_device();
     let songs = tempfile::tempdir().unwrap();

@@ -17,12 +17,10 @@ Today. Each is in the tables below.
 4. **An item seen and changed in the popup**: its notes, own fields, older
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
-5. **Easy-to-say passwords** from words.
-6. **A code's QR picture** read from the page.
-7. **Warnings**: a saved password pasted on another site.
-8. **The browser's own password saving turned off.** Another permission.
-9. **Cards and addresses typed in a form, saved.**
-10. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
+5. **Warnings**: a saved password pasted on another site. **Built**.
+6. **The browser's own password saving turned off.** Another permission.
+7. **Cards and addresses typed in a form, saved.**
+8. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
     on Linux, Mac and Windows, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -64,10 +62,10 @@ Today. Each is in the tables below.
 | Generator in the popup: length, digits, symbols | **Built** | – | S | 1 |
 | Saves by hand from a form it missed | **Built** with a right-click | – | S | 1 |
 | Saves cards and addresses typed in a form | Items yes | The same question | M | 2 |
-| Easy-to-say passwords from words, in several languages; PINs | No | Word lists we may use, in the shared part | M | 2 |
+| Easy-to-say passwords from words, in several languages; PINs | **Built**, in English, in the app and the popup; no PINs | Lists in other languages | M | 2 |
 | History of made passwords | **Built**, in the app's generator; one filled by the extension is in it | – | S | 2 |
 | Asks while locked, and saves after the unlock | **Built**; held three minutes, by the extension | – | M | 2 |
-| Finds a code's QR picture on the page and keeps it in the login | Codes yes, pictures no | Reading QR pictures (a library: to ask) | M | 2 |
+| Finds a code's QR picture on the page and keeps it in the login | **Built**, from the popup, for a login without codes; a picture from another address is typed | – | M | 2 |
 | Keeps keys and tokens shown on developer sites | Note and custom fields | A finder for each site | M | 4 |
 
 ## Passkeys and other ways in
@@ -85,10 +83,10 @@ Today. Each is in the tables below.
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
 | Search over all items; what fits this site first | **Built** for logins; one of another site opens it and is filled there | The other kinds | M | 1 |
-| Shows an item; copies a field; reveals one | **Built**: copies user name, password and code; the rest in the app | The page | S | 1 |
+| Shows an item; copies a field; reveals one | **Built** for logins: copies user name, password, code and own fields, shows the note; changing it is in the app | The other kinds | S | 1 |
 | Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
-| Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |
-| New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | "Open in Commonty" in round 1; then here | M | 2 |
+| Shortcuts for opening, copying, locking, filling | **Built**: opening, copying and filling | Locking is in the app | S | 1 |
+| New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | **A new login built**, for the site open and into a folder; the rest in Commonty | M | 2 |
 | Kinds and folders, favourites, large letters, its own window | Mostly in the app | Views | S | 2 |
 | Dark look, languages, screen readers, less motion | Light, English | From the kit; screen readers and less motion from round 1 | M | 3 |
 | Several accounts at once | The app's account | Follows the app | M | 4 |
@@ -97,7 +95,7 @@ Today. Each is in the tables below.
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Warns on a look-alike or unsaved site when a saved password is pasted | No | The paste seen; the app says yes or no | M | 3 |
+| Warns on a look-alike or unsaved site when a saved password is pasted | **Built**: names the site it is kept for, and empties the field after a press; can be turned off | | M | 3 |
 | Weak and reused passwords | **Built**, in the app | – | M | 3 |
 | Pages without https; doubles; things about to expire | No | The same report | S | 3 |
 | Passwords in known leaks **[out]** | **Built**, in the app: a choice, off at first; five characters of a hash are sent | – | M | 3 |

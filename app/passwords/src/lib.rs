@@ -37,18 +37,22 @@ impl Service for Passwords {
     // after the unlock's sync, and whenever one changes: the folders shared with the member
     fn after_unlock(&self, device: &Device) {
         passwords::folders_read(device, None);
+        passwords::carry_shared(device);
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         folders::is_one(ns).then(|| {
             passwords::folders_read(device, Some(ns));
+            passwords::carry_shared(device);
             Ok(())
         })
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         passwords_here::kept_files(device, id)
     }
-    // after a sync: the files of attachments no entry names any more
+    // after a sync: the files of attachments no entry names any more, and what
+    // waits for a shared folder
     fn client_synced(&self, device: &Device, _: &Client) {
+        passwords::carry_shared(device);
         passwords::let_files_go(device);
         passwords::bring_away(device);
     }

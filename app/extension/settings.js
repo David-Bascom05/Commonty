@@ -3,7 +3,7 @@
 // plain script: the worker and the popup both load it
 {
 /** What the extension offers by itself, each to be turned off */
-const KINDS = ["login", "passkey", "new", "card", "address", "save"];
+const KINDS = ["login", "passkey", "new", "card", "address", "save", "paste"];
 const known = (off) => KINDS.filter((k) => Array.isArray(off) && off.includes(k));
 /** The settings as they are now; what was never chosen is off, and every kind offered */
 const settings = async () => {

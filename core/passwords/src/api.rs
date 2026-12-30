@@ -199,6 +199,22 @@ fn form(body: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The person's own folders, by name, for a new login to go into
+fn named(v: &Vault) -> Value {
+    let mut all: Vec<Value> = v.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
+    all.into()
+}
+
+// logins kept from a browser: so many in a minute, and no more
+fn room(kept: &mut Vec<Instant>, now: Instant) -> Result<(), String> {
+    kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+    if kept.len() >= crate::rush::AT_ONCE {
+        return Err("many logins were saved just now: wait a minute".into());
+    }
+    Ok(())
+}
+
 impl Api {
     pub fn new(host: Arc<dyn Host>) -> Api {
         Api { host, inner: Mutex::new(Inner::default()), hub: Hub::default(), minutes: Mutex::new(crate::DEFAULT_STAY_OPEN), base: Mutex::new(String::new()), opening: Default::default() }
@@ -293,6 +309,11 @@ impl Api {
         if let Some(user) = user {
             self.hub.sync_vault(&user);
         }
+    }
+
+    /// The files the entries name, while open
+    pub fn files_named(&self) -> Vec<String> {
+        self.inner().open.as_ref().map(|o| o.vault.files_named()).unwrap_or_default()
     }
 
     /// Whether anything is in Trash, while open
@@ -454,8 +475,8 @@ impl Api {
         Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
-    // The screen's writes into the shared folders, which wait for a box: nothing
-    // else of Passwords waits with them
+    // The screen's writes into the shared folders. A move waits for a box: nothing
+    // else of Passwords waits with it
     fn shared_screen(&self, action: &Value) -> Result<Value, String> {
         let user = self.inner().open.as_ref().ok_or("Passwords is closed")?.keys.user.clone();
         let sh = self.host.shared().ok_or("no folders are shared with you")?;
@@ -519,7 +540,7 @@ impl Api {
                 r["folderId"] = Value::Null;
                 r["favorite"] = false.into();
                 crate::sharing::check(&r)?;
-                let there = sh.put(&f.id, &r, None)?;
+                let there = sh.move_in(&f.id, &r)?;
                 let mut i = self.inner();
                 let o = i.open.as_mut().ok_or("Passwords is closed")?;
                 if o.vault.items.get(&id).is_some_and(|now| now["revisionDate"] == was) {
@@ -606,6 +627,18 @@ impl Api {
                     return crate::rush::say(h);
                 }
                 return Ok(json!({ "logins": logins }));
+            }
+            // looked at in the popup, or one field of it to copy: a login as
+            // one filled is, for its own site. One that asks for the PIN: in the app alone
+            Some(what @ ("more" | "field")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let v = match what {
+                    "more" => crate::fit::more(r, &page)?,
+                    _ => crate::fit::own_field(r, &page, action["at"].as_u64().ok_or("which field")? as usize)?,
+                };
+                return o.rush.login(Instant::now(), &id).map_or_else(crate::rush::say, |()| Ok(v));
             }
             Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
@@ -749,15 +782,36 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                let p = match action["words"].as_u64() {
+                    Some(n) => crate::made::words(n as usize, action["digits"] != false),
+                    None => crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false),
+                };
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }
                 o.made.push(p.clone());
-                return Ok(json!({ "password": p }));
+                // `words`: that it makes those too, which a browser from after an app asks for only then
+                return Ok(json!({ "password": p, "words": true }));
             }
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
+            // a password pasted on a site: whether it is another's
+            Some("elsewhere") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let now = Instant::now();
+                if let Err(h) = o.rush.site(now, &page.host).and_then(|()| o.rush.paste(now)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "of": crate::fit::elsewhere(o.vault.items.values(), &page, action["password"].as_str().unwrap_or_default()) }));
+            }
+            // the same folders for a login typed in the browser's popup
+            Some("folders") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "folders": named(&o.vault) }));
+            }
             Some("known") => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
@@ -769,9 +823,7 @@ impl Api {
                 let mut v = crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
                 // where a new one may go: the person's own folders, by name
                 if v["state"] == "new" {
-                    let mut all: Vec<Value> = o.vault.folders.values().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
-                    all.sort_by_key(|f| f["name"].as_str().unwrap_or_default().to_lowercase());
-                    v["folders"] = all.into();
+                    v["folders"] = named(&o.vault);
                 }
                 return Ok(v);
             }
@@ -779,10 +831,7 @@ impl Api {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().filter(|p| !p.is_empty()).ok_or("no password")?);
                 let now = Instant::now();
-                o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
-                if o.kept.len() >= crate::rush::AT_ONCE {
-                    return Err("many logins were saved just now: wait a minute".into());
-                }
+                room(&mut o.kept, now)?;
                 let made = match action["id"].as_str() {
                     Some(id) => {
                         let old = o.vault.items.get(id).ok_or("no such login")?;
@@ -791,7 +840,7 @@ impl Api {
                     }
                     None => {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
-                            return Err("this login is saved already".into());
+                            return Err(if user.trim().is_empty() { "this login is saved already" } else { "there is a login for this user name already: look at it in Commonty" }.into());
                         }
                         let mut r = crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password);
                         // one deleted since it was named: saved all the same, in none
@@ -804,6 +853,30 @@ impl Api {
                 o.kept.push(now);
                 // its id alone: the answer goes to a browser
                 json!({ "id": made["id"] })
+            }
+            // the codes a site's QR picture sets up, for a login without: whose
+            // they are, and with `keep`, after a second press, kept. Never the key
+            Some("picture") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let (id, now) = (id()?, Instant::now());
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                // whether it may have them at all, before the picture is looked at
+                crate::fit::with_codes(r, &page, "")?;
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                let dots = |k: &str| action[k].as_u64().unwrap_or(0);
+                let Some(set_up) = crate::codes::SetUp::seen(dots("wide"), dots("high"), action["dots"].as_str().unwrap_or_default()) else {
+                    return Ok(json!({ "read": false }));
+                };
+                let with = crate::fit::with_codes(r, &page, &set_up.keep)?;
+                if action["keep"] != true {
+                    return Ok(json!({ "read": true, "site": set_up.site, "account": set_up.account }));
+                }
+                room(&mut o.kept, now)?;
+                changed(o.vault.update(store.as_ref(), &id, with, None))?;
+                o.kept.push(now);
+                json!({ "id": id })
             }
             Some("save") => {
                 let mut record = action["item"].clone();
@@ -1588,7 +1661,7 @@ impl Api {
                     r["folderId"] = Value::Null;
                     r["revisionDate"] = iso(now_ms()).into();
                     crate::sharing::check(&r).map_err(|e| error(400, &e))?;
-                    let r = sh.put(&f.id, &r, None).map_err(|e| error(503, &e))?;
+                    let r = sh.move_in(&f.id, &r).map_err(|e| error(503, &e))?;
                     o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)

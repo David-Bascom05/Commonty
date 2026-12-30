@@ -363,7 +363,10 @@ function dropDraft(name) {
 // after an unlock: what was typed is back where it was, with "Not saved yet"; more than one is listed as Unfinished
 async function readDrafts(page) {
   let found;
-  try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
+  let said = [];
+  try { ({ drafts: found = [], said = [] } = await draftCalls.run(() => ask({ do: "draftRead" }))); } catch { return; }
+  // a change its shared folder refused: once, and what was typed is among the unfinished
+  said.forEach((why) => toast(why, "error"));
   const list = reconcile(found, everyItem(), data?.shared);
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
@@ -390,7 +393,7 @@ async function doSaveEntry(page, r) {
   const sent = structuredClone(r);
   let saved;
   try {
-    const { _shared, _was, _gone, ...plain } = sent;
+    const { _shared, _was, _gone, _why, ...plain } = sent;
     saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
   picked = keyOf({ id: saved.beside ?? saved.id, _shared: sent._shared });
@@ -398,7 +401,7 @@ async function doSaveEntry(page, r) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
     r.id = saved.id;
-    delete r._was; delete r._gone;
+    delete r._was; delete r._gone; delete r._why;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
     // the version it is now, which the next save is made on
     if (saved.version) r.version = saved.version;
@@ -406,7 +409,7 @@ async function doSaveEntry(page, r) {
   } else if (editing === r) endEdit("item");
   // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
   if (sent._shared && sent.id && saved.id !== sent.id) toast("Somebody else changed it meanwhile: yours is kept beside it");
-  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", "long");
   else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
@@ -613,12 +616,25 @@ function editor(page, r) {
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
   generator.onclick = () => {
     if (panel.firstChild) { panel.replaceChildren(); return; }
-    const g = { len: 20, symbols: true, value: "" };
+    const g = { len: 20, symbols: true, words: false, many: 5, mixed: true, value: "" };
     const shown = el("div", { className: "pw-gen mono" });
     const bar = el("c-meter", {});
-    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const show = (v) => { g.value = v; shown.textContent = v; const s = strength(v); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    // the words are picked by the app, which has the list
+    let turn = 0;
+    const again = () => {
+      const n = ++turn;
+      if (!g.words) return show(generate(g.len, g.symbols));
+      ask({ do: "make", words: g.many, digits: g.mixed }).then(({ password }) => { if (n === turn) show(password); }).catch(fail);
+    };
     const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const many = el("c-slider", { label: "Words", min: 3, max: 8, step: 1, value: g.many });
+    many.addEventListener("input", (e) => { g.many = e.detail; again(); });
+    const mixed = el("c-toggle", { label: "Capital and digit", checked: true });
+    mixed.addEventListener("change", (e) => { g.mixed = e.detail; again(); });
+    const easy = el("c-toggle", { label: "Easy to say", checked: false });
+    const line = (word, t) => el("label", { className: "pw-line" }, el("span", { text: word }), t);
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
     // one made and used is kept on this device for a while: the form may never be saved
@@ -630,8 +646,11 @@ function editor(page, r) {
       before.append(el("c-button", { label: "Made before", variant: "quiet", size: "small", onclick: () => { list.hidden = !list.hidden; } }), list);
     }).catch(fail);
     const use = el("c-button", { label: "Use this", onclick: () => { ask({ do: "madeKeep", password: g.value }).catch(fail); pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
-    again();
-    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+    const ofLetters = [length, line("Symbols", symbols)], ofWords = [many, line("Capital and digit", mixed)];
+    const kind = () => { for (const [l, on] of [[ofLetters, !g.words], [ofWords, g.words]]) for (const x of l) x.hidden = !on; again(); };
+    easy.addEventListener("change", (e) => { g.words = e.detail; kind(); });
+    kind();
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, line("Easy to say, made of words", easy), ...ofLetters, ...ofWords,
       el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use), before));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
@@ -666,7 +685,7 @@ function editor(page, r) {
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
   const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
   return el("div", { className: "pw-item", oninput: typed, onchange: typed },
-    r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    r._why && r._gone !== "folder" ? el("div", { className: "pw-note", text: `Not saved: ${r._why}` }) : r._gone ? el("div", { className: "pw-note", text: r._gone === "folder" ? "You can no longer change the shared folder this was typed in. Saving makes it an entry of your own." : "This entry was deleted on another device. Saving makes it a new one." }) : null,
     el("div", { className: "pw-ihead" }, tile(r), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),

@@ -61,3 +61,12 @@ test("an ID and a button are not typed", () => {
   assert.deepEqual([numbered(id, 12), numbered({ ...id, prefix: undefined }, 3), numbered(id, null)], ["T-12", "3", ""]);
   assert.equal(valueOf(id, "5"), undefined);
 });
+
+test("who made a row stands in it as a person, by the name that is known", async () => {
+  const { stamped, typed, writersIn } = await import("./grid.js");
+  const by = { id: "w", type: "text", as: "madeby" }, at = { id: "t", type: "text", as: "changedat" };
+  const d = { columns: [{ id: "name", type: "text" }, by, at], rows: [{ id: "a", cells: { w: { peer: 5, page: "p", mine: false } } }, { id: "b", cells: { w: { peer: 6, page: "p", mine: true } } }, { id: "c", cells: { w: { peer: 7, page: "q", mine: false } } }, { id: "d", cells: {} }] };
+  writersIn(d, (page, peer) => (page === "p" && peer === 5 ? { name: "Ravi" } : undefined));
+  assert.deepEqual(d.rows.map((r) => r.cells.w?.[0].name), ["Ravi", "You", "Someone else", undefined]);
+  assert.deepEqual([by, at, d.columns[0]].map((c) => [stamped(c), typed(c)]), [[true, false], [true, false], [false, true]]);
+});

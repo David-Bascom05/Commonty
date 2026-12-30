@@ -6,7 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { rows as longList } from "../../kit/rows.js";
+import { afterFrame, rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, moment, status, settingsWrite, toast } from "../../app.js";
 import { lineOf, together } from "../../shared/file/found.js";
@@ -142,9 +142,9 @@ export const files = {
     let from = p.sel ?? null; // where a shift-click reaches from
     let history = null; // { of, list }: the versions of the one picked
     let holders = null; // { of, list, all }: who has the one picked, in a shared space
-    let naming = null; // { name, fresh }: a name typed in its row
+    let naming = null; // { name, fresh: "folder" or "sheet" }: a name typed in its row
     let moving = null; // { list, at }: picking where to
-    let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
+    let drawnAs = "", drawnFor = "", drawn = 0; // how the body was last drawn whole, and with how many
     let busy = false; // the pointer holds something: nothing is drawn under it
     let shown = [];
     // what the files say inside, of the person's own (docs/design/search.md)
@@ -232,7 +232,7 @@ export const files = {
           there.set(name, t); all.push(t);
         }
       }
-      if (naming?.fresh) all.push({ name: naming.name, folder: true, time: 0, size: 0, count: 0 });
+      if (naming?.fresh) all.push({ name: naming.name, folder: naming.fresh === "folder", time: 0, size: 0, count: 0 });
       return sorted(all);
     };
 
@@ -286,13 +286,14 @@ export const files = {
       if (going.length && stay(going, to)) store.move(going, to);
       else { draw(); if (going.length && goesTo(going, to)) share(going, currentSpace(), true, to); }
     };
-    const newFolder = () => {
+    // named in its row; a sheet is opened then
+    const makes = (fresh, called, end = "") => () => {
       const l = store.list();
       if (!l) return;
       const there = new Set(inside(l.things, l.folders, folder).map((t) => t.name));
-      let name = join(folder, "New folder");
-      for (let n = 2; there.has(name); n++) name = join(folder, `New folder (${n})`);
-      naming = { name, id: name, fresh: true };
+      let name = join(folder, called + end);
+      for (let n = 2; there.has(name); n++) name = join(folder, `${called} (${n})${end}`);
+      naming = { name, id: name, fresh };
       draw();
     };
     // the copies are picked: what is done next is done to them. With no
@@ -306,6 +307,8 @@ export const files = {
     };
     const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
       call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
+    const number = (l) => import("../../shared/pdf/running.js").then((m) => m.numberPdfs({ names: l.map((t) => t.name), call: (action) => invoke("pdf", { action }), onDone: (says) => toast(says) })).catch(fail);
+    const several = (l) => import("../../shared/pdf/several.js").then((m) => m.changePdfs({ names: l.map((t) => t.name), call: (action) => invoke("pdf", { action }), onDone: (says) => toast(says) })).catch(fail);
     // others read it from then on: asked first, with who they are
     const share = async (l, s, moves, into) => {
       const place = into ? base(into) : s.title;
@@ -327,6 +330,8 @@ export const files = {
     // could go there. It waits, seen wherever one is in Files, until it is told where to go
     const spaceOf = (w) => spaceList().find((s) => s.id === w.space)?.title ?? "a shared space";
     const lost = (w) => (w.now ? `${base(w.name)} in ${spaceOf(w)} is now called ${base(w.now)}` : `${base(w.name)} was deleted in ${spaceOf(w)}`);
+    // it goes on by itself once there is room
+    const noSpace = (f) => `${spaceOf(f)} is full. ${base(f.name)}${f.count > 1 ? ` and ${f.count - 1} more wait` : " waits"} here.`;
     const choose = async (w) => {
       const { popup, confirmPopup } = await import("../../kit/popup.js");
       const place = (to) => store.upload({ do: "place", id: w.id, to });
@@ -355,6 +360,8 @@ export const files = {
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
         l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
+        l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Number the pages", icon: "file", onpick: () => number(l) } : null,
+        l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Change several PDFs", icon: "file", onpick: () => several(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
@@ -389,21 +396,24 @@ export const files = {
       // the name itself, typed over where it stands: no label, no room of its own
       const field = el("input", { className: "fs-name", ariaLabel: "Name", value: was, onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() }); // in its row
       let over = false;
-      const end = (save) => {
+      const end = (save, opens = false) => {
         if (over) return;
         over = true;
-        const to = field.value.trim().replaceAll("/", "-");
         const fresh = naming?.fresh;
+        let to = field.value.trim().replaceAll("/", "-");
+        if (fresh === "sheet" && to && !/\.xlsx$/i.test(to)) to += ".xlsx";
         naming = null;
         const name = join(parent(t.name), to);
         if (save && to && (fresh || to !== was)) {
           from = name;
-          if (fresh) store.newFolder(name); else from = idOf({ ...t, twin: false, name: store.rename(t, name) });
+          if (fresh === "folder") store.newFolder(name);
+          else if (fresh) store.newSheet(name).then((n) => { if (opens && body.isConnected) go("file", { name: n }); }, () => {}); // (store.js says why)
+          else from = idOf({ ...t, twin: false, name: store.rename(t, name) });
           picked.clear(); picked.add(from); mark();
         } else draw();
         focusRow(from);
       };
-      field.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") end(true); if (e.key === "Escape") end(false); });
+      field.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") end(true, true); if (e.key === "Escape") end(false); });
       field.addEventListener("blur", () => end(true));
       const dot = was.lastIndexOf(".");
       queueMicrotask(() => { field.focus(); field.setSelectionRange(0, t.folder || dot < 1 ? was.length : dot); });
@@ -540,10 +550,12 @@ export const files = {
       // the same rows in the same order: each that says something else is
       // made again where it is
       const ids = [...now.keys()], before = [...was.keys()], how = JSON.stringify([look.grid, look.by, look.down]);
+      // a letter in the search changes thousands of rows: the list draws those in turns
+      const typed = drawnFor !== (drawnFor = `${view} ${p.query ?? ""}`) && ids.filter((n) => !was.has(n)).length + before.filter((n) => !now.has(n)).length > 200;
       const there = how === drawnAs && body.querySelector("[data-id]");
       const same = there && before.length === ids.length && ids.every((n, i) => n === before[i]);
       // in a list, new ones go in between and the others stay where they are
-      if (same || (there && !look.grid && ids.length < 2 * drawn + 50 && !filling() && weave(before, ids, was, make))) {
+      if (same || (there && !typed && !look.grid && ids.length < 2 * drawn + 50 && !filling() && weave(before, ids, was, make))) {
         for (const t of shown) {
           const e = made.get(idOf(t))?.e;
           if (!e) continue;
@@ -600,7 +612,7 @@ export const files = {
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
       const u = store.uploads(), d = u?.down, out = u?.out;
-      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
+      const as = JSON.stringify([u?.waits, u?.fullSpaces, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -619,6 +631,7 @@ export const files = {
       const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
       const lines = [
         ...(u?.waits ?? []).map((w) => el("div", { className: "fs-line fs-waits" }, said(`${lost(w)}. Your change waits.`), small("Choose", () => choose(w).catch(fail)))),
+        ...(u?.fullSpaces ?? []).map((f) => line(icon("info", 16), said(noSpace(f)))),
         u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
@@ -634,7 +647,7 @@ export const files = {
     // from a list that is not theirs to put things in (Recent, a search, the apps' folders), into My files
     const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.add({ do: "pick", to: view === "mine" ? folder : "", folders }); };
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !adds, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !adds, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: makes("folder", "New folder") }] : []), ...(mine && view === "mine" ? [{ label: "Spreadsheet", icon: "grid", onpick: makes("sheet", "New spreadsheet", ".xlsx") }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       // New stands everywhere: without it the entries under it would move away from the mouse
@@ -857,10 +870,16 @@ export const files = {
       Object.assign(p, { view, query: q });
       page.classList.toggle("trash", view === "trash");
       lookInside(120);
-      draw();
-      body.scrollTop = 0;
+      // in a large library the letter is seen first, the list right after it:
+      // the browser takes a while to let go of thousands of rows
+      if ((store.list()?.things.length ?? 0) < 2000) { found(); return; }
+      if (!owed) afterFrame(() => { if (owed && !letGo.signal.aborted) found(); });
+      owed = true;
     }, { signal: letGo.signal });
+    let owed = false; // a letter typed is not in the list yet
+    const found = () => { owed = false; draw(); body.scrollTop = 0; };
     this.first = (q) => {
+      if (owed) found();
       if (view !== "search" || q !== p.query || !shown.length) return false;
       open(shown[0]);
       return true;

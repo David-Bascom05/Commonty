@@ -22,6 +22,27 @@ const mail = {
   open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
+// one draft as the app keeps it: a save on another text than the newest is
+// told so. A read holds what there was when it was asked, for as long as
+// `slow`; a save is on the disk at once, and says so after `held`
+const kept = { drafts: new Map(), n: 0, slow: null, out: 0, held: null, saving: 0 };
+Object.assign(mail, {
+  draftOpen: async ({ id }) => {
+    const d = kept.drafts.get(id), answer = d ? { id, ...d, others: [], maybeSent: false } : null;
+    kept.out++;
+    await kept.slow;
+    kept.out--;
+    return answer;
+  },
+  draftSave: async ({ id, text, on }) => {
+    const d = kept.drafts.get(id), stamp = `s${++kept.n}`, changed = Boolean(d) && d.stamp !== on;
+    if (!changed) kept.drafts.set(id, { ...text, stamp });
+    kept.saving++;
+    await kept.held;
+    kept.saving--;
+    return changed ? { changed } : { stamp };
+  },
+});
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
   files: ({ action }) => (action.do === "search" ? { hits: [], more: false, left: 0 } : { things: files, folders: [], apps: [] }),
@@ -34,9 +55,12 @@ const said = {};
 const check = (what, ok) => { if (!ok) bad.push(what); };
 const all = (q) => [...document.querySelectorAll(q)];
 const frame = () => new Promise((d) => requestAnimationFrame(() => setTimeout(d, 0)));
+// waited for in frames, not by the clock: a busy machine draws fewer of them.
+// It says where it is, and lists-test.sh gives up on a page that says no more
 async function until(what, ready) {
-  for (const end = performance.now() + 60_000; !ready();) {
-    if (performance.now() > end) throw new Error(`never: ${what}`);
+  for (let frames = 0; !ready(); frames++) {
+    if (frames % 60 === 0) console.log(`AT ${what}, frame ${frames}`);
+    if (frames === 3600) throw new Error(`never: ${what}`);
     await frame();
   }
 }
@@ -173,12 +197,89 @@ async function run() {
     await until("Mail on a phone: drawn again once shown", made);
     check(`Mail on a phone: ${made()} rows made at once when shown`, made() <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
+    // Drafts asked for while the inbox waits to be shown: the drafts alone stay
+    document.querySelector(".msg").click();
+    await until("Mail on a phone: a message open again", () => document.querySelector(".mail.reading .reader-in"));
+    changed("mail");
+    for (let i = 0; i < 10; i++) await frame();
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Drafts").closest("button").click();
+    await until("Mail on a phone: the drafts", () => document.querySelector(".msg.draft"));
+    for (let i = 0; i < 30; i++) await frame();
+    check("Mail on a phone: the inbox was drawn over the drafts", all(".msg").length === 1 && document.querySelector(".msg.draft"));
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Inbox").closest("button").click();
+    await until("Mail on a phone: the inbox again", () => document.querySelector(".msg:not(.draft)"));
     return;
   }
   changed("mail");
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
+// a draft read again, slowly, while someone types: what was typed stands, on
+// the screen and in what is saved
+async function typedWhileRead() {
+  const { go } = await import("/app.js");
+  const body = () => document.getElementById("compose-body");
+  const type = (text) => { body().value = text; body().dispatchEvent(new Event("input", { bubbles: true })); };
+  const bodies = () => [...kept.drafts.values()].map((d) => d.body);
+  const old = { to: "ann", subject: "Half a letter", files: [] };
+  const id = "d".repeat(32);
+  const slowly = async (run) => {
+    let answer;
+    kept.slow = new Promise((done) => { answer = done; });
+    await run();
+    kept.slow = null;
+    answer();
+    await until("Mail: the slow answer", () => !kept.out);
+    for (let i = 0; i < 10; i++) await frame();
+  };
+  const reading = (n) => until("Mail: a draft being read", () => kept.out === n);
+  const saved = (text) => until(`Mail: "${text}" saved`, () => bodies().includes(text));
+
+  // another device's change makes the open draft be read again
+  kept.drafts.set(id, { ...old, body: "Dear Ann", stamp: "s0" });
+  go("compose", { draft: id });
+  await until("Mail: the draft open", () => body()?.value === "Dear Ann");
+  await slowly(async () => {
+    changed("mail");
+    await reading(1);
+    type("Dear Ann, hello");
+    await saved("Dear Ann, hello");
+  });
+  check(`Mail: a slow read put "${body().value}" over what was typed`, body().value === "Dear Ann, hello");
+  type(`${body().value}!`);
+  await saved("Dear Ann, hello!");
+
+  // removed elsewhere as it is asked, and typed on meanwhile: the text stays
+  await slowly(async () => {
+    const was = kept.drafts.get(id);
+    kept.drafts.delete(id);
+    changed("mail");
+    await reading(1);
+    kept.drafts.set(id, was);
+    type("Dear Ann, one more thing");
+    await saved("Dear Ann, one more thing");
+  });
+  check("Mail: a slow read closed a draft being typed", body()?.value === "Dear Ann, one more thing");
+
+  // opened slowly, typed in before its text came: both texts are kept
+  let release;
+  go("mail");
+  await until("Mail: the list again", () => document.querySelector(".items"));
+  await slowly(async () => {
+    go("compose", { draft: id });
+    await until("Mail: the draft's screen", () => body() && kept.out === 1);
+    // the answer comes while the first save is under way
+    kept.held = new Promise((done) => { release = done; });
+    type("New words");
+    await until("Mail: a save under way", () => kept.saving === 1);
+  });
+  kept.held = null;
+  release();
+  await saved("New words");
+  check(`Mail: opening put "${body().value}" over what was typed`, body().value === "New words");
+  check("Mail: the draft's own text is gone", bodies().includes("Dear Ann, one more thing"));
+}
+
 // the app answers a page at a time: the next goes under the rows there are,
 // which stay as they are, and a change draws as many as were there
 async function pages() {
@@ -294,4 +395,111 @@ async function lateStyles() {
   check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
   check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
 }
-addEventListener("load", () => run().then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// The row a list goes by is taken off it, as one deleted is: it goes by another
+// at once, and nothing tells of sizes frame after frame
+async function measuredGone() {
+  const { rows } = await import("/kit/rows.js");
+  let told = 0;
+  const loops = (e) => { if (/ResizeObserver/u.test(e.message)) told++; };
+  addEventListener("error", loops);
+  for (const [count, early] of [[30], [400], [400, true]]) { // early: gone before the first frame
+    const host = document.createElement("div");
+    const box = Object.assign(document.createElement("div"), { style: "position: fixed; inset: 0; overflow: auto; z-index: 99" });
+    box.append(host);
+    document.body.append(box);
+    rows(host, Array.from({ length: count }, (_, i) => i), (i) => {
+      const r = Object.assign(document.createElement("div"), { className: "row-x", textContent: `Row ${i}`, style: "height: 40px" });
+      r.dataset.id = i;
+      return r;
+    });
+    if (early) host.querySelector('[data-id="49"]').remove();
+    await until(`${count} rows`, () => all(".row-x").length === count - (early ? 1 : 0));
+    await frame(); await frame();
+    // the last of the first part (rows.js)
+    for (const id of early ? [] : [Math.min(count, 50) - 1, Math.min(count, 50) - 2]) {
+      told = 0;
+      host.querySelector(`[data-id="${id}"]`).remove();
+      for (let i = 0; i < 6; i++) await frame();
+      check(`a list of ${count}: ${told} messages about sizes once row ${id} went`, told === 0);
+    }
+    if (count === 400) {
+      const parts = all(".rows-block"), far = parts.at(-1), room = () => parseFloat(far.style.containIntrinsicBlockSize.replace("auto", ""));
+      const was = room();
+      for (const r of all(".row-x")) r.style.height = "60px";
+      for (let i = 0; i < 6; i++) await frame();
+      check(`a list of ${count}${early ? ", its row gone at once" : ""}: the parts out of sight still take ${was} px after the rows grew (${room()})`, room() > was * 1.3);
+    }
+    box.remove();
+  }
+  removeEventListener("error", loops);
+}
+
+// A list drawn while the page is telling sizes (an answer that came is taken up
+// between two watchers' calls) begins to watch its row in the next frame: begun
+// at once, the browser cannot tell that size any more in this one, and says so
+// as an error of the page. And it still sees its rows grow
+async function whileSizesAreTold() {
+  const { rows } = await import("/kit/rows.js");
+  const wrong = [];
+  const note = (e) => { if (String(e.message).includes("ResizeObserver")) wrong.push(e.message); };
+  addEventListener("error", note);
+  const row = (i) => Object.assign(document.createElement("button"), { textContent: `Row ${i}`, style: "display: block; height: 40px" });
+  for (const count of [3, 300]) {
+    const host = Object.assign(document.createElement("div"), { style: "position: fixed; inset: 0 auto auto 0; width: 200px; height: 300px; overflow-y: auto; z-index: 99" });
+    const beside = Object.assign(document.createElement("div"), { style: "width: 10px; height: 10px" });
+    // (as deep in the page as a row: a deeper one can still be told in the same frame)
+    const deep = Array.from({ length: 5 }, () => document.createElement("div"));
+    deep.reduce((a, b) => { a.append(b); return b; }).append(beside);
+    document.body.append(host, deep[0]);
+    const items = Array.from({ length: count }, (_, i) => i);
+    const make = (i) => { const r = row(i); r.dataset.id = `r${i}`; return r; };
+    let told = 0;
+    const watcher = new ResizeObserver(() => { told++; Promise.resolve().then(() => rows(host, items, make)); });
+    watcher.observe(beside);
+    await until(`a list of ${count} drawn while sizes are told`, () => told && host.querySelectorAll("[data-id]").length === count);
+    await frame(); await frame(); await frame();
+    watcher.disconnect();
+    check(`a list of ${count} drawn while sizes are told: ${wrong.length} errors of the page (${wrong[0]})`, !wrong.length);
+    wrong.length = 0;
+    // its rows grow in view, and nobody scrolls: the watched row tells it
+    host.scrollTop = 80;
+    await frame(); await frame();
+    const first = host.querySelector('[data-id="r2"]'), stood = first.getBoundingClientRect().top;
+    host.querySelectorAll("[data-id]").forEach((r) => { r.style.height = "60px"; });
+    await frame(); await frame();
+    if (count > 100) check(`a list of ${count} drawn while sizes are told: its top row moved by ${first.getBoundingClientRect().top - stood} when the rows grew`, Math.abs(first.getBoundingClientRect().top - stood) < 2);
+    host.remove(); deep[0].remove();
+  }
+  await frame(); await frame();
+  removeEventListener("error", note);
+}
+// On a slow machine a frame costs many times what the rows of one turn do: the
+// rows grow with it, or a long list brings one part a frame and takes minutes.
+// And how high a row is, is not asked for every part, which lays out the page
+// By a clock of its own, so that it says the same on any machine
+async function slowFrames() {
+  const { rows } = await import("/kit/rows.js");
+  const host = document.createElement("div"), PARTS = 80;
+  host.style.cssText = "position: fixed; inset: 0; overflow: auto";
+  document.body.append(host);
+  let at = performance.now(), turns = 0, asked = 0;
+  performance.now = () => at;
+  const make = (i) => {
+    at += .2; // a part takes 10 ms, more than a short turn
+    const r = Object.assign(document.createElement("div"), { textContent: i });
+    r.dataset.id = i;
+    r.style.height = "20px";
+    return r;
+  };
+  const items = Array.from({ length: PARTS * 50 }, (_, i) => i);
+  rows(host, items, make);
+  new MutationObserver(() => { turns++; at += 120; }).observe(host, { childList: true, subtree: true });
+  for (const r of host.querySelectorAll("[data-id]")) r.getBoundingClientRect = function () { asked++; return Element.prototype.getBoundingClientRect.call(this); };
+  await until("a slow page: every row", () => host.querySelectorAll("[data-id]").length === items.length);
+  delete performance.now;
+  check(`a slow page: ${turns} turns for ${PARTS} parts of a list`, turns < PARTS / 2);
+  check(`a slow page: the first rows measured ${asked} times in ${turns} turns`, asked > 0 && asked <= turns + 3);
+  host.remove();
+  await frame();
+}
+addEventListener("load", () => run().then(typedWhileRead).then(measuredGone).then(slowFrames).then(lateStyles).then(pages).then(whileSizesAreTold).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

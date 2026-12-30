@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, fail } from "../../app.js";
 import { colourMenu } from "../../kit/colour.js";
 import { hex, two } from "../../kit/colours.js";
@@ -116,7 +117,7 @@ export function markup(ed) {
       onchange: () => changed(), onsave: (s) => store({ do: "colourSave", ...s }), onforget: (color) => store({ do: "colourForget", color }) });
     ed.stage.append(el("div", { className: "ph-menu" }, menu.el));
     place();
-    room = new ResizeObserver(place);
+    room = watchSizes(place);
     for (const e of [ed.stage, ...menu.el.children]) room.observe(e);
     chip.ariaExpanded = "true";
     document.addEventListener("pointerdown", away, true);

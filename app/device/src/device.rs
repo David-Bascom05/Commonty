@@ -103,7 +103,6 @@ pub struct Inner {
     ended: u64,
     // whether that one ended well
     network: Option<String>,
-    // files attached to the message being written, as the person picked them
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
@@ -1026,6 +1025,7 @@ impl Device {
         let _ = self.session();
         // Photos' and Movies' (hooks.rs)
         crate::hooks::keep_keys(self);
+        crate::held::give_all(self);
         self.uploads_go_on();
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
@@ -1267,7 +1267,38 @@ impl Device {
         self.lent_to(None, f)
     }
 
-    fn lent_to<T>(&self, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    // what was saved earlier and waits goes in before a person's change (saves.rs)
+    pub(crate) fn waiting_first(&self, c: &mut Client, epoch: u64) {
+        crate::saves::folder(&self.storage_dir()).give_first(c, |c| self.views.changed(c, epoch));
+    }
+
+    /// A change, if the client is here and free this moment: None, and
+    /// nothing done, while a sync or another call has it
+    #[track_caller]
+    pub(crate) fn change_at_once<T>(&self, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<Option<T>, String> {
+        use std::sync::atomic::Ordering;
+        let out = {
+            let mut inner = self.inner();
+            let why = inner.lock.tick(now());
+            self.locked_now(&mut inner, why);
+            if self.locking.load(Ordering::SeqCst) > 0 || !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+                return Err("locked".into());
+            }
+            if inner.away {
+                return Ok(None);
+            }
+            self.lend(&mut inner).ok_or("locked")?
+        };
+        let epoch = out.0;
+        Lent::to(self, out, by, |c| {
+            self.waiting_first(c, epoch);
+            f(c)
+        })
+        .map(Some)
+    }
+
+    #[track_caller]
+    pub(crate) fn lent_to<T>(&self, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let began = std::time::Instant::now();
         let out = {
             let mut inner = self.client_inner(true)?;
@@ -1281,7 +1312,10 @@ impl Device {
         if waited >= 50 {
             eprintln!("the client waited for {waited} ms");
         }
-        let done = Lent::to(self, out, by, f);
+        let done = Lent::to(self, out, by, |c| {
+            self.waiting_first(c, epoch);
+            f(c)
+        });
         // what the call could not do since is no fault of the boxes' or the disk's
         if done.is_err() && self.sitting() != Some(epoch) { Err("locked".into()) } else { done }
     }
@@ -1465,6 +1499,7 @@ impl Device {
         if !services.is_empty() {
             apps.extend(&services);
             crate::hooks::synced(self, &apps);
+            crate::held::give_all(self);
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
@@ -1929,6 +1964,41 @@ impl Device {
         .map_err(|e| self.write_failed(e))
     }
 
+    /// `take_file` for one a person waits for, as far as nothing else has the
+    /// client: None once it is saved, else what was read of it, and it is for
+    /// the caller to keep that and the rest (held.rs)
+    pub(crate) fn take_file_now(&self, by: &'static str, name: &str, reader: &mut dyn std::io::Read) -> Result<Option<commonty_storage::client::SoFar>, String> {
+        use commonty_storage::client::{take_reader_so_far, SoFar, TakeStep};
+        let (sitting, began) = (self.sitting(), std::time::Instant::now());
+        let busy = std::cell::Cell::new(false);
+        let mut held = |step: &mut TakeStep<'_>| {
+            // a long one lets the others go first, and is kept while they do
+            let gives_way = began.elapsed() >= BEHIND && {
+                let inner = self.inner();
+                inner.writers + inner.syncs > 0
+            };
+            let done = if gives_way { Ok(None) } else {
+                self.change_at_once(Some(by), |c| {
+                    if sitting.is_none() || self.sitting() != sitting {
+                        return Err("locked".into());
+                    }
+                    step(c).map_err(|e| self.write_failed(e))
+                })
+            };
+            let refused = commonty_storage::Error::Refused;
+            done.map_err(refused)?.ok_or_else(|| {
+                busy.set(true);
+                refused("the storage is not free".into())
+            })
+        };
+        let mut so_far = SoFar::default();
+        match take_reader_so_far(name, reader, &mut held, &mut so_far) {
+            Ok(_) => Ok(None),
+            Err(_) if busy.get() => Ok(Some(so_far)),
+            Err(e) => Err(self.write_failed(e)),
+        }
+    }
+
     // Kept beside the catalog it is about, after that one was saved: never
     // newer than what is on the disk
     fn took_in(&self, asked: u64) {
@@ -2206,6 +2276,11 @@ impl Device {
         self.locked_now(&mut inner, why);
     }
 
+    /// Whether the app locks for idleness within `most`, untouched
+    pub fn idle_within(&self, most: std::time::Duration) -> bool {
+        self.inner().lock.idle_within(now(), most.as_secs())
+    }
+
     /// Lock if idle too long; true when this locked it
     pub fn tick(&self) -> bool {
         let mut inner = self.inner();
@@ -2419,9 +2494,13 @@ impl Device {
     pub fn write_failed(&self, e: commonty_storage::Error) -> String {
         use std::io::ErrorKind::{QuotaExceeded, StorageFull};
         if matches!(&e, commonty_storage::Error::Io(io) if matches!(io.kind(), StorageFull | QuotaExceeded)) {
-            self.no_room.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.no_room();
         }
         e.to_string()
+    }
+
+    pub(crate) fn no_room(&self) {
+        self.no_room.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// How many writes found no room, so far: more after a step than before
@@ -2450,6 +2529,8 @@ impl Device {
         }
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
+            // what was kept earlier and waits is there first (saves.rs)
+            self.waiting_first(c, epoch);
             // on the disk with it, in the log: the whole catalog is not written
             c.put(name, bytes).map_err(|e| self.write_failed(e))?;
             c.changed_in.clear();
@@ -2475,6 +2556,28 @@ impl Device {
         drop(inner);
         self.changed_here(by, [name].iter());
         Ok(())
+    }
+
+    /// Whether a sync or another call has the client
+    pub fn away(&self) -> bool {
+        self.inner().away
+    }
+
+    /// `f` on the client if it is here and free this moment: false, and
+    /// nothing done, while a sync or another call has it, or once locked
+    pub(crate) fn if_home(&self, f: &dyn Fn(&mut Client) -> bool) -> bool {
+        use std::sync::atomic::Ordering;
+        let Ok(mut inner) = self.inner.try_lock() else { return false };
+        if inner.away || self.locking.load(Ordering::SeqCst) > 0 || !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+            return false;
+        }
+        let epoch = inner.lock.epoch();
+        let Some(c) = inner.client.as_mut() else { return false };
+        let done = f(c);
+        // told by whoever saved it (`Saves::told`)
+        c.changed_in.clear();
+        self.views.changed(c, epoch);
+        done
     }
 
     /// The client itself, for what writes beside the catalog through `&Client`
@@ -3452,12 +3555,11 @@ pub(crate) mod tests {
             }
             println!("\nsync ended: {:?}", c.sync().map(|_| ()));
         }));
-        // the pieces' way out taken, then two texts, the second in its pace
+        // the pieces' way out taken, then two texts, the second on its way to the disk
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let saves = crate::saves::folder(&d.storage_dir());
-        let first = saves.save("mail", "mail/drafts/1", b"one", None, false).unwrap();
-        std::thread::spawn(move || saves.save("mail", "mail/drafts/1", b"one two", Some(first), false));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        let first = saves.save("mail", "mail/drafts/1", b"one", None).unwrap();
+        saves.later("mail", "mail/drafts/1", b"one two".to_vec(), Some(first)).unwrap();
         d.lock(Why::Asked);
         println!("\nstill here");
     }

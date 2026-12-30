@@ -411,6 +411,15 @@ fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
     r.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
 }
 
+/// Whether a store has no room for what it was given: its disk's own word, or
+/// that word as a box's answer carries it, which is text
+pub fn no_room(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) || {
+        let said = e.to_string();
+        ["(os error 28)", "(os error 122)", "no storage space"].iter().any(|w| said.ends_with(w))
+    }
+}
+
 /// A file's bytes flushed to the disk. Windows flushes only through a
 /// handle open for writing (a read-only one is refused: Access is denied).
 pub fn sync_file(path: &Path) -> io::Result<()> {
@@ -1830,5 +1839,21 @@ mod listed_names_tests {
         std::thread::sleep(Duration::from_millis(50));
         drop(has);
         waits.join().unwrap().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_disk_is_known_by_its_own_word_and_by_a_boxs() {
+        // as Linux and as this system say it, and as a box's answer carries it
+        for e in [io::Error::from_raw_os_error(28), io::ErrorKind::StorageFull.into(), io::Error::other("write: No space left on device (os error 28)"), io::Error::other("write: no storage space")] {
+            assert!(no_room(&e), "{e}");
+        }
+        for e in [io::ErrorKind::TimedOut.into(), io::Error::other("write: Input/output error (os error 5)"), io::Error::other("no such disk")] {
+            assert!(!no_room(&e), "{e}");
+        }
     }
 }

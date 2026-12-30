@@ -55,6 +55,7 @@ crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn deleted_pages(&self) -> Vec<Gone>
+crate: impl Doc :: pub fn ends(&self) -> Option<(Version, i64)>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn every_page(&self) -> Vec<(String, String)>
 crate: impl Doc :: pub fn follow(&mut self, other: &Doc) -> Result<bool, Error>
@@ -125,11 +126,20 @@ crate: pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error>
 crate: pub fn json_to_loro(v: &serde_json::Value) -> LoroValue
 crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
 crate: pub fn loro_to_value(v: &LoroValue) -> Value
+crate: pub fn range_of(bytes: &[u8], peer: u64) -> Option<(i32, i32)>
 crate: pub fn span_of(bytes: &[u8], id: &DocId, device: &DeviceKey) -> Result<(i32, i32), Error>
 crate: pub fn value_to_loro(v: &Value) -> LoroValue
 crate: pub struct Doc
-crate: pub use both::Write
+crate: pub use both::
 crate: pub use undo::
+crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp
+crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp :: pub at: i64
+crate::both: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Stamp :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub key: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub map: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub value: serde_json::Value
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub at: i64
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub counter: i32
@@ -140,7 +150,9 @@ crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub peer: u6
 crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub value: Json
 crate::both: impl Doc
 crate::both: impl Doc :: pub fn put_written(&mut self, of: &str, peer: u64, counter: i32) -> Result<Write, Error>
+crate::both: impl Doc :: pub fn puts(&self, maps: &[&str]) -> Result<Vec<Put>, Error>
 crate::both: impl Doc :: pub fn settle(&mut self) -> Result<bool, Error>
+crate::both: impl Doc :: pub fn stamps(&self, beside: &[String]) -> Result<BTreeMap<String, (Stamp, Stamp)>, Error>
 crate::both: impl Doc :: pub fn writes(&self, of: Option<&str>) -> Result<Vec<Write>, Error>
 crate::both: impl Op
 crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone

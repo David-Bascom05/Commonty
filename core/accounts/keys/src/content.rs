@@ -18,6 +18,9 @@ use zeroize::Zeroizing;
 
 const CHUNK: usize = 1024 * 1024;
 const MANIFEST_MAX: usize = 16 * 1024 * 1024;
+/// The boxes of a shared space have no room for what was to go there: nothing
+/// is wrong with it, and it goes once there is
+pub const SPACE_FULL: &str = "this shared space has no room left";
 const MAX_FILES: usize = 100_000;
 // what a small file takes in the list, its signature the most of it
 const FILE_TAKES: usize = 4_600;
@@ -651,16 +654,22 @@ impl<'a> Content<'a> {
             hashes.push(hash);
             disks.push(b.disk);
         }
-        let send = |line: &Line<'_>| line.iter().filter(|(b, name, p)| {
-            commonty_storage::recovery::reserve_write(b.store.as_ref(),name,p).is_ok() && b.store.put(name,p).is_ok()
-        }).count();
+        // how many went, and how many found no room
+        let send = |line: &Line<'_>| line.iter().fold((0, 0), |(went, full), (b, name, p)| {
+            let put = commonty_storage::recovery::reserve_write(b.store.as_ref(),name,p).and_then(|()| Ok(b.store.put(name,p)?));
+            match put {
+                Ok(()) => (went + 1, full),
+                Err(e) => (went, full + usize::from(matches!(&e, commonty_storage::Error::Io(e) if commonty_storage::boxes::no_room(e)))),
+            }
+        });
         let way = commonty_storage::boxes::carried();
-        let saved: usize = std::thread::scope(|sc| {
+        let (saved, full) = std::thread::scope(|sc| {
             let (way, send) = (&way, &send);
             let others: Vec<_> = lines.iter().skip(1).map(|(_, line)| sc.spawn(move || commonty_storage::boxes::carry_on(way, || send(line)))).collect();
-            let first = lines.first().map_or(0, |(_, line)| send(line));
-            first + others.into_iter().map(|t| t.join().unwrap_or(0)).sum::<usize>()
+            let first = lines.first().map_or((0, 0), |(_, line)| send(line));
+            others.into_iter().map(|t| t.join().unwrap_or((0, 0))).fold(first, |a, b| (a.0 + b.0, a.1 + b.1))
         });
+        if saved < 2 && hashes.len() - full < 2 { return Err(SPACE_FULL.into()); }
         if saved < 2 { return Err("not enough independent boxes accepted the shared data".into()); }
         Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&key)), key: Some(*key), epoch: None })
     }
@@ -853,7 +862,10 @@ impl<'a> Content<'a> {
         self.head.blob_bytes = blobs.bytes;
         self.head.blob_count = blobs.count;
         let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
-        let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
+        let put: Vec<_> = self.distinct_boxes()?.iter().map(|b| b.store.put(&name, &sealed)).collect();
+        let accepted = put.iter().filter(|p| p.is_ok()).count();
+        let full = put.iter().filter(|p| p.as_ref().is_err_and(commonty_storage::boxes::no_room)).count();
+        if accepted < 2 && put.len() - full < 2 { return Err(SPACE_FULL.into()); }
         if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
         let admitted = match self.commit_recovery_manifest(&sealed) {
             Ok(()) => true,

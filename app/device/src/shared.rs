@@ -18,6 +18,17 @@ mod placed;
 mod waiting;
 pub use names::Rename;
 pub use placed::To;
+pub(crate) use placed::Refused;
+/// Music's kind in an access record: the first four have names there, a later one its number
+pub const MUSIC: commonty_accounts_core::access::Service = commonty_accounts_core::access::Service::Later(5);
+
+/// The services `k` reaches anything in that this app has a screen for
+pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service> {
+    use commonty_accounts_core::access;
+    let mut out = access::sections(a, k);
+    if access::reaches_service(a, k, MUSIC) { out.push(MUSIC); }
+    out
+}
 
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
@@ -434,18 +445,16 @@ impl Device {
     /// One refused is tried again with the next turn, or given up: what is
     /// kept of it goes, the file it was made from stays where it is
     pub(crate) fn shared_again(&self, kept: &str) {
-        if let Some(s) = self.this_sitting() { s.memory(|g: &mut Going| g.refused.remove(kept)); }
+        self.note_beside(kept, |b| b.refused = None);
     }
     pub(crate) fn shared_drop(&self, kept: &str) -> Result<(), String> {
         let at = self.dir.join("shared/outbox").join(kept);
         if at.exists() { commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"), &at).map_err(|e| e.to_string())?; }
         self.beside_done(kept);
-        self.shared_again(kept);
         Ok(())
     }
     fn is_refused(&self, path: &std::path::Path) -> bool {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
-        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.contains(name))).unwrap_or(false)
+        path.file_name().and_then(|n| n.to_str()).is_some_and(|kept| self.refused_why(kept).is_some())
     }
     // where the files kept for `folder` of a space go, if one has its place.
     // Those kept are read once a sitting, then `save_stream_intent` tells
@@ -492,8 +501,15 @@ impl Device {
     pub(crate) fn shared_left(&self)->Result<bool,String>{
         if self.names_wait()? || self.across_waits()?{return Ok(true);}
         match std::fs::read_dir(self.dir.join("shared/outbox")){
-            // one refused waits for the person
-            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
+            // one refused waits for the person, and what is for a full space
+            // for the next round: tried at once again it would find no room
+            Ok(left)=>{
+                let full=self.space_full()?;
+                Ok(left.flatten().any(|e|{
+                    let kept=e.file_name().to_string_lossy().into_owned();
+                    kept.ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path()) && !full.iter().any(|f|f.files.contains_key(&kept))
+                }))
+            }
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
             Err(e)=>Err(e.to_string()),
         }
@@ -535,6 +551,29 @@ impl Device {
         }
         result
     }
+    /// Who said yes to an organisation comes in, by whoever of its people is
+    /// here first and may take them in: the service says so with the records
+    /// (`Listed::accepted`)
+    pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker) {
+        use commonty_accounts_core::access::{allows, Kind, Rung, Where};
+        let held = || users.access_held().iter().map(|(_, c)| c.len()).sum::<usize>();
+        let before = held();
+        for r in records.iter().filter(|r| r.accepted) {
+            let one = || -> Result<(), String> {
+                let a = users.access_read(&r.record, account, way)?.access;
+                if a.kind == Kind::Personal || !allows(&a, account, &Where::Everything, Rung::Manage) { return Ok(()); }
+                let came = users.access_take_in(&r.record, account, way);
+                // the record as it is with them in it, for the box: also where
+                // it stopped halfway, those before are in
+                users.access_read(&r.record, account, way)?;
+                came.map(|_| ())
+            };
+            // one that cannot be read never stops the others, nor the upkeep
+            if let Err(e) = one() { eprintln!("organisations: who said yes is not in yet: {e}"); }
+        }
+        // the network goes by what the box has
+        if held() > before { self.hand_over(); }
+    }
     fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
         let schedule_path=self.dir.join("shared/maintenance-cycle.json");
@@ -551,6 +590,13 @@ impl Device {
             Err(e)=>return Err(e.to_string()),
         }
         let account = self.account_key()?;
+        // before the client is held, and whether or not a box is there
+        let records = {
+            let way = Way(self.with_client_lent(|c| Ok(c.device_key()))?);
+            let records = users.access_mine(&account, &way, now())?;
+            self.take_in(&users, &records, &account, &way);
+            records
+        };
         let (listed, readers, failed) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
@@ -576,7 +622,6 @@ impl Device {
             };
             ring.set_persist(persist.clone());
             ring.publish(self.cfg.transport.as_ref())?;
-            let records = users.access_mine(&account, way.as_ref(), now())?;
             // a record that cannot be read or synced stops its own upkeep, never the
             // other spaces'; without the users service at all, everything waits
             let mut failed: std::collections::BTreeMap<Key, String> = std::collections::BTreeMap::new();
@@ -600,8 +645,10 @@ impl Device {
                     Ok(chain) => chain,
                     Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
                 };
-                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS] {
-                    if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies, commonty_accounts_worker::orgs::PASSWORDS, MUSIC] {
+                    // a later kind has items only where its key set was made (`Op::Open`)
+                    let made = chain.access.keys.iter().any(|set| matches!(set.at, Where::Service(s) | Where::Thing(s, _) if access::same_service(s, service)));
+                    if !made || !access::reaches_service(&chain.access, &account, service) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;
@@ -757,8 +804,6 @@ struct StreamIntent {
 struct Going {
     to: std::collections::BTreeMap<(String, String), (String, String)>,
     read: bool,
-    /// the kept files the space refused: not tried until the person says so
-    refused: std::collections::BTreeSet<String>,
 }
 // the users service's own word that the space is not this person's: a clock
 // that is wrong or an account that is held is no such word
@@ -928,21 +973,33 @@ impl Device {
         let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let behind = self.names_before()?;
         let mut failures = Vec::new();
+        // the spaces found full in this round: what else is for them waits for
+        // the next, which begins with another of them
+        let mut full = std::collections::BTreeSet::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
             // one that waits for another gets its turn once that one is sent
-            if self.is_refused(&path) || self.is_held(&path) || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| behind.contains(n)) {
+            if self.is_refused(&path) || self.is_held(&path) || !full.is_empty() && self.space_of(&path).is_some_and(|r| full.contains(&r)) || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| behind.contains(n)) {
                 if !held.insert(path) { break; }
                 continue;
             }
             if !tried.insert(path.clone()) { break; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
             let Err(error) = attempt else { held.clear(); continue };
+            let name = path.file_name().and_then(|n| n.to_str());
+            if error.contains(commonty_accounts_keys::content::SPACE_FULL) {
+                if let (Some(record), Some(kept)) = (self.space_of(&path), name) {
+                    self.note_beside(kept, |b| b.full = true);
+                    self.tell_page("files");
+                    full.insert(record);
+                    continue;
+                }
+            }
             // one that is refused holds up no other: Files shows it, with why
-            match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
-                (Some((intent, why)), Some(kept), Some(s)) => {
-                    s.memory(|g: &mut Going| g.refused.insert(kept.to_string()));
-                    self.upload_refused(kept, &intent.record, &intent.name, intent.source.bytes, why);
+            match (self.refused_for_good(&path, &error), name) {
+                (Some((intent, why)), Some(kept)) => {
+                    self.note_beside(kept, |b| b.refused = Some(why.clone()));
+                    self.upload_refused(placed::Refused { kept: kept.into(), space: intent.record, name: intent.name, size: intent.source.bytes, why });
                 }
                 _ => failures.push(error),
             }

@@ -174,14 +174,6 @@
 .bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-sm); font-weight: 600; }
 .switch-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 /* watched folders (settings.js) */
-.fs-watched { display: grid; gap: var(--s3); padding: 14px 20px 18px; }
-.fs-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
-.fs-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.fs-watched-stop { padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
-.fs-watched-stop:hover { text-decoration: underline; }
-.fs-watched-status { margin: 0; color: var(--ink-4); font-size: var(--t-sm); overflow-wrap: anywhere; }
-.fs-watched-status:empty { display: none; }
-.fs-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }
 @media (max-width: 720px) { .files-page { padding: 20px 16px; } }
 .fs-card .pic, .fs .thumb { position: relative; }
 .fs .thumb { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); overflow: hidden; }

@@ -134,7 +134,7 @@ pub(crate) fn here(d: &Device, file: &Path) -> Result<(Seen, bool), String> {
 }
 
 fn here_saved(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String> {
-    let read = crate::records::record::<List>(d, INDEX).map(Option::unwrap_or_default);
+    let read = crate::drafts::saves(d).record::<List>(INDEX).map(Option::unwrap_or_default);
     let sitting = d.this_sitting().ok_or("locked")?;
     let copied = sitting.memory(|s: &mut Copied| s.at.clone()).ok_or("locked")?;
     d.with_client(|c| match (read, copied) {
@@ -226,6 +226,13 @@ pub(crate) fn change<R>(d: &Device, f: impl FnOnce(&mut Index) -> Result<R, Stri
     Ok(r)
 }
 
+/// Those of these messages that are in the list, each once: one pass, as all
+/// of a folder can be picked
+pub(crate) fn those<'a>(index: &'a mut Index, ids: &[String]) -> impl Iterator<Item = &'a mut Entry> {
+    let ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
+    index.entries.iter_mut().filter(move |e| ids.contains(&e.id))
+}
+
 /// The same for the spam filter
 pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(), String> {
     changed(d, FILTER, |t: Option<&Training>| {
@@ -239,7 +246,7 @@ pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(),
 /// after the other now
 pub(crate) fn change_and_train(d: &Device, f: impl FnOnce(&mut Index, &mut spam::Filter) -> Result<(), String>) -> Result<bool, String> {
     let mut unchecked = Vec::new();
-    let done = crate::records::update_two(d, [INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
+    let done = crate::drafts::saves(d).update_two([INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
         let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
         let mut filter = t.map(|t| t.0.clone()).unwrap_or_default();
         let lent = arrived::lend(d, &mut index);
@@ -255,7 +262,7 @@ pub(crate) fn change_and_train(d: &Device, f: impl FnOnce(&mut Index, &mut spam:
 
 fn changed<T: Mergeable + Send + Sync + 'static, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {
     let mut out = None;
-    let saved = crate::records::update(d, name, |now| {
+    let saved = crate::drafts::saves(d).update(name, |now| {
         let (new, r) = f(now).inspect_err(|e| out = Some(Err(e.clone())))?;
         out = Some(Ok(r));
         Ok(Some(new))
@@ -360,7 +367,7 @@ pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
 
 /// The filter as this sitting read it
 pub(crate) fn filter_here(d: &Device) -> spam::Filter {
-    crate::records::record::<Training>(d, FILTER).ok().flatten().map(|t| t.0.clone()).unwrap_or_default()
+    crate::drafts::saves(d).record::<Training>(FILTER).ok().flatten().map(|t| t.0.clone()).unwrap_or_default()
 }
 
 /// The same, or none where it cannot be read: mail that came in then was not looked at by any
@@ -558,7 +565,7 @@ fn untold(a: &Asked, e: &Entry, search: &mut Search) -> bool {
 }
 
 fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
-    let read = |e: &Entry| c.get(&message_file(e)).ok().map(|raw| (e.id.clone(), message::text_of(&raw)));
+    let read = |e: &Entry| c.get(&message_file(e)).ok().map(|raw| (e.id.clone(), message::searched(&raw)));
     std::thread::scope(|s| {
         let all: Vec<_> = of.iter().map(|e| s.spawn(|| read(e))).collect();
         all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
