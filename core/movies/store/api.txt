@@ -133,6 +133,7 @@ crate: pub fn is_wordless(v: &Video) -> bool
 crate: pub fn read_words(b: &dyn Blobs, v: &Wordless) -> Option<Words>
 crate: pub mod outlived
 crate: pub mod tv
+crate: pub mod waits
 crate: pub struct Adder
 crate: pub struct Fetched
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)
@@ -231,3 +232,25 @@ crate::tv: pub struct Making<'a> :: pub from: &'a dyn Blobs
 crate::tv: pub struct Making<'a> :: pub key: &'a ShelfKey
 crate::tv: pub struct Making<'a> :: pub keys: &'a mut dyn FnMut(&str) -> Result<SharedFile, Error>
 crate::tv: pub struct Making<'a> :: pub put: &'a mut dyn FnMut(Item) -> Result<(), String>
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Rename { id: String, name: String, year: Option<u32>, unmatched: bool }
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Restore { id: String, when: Option<i64> }
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Still { id: String, art: String }
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Together { show: String, named: bool, name: String, videos: Vec<String> }
+crate::waits: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Trash { id: String, at: i64 }
+crate::waits: #[derive(Debug, PartialEq, Eq)] pub enum Made
+crate::waits: #[derive(Debug, PartialEq, Eq)] pub enum Made :: Dated(Change)
+crate::waits: #[derive(Debug, PartialEq, Eq)] pub enum Made :: Gone
+crate::waits: #[derive(Debug, PartialEq, Eq)] pub enum Made :: There
+crate::waits: impl Change
+crate::waits: impl Change :: pub fn by_the_app(&self) -> bool
+crate::waits: impl Change :: pub fn id(&self) -> &str
+crate::waits: impl Change :: pub fn typed(&self) -> Option<&str>
+crate::waits: impl Movies
+crate::waits: impl Movies :: pub fn art_here(&self, what: &str, jpeg: &[u8]) -> Result<String, String>
+crate::waits: impl Movies :: pub fn carried(&self, change: Change) -> Carried
+crate::waits: impl Movies :: pub fn joins(&self, videos: &[String], name: &str) -> Result<(String, bool), String>
+crate::waits: impl Movies :: pub fn set_waiting(&mut self, all: Vec<Change>) -> Result<(), String>
+crate::waits: impl Movies :: pub fn unlay(&mut self, c: &Change) -> Result<(), String>
+crate::waits: pub fn carry(b: &dyn Blobs, c: &Carried, now: i64) -> Result<Made, String>
+crate::waits: pub struct Carried

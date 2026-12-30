@@ -36,6 +36,7 @@ mod here;
 pub mod outlived;
 mod record;
 pub mod tv;
+pub mod waits;
 pub use here::Kept;
 
 /// How much of a video plays from this device before the network is
@@ -349,6 +350,8 @@ pub struct Movies {
     // objects this device freed since a refresh last took in all it read: an older read of storage
     // that still lists them is not brought back by `apply_over`
     freed: std::collections::BTreeSet<String>,
+    // what waits to be carried into a shared library, over what is read of it
+    waiting: Vec<waits::Change>,
 }
 
 /// What `refresh` read from storage, without the library held: listed
@@ -417,7 +420,7 @@ impl Movies {
             local.again = Some(local.stamps.keys().filter(|n| n.starts_with("movies/t/") || n.starts_with("movies/v/")).cloned().collect());
         }
         let recent = Recent::new(dir, key, recent, cache::MOVIES)?;
-        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default(), freed: Default::default() })
+        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default(), freed: Default::default(), waiting: Vec::new() })
     }
 
     /// The recent cache's cap changed: what is past it goes now.
@@ -568,6 +571,7 @@ impl Movies {
             self.local.records.insert(title, merged);
             self.local.stamps.insert(name, stamp);
         }
+        self.lay();
         self.follow();
         self.unread = unread;
         self.save()?;
@@ -612,6 +616,7 @@ impl Movies {
             self.local.records.insert(title, merged);
             self.local.stamps.insert(name, stamp);
         }
+        self.lay();
         self.follow();
         self.unread = unread;
         self.save()
@@ -732,22 +737,15 @@ impl Movies {
     /// Their files stay as they are. The show they are in now.
     pub fn together(&mut self, b: &dyn Blobs, videos: &[String], name: &str) -> Result<String, String> {
         Self::writable(b)?;
-        let first = videos.first().and_then(|v| self.local.lib.videos.get(v)).ok_or("no such episode")?.title.clone();
-        let apart: Vec<&str> = self.local.lib.apart(&first).iter().map(|v| v.id.as_str()).collect();
-        if !videos.iter().all(|v| apart.contains(&v.as_str())) { return Err("these are of a show already".into()); }
-        let named = Parsed { title: name.to_string(), ..Default::default() };
-        let show = match self.local.lib.find_title(Kind::Show, &named) {
-            Some(t) => t.id.clone(),
-            None => {
-                self.change_title(b, &first, |t| {
-                    t.name = name.to_string();
-                    (t.year, t.tmdb, t.unmatched) = (None, None, false);
-                })?;
-                // looked up anew, by the name it has now
-                self.set_details(b, &first, Details { looked: 0, found: None })?;
-                first
-            }
-        };
+        let (show, named) = self.joins(videos, name)?;
+        if named {
+            self.change_title(b, &show, |t| {
+                t.name = name.to_string();
+                (t.year, t.tmdb, t.unmatched) = (None, None, false);
+            })?;
+            // looked up anew, by the name it has now
+            self.set_details(b, &show, Details { looked: 0, found: None })?;
+        }
         for id in videos {
             let was = self.local.lib.videos.get(id).ok_or("no such episode")?.clone();
             let v = self.change_here(b, &video_name(id), &was, |v: &mut Video| {
@@ -922,10 +920,12 @@ impl Movies {
         self.save()
     }
 
+    fn art_named(&self, what: &str) -> String { hex_of(&blake3::keyed_hash(&self.fp_key, format!("movies art {what}").as_bytes()).as_bytes()[..12]) }
+
     /// A picture into the library, named for what it shows (never a name a
     /// box could read anything from: a keyed hash of it).
     pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String> {
-        let name = hex_of(&blake3::keyed_hash(&self.fp_key, format!("movies art {what}").as_bytes()).as_bytes()[..12]);
+        let name = self.art_named(what);
         b.put(&art_name(&name), jpeg)?;
         self.recent.put(&art_name(&name), jpeg);
         let _ = self.disk.put(&art_name(&name), jpeg);
@@ -1350,7 +1350,8 @@ impl Movies {
     /// storage first. Their originals and subtitles are only marked then, and
     /// freed at a later call, at least GRACE (7 days) on, if storage read
     /// again still has nothing referring to them: a restore made meanwhile on
-    /// another device keeps its film (photos' freeing rules). How many left
+    /// another device keeps its film (photos' freeing rules). A film whose
+    /// Trash or restore still waits on this device is passed over. How many left
     pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
         let mut whole = self.catch_up(b)?;
@@ -1359,7 +1360,7 @@ impl Movies {
         // once more, so the title is read after the file (a restore writes the
         // title first), and it stays if any record could not be read
         if self.local.lib.expired(now, days).iter().any(|v| v.trashed.is_none()) { whole = self.catch_up(b)? && whole; }
-        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| whole || v.trashed.is_some()).cloned().collect();
+        let gone: Vec<Video> = self.local.lib.expired(now, days).into_iter().filter(|v| (whole || v.trashed.is_some()) && self.days_known(v)).cloned().collect();
         let mut marks = BTreeMap::new();
         for v in &gone {
             for name in std::iter::once(&v.content).chain(&v.copy).map(|c| original(c)).chain(v.subtitles.iter().map(|s| s.1.clone())) {
@@ -1377,7 +1378,7 @@ impl Movies {
             self.freed.insert(video_name(&v.id));
             self.local.lib.videos.remove(&v.id);
         }
-        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
+        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && !self.waits_for(&t.id) && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
         for t in &empty { b.delete(&title_name(t))?; self.freed.insert(title_name(t)); self.local.lib.titles.remove(t); }
         self.free(b, now)?;
         self.save()?;

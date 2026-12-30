@@ -7,6 +7,8 @@ mod e2e;
 mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
+mod e2e_family;
+#[cfg(all(test, unix))]
 mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod e2e_tv;
@@ -22,6 +24,7 @@ pub mod movies_on_tv;
 mod movies_tv;
 mod movies_named;
 pub mod movies_here;
+mod movies_waits;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -62,6 +65,7 @@ impl Service for Movies {
     fn after_unlock(&self, device: &Device) {
         movies_here::read_again(device);
         device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
+        movies_waits::soon(device);
     }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
@@ -74,6 +78,7 @@ impl Service for Movies {
         if services.contains("movies") {
             movies_here::read_again(device);
         }
+        movies_waits::synced(device);
     }
 }
 

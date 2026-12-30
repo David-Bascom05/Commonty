@@ -1131,6 +1131,7 @@ crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const MUSIC: commonty_accounts_core::access::Service
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub fn not_theirs(e: &str) -> bool
 crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service>
 crate::shared: pub type Readers = (String, Vec<(String, bool)>)
 crate::shared: pub use names::Rename

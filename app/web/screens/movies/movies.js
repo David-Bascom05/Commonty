@@ -7,7 +7,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { failure, says } from "../../kit/failure.js";
+import { copyText, failure, says } from "../../kit/failure.js";
+import "../../kit/copyfield.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
@@ -220,7 +221,9 @@ export const movies = {
     if (!services.includes("movies")) return;
     const page = document.querySelector(".mv-page");
     if (!page?.__l) return;
+    if (adding.length) followAdding();
     ask({ do: "refresh" }).then((n) => {
+      refusals(n);
       if (JSON.stringify(n) === JSON.stringify(lib)) return;
       lib = n;
       if (page.isConnected) show(page, n);
@@ -246,11 +249,30 @@ function say(page, note, retry = null) {
 // names and pictures for what has none yet, behind the page
 const lookUp = () => ask({ do: "lookup" }).catch(() => {});
 
+// Changes to a shared library that were not made: said once, with what was
+// typed for them still there to copy
+function refusals(l) {
+  const all = l.refused ?? [];
+  l.refused = [];
+  if (!all.length || document.querySelector(".mv-refused")) return;
+  const off = all.filter((r) => !r.room), room = all.filter((r) => r.room);
+  const names = (of) => [...new Set(of.map((r) => r.title))].join(", ");
+  const typed = [...new Set(all.map((r) => r.typed).filter(Boolean))];
+  const p = popup({ title: off.length ? "Not changed" : "No room for it yet", className: "mv-refused", body: [
+    off.length ? el("p", { text: `You can no longer change this library, so these stay as they were: ${names(off)}.` }) : null,
+    room.length ? el("p", { text: `The library is full. Your changes to ${names(room)} are kept here and go in once there is room.` }) : null,
+    ...typed.map((t) => el("c-copyfield", { label: "You typed", value: t, oncopy: async (e) => toast(await copyText(e.detail) ? "Copied" : "Not copied", "") })),
+  ].filter(Boolean), foot: button("Done", "primary", () => p.close()), onclose: () => under(false) });
+  under(true);
+  ask({ do: "refusedSaid", n: all.length }).catch(() => {}); // else said again at the next opening
+}
+
 // storage's copy behind the one drawn. An entry that does not come is left
 // out, said, and asked for again by itself, less often each time
 function refreshed(page, again, tries) {
   const space = libSpace;
   ask({ do: "refresh" }).then((n) => {
+    refusals(n);
     // changed here while another device deleted them, files and all: said once
     if (n.gone?.length) {
       const more = n.gone.length - 3;
@@ -282,6 +304,7 @@ function load(page, here) {
   ask({ do: "open" }).then((l) => {
     opened = true;
     clearTimeout(slow);
+    refusals(l);
     base = `${scheme}${l.token}/`;
     lib = l;
     libSpace = here;
@@ -1718,7 +1741,7 @@ async function followAdding() {
     for (;;) {
       const s = await ask({ do: "importState" }).catch(() => null);
       if (!s) break;
-      adding = s.running ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
+      adding = s.running || s.waiting ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
       const page = document.querySelector(".mv-page");
       if (page) drawAdding(page);
       if (!s.running && s.waiting && !s.done && page && performance.now() < until) { await new Promise((ok) => setTimeout(ok, 1000)); continue; }
