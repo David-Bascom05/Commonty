@@ -173,7 +173,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
     };
     let words = text.map(|t| t.to_lowercase());
     let mut out: Vec<Item> = lib.library().items.values()
-        .filter(|i| !i.hidden && i.trashed.is_none())
+        .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| !favourites || i.favourite)
@@ -272,7 +272,7 @@ impl PhotosAgentExt for Device {
                 }
                 let file = input.ok_or("no bytes came")?;
                 let place = place.as_deref().and_then(|p| p.split_once(',')).and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
-                let given = Given { taken, place, caption, favourite: false, id: None };
+                let given = Given { taken, place, caption, ..Given::default() };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
                 if let Some(a) = &album {
                     if !p.read().albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
@@ -328,7 +328,7 @@ impl PhotosAgentExt for Device {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }
                 for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
+                    lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
             }
