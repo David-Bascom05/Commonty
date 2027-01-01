@@ -8,6 +8,7 @@ use crate::wire::Key;
 use commonty_storage::homes::{Kind, Statement};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 // how long an address seen counts for pairing boxes
@@ -48,11 +49,13 @@ fn from(ip: IpAddr) -> Option<From> {
 pub struct Observer {
     me: Key,
     seen: Mutex<HashMap<Key, (From, u64)>>,
+    // something new to sign: a box not seen before, or seen from elsewhere
+    news: AtomicBool,
 }
 
 impl Observer {
     pub fn new(me: Key) -> Observer {
-        Observer { me, seen: Mutex::new(HashMap::new()) }
+        Observer { me, seen: Mutex::new(HashMap::new()), news: AtomicBool::new(false) }
     }
 
     // box `key` reached this box from `addr`, as the connection's path says
@@ -61,8 +64,16 @@ impl Observer {
             return;
         }
         if let Some(f) = from(addr.ip()) {
-            self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (f, t));
+            let before = self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (f.clone(), t));
+            if before.is_none_or(|(old, _)| old != f) {
+                self.news.store(true, Ordering::SeqCst);
+            }
         }
+    }
+
+    /// Whether there is something new to sign since this was last asked
+    pub fn news(&self) -> bool {
+        self.news.swap(false, Ordering::SeqCst)
     }
 
     // what this box can say now, signed: each box seen, each pair at one
@@ -98,6 +109,18 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_peer_newly_seen_is_news_once() {
+        let o = Observer::new([0; 32]);
+        assert!(!o.news(), "nothing seen at the start");
+        o.note([1; 32], "81.2.69.142:7481".parse().unwrap(), 10);
+        assert!(o.news());
+        o.note([1; 32], "81.2.69.142:9000".parse().unwrap(), 11);
+        assert!(!o.news(), "the same box from the same house");
+        o.note([1; 32], "81.2.69.143:7481".parse().unwrap(), 12);
+        assert!(o.news(), "it moved");
+    }
 
     // three boxes reach box 9: 1 and 2 from one house (2 on another IPv6
     // address of the same /56), 3 from elsewhere, 4 on box 9's own network;

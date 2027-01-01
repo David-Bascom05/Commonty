@@ -281,6 +281,57 @@ without writer authority remain pending writer verification rather than claiming
 an unperformed upgrade.
 
 
+### The home assignment: one per account, and what may change in it
+
+The assignment is the account's, not a device's. A holder keeps the newest one
+it admitted and serves it beside the recovery metadata; a device takes up the
+newest the boxes hold before it makes another, numbered one above it. A holder
+refuses a lower number, and a different assignment under a number it has. Two
+devices that make one at once are therefore both refused somewhere at worst,
+and the next commit of either goes one above both.
+
+Devices may see different homes for a while, or other names for the same. A
+device signs a new assignment only where the one that stands does not serve:
+another set of boxes, another account chain or, where protection counts homes,
+other boxes together. So two of them settle on one and do not sign over each
+other at every commit. Of an assignment a removed device signed only the number
+counts, for a holder that took it goes no lower; its boxes and homes do not. A
+number more than 2^32 above the newest is refused by holders and passed over by
+devices: no device can leave the others none to use.
+
+What a later assignment may change:
+
+- A box's authority key never moves to another place once a protected save
+  counted it, and a device under protection refuses another key at its place.
+- Region, and the name of a home, may change.
+- Boxes may newly share a home. Counting less independence is always safe.
+- Boxes that shared a home in a final protected certificate share one in every
+  later one. No statement, pin or device splits them: this is what keeps a box
+  from lying itself into a home of its own after something was promised on it.
+  A holder keeps this in `assignments/<owner>/together`. The file `bindings`
+  before it was written only when a certificate was admitted, which no release
+  does, and is not read.
+- Before the first final protected certificate nothing was promised, and the
+  assignment follows the homes as they are now learned, splits included.
+
+A client keeps to the same rule when it places pieces: boxes a protected
+assignment holds together are one home to it, whatever is observed since. The
+cost: a box that moves out of a house after protection still counts with that
+house. It loses redundancy, never safety. Saying that it moved is not built.
+
+Homes are learned after the first saves as the normal case: a new fleet is
+used before its boxes have seen each other. A box signs what it sees as soon
+as it sees something new and then hourly, and asks once more at an address it
+has just learned, so that the box there sees it.
+
+Every device of the account commits, and not only its own saves. After a
+commit that left everything protected a device puts
+`index/covered.<device>.<hash>` on the boxes, the hash keyed from the account's
+index key over the versions it covered. A device that syncs and finds no mark
+for what it now holds commits it (hourly while that fails). Two that see it at
+once both commit, which is harmless, and the mark ends it. A box can neither
+read the mark nor make one up; hiding one costs a commit more.
+
 ### Chunked personal recovery metadata
 
 Schema-1 roots remain readable. Schema-2 personal roots sign an ordered list of

@@ -195,7 +195,7 @@ fn leave_quiet(dir: &Dir, stores: &mut Stores, stripes: &[Stripe], at: u64) {
 // stand and still be passed: a branch taken back is a few above. A number past
 // it is a box's invention, and going above it would leave no revision for a
 // later decision
-const NEAR: u64 = 1 << 32;
+pub(crate) const NEAR: u64 = 1 << 32;
 
 // The highest revision there: a box takes no record below the one it holds,
 // whoever signed that, a device revoked since too

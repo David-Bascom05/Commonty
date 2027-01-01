@@ -249,7 +249,7 @@ impl Certificate {
         if self.commit!=*blake3::hash(bytes).as_bytes() || self.namespace!=e.namespace || self.signer!=e.signer
             || self.protected!=e.protected || self.requirement_list!=e.requirement_list || (self.requirement_list.is_none() && self.requirements!=e.requirements) || self.bindings!=e.bindings || self.assignment_epoch!=e.assignment_epoch{return Err(bad());}
         if !e.protected && (e.bootstrap_anchors.is_empty() || e.bootstrap_anchors.iter().any(|anchor|
-            !self.bindings.contains(anchor) || !self.receipts.iter().any(|receipt|receipt.authority==anchor.authority))) {return Err(bad());}
+            !self.bindings.iter().any(|b|b.same_box(anchor)) || !self.receipts.iter().any(|receipt|receipt.authority==anchor.authority))) {return Err(bad());}
         Ok(())
     }
     pub fn verify_for_envelope(&self,bytes:&[u8])->Result<(),Error>{
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn a_large_shared_library_travels_as_chunks(){
         use crate::recovery::MetadataChunk;
-        let store=MemStore::retaining(1<<32);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
+        let store=MemStore::modelled(1<<32);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
         store.trust_shared(owner,names.public()).unwrap();
         let ns="s/record/files/thing/";let key=FileDeviceKey::from_secret([35;32]);
         let mut deps=Vec::new();
