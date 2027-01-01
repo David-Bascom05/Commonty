@@ -5395,6 +5395,12 @@ impl Client {
     // checks out. With no earlier record every listed place is kept.
     // Returns how many stripes got a new record.
     pub fn sign_keeps(&mut self) -> usize {
+        // a phone signs none: a dozen requests a stripe, one at a time through
+        // the relay, held up its first sync for most of an hour. A computer of
+        // the account signs them; until it does, boxes keep every copy
+        if cfg!(target_os = "android") {
+            return 0;
+        }
         let stripes: Vec<Stripe> = self
             .cat
             .bundles
@@ -5416,6 +5422,9 @@ impl Client {
     // stripe: a device back after a week spent its catch-up on them
     // (storage-speed-net). Repair and uploads still sign every stripe
     fn sign_changed_keeps(&mut self) -> usize {
+        if cfg!(target_os = "android") {
+            return 0;
+        }
         let now = self.now();
         let places = self.keeps_context();
         let (at, before, mut done) = self.read_keeps_signed();
