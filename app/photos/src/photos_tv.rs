@@ -34,7 +34,7 @@ pub(crate) fn part(device: &Device, given: &Value, giving: &mut Giving) -> Resul
             None => Ok((tile, None)),
             Some(r) => {
                 let whole = lib.image(&store, Size::Screen, &i.id, false)?;
-                Ok((commonty_photos_render::edited(&tile, &r)?, Some(commonty_photos_render::edited(&whole, &r)?)))
+                Ok((crate::photos::edited_here(device, &tile, &r, None)?, Some(crate::photos::edited_here(device, &whole, &r, None)?)))
             }
         }
     };

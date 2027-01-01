@@ -10,15 +10,17 @@ import { hex, two } from "../../kit/colours.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { wordsLayer, wordsOnly, letWordsGo } from "./words.js";
 import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine, known } from "./marks.js";
+import { corners, isPut, lined, ordered, putSized, sizeOf } from "./put.js";
+import { another, asWords, letPutGo, paintCovers, paintPut, putRow } from "./putbar.js";
 import { css, scale } from "./frame.js";
 import { dropper } from "./dropper.js";
 
-const TOOLS = [["select", "Select", "V"], ["pen", "Pen", "P"], ["highlighter", "Highlighter", "H"], ["arrow", "Arrow", "A"], ["line", "Line", "L"], ["rect", "Rectangle", "R"], ["ellipse", "Ellipse", "E"], ["text", "Text", "T"], ["blur", "Blur", "B"], ["eraser", "Eraser", "X"]];
+const TOOLS = [["select", "Select", "V"], ["pen", "Pen", "P"], ["highlighter", "Highlighter", "H"], ["arrow", "Arrow", "A"], ["line", "Line", "L"], ["rect", "Rectangle", "R"], ["ellipse", "Ellipse", "E"], ["text", "Text", "T"], ["sticker", "Sticker", "S"], ["cover", "Cover", "C"], ["blur", "Blur", "B"], ["eraser", "Eraser", "X"]];
 // what the width slider is for each, and how far it goes: the rest is a line's
-const SIZES = { text: ["Size", 100, 400], blur: ["Blur", 60, 1000], eraser: ["Eraser", 100, 1000] };
+const SIZES = { text: ["Size", 100, 400], words: ["Size", 100, 400], sticker: ["Size", 100, 100], blur: ["Blur", 60, 1000], eraser: ["Eraser", 100, 1000] };
 const FONT = '"Public Sans", sans-serif';
 // the look the next mark gets, kept while the app is open
-const next = { color: "#E0A21B", opacity: 1, width: 0.006, highlight: 0.03, glow: 0.45, size: 0.05, blur: 0.02, eraser: 0.03 };
+const next = { color: "#E0A21B", opacity: 1, width: 0.006, highlight: 0.03, glow: 0.45, size: 0.05, blur: 0.02, eraser: 0.03, cover: { color: null } };
 let kept = { recent: [], saved: [] };
 
 export function markup(ed) {
@@ -34,7 +36,8 @@ export function markup(ed) {
 
   // --- the strip
   const button = (name, label, key, f) => iconButton(label, name, f, { key });
-  const picks = TOOLS.map(([name, label, key]) => Object.assign(button(name, label, key, () => use(name)), { value: name }));
+  const ICONS = { sticker: "smile", cover: "redact" };
+  const picks = TOOLS.map(([name, label, key]) => Object.assign(button(ICONS[name] ?? name, label, key, () => use(name)), { value: name }));
   const chip = el("button", { type: "button", className: "ph-chip", ariaLabel: "Colour", title: "Colour", ariaExpanded: "false", onclick: () => (menu ? shut() : open()) }); // filled with the colour itself
   const dropIt = button("dropper", "Pick a colour from the photo", "I", () => sample());
   const range = (label, min, max, format, f) => el("c-slider", { label, min, max, format, oninput: (e) => { f(e.detail); show(); ed.paint(); }, onchange: () => changed() });
@@ -43,21 +46,32 @@ export function markup(ed) {
   const bin = button("trash", "Delete", "Del", () => remove());
   const tools = el("div", { className: "ph-mk" }, el("div", { className: "ph-mk-tools", role: "toolbar", ariaLabel: "Tools" }, ...picks), el("i", { className: "ph-ed-line" }),
     chip, dropIt, thick, clear, bin);
+  const more = putRow({
+    now, at: () => picked, tool: () => tool, cover: next.cover, room: () => ed.room?.(), words: () => asWords(now(), wide, size()),
+    // text that is given a style is words from then on (an `f` that takes nothing changes nothing)
+    set(f, step = true) { if (!now()) return; const m = structuredClone(f.length && now().kind === "text" ? asWords(now(), wide, size()) : now()); f(m); replace(picked, m); show(); ed.paint(); if (step) ed.done(); },
+    order(by) { const o = ordered(marks(), picked, by); if (o.i === picked) return; ed.recipe.markup = o.list; picked = o.i; show(); ed.paint(); ed.done(); },
+    copy() { const m = now(); put(moved(another({ ...m, locked: undefined }), 0.03, 0.03, size(), wide)); },
+    put,
+  });
+  tools.append(more.row);
+  // one more mark, and it is the one picked
+  function put(m) { ed.recipe.markup = [...marks(), m]; picked = marks().length - 1; tool = "select"; show(); ed.paint(); ed.done(); }
 
   // what is picked, else what is drawn next
   const kind = () => now()?.kind ?? tool;
   const isText = () => kind() === "text";
   const lights = () => (now() ? Boolean(now().highlighter) : tool === "highlighter");
   // the look shown: the picked mark's, else the next one's
-  const looks = () => { const m = now(); return m ? { color: m.color, opacity: m.opacity ?? (m.highlighter ? 0.45 : 1), width: m.width, size: m.size }
+  const looks = () => { const m = now(); return m ? { color: m.color, opacity: m.opacity ?? (m.highlighter ? 0.45 : 1), width: m.width, size: isPut(m) ? sizeOf(m) : m.size }
     : { color: next.color, opacity: tool === "highlighter" ? next.glow : next.opacity, width: tool === "highlighter" ? next.highlight : tool === "eraser" ? next.eraser : next.width, size: tool === "blur" ? next.blur : next.size }; };
   function look(to) {
     const m = now();
-    if (m) replace(picked, { ...m, ...("color" in to && m.color ? { color: to.color } : {}), ...("opacity" in to && m.color ? { opacity: to.opacity } : {}),
-      ...("width" in to && m.width ? { width: to.width } : {}), ...("size" in to && m.size ? { size: to.size } : {}) });
+    if (m) replace(picked, { ...m, ...("color" in to && m.color ? { color: to.color } : {}), ...("opacity" in to && (m.color || isPut(m)) ? { opacity: to.opacity } : {}),
+      ...("width" in to && m.width ? { width: to.width } : {}), ...("size" in to && m.size ? { size: to.size } : {}), ...("size" in to && m.kind === "sticker" ? putSized(m, to.size / sizeOf(m)) : {}) });
     if (to.color) next.color = to.color;
     if (to.opacity) next[lights() ? "glow" : "opacity"] = to.opacity;
-    if (to.size) next[kind() === "blur" ? "blur" : "size"] = to.size;
+    if (to.size && kind() !== "sticker") next[kind() === "blur" ? "blur" : "size"] = to.size;
     if (to.width) next[lights() ? "highlight" : "width"] = to.width;
     if (words) style();
   }
@@ -67,23 +81,30 @@ export function markup(ed) {
     const l = looks();
     for (const b of picks) b.ariaPressed = String(b.value === tool);
     dropIt.ariaPressed = String(Boolean(drop));
-    chip.style.background = `linear-gradient(${l.color}${two(l.opacity * 255)}, ${l.color}${two(l.opacity * 255)}), var(--checks)`;
+    chip.style.background = !l.color ? "" : `linear-gradient(${l.color}${two(l.opacity * 255)}, ${l.color}${two(l.opacity * 255)}), var(--checks)`;
     // a text's size, how far a blur goes, how large the eraser is, else a line's width
-    const [name, most, by] = SIZES[kind()] ?? ["Width", 60, 1000], bare = kind() === "blur" || kind() === "eraser";
+    const [name, most, by] = SIZES[kind()] ?? ["Width", 60, 1000], none = kind() === "cover" || (kind() === "sticker" && !now()), bare = kind() === "blur" || kind() === "eraser" || none;
     if (thick.label !== name) { thick.label = name; thick.min = name === "Blur" ? 5 : 1; thick.max = most; }
-    thick.value = Math.round((isText() || kind() === "blur" ? l.size : l.width) * by);
+    thick.disabled = none;
+    thick.value = Math.round((SIZES[kind()] && kind() !== "eraser" ? l.size : l.width) * by);
     // a blur and the eraser have neither
-    chip.disabled = dropIt.disabled = clear.disabled = bare;
+    clear.disabled = bare;
+    chip.disabled = dropIt.disabled = bare || kind() === "sticker";
+    // what a sticker or a cover has none of is not there
+    chip.hidden = dropIt.hidden = none || kind() === "sticker";
+    thick.hidden = clear.hidden = none;
+    bin.hidden = none && !now();
     clear.value = Math.round(l.opacity * 100);
     bin.disabled = !now();
-    ed.stage.dataset.tool = tool;
+    ed.stage.dataset.tool = tool === "sticker" ? "select" : tool;
+    more.draw();
   }
   function use(name) {
     drop?.stop();
     write();
     tool = name;
     if (name !== "select") picked = -1;
-    if (name === "blur" || name === "eraser") shut();
+    if (["blur", "eraser", "sticker", "cover"].includes(name)) shut();
     over = null;
     show();
     ed.paint();
@@ -195,7 +216,7 @@ export function markup(ed) {
   // --- the hands
   const inside = (p) => ({ x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)) });
   const held = (p) => {
-    if (!now()) return null;
+    if (!now() || now().locked) return null;
     const s = size();
     for (const [name, h] of Object.entries(handles(now(), s, wide))) if (Math.hypot((h.x - p.x) * s.w, (h.y - p.y) * s.h) < 14) return name;
     return null;
@@ -209,12 +230,13 @@ export function markup(ed) {
     }
     const p = ed.at(e);
     if (words) { write(); return; }
-    if (tool === "select") {
+    if (tool === "select" || tool === "sticker") {
       const name = held(p);
       if (name) grip = { name, from: now(), at: p };
       else {
         picked = hit(marks(), p, size(), near(), wide);
-        if (picked >= 0) grip = { name: null, from: now(), at: p };
+        if (picked >= 0) tool = "select";
+        if (picked >= 0 && !now().locked) grip = { name: null, from: now(), at: p };
         show();
         ed.paint();
       }
@@ -227,6 +249,7 @@ export function markup(ed) {
       const base = { color: l.color, opacity: l.opacity, width: l.width };
       drawing = { start: p, mark: tool === "pen" || tool === "highlighter" ? { kind: "pen", points: [p], highlighter: tool === "highlighter", ...base }
         : tool === "line" ? { kind: "pen", points: [p, p], highlighter: false, ...base } : tool === "arrow" ? { kind: "arrow", from: p, to: p, ...base } : tool === "blur" ? { kind: "blur", rect: { ...p, w: 0, h: 0 }, size: l.size }
+          : tool === "cover" ? { kind: "cover", rect: { ...p, w: 0, h: 0 }, ...(next.cover.color ? { color: next.cover.color } : {}) }
           : { kind: tool, rect: { ...p, w: 0, h: 0 }, ...base } };
     }
     if (grip || drawing) try { ed.stage.setPointerCapture(e.pointerId); } catch { /* it is gone */ }
@@ -242,7 +265,14 @@ export function markup(ed) {
     if (drop) { if (e.pointerType !== "touch" || aimed) drop.move(e); return; }
     if (grip) {
       const p = ed.at(e);
-      replace(picked, grip.name ? resized(grip.from, grip.name, p, size(), wide, e.shiftKey) : moved(grip.from, p.x - grip.at.x, p.y - grip.at.y, size(), wide));
+      if (grip.name) replace(picked, resized(grip.from, grip.name, p, size(), wide, e.shiftKey));
+      else {
+        // in line with what is there, where it comes near it; freely with Alt
+        const s = size(), m = moved(grip.from, p.x - grip.at.x, p.y - grip.at.y, s, wide);
+        grip.others ??= marks().filter((o, i) => i !== picked && known(o) && o.kind !== "pen").map((o) => bounds(o, s, wide));
+        grip.line = e.altKey ? null : lined(bounds(m, s, wide), grip.others, { d: 6 / s.w, aspect: s.w / s.h });
+        replace(picked, grip.line ? moved(m, grip.line.dx, grip.line.dy, s, wide) : m);
+      }
       grip.moved = true;
       ed.paint();
       return;
@@ -275,7 +305,7 @@ export function markup(ed) {
       aimed = false;
       return;
     }
-    if (grip) { const did = grip.moved; grip = null; if (did) ed.done(); return; }
+    if (grip) { const did = grip.moved; grip = null; if (did) { ed.done(); ed.paint(); } return; }
     if (!drawing) return;
     if (drawing.was) { const did = drawing.was !== marks(); drawing = null; if (e.pointerType === "touch") over = null; if (did) ed.done(); ed.paint(); return; }
     const m = drawing.mark, b = size(), straight = tool === "line" || m.kind === "arrow";
@@ -283,7 +313,7 @@ export function markup(ed) {
     // a press that drew nothing leaves nothing, but a pen's makes a dot
     const [from, to] = m.kind === "arrow" ? [m.from, m.to] : m.points ?? [];
     const long = straight ? Math.hypot((to.x - from.x) * b.w, (to.y - from.y) * b.h) : m.kind === "pen" ? 99 : Math.max(m.rect.w * b.w, m.rect.h * b.h);
-    if (e.type === "pointerup" && long > 4) { ed.recipe.markup = [...marks(), m]; ed.done(); if (m.color) used(); }
+    if (e.type === "pointerup" && long > 4) { ed.recipe.markup = [...marks(), m]; ed.done(); if (m.color && m.kind !== "cover") used(); }
     ed.paint();
   }
   ed.stage.addEventListener("pointerdown", down);
@@ -295,6 +325,7 @@ export function markup(ed) {
   ed.stage.addEventListener("two", () => { aimed = false; drop?.hide(); if (grip) { replace(picked, grip.from); grip = null; } if (drawing?.was) ed.recipe.markup = drawing.was; drawing = null; over = null; ed.paint(); });
   ed.stage.addEventListener("dblclick", (e) => {
     if (tool !== "select" || !ed.marking()) return;
+    if (now()?.kind === "words") { more.row.querySelector("textarea")?.select(); return; }
     const i = hit(marks(), ed.at(e), size(), near(), wide);
     if (marks()[i]?.kind === "text") type(i);
   });
@@ -302,7 +333,8 @@ export function markup(ed) {
   // --- drawing
   // `who`: which of the photo's texts it is, `many` how many there are
   function one(g, m, W, H, who, many) {
-    if (m.kind === "blur" || !known(m)) return; // the photo's own, under them all (`blurs`)
+    if (isPut(m)) { paintPut(g, m, W, H, () => ed.paint()); return; }
+    if (m.kind === "blur" || m.kind === "cover" || !known(m)) return; // the photo's own, under them all (`blurs`)
     g.strokeStyle = g.fillStyle = m.color;
     g.lineWidth = Math.max(1, (m.width ?? 0.01) * W);
     g.lineCap = g.lineJoin = "round";
@@ -336,6 +368,7 @@ export function markup(ed) {
     const texts = marks().filter((m) => m.kind === "text"), whos = new Map();
     for (const m of texts) whos.set(m, `${texts.filter((x) => x.text === m.text).indexOf(m)} ${m.text}`);
     wordsOnly(new Set(whos.values()));
+    paintCovers(g, ed.id, ed.recipe, drawing?.mark ? [...marks(), drawing.mark] : marks(), b.w, b.h, () => ed.paint());
     marks().forEach((m, i) => { if (words?.i !== i) one(g, m, b.w, b.h, whos.get(m), texts.length); });
     if (drawing?.mark) one(g, drawing.mark, b.w, b.h);
     g.restore();
@@ -348,12 +381,20 @@ export function markup(ed) {
     if (!now() || !ed.marking()) return;
     // what is picked: its box and the handles that resize it
     const d = devicePixelRatio, at = (p) => [b.x + p.x * b.w, b.y + p.y * b.h];
-    if (now().kind !== "arrow" && !isLine(now())) {
+    for (const [v, across] of [[grip?.line?.x, true], [grip?.line?.y, false]]) if (v !== null && v !== undefined) {
+      g.fillStyle = "#E0A21B"; // as a collage's lines, seen on any photo
+      if (across) g.fillRect(b.x + v * b.w, b.y, d, b.h); else g.fillRect(b.x, b.y + v * b.h, b.w, d);
+    }
+    if (isPut(now())) {
+      const c = corners(now(), size()).map(at);
+      for (const [colour, dash] of [["#0F1F33", []], ["#fff", [5 * d, 4 * d]]]) { g.strokeStyle = colour; g.lineWidth = 1.5 * d; g.setLineDash(dash); g.beginPath(); c.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p))); g.closePath(); g.stroke(); }
+      g.setLineDash([]);
+    } else if (now().kind !== "arrow" && !isLine(now())) {
       const q = bounds(now(), size(), wide), out = ((now().width ?? 0) * b.w) / 2 + 3 * d, [x, y] = at(q).map((v) => v - out);
       for (const [colour, dash] of [["#0F1F33", []], ["#fff", [5 * d, 4 * d]]]) { g.strokeStyle = colour; g.lineWidth = 1.5 * d; g.setLineDash(dash); g.strokeRect(x, y, q.w * b.w + 2 * out, q.h * b.h + 2 * out); }
       g.setLineDash([]);
     }
-    for (const h of Object.values(handles(now(), size(), wide))) {
+    if (!now().locked) for (const h of Object.values(handles(now(), size(), wide))) {
       const [x, y] = at(h);
       g.beginPath(); g.arc(x, y, 5.5 * d, 0, 2 * Math.PI);
       g.fillStyle = "#fff"; g.fill();
@@ -395,7 +436,7 @@ export function markup(ed) {
     if (e.target.closest?.(".c-colour, input[type=range]")) return false;
     if ((e.key === "Delete" || e.key === "Backspace") && now()) { remove(); return true; }
     const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (by && now()) { const n = e.shiftKey ? 10 : 1; replace(picked, moved(now(), (by[0] * n) / size().w, (by[1] * n) / size().h, size(), wide)); ed.paint(); ed.done(); return true; }
+    if (by && now() && !now().locked) { const n = e.shiftKey ? 10 : 1; replace(picked, moved(now(), (by[0] * n) / size().w, (by[1] * n) / size().h, size(), wide)); ed.paint(); ed.done(); return true; }
     if (e.key === "[" || e.key === "]") { const i = thick.input; i.value = String(Number(i.value) + (e.key === "]" ? 1 : -1)); i.dispatchEvent(new Event("input")); i.dispatchEvent(new Event("change")); return true; }
     if (e.key.toLowerCase() === "i") { sample(); return true; }
     const t = TOOLS.find((x) => x[2] === e.key.toUpperCase());
@@ -419,6 +460,6 @@ export function markup(ed) {
     idle: (e) => tool === "select" && !drop && !words && !held(ed.at(e)) && hit(marks(), ed.at(e), size(), near(), wide) < 0,
     // put down whatever is in hand: another part, a step back, Save
     let() { shut(); drop?.stop(); write(); picked = -1; grip = drawing = null; show(); },
-    leave() { shut(); drop?.stop(); unwrite(); letWordsGo(); },
+    leave() { shut(); drop?.stop(); unwrite(); letWordsGo(); letPutGo(); },
   };
 }

@@ -85,7 +85,9 @@ fn keep(b: &dyn Blobs, shown_there: bool, i: &Item, t: &mut Tile) -> Result<Vec<
         (s, None) => (s, false),
     };
     let bare = b.get(&screen_name(&i.id))?;
-    let picture = match &edit { Some(r) => commonty_photos_render::edited(&bare, r)?, None => bare };
+    // (words in a font that did not come with the app are in the app's own here)
+    let on = crate::stickers::On { b, shelf: &commonty_photos_pieces::Bare };
+    let picture = match &edit { Some(r) => commonty_photos_render::edited_with(&bare, r, None, &on)?, None => bare };
     let size = commonty_photos_collage::read(&picture, u32::MAX)?;
     if another { (t.w, t.h, t.focus, t.view) = (size.width(), size.height(), (0.5, 0.5), None); t.faces.clear(); }
     let name = blake3::hash(&picture).to_hex().to_string();

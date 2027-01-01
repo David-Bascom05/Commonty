@@ -58,6 +58,12 @@ pub fn picture(b: &dyn Blobs, of: &str) -> Option<Vec<u8>> {
     (format!("pic:{}", blake3::hash(&bytes).to_hex()) == of).then_some(bytes)
 }
 
+/// What is put on a photo or a collage reads from here: the person's own
+/// pictures, and the fonts of `shelf`.
+pub struct On<'a> { pub b: &'a dyn Blobs, pub shelf: &'a dyn commonty_photos_pieces::Shelf }
+impl commonty_photos_pieces::Shelf for On<'_> { fn read(&self, id: &str, file: &str) -> Option<std::sync::Arc<[u8]>> { self.shelf.read(id, file) } }
+impl commonty_photos_pieces::Kept for On<'_> { fn sticker(&self, of: &str) -> Option<std::sync::Arc<[u8]>> { picture(self.b, of).map(Into::into) } }
+
 /// Kept as one of the person's own; its name. A picture kept before is that one.
 pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String> {
     let img = check_picture(picture)?;

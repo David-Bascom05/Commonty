@@ -428,8 +428,6 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
             "sharedMove", "sharedPlaces", "sharedRefresh", "sharedNew", "sharedPeople", "sharedInvite", "sharedUninvite",
-            "collages", "collageParts", "collagesWith", "collageNew", "collageOpen", "collageChange", "collageSave", "collageShow", "collageRemove", "collageGround", "collagePhoto", "collagePiece", "collagePreview",
-            "stickers", "stickerKeep", "stickerForget", "stickerStyle",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
             "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear", "copy", "checks", "leaks",
         ]),
@@ -463,6 +461,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
+            "collages", "collageParts", "collagesWith", "collageNew", "collageOpen", "collageChange", "collageSave", "collageShow", "collageRemove", "collageGround", "collagePhoto", "collagePiece", "collagePreview",
+            "stickers", "stickerKeep", "stickerForget", "stickerStyle", "markCovers",
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "look", "filters", "compare", "compareWant", "compareDeep", "compareMeasure", "compareApprove", "compareUndo", "similar", "series", "stand", "shot", "pixels", "crop", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "datesPlan", "datesSet", "datesUndo", "towns", "dayTowns", "trashKept", "trashDays", "switches", "switch", "memories", "memorySeen", "memoryAway", "memoryBack", "memoriesAway", "memoryVideo", "memoryVideoState", "memoryVideoStop", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",

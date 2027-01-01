@@ -3344,6 +3344,7 @@ dependencies = [
  "commonty-fonts",
  "commonty-photos-core",
  "commonty-photos-remove",
+ "commonty-photos-pieces",
  "commonty-photos-select",
  "commonty-photos-testing",
  "commonty-photos-types",

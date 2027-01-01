@@ -13147,6 +13147,10 @@ rec {
             packageId = "commonty-photos-remove";
           }
           {
+            name = "commonty-photos-pieces";
+            packageId = "commonty-photos-pieces";
+          }
+          {
             name = "commonty-photos-select";
             packageId = "commonty-photos-select";
           }
@@ -13339,7 +13343,7 @@ rec {
             name = "image";
             packageId = "image";
             usesDefaultFeatures = false;
-            features = [ "jpeg" ];
+            features = [ "jpeg" "png" ];
           }
           {
             name = "jpeg-encoder";

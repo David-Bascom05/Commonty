@@ -25,6 +25,7 @@ pub mod over;
 pub mod pack;
 pub mod portrait;
 pub mod preset;
+pub mod put;
 pub mod raw;
 pub mod recipe;
 pub mod similar;

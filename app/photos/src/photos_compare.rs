@@ -127,7 +127,7 @@ fn deep(device: &Device, p: &Shared, held: &Compared, action: &Value) -> Result<
     let d = held.of(&edit.map_or(i, |e| with_edits_id(&i, e)), || {
         let item = p.read().get(&i, false).cloned().ok_or("no such photo")?;
         let original = commonty_photos_store::library::read_original(&Store(device), &at)?;
-        match edit.and_then(|_| saved_edit(device, &item)) { Some(r) => Deep::edited(&original, &r), None => Deep::open(&original) }
+        match edit.and_then(|_| saved_edit(device, &item)) { Some(r) => Deep::edited_with(&original, &r, &commonty_photos_store::stickers::On { b: &Store(device), shelf: device }), None => Deep::open(&original) }
     }, || p.read().check(&[i], false).is_ok())?;
     Ok(d.map_or(json!({ "full": true }), |d| { let (w, h) = d.size(); json!({ "width": w, "height": h }) }))
 }

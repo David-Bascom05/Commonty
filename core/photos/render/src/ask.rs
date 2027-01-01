@@ -25,6 +25,8 @@ pub trait Seen {
     fn edit(&self, _id: &str) -> Result<Recipe, String> { Err("no such photo".into()) }
     /// Another photo as it is shown, its edit drawn, at the screen's size.
     fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
+    /// Whether a sticker of the person's own has its picture here.
+    fn sticker(&self, _of: &str) -> Result<(), String> { Err("no such sticker".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -45,6 +47,7 @@ pub const ASKS: &[Ask] = &[
     Ask { name: "match", apply: crate::filters::matched },
     Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },
     Ask { name: "grain", apply: |r, v, _| crate::over::ask(r, "grain", v) },
+    Ask { name: "marks", apply: crate::put::ask },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it
@@ -159,6 +162,24 @@ mod tests {
         assert_eq!(like(&mut r, json!("a")).unwrap()["like"], json!({ "of": "a", "left": ["crop"] }));
         assert!(r.tool("exposure").is_some() && r.turns == 0 && r.straighten == 2.0);
         for bad in [json!("b"), json!("c"), json!(3)] { assert!(like(&mut r, bad).is_err()); }
+    }
+
+    // marks are added, and all taken away only where that is said
+    #[test]
+    fn marks_are_put_on_and_a_cover_stays_until_it_is_told_to_go() {
+        let mut r = Recipe::default();
+        let cover = json!({ "kind": "cover", "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.1 } });
+        asked(&mut r, json!({ "marks": [cover] })).unwrap();
+        let all = asked(&mut r, json!({ "marks": [{ "kind": "words", "text": "Hi", "at": { "x": 0.5, "y": 0.5 } }, { "kind": "words", "text": "Ho", "at": { "x": 0.5, "y": 0.8 } }, { "kind": "sticker", "of": "set:heart", "at": { "x": 0.2, "y": 0.5 } },
+            { "kind": "blur", "rect": { "x": 0, "y": 0, "w": 0.2, "h": 0.2 }, "size": 0.02 }, { "kind": "rect", "rect": { "x": 0, "y": 0, "w": 0.2, "h": 0.2 }, "color": "#ff0000", "width": 0.01 }] })).unwrap();
+        assert!(all["marks"].as_array().unwrap().len() == 6 && all["marks"][0]["kind"] == "cover" && all["marks"][1]["id"] == "p1" && all["marks"][2]["id"] == "p2" && all["marks"][3]["at"]["w"] == 0.25, "{all}");
+        for bad in [json!([{ "kind": "stamp" }]), json!([{ "kind": "month", "at": { "x": 0, "y": 0 } }]), json!([{ "kind": "sticker", "of": "set:nothing", "at": { "x": 0, "y": 0 } }]), json!([{ "kind": "sticker", "of": "pic:0123456789abcdef", "at": { "x": 0, "y": 0 } }]),
+            json!([{ "kind": "sticker", "of": "own:0123456789abcdef", "at": { "x": 0, "y": 0 } }]), json!([{ "kind": "words", "text": "a", "font": "nothing", "at": { "x": 0, "y": 0 } }]), json!([{ "kind": "words", "text": "a", "at": { "x": 90, "y": 0 } }]), json!({ "add": [] }), json!({ "set": [], "more": 1 }), json!("x")] {
+            let was = r.clone();
+            assert!(asked(&mut r, json!({ "marks": bad })).is_err() && r == was, "{bad}");
+        }
+        asked(&mut r, json!({ "marks": { "set": [] } })).unwrap();
+        assert!(r.is_empty());
     }
 
     #[test]

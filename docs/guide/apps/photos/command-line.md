@@ -32,6 +32,7 @@ commonty photos looks make "My look" <id>
 commonty photos looks import preset.xmp
 commonty photos edit <id> <id> --auto 80
 commonty photos edit <id> <id> --like <id>
+commonty photos edit <id> --cover 0.1,0.2,0.3,0.05
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -55,6 +56,7 @@ commonty photos hide <id>
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `favourite --off` takes photos out of Favourites.
+- `edit --cover 0.1,0.2,0.3,0.05` hides a part: how far from the left and the top it starts, how wide and how high it is, each from 0 to 1. `--text` and `--sticker` put something on, `--at` says where.
 - `collage` arranges the photos for you. `--of <collage>` changes one you have. `collages --templates` and `collages --sizes` list what you can choose, and `stickers` lists the stickers.
 
 `list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

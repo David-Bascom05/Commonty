@@ -22,6 +22,7 @@ adopt("ph-pieces", `
 .pc-chip.none { background: linear-gradient(135deg, transparent 47%, var(--danger) 47% 53%, transparent 53%); }
 .pc-style { width: 272px; } .pc-style .pc-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font: 600 var(--t-sm) var(--sans); }
 .pc-style .pc-line > span:first-child { flex: 1; }
+@media (max-width: 720px) { .pc-style { max-height: 42vh; overflow-y: auto; } .pc-style > *, .pc-style c-tabs { flex: none; } } /* the words are seen while they change */
 .pc-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 300px; }
 .pc-styles button, .pc-stickers button { position: relative; display: grid; place-items: center; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); cursor: pointer; overflow: hidden; }
 .pc-styles button { height: 64px; } .pc-styles img { max-width: 100%; max-height: 52px; }
@@ -171,7 +172,7 @@ export function stickerStrip({ put, wrong }) {
   const list = el("div", { className: "pc-stickers", role: "group", ariaLabel: "Stickers" });
   const emoji = el("c-button", { label: "Emoji", icon: "smile", size: "small", variant: "secondary", onclick: async () => {
     const { pickEmoji } = await import("../../shared/emoji/picker.js");
-    pickEmoji({ anchor: emoji, used: () => [], what: "Sticker", choose: (e) => emojiPicture(e).then(keepPicture).then(put, wrong), own: (e) => put({ of: `own:${e.id}`, tall: 1 }) }).catch(wrong);
+    pickEmoji({ anchor: emoji, used: () => [], what: "Sticker", choose: (e) => emojiPicture(e).then(keepPicture).then(put, wrong), own: (e) => ownPicture(e.id).then(keepPicture).then(put, wrong) }).catch(wrong);
   } });
   const file = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", hidden: true, onchange: () => { // the system's own question: a hidden file input
     const f = file.files[0];
@@ -218,6 +219,18 @@ async function emojiPicture(e) {
   out.getContext("2d").drawImage(c, -l, -t);
   return out;
 }
+// one of the person's own emoji, kept as a picture: a photo or a collage given to
+// somebody else, or outliving the emoji, still has it
+async function ownPicture(id) {
+  const { picture } = await import("../../shared/emoji/own.js");
+  const src = await picture(id);
+  if (!src) throw new Error("This emoji's picture cannot be read now.");
+  const img = el("img", { alt: "", src });
+  await img.decode();
+  const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight)), c = el("canvas", { width: Math.max(1, Math.round(img.naturalWidth * k)), height: Math.max(1, Math.round(img.naturalHeight * k)) });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
 async function filePicture(f) {
   const img = await createImageBitmap(f).catch(() => { throw new Error("This picture cannot be read."); });
   const k = Math.min(1, 1024 / Math.max(img.width, img.height)), c = el("canvas", { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
@@ -240,7 +253,12 @@ export function stickerTools({ get, set }) {
 export function pieceTools({ get, set, copy, order, remove }) {
   const clear = el("c-slider", { label: "Opacity", bare: true, min: 10, max: 100, value: Math.round((get().opacity ?? 1) * 100), format: (v) => `${v} %`, className: "pc-clear", title: "Opacity",
     oninput: (e) => set((p) => { p.opacity = e.detail / 100; }, false), onchange: () => set(() => {}) });
+  return [clear, ...orderTools({ get, set, copy, order }), act("Remove", "trash", remove, "Delete")];
+}
+// the same without the two that Markup has among its own. `keys`: whether they
+// are pressed by key there
+export function orderTools({ get, set, copy, order, mirror = true, keys = true }) {
   const lock = act("Lock", "padlock", () => { set((p) => { if (p.locked) delete p.locked; else p.locked = true; }); lock.ariaPressed = String(Boolean(get().locked)); });
   lock.ariaPressed = String(Boolean(get().locked));
-  return [clear, act("Mirror", "flip", () => set((p) => { p.mirror = !p.mirror; })), act("Forward", "to-front", () => order(1), "]"), act("Backward", "to-back", () => order(-1), "["), act("Duplicate", "copy", copy, "Ctrl+D"), lock, act("Remove", "trash", remove, "Delete")];
+  return [mirror && act("Mirror", "flip", () => set((p) => { p.mirror = !p.mirror; })), act("Forward", "to-front", () => order(1), keys ? "]" : undefined), act("Backward", "to-back", () => order(-1), keys ? "[" : undefined), act("Duplicate", "copy", copy, keys ? "Ctrl+D" : undefined), lock].filter(Boolean);
 }

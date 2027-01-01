@@ -197,10 +197,11 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         Ok(commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default())
     }
+    fn sticker(&self, of: &str) -> Result<(), String> { commonty_photos_store::stickers::picture(&self.b, of).map(|_| ()).ok_or_else(|| "no such sticker".into()) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
-        commonty_photos_render::drawn(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)))
+        commonty_photos_render::drawn_with(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)), &commonty_photos_store::stickers::On { b: &self.b, shelf: self.b.0 })
     }
 }
 
@@ -361,7 +362,7 @@ impl PhotosAgentExt for Device {
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match &whole {
-                            Some(r) => crate::photos::edited_file(&item, &original, r)?,
+                            Some(r) => crate::photos::edited_file(self, &item, &original, r)?,
                             None => original,
                         }
                     }
@@ -512,7 +513,7 @@ impl PhotosAgentExt for Device {
                     let screen = Screen { by: By::Program(program.into()), ..Screen::of(&lib, Store(self), grant, i) };
                     let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
                     if e.preview {
-                        let bytes = commonty_photos_render::edited_of(&screen.bytes()?, &to, (item.width, item.height))?;
+                        let bytes = crate::photos::edited_here(self, &screen.bytes()?, &to, Some((item.width, item.height)))?;
                         let mut said = json!({ "size": bytes.len(), "was": edit_of(&item) });
                         for (k, v) in done { said[k] = v; }
                         return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));

@@ -349,6 +349,14 @@ pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometr
                 *size = wide(*size, k);
                 *rect = if plain { boxed(rect, k) } else { covering(&a, &b, rect) };
             }
+            // a cover as a blur: all it hid is hidden still
+            Mark::Put(p) => if let Some(c) = p.cover() {
+                let k = corners(&c.rect).iter().map(|&(x, y)| grow(x, y)).fold(0.0, f64::max);
+                p.whole.insert("rect".into(), serde_json::json!(if plain { boxed(&c.rect, k) } else { covering(&a, &b, &c.rect) }));
+            } else if let Some(at) = p.at() {
+                let k = grow(f64::from(at.x), f64::from(at.y));
+                p.carried(&point(&at), &|v| wide(v as f32, k).into(), (from.flip, from.straighten + 90.0 * f64::from(from.turns)), (to.flip, to.straighten + 90.0 * f64::from(to.turns)));
+            },
         }
         m
     }).collect()
@@ -446,6 +454,11 @@ mod tests {
             let size = (1200.0, 800.0);
             let m = carried(&[Mark::Blur { rect: Rect { x, y, w, h }, size: 0.02 }], size, &from, &to);
             let Mark::Blur { rect: r, size: s } = m[0] else { panic!() };
+            // and a cover lies over no less than a blur
+            let cover = serde_json::json!({ "kind": "cover", "rect": { "x": x, "y": y, "w": w, "h": h } });
+            let m = carried(&[serde_json::from_value(cover).unwrap()], size, &from, &to);
+            let Mark::Put(p) = &m[0] else { panic!() };
+            prop_assert_eq!(&p.cover().unwrap().rect, &r);
             let (a, b) = (Frame::new(size.0, size.1, &from), Frame::new(size.0, size.1, &to));
             let inside = |r: &Rect, (px, py): (f64, f64), by: f64| px >= f64::from(r.x) - by && py >= f64::from(r.y) - by && px <= f64::from(r.x + r.w) + by && py <= f64::from(r.y + r.h) + by;
             for i in 0..=20 { for j in 0..=20 {

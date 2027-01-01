@@ -23,8 +23,8 @@ const keyOf = (t, long) => `${t.kept ?? t.photo} ${long} ${t.edit ? JSON.stringi
 function photo(t, long) {
   const key = keyOf(t, long);
   if (had.has(key)) { const v = had.get(key); had.delete(key); had.set(key, v); return v; }
-  const one = { src: null, wait: null };
-  one.wait = new Promise((done, wrong) => { waits.push({ t, long, done: (s) => { one.src = s; done(s); }, wrong: (e) => { had.delete(key); wrong(e); } }); });
+  const one = { now: null, wait: null };
+  one.wait = new Promise((done, wrong) => { waits.push({ t, long, done: (s) => { one.now = s; done(s); }, wrong: (e) => { had.delete(key); wrong(e); } }); });
   had.set(key, one);
   // (a page of 200 at two sizes)
   if (had.size > 500) had.delete(had.keys().next().value);
@@ -102,15 +102,15 @@ export function stage(it, { page, pick, edit, wrong, room }) {
     if (e.now === key) return;
     e.now = key;
     e.dataset.long = long;
-    const put = (src) => { if (e.now === key || !img.src) img.src = src; e.classList.remove("waits"); };
+    const put = (src) => { if (e.now === key || !img.src) Object.assign(img, { src }); e.classList.remove("waits"); };
     const sharp = photo(t, long);
-    if (sharp.src) { put(sharp.src); return; }
+    if (sharp.now) { put(sharp.now); return; }
     sharp.wait.then(put, (x) => { if (e.now === key) { e.classList.add("lost"); wrong(x); } });
     // what is there of it meanwhile
-    const less = SIZES.map((n) => had.get(keyOf(t, n))?.src).filter(Boolean).at(-1);
-    if (less) { img.src = less; return; }
+    const less = SIZES.map((n) => had.get(keyOf(t, n))?.now).filter(Boolean).at(-1);
+    if (less) { Object.assign(img, { src: less }); return; }
     if (!img.src) e.classList.add("waits");
-    if (long > SIZES[0]) photo(t, SIZES[0]).wait.then((src) => { if (e.now === key && !sharp.src) { img.src = src; e.classList.remove("waits"); } }, () => { /* the large one says so */ });
+    if (long > SIZES[0]) photo(t, SIZES[0]).wait.then((src) => { if (e.now === key && !sharp.now) { Object.assign(img, { src }); e.classList.remove("waits"); } }, () => { /* the large one says so */ });
   }
 
   // which lies over which: loose photos and pieces share one order
@@ -132,7 +132,7 @@ export function stage(it, { page, pick, edit, wrong, room }) {
       if (n !== e.turn_ || !e.isConnected) return;
       const k = side / px;
       e.size = size;
-      img.src = d.src || "data:,";
+      Object.assign(img, { src: d.src || "data:," });
       img.hidden = !d.src;
       e.style.transform = `translate(${x.at.x * w}px,${x.at.y * h}px) rotate(${turn}deg)`;
       e.box = { l: d.left * k, t: d.top * k, w: d.width * k, h: d.height * k };
@@ -156,7 +156,7 @@ export function stage(it, { page, pick, edit, wrong, room }) {
     const k = Math.min(dpr(), 2000 / Math.max(w, h));
     const d = await ask({ do: "collageGround", page: p, width: Math.round(w * k), height: Math.round(h * k) }).catch((e) => { grounds = ""; if (n === groundTurn) wrong(e); });
     if (!d || n !== groundTurn) return;
-    ground.src = `data:image/jpeg;base64,${d.jpeg}`;
+    Object.assign(ground, { src: `data:image/jpeg;base64,${d.jpeg}` });
     ground.hidden = false;
   }
 

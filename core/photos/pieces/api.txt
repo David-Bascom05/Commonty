@@ -33,7 +33,7 @@ crate: pub fn put(img: &mut RgbImage, d: &Drawn, x: f32, y: f32)
 crate: pub struct Bare
 crate: pub trait Kept: Shelf
 crate: pub trait Kept: Shelf :: fn sticker(&self, of: &str) -> Option<Arc<[u8]>>
-crate: pub use commonty_fonts::Drawn
+crate: pub use commonty_fonts::
 crate: pub use month::Month
 crate: pub use own::
 crate: pub use set::

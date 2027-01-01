@@ -573,10 +573,15 @@ pub(crate) fn saved_edit(device: &Device, i: &commonty_photos_core::library::Ite
 // uncover what is blurred
 pub(crate) fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
     let Some(r) = saved_edit(device, i) else { return Ok(picture) };
-    commonty_photos_render::edited_of(&picture, &r, (i.width, i.height)).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
+    edited_here(device, &picture, &r, Some((i.width, i.height))).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
 // a photo's own pixels are held by its id; with its edits, by this
 pub(crate) fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
+
+/// An edit drawn with this account's own stickers and fonts (photos-render, `edited_with`)
+pub(crate) fn edited_here(device: &Device, picture: &[u8], r: &commonty_photos_core::recipe::Recipe, whole: Option<(u32, u32)>) -> Result<Vec<u8>, String> {
+    commonty_photos_render::edited_with(picture, r, whole, &commonty_photos_store::stickers::On { b: &Store(device), shelf: device })
+}
 
 /// The edits saved of it, whole: an entry may hold less of them (marks.rs).
 /// None for one without, and for a video; an error where they cannot be read
@@ -590,18 +595,18 @@ pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.
 /// It, for the person's own disk and programs they let in: with the photo's
 /// date, place, camera and caption, as the original has them. What others get
 /// says the date alone (commonty_photos_store::copies::drawn)
-pub(crate) fn edited_file(i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
+pub(crate) fn edited_file(device: &Device, i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
     let known = commonty_photos_core::exif::Known { taken: i.taken, offset_minutes: i.offset_minutes, place: i.place.as_ref().map(|p| (p.lat, p.lon)), camera: i.camera.as_deref(), caption: i.caption.as_deref() };
-    Ok(commonty_photos_core::exif::with_details(&commonty_photos_render::edited(original, r)?, &known))
+    Ok(commonty_photos_core::exif::with_details(&edited_here(device, original, r, None)?, &known))
 }
 /// Android's own part of the app takes a file to be saved in one piece, in
 /// the little memory it has
 pub const MOST_ON_A_PHONE: u64 = 100 << 20;
 pub const TOO_LARGE_ON_A_PHONE: &str = "This one is too large to save on a phone. Save it on a computer.";
 // what a download saves of it, and its name: its original with `edits` drawn
-fn as_shown(i: &commonty_photos_core::library::Item, edits: Option<commonty_photos_core::recipe::Recipe>, original: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+fn as_shown(device: &Device, i: &commonty_photos_core::library::Item, edits: Option<commonty_photos_core::recipe::Recipe>, original: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     match edits {
-        Some(r) => Ok((edited_name(&i.name), edited_file(i, &original, &r)?)),
+        Some(r) => Ok((edited_name(&i.name), edited_file(device, i, &original, &r)?)),
         None => Ok((i.name.clone(), original)),
     }
 }
@@ -817,7 +822,7 @@ impl PhotosExt for Device {
         let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
         let edits = whole_edit(self, &item)?;
         let (_, original) = self.photos_original(action)?;
-        as_shown(&item, edits, original)
+        as_shown(self, &item, edits, original)
     }
 
     /// The name alone, for the question where it goes: at once, before the
@@ -964,6 +969,7 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if what.starts_with("collage") || what.starts_with("sticker") { return crate::photos_collage::asked(self, what, action); }
+        if what == "markCovers" { return crate::photos_markup::covers(self, &p, &id(action)?, &action["recipe"]); }
         let shown = self.hidden_open();
         if what == "ahead" {
             // the photos on screen and near it, to fit to the viewer first
@@ -986,7 +992,7 @@ impl PhotosExt for Device {
                     let item = p.read().get(&i, shown).cloned().ok_or("no such photo")?;
                     let original = commonty_photos_store::library::read_original(&b, &at)?;
                     match edit.and_then(|_| saved_edit(self, &item)) {
-                        Some(r) => commonty_photos_render::Deep::edited(&original, &r),
+                        Some(r) => commonty_photos_render::Deep::edited_with(&original, &r, &commonty_photos_store::stickers::On { b: &b, shelf: self }),
                         None => commonty_photos_render::Deep::open(&original),
                     }
                 },
@@ -1484,7 +1490,7 @@ fn download(s: &Sitting, p: &Shared, ids: &[[u8; 32]], folder: &std::path::Path,
                 // with its edits, as one alone is (photos_download)
                 let saved = whole_edit(s.device(), &item).and_then(|edits| {
                     let bytes = fetch(s.device(), &at)?;
-                    let (name, bytes) = as_shown(&item, edits, bytes)?;
+                    let (name, bytes) = as_shown(s.device(), &item, edits, bytes)?;
                     // stopped or locked while it was fetched: not written
                     if !s.now() || !job().running { return Ok(()); }
                     save_new(folder, &name, &bytes)

@@ -195,7 +195,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let mut item = library.read().get(&commonty_photos_core::fingerprint::parse(&id).unwrap(), false).unwrap().clone();
     (item.caption, item.camera) = (Some("Low tide".into()), Some("Nikon Z 50".into()));
     item.place = Some(commonty_photos_core::library::Place { lat: 42.36, lon: -71.06 });
-    let own = crate::photos::edited_file(&item, &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().1, item.edits.as_ref().unwrap()).unwrap();
+    let own = crate::photos::edited_file(&laptop, &item, &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().1, item.edits.as_ref().unwrap()).unwrap();
     let said = commonty_photos_core::exif::read(&own);
     assert!(said.camera == item.camera && (said.lat.unwrap() - 42.36).abs() < 1e-6 && (said.lon.unwrap() + 71.06).abs() < 1e-6, "{said:?}");
     assert!(own.windows(8).any(|w| w == b"Low tide"));
@@ -1469,6 +1469,21 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     let (said, _) = send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "look": null }), &may).unwrap();
     // a photo of an album it was not given, matched
     assert!(send(json!({ "do": "photos.edit", "id": copy, "match": { "id": "cd".repeat(32) } }), &may).unwrap_err().contains("no such photo"));
+    // a cover: in the picture a program is given with the edit, in the export
+    // and in the window, nothing of what is under it (photos-markup.md)
+    let marks = json!([{ "kind": "cover", "rect": { "x": 0, "y": 0, "w": 1, "h": 1 }, "color": "#204060" }, { "kind": "sticker", "of": "set:heart", "at": { "x": 0.5, "y": 0.5 } }]);
+    let (_, seen) = send(json!({ "do": "photos.edit", "id": copy, "preview": true, "marks": marks }), &may).unwrap();
+    let (said, _) = send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "marks": marks }), &may).unwrap();
+    let (_, given) = send(json!({ "do": "photos.get", "id": copy, "what": "edited" }), &may).unwrap_or_else(|e| panic!("{e}"));
+    let (_, saved) = laptop.photos_download(&json!({ "id": copy, "what": "edited" })).unwrap();
+    for bytes in [seen, given, saved] {
+        let img = commonty_photos_render::source(&bytes).unwrap();
+        let p = img.get_pixel(1, 1).0;
+        assert!(p[0].abs_diff(0x20) < 4 && p[1].abs_diff(0x40) < 4 && p[2].abs_diff(0x60) < 4, "{p:?}");
+    }
+    let small = laptop.photos(&json!({ "do": "markCovers", "id": copy, "recipe": { "markup": [{ "kind": "cover", "rect": { "x": 0.2, "y": 0.2, "w": 0.3, "h": 0.3 } }, marks[0]] } })).unwrap();
+    assert_eq!(small["covers"].as_array().unwrap().len(), 1, "one of a colour is the page's to fill");
+    let (said, _) = send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "marks": { "set": [] } }), &may).unwrap();
     let n = said["edit"].as_i64().unwrap();
     // one more of it; and into an album only where it may add to that one
     let album = "ef".repeat(16);

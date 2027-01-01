@@ -70,7 +70,7 @@ pub(crate) fn apart(d: &Device, ids: &[Key]) -> Result<(Vec<Key>, Vec<Key>), Str
 // The one way a picture is drawn for others: #2462's, with no library held
 fn picture(d: &Device, id: &Key) -> Result<Vec<u8>, String> {
     let item = library_of(d)?.read().get(id, false).cloned().ok_or("no such photo")?;
-    Ok(commonty_photos_store::copies::drawn(&Store(d), &item)?.ok_or("this photo has no edit")?.file)
+    Ok(commonty_photos_store::copies::drawn(&Store(d), d, &item)?.ok_or("this photo has no edit")?.file)
 }
 
 /// "Add photos" and the like: each as the person sees it, so an edited one is

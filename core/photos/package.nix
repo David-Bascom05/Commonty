@@ -27,6 +27,7 @@ let
       "commonty-photos-select"
       "commonty-photos-remove"
       "commonty-photos-pieces"
+      "commonty-photos-collage"
       "commonty-photos-store"
       "commonty-photos-import"
       "commonty-photos-portrait"

@@ -445,6 +445,8 @@ crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub 
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub id: String
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub name: String
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub words: Words
+crate::stickers: impl commonty_photos_pieces::Kept for On<'_>
+crate::stickers: impl commonty_photos_pieces::Shelf for On<'_>
 crate::stickers: pub const MOST: usize
 crate::stickers: pub fn forget(b: &dyn Blobs, id: &str) -> Result<Kept, String>
 crate::stickers: pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String>
@@ -517,6 +519,9 @@ crate::talk: pub trait Place :: fn get(&self, name: &str) -> Result<Vec<u8>, Str
 crate::talk: pub trait Place :: fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::talk: pub trait Place :: fn signed(&self, name: &str) -> Option<(Key, u64)>
 crate::talk: pub trait Place :: fn version(&self, name: &str) -> Option<String>
+crate::stickers: pub struct On<'a>
+crate::stickers: pub struct On<'a> :: pub b: &'a dyn Blobs
+crate::stickers: pub struct On<'a> :: pub shelf: &'a dyn commonty_photos_pieces::Shelf
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)

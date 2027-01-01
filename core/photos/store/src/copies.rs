@@ -5,7 +5,8 @@ use crate::library::{entry_name, half_name, make, mark, screen_name, store, Read
 use crate::{marks, Added, Blobs, Given, Photos, Shared};
 use commonty_photos_core::{copies, exif, library::Item, recipe::Recipe};
 use commonty_photos_core::pack::Size;
-use commonty_photos_render::{edited, Renditions};
+use commonty_photos_render::{edited_with, Renditions};
+use commonty_photos_pieces::Shelf;
 
 /// What others get of a photo with edits: a picture drawn with them. Nothing
 /// that was cut away or covered is in it, nor the edit, nor the original.
@@ -19,8 +20,8 @@ pub struct Drawn {
 /// The picture to share of `i`, or none where it has no edits and its
 /// original is what is shared. An error where they can't be read or drawn
 /// now: then nothing of it may be shared. It reads the original and draws it,
-/// so it is called with no library held.
-pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String> {
+/// so it is called with no library held. `shelf`: this device's fonts.
+pub fn drawn(b: &dyn Blobs, shelf: &dyn Shelf, i: &Item) -> Result<Option<Drawn>, String> {
     if i.media == 1 { return Ok(None); }
     // (an entry may hold less of an edit than was saved: marks.rs)
     let Some(r) = marks::read(b, i)?.edits else {
@@ -28,7 +29,7 @@ pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String> {
     };
     if i.edits.is_none() { return Ok(None); }
     let original = crate::library::read_original(b, &crate::library::original(&i.content))?;
-    let file = exif::with_taken(&edited(&original, &r)?, i.taken, i.offset_minutes);
+    let file = exif::with_taken(&edited_with(&original, &r, None, &crate::stickers::On { b, shelf })?, i.taken, i.offset_minutes);
     Ok(Some(Drawn { pictures: commonty_photos_render::make(&file)?, file }))
 }
 
@@ -86,10 +87,10 @@ impl Photos {
 /// with its edit is its original from now on, and what was stored of the old
 /// one is marked to be freed once nothing needs it. Done again from the start
 /// where it was cut off. Whether it was done: not where it changed meanwhile.
-pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String> {
+pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], now: i64) -> Result<bool, String> {
     let lib = p.read();
     let Some(was) = lib.get(id, true).cloned() else { return Ok(false) };
-    let Some(Drawn { file, .. }) = drawn(b, &was)? else {
+    let Some(Drawn { file, .. }) = drawn(b, shelf, &was)? else {
         // as it was taken, or a video: the stored bytes are its own by now
         p.write().change(b, id, now, |l| { if let Some(mut i) = l.get(id).cloned() { copies::alone(&mut i); l.take(i); } Ok(()) })?;
         return Ok(true);
@@ -108,9 +109,9 @@ pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<b
 
 /// Every copy whose original is gone, written out: after Trash was emptied,
 /// with the library held by nobody. One that can't be now is done the next time.
-pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize {
+pub fn write_out_all(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, now: i64) -> usize {
     let orphans = p.read().orphans();
-    orphans.iter().filter(|id| write_out(p, b, id, now).unwrap_or_else(|e| { eprintln!("photos: a copy is not a file of its own yet: {e}"); false })).count()
+    orphans.iter().filter(|id| write_out(p, b, shelf, id, now).unwrap_or_else(|e| { eprintln!("photos: a copy is not a file of its own yet: {e}"); false })).count()
 }
 
 impl Photos {

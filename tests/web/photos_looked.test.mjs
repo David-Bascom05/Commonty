@@ -53,7 +53,7 @@ test("an edit is the same whatever the order of its fields, and one from before 
 });
 
 test("a mark of a later kind is left alone", () => {
-  const later = { kind: "sticker", name: "star" }, size = { w: 100, h: 100 };
+  const later = { kind: "stamp", name: "star" }, size = { w: 100, h: 100 };
   assert.equal(hit([later], { x: 0.5, y: 0.5 }, size, 0.1, () => 0), -1);
   const marks = [later];
   assert.equal(erased(marks, { x: 0, y: 0 }, { x: 1, y: 1 }, 0.5, size, () => 0), marks);
