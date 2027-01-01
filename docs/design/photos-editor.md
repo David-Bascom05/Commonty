@@ -69,13 +69,15 @@ they are, and drawing them), `app/web/screens/photos/masks.js`.
 Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
 draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
 highlights, shadows and clarity by a place's surroundings; contrast, whites, blacks and the
-curves; the mixer, vibrance and saturation in OKLab.
+curve of light; the mixer, vibrance and saturation in OKLab; the curves of red, green and blue,
+last so that a photo in grey can be toned.
 
 - **Surroundings** are measured on the whole photo at 512 pixels. Each place takes the mean of
   the nine windows that hold it, the calm ones counting most, so beside an edge only its own
   side counts (the idea of Yin, Gong and Qiu's side window filter, 2019).
 - **Dehaze** takes one amount for the whole photo. One for each place made light edges up to 27
-  levels high round what is near.
+  levels high round what is near. A photo without haze changes less the darker a place is, and no
+  shadow goes to black.
 
 ## Saving an edit
 

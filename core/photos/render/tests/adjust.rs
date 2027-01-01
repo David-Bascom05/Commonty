@@ -68,6 +68,31 @@ fn de2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
     let (x, y, z) = (dl / sl, dc / (1.0 + 0.045 * c), dh2 / (1.0 + 0.015 * c * t));
     (x * x + y * y + z * z + rt * y * z).sqrt()
 }
+// a photo with no haze keeps what is in its shadows: a grey of 24 was black
+// from Dehaze 10 on
+#[test]
+fn dehaze_takes_no_shadow_to_black_where_there_is_no_haze() {
+    // black to white from left to right, and no haze over it
+    let img = RgbImage::from_fn(256, 64, |x, _| Rgb([x as u8; 3]));
+    let p = Photo::of(&img, (256, 64));
+    for much in [10.0, 50.0, 100.0] {
+        let out = p.draw(&with(&[("dehaze", much)])).unwrap();
+        let at = |x: u32| out.get_pixel(x, 30)[0];
+        assert!(at(24) >= 12 && at(24) < 24, "{much}: {}", at(24));
+        for x in 1..256 { assert!(at(x) >= at(x - 1) && at(x) - at(x - 1) <= 4, "{much}: a step at {x}"); }
+    }
+}
+
+// as Lightroom's toned black and white presets are made
+#[test]
+fn a_photo_in_grey_is_toned_by_the_curves_of_its_colours() {
+    let p = Photo::of(&scene(160, 120), (160, 120));
+    let r = and(with(&[("saturation", -100.0)]), "curves", json!({ "red": [[0, 0], [0.5, 0.6], [1, 1]], "blue": [[0, 0], [0.5, 0.4], [1, 1]] }));
+    let out = p.draw(&r).unwrap();
+    let warm = out.pixels().filter(|p| p[0] > p[2] + 10).count();
+    assert!(warm * 2 > out.pixels().len(), "{warm}");
+}
+
 #[test]
 fn the_measure_itself_is_right() {
     // three of Sharma, Wu and Dalal's published pairs
