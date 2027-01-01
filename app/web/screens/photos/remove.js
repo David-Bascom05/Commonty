@@ -9,6 +9,8 @@ import { el } from "../../kit/dom.js";
 import { invoke, toast } from "../../app.js";
 import { colourMenu, swatch } from "../../kit/colour.js";
 import { iconButton } from "../../shared/photo/parts.js";
+import { lend } from "./lent.js";
+import { notMontys } from "./photos.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
 
 const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
@@ -35,14 +37,16 @@ export function remove(ed) {
 
   // one thing at a time; a word over the photo if it takes a while
   async function work(says, f) {
-    if (busy || over) return;
+    if (busy || over) return false;
     busy = true;
+    let ok = true;
     const late = setTimeout(() => ed.waits(says), 250);
-    try { await f(); } catch (e) { if (!over) ed.wrong(e); }
+    try { await f(); } catch (e) { ok = false; if (!over) ed.wrong(e); }
     clearTimeout(late);
     ed.waits("", says);
     busy = false;
     if (shown()) { bar.replaceChildren(...parts()); ed.paint(); }
+    return ok;
   }
 
   async function canvas(mask, edged) {
@@ -96,7 +100,9 @@ export function remove(ed) {
     const was = ed.tool("background");
     // another subject than the one there is a background of its own
     if (now && was) ed.use("background", null);
-    if (now || !was) backed({ blur: was?.blur ?? 50 }); else again();
+    if (now || !was) return backed({ blur: was?.blur ?? 50 });
+    again();
+    return true;
   }
   // moved by hand nothing is asked for: who stays is there already
   const blurred = (n) => { const t = ed.tool("background"); if (!t) return; const { subject, hides, v } = t; ed.use("background", { subject, hides, blur: n }, v); };
@@ -247,6 +253,32 @@ export function remove(ed) {
   const hears = [["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["two", two]];
   for (const [type, f] of hears) ed.stage.addEventListener(type, f);
 
+  // what Monty does here (lent.js): the same as the buttons
+  const back = lend(ed, {
+    busy: () => busy || !ed.src,
+    async select(words, out) {
+      await looked();
+      if (!model?.words?.ready) { if (model?.words?.offered && !menu) find(); throw new Error(model?.words?.offered ? "That needs a download first: it is under Find" : "This device can't find things by name"); }
+      shut();
+      behind = clearer = false;
+      clear();
+      if (!await select({ words })) throw new Error("That didn't work");
+      if (now) now.out = out;
+      return now?.many ?? 0;
+    },
+    async background(how) {
+      if (!how) { behind = false; now = null; ed.use("background", null); ed.done(); again(); return true; }
+      // what is to be taken out is not who stays in front
+      if (now?.out) now = null;
+      if (!now && !ed.tool("background") && !(await select({ ready: "subject" }) && now)) return false;
+      behind = true;
+      last = null;
+      if (now && ed.tool("background")) ed.use("background", null);
+      return backed(how);
+    },
+    async sharper() { await sharp(); return Boolean(ed.tool("sharper")); },
+  }, notMontys, ask);
+
   return {
     tools() {
       // the photo is read before the first tap
@@ -291,6 +323,6 @@ export function remove(ed) {
       if ((e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") && now) { take(); return true; }
       return false;
     },
-    leave() { over = true; shut(); for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
+    leave() { over = true; back(); shut(); for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
   };
 }

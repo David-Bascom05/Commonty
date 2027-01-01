@@ -48,7 +48,7 @@ export const photoEdit = {
     return true;
   },
   render(p) {
-    nowIn(hiddenView(p.view));
+    nowIn(hiddenView(p.view), p.view === "trash");
     let recipe = plain(), saved = plain(), history = steps(recipe);
     let src = null; // the original upright, its size
     let part = "Crop", sharp = null, asked = false, over = false;

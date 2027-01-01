@@ -400,10 +400,12 @@ const VIEWS = [
 // asked for here on the page, and locked again once the person leaves
 // Hidden and its photos
 let hiddenOpen = false;
-let inHidden = false;
+let inHidden = false, inTrash = false;
 // Hidden, and Hidden's own Trash
 export const hiddenView = (view) => view === "hidden" || view === "hiddenTrash";
-export function nowIn(hidden) { inHidden = hidden; }
+export function nowIn(hidden, trash = false) { inHidden = hidden; inTrash = trash; }
+// a photo in Hidden or Trash is no business of Monty's (lent.js)
+export const notMontys = () => inHidden || inTrash;
 export function leftHidden() {
   inHidden = false;
   setTimeout(() => {

@@ -73,6 +73,23 @@ says what is built, what was measured and what is left.
 - An edit keeps where each pixel was copied from, never a picture: 3 to 17 KB for
   a thing. An app that cannot draw the tool does not show the photo.
 
+## Monty in the editor
+
+Five actions in `core/photos/monty/src/editor.rs`: select, take out, background,
+sharper, lighter or darker. They are there only while a photo is open in the editor,
+and never for one in Hidden or Trash.
+
+- A plain request in English or Chinese ("take out the people behind us", "亮一点")
+  is understood by `heard`, with no model, and goes to nobody. What `heard` is not
+  sure of goes to whoever answers as Monty; of those only a provider's model can pick
+  an action today, and it is told the action's name and words, never the photo.
+- The editor lends him its tools through `monty.hands` (`lent.js`). He presses the
+  tab, so what he sets is seen there and is one step for Undo. Nothing is saved.
+- What is to be taken out is only selected. Remove is the person's own press.
+- A turn that read somebody else's words asks with a card first.
+- Left, each waiting for its tool: warmer and the other sliders, straighten, looks,
+  "like the last one", "do this to all of them".
+
 ## Measured
 
 On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
@@ -125,9 +142,16 @@ No model that sharpens passed: the weights of Real-ESRGAN are BSD-3, but they we
 trained on DIV2K, which is for research only; SwinIR and Swin2SR name the same kind of
 sets. So nothing is made up, and a better tool can come as the tool's version 2.
 
+**A model for large places** is not there. LaMa's code and weights are Apache-2.0, but
+they were trained on Places2, whose terms are not confirmed to allow this. FLUX.2 klein
+4B is Apache-2.0 too; what it was trained on is not said, it needs a graphics card and
+a runtime `core/ai` does not have, and it was not tried. The way to the person's own
+computer is not on this branch either. Until both are there every fill is made of the
+photo's own pixels, and nothing is made up.
+
 ## Left
 
 Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
 sharpening by a model; another photo behind from the tab; a depth model; a model for large places, here and on the person's
-computer; the note in an export's details; Monty. Large fills on grass are
+computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.
