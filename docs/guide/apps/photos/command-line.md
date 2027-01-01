@@ -20,6 +20,7 @@ commonty photos hide <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
+- `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `trash` and `hide` ask you in the app first.

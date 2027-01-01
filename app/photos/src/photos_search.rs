@@ -6,6 +6,7 @@
 use commonty_app_device::sitting::OfSitting;
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
+use crate::when::{when, Days, Now};
 use std::collections::{BTreeMap, HashMap};
 
 type Id = [u8; 32];
@@ -18,8 +19,8 @@ const VIEW: &str = "search/";
 /// What was typed, of a view that is a search
 pub fn typed(view: &str) -> Option<&str> { view.strip_prefix(VIEW) }
 
-/// Each photo found with its month, in the grid's order
-pub type Found = std::sync::Arc<Vec<(u32, Id)>>;
+/// Each photo found with its day (days since 1970), in the grid's order
+pub type Found = std::sync::Arc<Vec<(i64, Id)>>;
 
 /// What the last search found, for its months asked for one by one
 #[derive(Default)]
@@ -66,19 +67,28 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 }
 
 /// What is looked for: every word of it is to hold for a photo
-pub struct Query { words: Vec<String>, has_month: bool }
+pub struct Query { words: Vec<String>, has_month: bool, when: Vec<(usize, usize, Days)> }
 
 impl Query {
-    pub fn of(typed: &str) -> Query {
+    /// `now`: what "yesterday" and "last summer" are measured from
+    pub fn of(typed: &str, now: Now) -> Query {
         let words: Vec<String> = typed.split_whitespace().take(32).map(|w| w.trim_matches(',').to_lowercase()).filter(|w| !w.is_empty()).collect();
         let has_month = words.iter().any(|w| month_of(w).next().is_some());
-        Query { words, has_month }
+        let (mut dates, mut at) = (Vec::new(), 0);
+        while at < words.len() {
+            match when(&words, at, now) { Some((n, days)) => { dates.push((at, n, days)); at += n; } None => at += 1 }
+        }
+        Query { words, has_month, when: dates }
     }
 
     /// `town`: the one it was taken near; `albums`: those it is in
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
-        let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
-        !self.words.is_empty() && self.words.iter().all(|w| {
+        let day = (i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400);
+        let (y, m, d) = civil(day);
+        // a date in words holds by its days, or as the words it is made of
+        let dated = |n: usize| self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.holds(day));
+        !self.words.is_empty() && self.words.iter().enumerate().all(|(n, w)| {
+            if dated(n) { return true; }
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
             if let Some(n) = number {
                 if w.len() == 4 && n == y { return true; }
@@ -100,12 +110,12 @@ impl Query {
 
 /// What the last word typed may be the beginning of, each with how many
 /// photos it leaves: [(what it is, its name, the search with it, how many)]
-pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)> {
+pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)> {
     let typed = typed.trim_start();
     // after a space the next word has not begun
     let Some(last) = typed.rsplit(char::is_whitespace).next().filter(|w| !w.is_empty()) else { return Vec::new() };
     let before = typed[..typed.len() - last.len()].trim();
-    let (word, rest) = (last.to_lowercase(), Query::of(before));
+    let (word, rest) = (last.to_lowercase(), Query::of(before, now));
     let mut all: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
     for (i, town, albums) in photos {
         if !before.is_empty() && !rest.finds(i, *town, albums) { continue; }
@@ -144,7 +154,19 @@ mod tests {
         for (k, x) in more.as_object().unwrap() { v[k] = x.clone(); }
         serde_json::from_value(v).unwrap()
     }
-    fn found(typed: &str, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { Query::of(typed).finds(i, town, albums) }
+    // 2026-01-02, a Friday
+    const NOW: Now = Now { day: 20_455, south: false };
+    fn found(typed: &str, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { Query::of(typed, NOW).finds(i, town, albums) }
+
+    #[test]
+    fn a_date_in_words_finds_its_days_and_still_its_names() {
+        let i = item(1, T, serde_json::json!({}));
+        for q in ["winter", "last month", "december", "this winter", "winter 2025", "wed new york", "heic last month", "wednesday"] { assert!(found(q, &i, Some("New York"), &[]), "{q}"); }
+        for q in ["summer", "yesterday", "today", "last winter", "last month boston", "friday", "last wednesday", "last", "last boat"] { assert!(!found(q, &i, Some("New York"), &[]), "{q}"); }
+        // one that is a name too is still found by it
+        assert!(found("summer", &i, None, &["Summer house"]) && found("last summer", &i, None, &["Our last summer"]) && !found("last summer", &i, None, &["Summer house"]));
+        assert!(found("summer 2025", &i, None, &["Summer house"]));
+    }
 
     #[test]
     fn a_photo_is_found_by_its_day_place_album_camera_and_kind() {
@@ -179,15 +201,15 @@ mod tests {
         let (a, b, c) = (item(1, T, serde_json::json!({ "camera": "NIKON Z 50" })), item(2, T, serde_json::json!({})), item(3, T - 40 * 86_400, serde_json::json!({ "media": 1 })));
         let (none, trip): (&[&str], &[&str]) = (&[], &["New trip"]);
         let all = [(&a, Some("New York"), trip), (&b, Some("New York"), none), (&c, Some("Boston"), none)];
-        let of = |q: &str| suggest(q, &all).into_iter().map(|(w, n, s, k)| format!("{w}|{n}|{s}|{k}")).collect::<Vec<_>>();
+        let of = |q: &str| suggest(q, NOW, &all).into_iter().map(|(w, n, s, k)| format!("{w}|{n}|{s}|{k}")).collect::<Vec<_>>();
         assert_eq!(of("new"), ["place|New York|New York|2", "album|New trip|New trip|1"]);
         assert_eq!(of("new york nik"), ["camera|NIKON Z 50|new york NIKON Z 50|1"]);
         assert_eq!(of("boston vid"), ["kind|Videos|boston Videos|1"]);
         assert_eq!(of("nov"), ["month|November 2025|November 2025|1"]);
         assert!(of("").is_empty() && of("new ").is_empty() && of("Boston").is_empty() && of("zz").is_empty());
         // a suggestion taken finds as many as it said
-        for (_, _, search, n) in ["new", "bos", "dec", "nik"].iter().flat_map(|q| suggest(q, &all)) {
-            assert_eq!(all.iter().filter(|(i, t, a)| Query::of(&search).finds(i, *t, a)).count(), n, "{search}");
+        for (_, _, search, n) in ["new", "bos", "dec", "nik"].iter().flat_map(|q| suggest(q, NOW, &all)) {
+            assert_eq!(all.iter().filter(|(i, t, a)| Query::of(&search, NOW).finds(i, *t, a)).count(), n, "{search}");
         }
     }
 
@@ -206,9 +228,9 @@ mod tests {
         for q in ["d", "december", "new york dec", "iphone 2024", "zebra"] {
             let t = std::time::Instant::now();
             let all: Vec<_> = items.iter().map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), &[][..])).collect();
-            let query = Query::of(q);
+            let query = Query::of(q, NOW);
             let n = all.iter().filter(|(i, t, a)| query.finds(i, *t, a)).count();
-            let s = suggest(q, &all).len();
+            let s = suggest(q, NOW, &all).len();
             eprintln!("{q}: {n} photos, {s} suggestions, {:?}", t.elapsed());
         }
     }
@@ -218,7 +240,7 @@ mod tests {
         let i = item(1, T, serde_json::json!({}));
         for q in ["\u{0}", "%", "99999999999999999999999", "0", "-------", "éééé-é", "😀😀😀😀-", "a\u{301}", &"x ".repeat(5000)] {
             let _ = found(q, &i, Some("Åre"), &["日本"]);
-            let _ = suggest(q, &[(&i, Some("Åre"), &["日本"])]);
+            let _ = suggest(q, NOW, &[(&i, Some("Åre"), &["日本"])]);
         }
         assert!(found("日", &i, None, &["日本"]) && found("åre", &i, Some("Åre"), &[]));
     }

@@ -466,7 +466,7 @@ with 20,000 made-up photos.
 - Threats, each with a test: a hidden photo named among others while Hidden is
   locked (refused whole, and nothing changed); a list made long to hold the
   library (1,000); a program restoring or hiding what it may not see.
-- Built, but for a day's ring (it comes with the days) and Share.
+- Built, but for Share.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
 
@@ -479,7 +479,11 @@ with 20,000 made-up photos.
 - At the right edge the years, as a scroll bar: dragged, it says the month
   beside the hand; a click goes there. On a phone it shows while scrolling.
 - Days are counted by the device with the months (`days.rs`), so the grid is
-  laid out whole before any month is read.
+  laid out whole before any month is read. Their towns are asked for once the
+  first screen has drawn.
+- A day's photos stand together by the day where each was taken, whatever the
+  clock's offset, on every device alike.
+- Built.
 
 **Dates in words**
 
@@ -491,6 +495,11 @@ with 20,000 made-up photos.
   Seasons are by whole months, the northern ones unless most of the photos with
   a place were taken south of the equator. A word that is also a name still
   finds the name.
+- A winter is the year's it begins in. Weeks begin on Monday.
+- A program's search asks the same function, with the day in UTC.
+- Threat, with a test: a program finding out, by searching, the name of an album
+  it was not given.
+- Built.
 
 **In and out**
 

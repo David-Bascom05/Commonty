@@ -45,9 +45,14 @@ pub struct Entry {
 impl Entry {
     /// The month it shows under, where it was taken: 202612 for December 2026.
     pub fn month(&self) -> u32 {
-        let local = self.taken + i64::from(self.offset_minutes) * 60;
-        let (y, m, _) = civil(local.div_euclid(86_400));
-        (y * 100 + m) as u32
+        month_of(self.day())
+    }
+    /// The day it shows under, where it was taken: days since 1970.
+    pub fn day(&self) -> i64 { (self.taken + i64::from(self.offset_minutes) * 60).div_euclid(86_400) }
+    /// The grid's order: by day where each was taken, newest first, so that a
+    /// day stands together whatever clocks it was taken by; then by time.
+    pub fn shown_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+        b.day().cmp(&a.day()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id))
     }
     // newest first; equal times by fingerprint, so every device orders alike
     fn order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
@@ -79,6 +84,12 @@ impl Entry {
             duration_ms: u32::from_be_bytes(n4(60)?),
         })
     }
+}
+
+/// The month a day is in: 202612 for one in December 2026.
+pub fn month_of(day: i64) -> u32 {
+    let (y, m, _) = civil(day);
+    (y * 100 + m) as u32
 }
 
 // days since 1970-01-01 to (year, month, day) in the proleptic Gregorian calendar

@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use crate::photos_draft;
 use crate::photos_search;
 use crate::{photos_many, photos_undo};
+use commonty_photos_store::days;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -480,23 +481,35 @@ fn settle(device: &Device, lib: &Photos) {
     }
 }
 
+// the months as the page has them: each with its days and their counts
+fn summed(months: &[days::Days]) -> Value { json!(months.iter().map(|m| json!({ "month": m.month, "count": m.count, "days": m.days })).collect::<Vec<_>>()) }
+
+/// What dates in words are measured from: `today` as the page has it (days
+/// since 1970), else this device's in UTC; and south of the equator when most
+/// of the timeline's photos with a place are from there.
+pub(crate) fn search_now(lib: &Photos, today: Option<i64>) -> crate::when::Now {
+    let (south, all) = lib.timeline().iter().filter_map(|i| i.place.as_ref()).fold((0, 0), |(s, n), p| (s + usize::from(p.lat < 0.0), n + 1));
+    crate::when::Now { day: today.unwrap_or_else(|| (commonty_app_device::device::now() / 86_400) as i64), south: south * 2 > all }
+}
+
 type Suggested = Vec<(&'static str, String, String, usize)>;
 /// A search's photos in the grid's order, each with its month, and what may
 /// be meant by what is typed. Looked for again as it is opened (`anew`), and
 /// kept from then on for its months
-fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos_search::Found, Suggested), String> {
+fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: bool) -> Result<(photos_search::Found, Suggested), String> {
     let s = device.this_sitting().ok_or("locked")?;
     if !anew {
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
     let lib = p.read();
-    let (albums, query) = (lib.albums_shown(false), photos_search::Query::of(typed));
+    let (albums, now) = (lib.albums_shown(false), search_now(&lib, today));
+    let query = photos_search::Query::of(typed, now);
     let of = photos_search::albums_of(&albums);
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
     let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
-    entries.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
-    let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
-    let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
+    entries.sort_by(index::Entry::shown_order);
+    let ids = Arc::new(entries.iter().map(|e| (e.day(), e.id)).collect::<Vec<_>>());
+    let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
     s.memory(|m: &mut photos_search::Last| m.0 = Some((typed.to_string(), ids.clone()))).ok_or("locked")?;
     Ok((ids, suggested))
 }
@@ -1018,21 +1031,28 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
-            let found = found(self, &p, typed, what == "open")?;
+            let found = found(self, &p, typed, action["today"].as_i64(), what == "open")?;
             let lib = p.read();
             // one hidden or put in Trash since is not shown
-            let month = |m: u32| found.0.iter().filter(|(of, _)| *of == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
+            let month = |m: u32| found.0.iter().filter(|(of, _)| index::month_of(*of) == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
                 .map(|i| entry(&lib, &commonty_photos_core::library::entry(i))).collect::<Vec<_>>();
             if what == "month" {
                 return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
             }
-            let mut months: Vec<(u32, usize)> = Vec::new();
-            for (m, _) in found.0.iter() {
-                match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) }
-            }
-            return Ok(json!({ "token": opened(self)?.token, "summary": months.iter().map(|(m, n)| json!({ "month": m, "count": n })).collect::<Vec<_>>(),
-                "first": months.first().map(|(m, _)| json!({ "month": m, "entries": month(*m) })),
+            let months = days::months(found.0.iter().map(|f| f.0));
+            return Ok(json!({ "token": opened(self)?.token, "summary": summed(&months),
+                "first": months.first().map(|m| json!({ "month": m.month, "entries": month(m.month) })),
                 "suggest": found.1.iter().map(|(what, name, search, n)| json!({ "what": what, "name": name, "search": search, "count": n })).collect::<Vec<_>>() }));
+        }
+        // the town most of each day's photos are from, asked once the grid stands
+        if what == "towns" {
+            let lib = p.read();
+            let of: Vec<[u8; 32]> = match action["view"].as_str().and_then(photos_search::typed) {
+                Some(typed) => { drop(lib); let f = found(self, &p, typed, None, false)?.0; f.iter().map(|x| x.1).collect() }
+                None => lib.listed(view(action)?, shown).into_iter().map(|x| x.1).collect(),
+            };
+            let lib = p.read();
+            return Ok(json!(crate::photos_towns::of_days(of.iter().filter_map(|i| lib.get(i, shown)))));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "named" | "details" | "albums" | "album" | "places" | "trashKept") {
             let lib = p.read();
@@ -1044,14 +1064,14 @@ impl PhotosExt for Device {
                 // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
                     let v = view(action)?;
-                    let months = lib.summary(v, shown);
+                    let months = lib.days(v, shown);
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
-                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
+                        "summary": summed(&months), "first": first });
                     settle(self, &lib);
                     Ok(answer)
                 }
-                "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
+                "summary" => Ok(summed(&lib.days(view(action)?, shown))),
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;

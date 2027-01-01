@@ -1,6 +1,7 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod colours
+crate: pub mod days
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod marks
@@ -69,6 +70,13 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days
+crate::days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub count: u32
+crate::days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub days: Vec<(u8, u32)>
+crate::days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub month: u32
+crate::days: impl Photos
+crate::days: impl Photos :: pub fn days(&self, view: View, open: bool) -> Vec<Days>
+crate::days: pub fn months(taken: impl Iterator<Item = i64>) -> Vec<Days>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>

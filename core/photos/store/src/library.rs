@@ -1507,7 +1507,7 @@ impl Photos {
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
     fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
-    fn visible(&self, view: View, open: bool) -> Vec<Entry> {
+    pub(crate) fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
         self.lib.items.values().filter(|i| self.shown(i, open) && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
@@ -1525,7 +1525,7 @@ impl Photos {
 
     pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry> {
         let mut out: Vec<Entry> = self.visible(view, open).into_iter().filter(|e| e.month() == month).collect();
-        out.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
+        out.sort_by(Entry::shown_order);
         out
     }
 
@@ -1538,7 +1538,7 @@ impl Photos {
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
         let mut all = self.visible(view, open);
-        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.sort_by(Entry::shown_order);
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
 

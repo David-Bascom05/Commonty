@@ -25,13 +25,21 @@ adopt("photos-select", `
 .ph-many-acts { display: flex; align-items: center; gap: 4px; }
 /* the ring of a tile the mouse is on (a phone's finger is on none: select.js) */
 .ph-mouse .ph-tile:not(.none, .picked):hover::after, .ph-tile:not(.picked):focus-visible::after { content: ""; position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; background: rgba(15, 31, 51, .3); box-sizing: border-box; }
+.ph-day-ring { position: absolute; z-index: 1; left: 0; top: 50%; translate: 0 -50%; width: 20px; height: 20px; margin: 0; padding: 0; border: 2px solid var(--ink-4); border-radius: 50%; background: none; color: #fff; font-weight: 700; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0; }
+/* the heading moves over for its ring */
+.ph-date > span { transition: translate .12s; }
+.ph-day-ring:focus-visible, .ph-selecting .ph-day-ring, .ph-mouse .ph-date:hover .ph-day-ring { opacity: 1; }
+/* (no sibling or universal selectors here: each slowed every tile's styling) */
+.ph-date:focus-within > span, .ph-selecting .ph-date > span, .ph-mouse .ph-date:hover > span { translate: 28px 0; }
+.ph-day-ring[aria-pressed=true] { border-color: var(--green); background: var(--green); } .ph-day-ring[aria-pressed=true]::after { content: "✓"; }
+@media (prefers-reduced-motion: reduce) { .ph-date > span { transition: none; } }
 /* picked: the photo a little smaller in its place */
 .ph-selecting .ph-tile.picked { background: var(--picked); }
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
 
@@ -76,6 +84,35 @@ export function selecting({ scroller, head, view, months, save }) {
       act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), trash];
   }
 
+  // a day's ring: pressed once all of the day is taken
+  // (the ring is made as the mouse comes to a day, or as selecting starts: a
+  // grid that only scrolls carries none)
+  const dayOf = (e) => { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  function markDays() {
+    const taken = new Map();
+    for (const e of chosen.values()) { const d = dayOf(e); taken.set(d, (taken.get(d) ?? 0) + 1); }
+    for (const e of scroller.querySelectorAll(".ph-date")) {
+      if (on) ring(e);
+      const b = e.querySelector(".ph-day-ring");
+      if (b) b.ariaPressed = String(on && (taken.get(`${e.day.month}/${e.day.day}`) ?? 0) >= e.day.n);
+    }
+  }
+  function ring(e) {
+    if (e.querySelector(".ph-day-ring")) return;
+    e.prepend(el("button", { type: "button", className: "ph-day-ring", ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) }));
+  }
+  // all of a day taken, or let go when it was
+  async function day({ month: m, count: n, start: from, n: size }) {
+    if (busy) return;
+    try {
+      const of = (await month(view(), m, n)).slice(from, from + size);
+      const whole = of.every((e) => chosen.has(e.id));
+      if (!on) start(true);
+      for (const e of of) if (whole) chosen.delete(e.id); else chosen.set(e.id, e);
+      if (of.length) last = { entry: of.at(-1), month: m };
+      draw();
+    } catch (e) { fail(e); }
+  }
   const mark = (t) => {
     const picked = chosen.has(t.dataset.id);
     t.classList.toggle("picked", picked);
@@ -83,6 +120,7 @@ export function selecting({ scroller, head, view, months, save }) {
   };
   function draw() {
     for (const t of tiles()) mark(t);
+    markDays();
     if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
     for (const b of acts.children) b.disabled = busy || !chosen.size;
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
@@ -148,7 +186,7 @@ export function selecting({ scroller, head, view, months, save }) {
   });
   const onRing = (t, e) => { const r = t.getBoundingClientRect(); return e.clientX - r.left < RING && e.clientY - r.top < RING; };
   // the mouse over the grid: its tiles have rings
-  scroller.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse") scroller.classList.add("ph-mouse"); });
+  scroller.addEventListener("pointerover", (e) => { if (e.pointerType !== "mouse") return; scroller.classList.add("ph-mouse"); const d = e.target.closest(".ph-date"); if (d) ring(d); });
   // a drag paints; held near an edge it goes on by itself
   let edge = 0;
   const paints = (take) => {
@@ -222,6 +260,8 @@ export function selecting({ scroller, head, view, months, save }) {
     button: toggle,
     // a tile as it comes into the page
     tile(t, m, entry) { t.dataset.month = String(m); t.entry = entry; mark(t); },
+    // a day's heading as it comes into the page; `d`: its day, where it starts in the month, how many
+    date(e, m, count, d, label) { e.day = { month: m, count, label, ...d }; if (on) queueMicrotask(markDays); },
     // true when the click was for selecting, not for opening the photo
     click(t, e) {
       if (swallow) { swallow = false; return true; }

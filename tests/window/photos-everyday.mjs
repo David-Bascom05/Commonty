@@ -200,6 +200,60 @@ parts.many = async () => {
   await q.close();
 };
 
+// where one is in time: days, the month in the head, the years at the edge
+parts.time = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 2000, years: 6 });
+    // the grid stays where it is whatever the month is called
+    const stands = "document.querySelector('.ph-box').getBoundingClientRect().top";
+    for (const name of ["May 2024", "September 2024"]) { const was = await p.run(stands); hold(await p.run(`(() => { const h = document.querySelector('.ph-head h1'), t = h.textContent; h.textContent = '${name}'; const y = ${stands}; h.textContent = t; return y; })()`) === was, `"${name}" in the head moves nothing`); }
+    const head = "document.querySelector('.ph-head h1').textContent", sc = "document.querySelector('.ph-scroll')";
+    const name = (e) => `new Date((${e}.taken + (${e}.offset ?? 0) * 60) * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })`;
+    const first = "window.__dev.all.find((e) => !e.trashed && !e.hidden)";
+    hold(await p.run(`${head} === ${name(first)}`), "the head says the newest month");
+    await p.settles("document.querySelector('.ph-date small')", "a day's town");
+    // every day's heading stands over that day's own photos
+    hold(await p.run(`[...document.querySelectorAll('.ph-dates')].every((d) => { const row = d.nextElementSibling; return !row?.classList.contains('ph-row') || [...d.children].every((h) => { const x = h.getBoundingClientRect().left, t = [...row.children].find((b) => Math.abs(b.getBoundingClientRect().left - x) < 2); return t && t.entry && h.querySelector('span').firstChild.textContent === new Date((t.entry.taken + (t.entry.offset ?? 0) * 60) * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); }); })`), "each day's heading is over its own first photo");
+    await p.run(`${sc}.scrollTop = ${sc}.scrollHeight / 2`);
+    await p.settles(`document.querySelectorAll('.ph-tile canvas').length > 3 && ${head} !== ${name(first)}`, "further down, the head says another month");
+    await p.picture("time-middle");
+    // the hand taken down to the end: the month is said beside it
+    const r = await p.run("(() => { const h = document.querySelector('.ph-hand').getBoundingClientRect(), b = document.querySelector('.ph-rail').getBoundingClientRect(); return { x: h.left + h.width / 2, y: h.top + h.height / 2, end: b.bottom - h.height / 2 + 4 }; })()");
+    const says = "!document.querySelector('.ph-rail-says').hidden && document.querySelector('.ph-rail-says').textContent";
+    if (size.coarse) {
+      const touch = (type, y) => p.send("Input.dispatchTouchEvent", { type, touchPoints: y ? [{ x: r.x, y }] : [] });
+      await touch("touchStart", r.y); await touch("touchMove", (r.y + r.end) / 2); await touch("touchMove", r.end);
+      await p.settles(says, "the month is said beside the hand"); await p.picture("time-drag"); await touch("touchEnd");
+    } else {
+      const mouse = (type, y) => p.send("Input.dispatchMouseEvent", { type, x: r.x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+      await mouse("mousePressed", r.y); await mouse("mouseMoved", (r.y + r.end) / 2); await mouse("mouseMoved", r.end);
+      await p.settles(says, "the month is said beside the hand"); await p.picture("time-drag"); await mouse("mouseReleased", r.end);
+    }
+    await p.settles(`${sc}.scrollTop + ${sc}.clientHeight > ${sc}.scrollHeight - 5`, `the hand at the end is the end of the library (${await p.run(`[${sc}.scrollTop, ${sc}.clientHeight, ${sc}.scrollHeight].join()`)})`);
+    if (size.coarse) { await p.close(); continue; }
+    // a click on a year goes to it; the arrows go by months
+    const y = await p.run("(() => { const e = [...document.querySelectorAll('.ph-years span')][2], r = e.getBoundingClientRect(); return { year: e.textContent, x: r.left + 4, y: r.top + r.height / 2 }; })()");
+    await p.click(y.x, y.y);
+    await p.settles(`${head}.includes(${JSON.stringify(y.year)})`, `a click on ${y.year} goes there`);
+    const was = await p.run(head);
+    await p.run("document.querySelector('.ph-rail').focus()");
+    await p.key("ArrowDown");
+    await p.settles(`${head} !== ${JSON.stringify(was)}`, "the down arrow goes on a month");
+    await p.key("Home");
+    await p.settles(`${head} === ${name(first)}`, "Home is the newest");
+    // a day's ring takes the day, and again lets it go
+    await p.until("document.querySelectorAll('.ph-tile canvas').length > 3", "the grid");
+    const n = await p.run("(() => { const d = (e) => Math.floor((e.taken + (e.offset ?? 0) * 60) / 86400), all = window.__dev.all.filter((e) => !e.trashed && !e.hidden); return all.filter((e) => d(e) === d(all[0])).length; })()");
+    const over = await p.run("(() => { const r = document.querySelector('.ph-date').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()");
+    await p.click(...over);
+    await p.settles(`document.querySelector('.ph-many:not([hidden]) h2')?.textContent === '${n} selected' && document.querySelector('.ph-day-ring').ariaPressed === 'true'`, "a day's ring takes its photos");
+    await p.picture("time-day");
+    await p.run("document.querySelector('.ph-day-ring').click()");
+    await p.settles("document.querySelector('.ph-many h2').textContent === '0 selected' && document.querySelector('.ph-day-ring').ariaPressed === 'false'", "and lets them go");
+    await p.close();
+  }
+};
+
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
 for (const name of only) { await parts[name](); console.log(`${name}: looked at`); }
 await b.close();
