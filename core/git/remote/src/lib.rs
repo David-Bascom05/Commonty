@@ -37,6 +37,7 @@ pub mod releases;
 pub mod rulesets;
 pub mod repo;
 pub mod runs;
+pub mod runpage;
 pub mod secrets;
 pub mod environments;
 pub mod signed;

@@ -183,6 +183,7 @@ MAY = {
         "each is written where its repository is now, or set aside in the owner's storage; what can't be read, or whose repository may be on a box not heard, stays": "carry_waiting",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
     },
+    "core/git/remote/src/runpage.rs": {OWN: "steps"},
     "core/git/remote/src/runs.rs": {OWN: "artifacts_commit", SPENT: "advance leave"},
     "core/git/remote/src/secrets.rs": {ASKED: "remove renamed set_on_failure"},
     "core/git/remote/src/serve.rs": {OWN: "drop handle"},

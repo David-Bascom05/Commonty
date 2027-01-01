@@ -223,17 +223,50 @@ fn typed_inputs(c: &mut Contexts, source: &str) {
     c.set("inputs", serde_json::Value::Object(inputs));
 }
 
+/// The id of one leg of a job
+fn leg_id(spec: &JobSpec, leg: usize) -> String {
+    if leg == 0 {
+        return spec.job.clone();
+    }
+    // '#' is in no job id, so no job's name is another's leg
+    let leg = format!("{}#{leg}", spec.job_name);
+    match &spec.once {
+        Some(run) => job_id(run, "", &spec.workflow, &leg, "once", 0),
+        None => job_id(&spec.repo, &spec.commit, &spec.workflow, &leg, &spec.event, spec.run_id),
+    }
+}
+
+/// A run still going, job by job (runpage.rs)
+pub struct Going {
+    pub source: String,
+    pub failed: bool,
+    pub cancelled: bool,
+    /// when it was dispatched: a record from before is an earlier attempt's
+    pub began: u64,
+    pub jobs: Vec<GoingJob>,
+}
+
+pub struct GoingJob {
+    pub id: String,
+    /// "waiting", "skipped", "stopped", "invalid", or "legs"
+    pub state: &'static str,
+    pub why: Option<String>,
+    pub legs: Vec<GoingLeg>,
+}
+
+pub struct GoingLeg {
+    /// the leg's job id, as queued
+    pub job: String,
+    pub name: String,
+    /// "waiting" (for a place beside the others of its matrix), "queued",
+    /// "running", or how it ended
+    pub state: &'static str,
+}
+
 /// The spec of one leg of a job that may start
 fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, String> {
     let mut spec = run.jobs.get(&ready.job).cloned().ok_or("a job the run does not have")?;
-    if ready.leg > 0 {
-        // '#' is in no job id, so no job's name is another's leg
-        let leg = format!("{}#{}", spec.job_name, ready.leg);
-        spec.job = match &spec.once {
-            Some(run) => job_id(run, "", &spec.workflow, &leg, "once", 0),
-            None => job_id(&spec.repo, &spec.commit, &spec.workflow, &leg, &spec.event, spec.run_id),
-        };
-    }
+    spec.job = leg_id(&spec, ready.leg);
     spec.runs_on = ready.runs_on.clone();
     spec.image = images::pick(&images::builtin(), &ready.runs_on).map(|i| i.name.clone());
     spec.environment = ready.environment.clone();
@@ -680,6 +713,83 @@ impl Runs {
         graph.to_cancel(&run.progress).ok()?.contains(&at).then(|| run.progress.stops(&at.0).then(|| run.failed_name.clone()).flatten())
     }
 
+    // the runs of one workflow for one commit still going, newest first: a
+    // push's and a pull request's may both be
+    fn of(&self, repo: &str, commit: &str, workflow: &str) -> Vec<(String, Run)> {
+        let its = |r: &Run| r.jobs.values().next().is_some_and(|s| s.repo == repo && s.commit == commit && s.workflow == workflow);
+        let mut all: Vec<_> = self.all().into_iter().filter(|(_, r)| its(r)).collect();
+        all.sort_by_key(|(_, r)| std::cmp::Reverse(r.since));
+        all
+    }
+
+    /// The newest run of `workflow` for `commit` still going, job by job
+    pub fn going(&self, repo: &str, commit: &str, workflow: &str, queue: &Queue) -> Result<Option<Going>, String> {
+        let Some((_, run)) = self.of(repo, commit, workflow).into_iter().next() else { return Ok(None) };
+        let graph = Graph::parse(run.source.as_bytes())?;
+        let mut base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
+        typed_inputs(&mut base, &run.source);
+        let queued: BTreeSet<String> = queue.list().into_iter().map(|s| s.job).collect();
+        let mut jobs = Vec::new();
+        for shape in graph.shape()? {
+            let id = shape.id;
+            let (state, why) = match run.progress.jobs.get(&id) {
+                None | Some(JobState::Waiting) => ("waiting", None),
+                Some(JobState::Skipped) => ("skipped", None),
+                Some(JobState::Stopped) => ("stopped", None),
+                Some(JobState::Invalid(why)) => ("invalid", Some(why.clone())),
+                Some(JobState::Legs(_)) => ("legs", None),
+            };
+            let mut legs = Vec::new();
+            if let (Some(JobState::Legs(all)), Some(spec)) = (run.progress.jobs.get(&id), run.jobs.get(&id)) {
+                // a name that cannot be worked out failed its leg: the job's
+                let names = graph.leg_names(&id, &run.progress, &base).unwrap_or_else(|_| vec![id.clone(); all.len()]);
+                for (i, (leg, name)) in all.iter().zip(names).enumerate() {
+                    let job = leg_id(spec, i);
+                    let state = match leg.done {
+                        Some(c) => c.word(),
+                        None if !leg.started => "waiting",
+                        None if queued.contains(&job) => "queued",
+                        None => "running",
+                    };
+                    legs.push(GoingLeg { job, name, state });
+                }
+            }
+            jobs.push(GoingJob { id, state, why, legs });
+        }
+        let began = run.jobs.values().map(|s| s.queued).min().unwrap_or(0);
+        Ok(Some(Going { began, source: run.source, failed: run.progress.failed.is_some(), cancelled: run.progress.cancelled, jobs }))
+    }
+
+    /// The owner stops every run of `workflow` for `commit`: what still waits
+    /// here is over now and returned, what a box has is stopped by the sender
+    /// (`to_stop`). A job that says it runs on a cancel still does
+    pub fn cancel(&self, repo: &str, commit: &str, workflow: &str, queue: &Queue, now: u64) -> Result<Vec<JobSpec>, String> {
+        let all = self.of(repo, commit, workflow);
+        if all.is_empty() {
+            return Err("this run is over, or another of your devices runs it".into());
+        }
+        let mut over = Vec::new();
+        for (key, mut run) in all {
+            if run.progress.cancelled {
+                continue;
+            }
+            let graph = Graph::parse(run.source.as_bytes())?;
+            run.progress.cancelled = true;
+            for spec in queue.list() {
+                let Some((job, leg)) = run.out.get(&spec.job).cloned() else { continue };
+                queue.take(&spec.job)?;
+                run.out.remove(&spec.job);
+                run.groups.remove(&spec.job);
+                run.never.remove(&spec.job);
+                run.progress.report(&job, leg, Conclusion::Cancelled, BTreeMap::new())?;
+                over.push(spec);
+            }
+            let mut moved = self.advance(&key, &graph, run, queue, now)?;
+            self.settle(repo, &mut moved, queue, now)?;
+        }
+        Ok(over)
+    }
+
     /// The runs of `repo` still going
     pub fn live(&self, repo: &str) -> Vec<Live> {
         let mut out: Vec<Live> = std::fs::read_dir(&self.dir)
@@ -876,6 +986,38 @@ jobs:
     runs-on: nixos
     steps: [{run: done}]
 "#;
+
+    #[test]
+    fn a_run_going_on_is_told_job_by_job_and_stopped_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (queue, _) = of(tmp.path(), std::str::from_utf8(WORKFLOW).unwrap());
+        let runs = queue.runs();
+        let sent = queue.list().remove(0);
+        let commit = sent.commit.clone();
+        let told = || runs.going("tool", &commit, &sent.workflow, &queue).unwrap().unwrap();
+        let states = |g: &Going| g.jobs.iter().map(|j| (j.id.clone(), j.state, j.legs.iter().map(|l| (l.name.clone(), l.state)).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let leg = |n: &str, s: &'static str| (n.to_string(), s);
+        assert_eq!(states(&told()), [("plan".into(), "legs", vec![leg("plan", "queued")]), ("test".into(), "waiting", vec![]), ("done".into(), "waiting", vec![])]);
+        queue.take(&sent.job).unwrap();
+        assert_eq!(told().jobs[0].legs[0].state, "running");
+        runs.report(&sent, Conclusion::Success, BTreeMap::from([("crates".into(), r#"["a","b","c"]"#.into())]), &queue, 5).unwrap();
+        assert_eq!(states(&told())[1].2, [leg("test a", "queued"), leg("test b", "queued"), leg("test c", "waiting")], "two at a time");
+        // one leg is on a box: it is stopped by the sender, the other is over
+        let mut waiting = queue.list();
+        waiting.sort_by_key(|s| s.name.clone());
+        queue.take(&waiting[0].job).unwrap();
+        assert!(runs.cancel("tool", &commit, "other.yml", &queue, 6).is_err());
+        let over = runs.cancel("tool", &commit, &sent.workflow, &queue, 6).unwrap();
+        assert_eq!(over.iter().map(|s| s.name.as_deref().unwrap()).collect::<Vec<_>>(), ["test b"]);
+        assert_eq!(runs.to_stop(&waiting[0]), Some(None));
+        let now = told();
+        assert!(now.cancelled && !now.failed);
+        assert_eq!(states(&now)[1].2, [leg("test a", "running"), leg("test b", "cancelled"), leg("test c", "cancelled")]);
+        // asked for twice, nothing more is over
+        assert!(runs.cancel("tool", &commit, &sent.workflow, &queue, 7).unwrap().is_empty());
+        runs.report(&waiting[0], Conclusion::Cancelled, BTreeMap::new(), &queue, 8).unwrap();
+        assert_eq!(queue.list().iter().map(|s| s.job_name.as_str()).collect::<Vec<_>>(), ["done"], "it runs whatever came before");
+    }
 
     // the run list says a file could not start until its branch is looked at
     // again, and nothing of another repository's

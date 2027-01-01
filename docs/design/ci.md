@@ -110,6 +110,32 @@ done. The app's sender takes the queue:
 of this repository's workflows (not `release.yml`) and has the pinned engine
 plan each one as written.
 
+### The run page
+
+One page for a workflow's run on a commit, in the app
+(`app/web/screens/git/runs.js`, `core/git/remote/src/runpage.rs`), at
+`/<owner>/<repository>/actions/<commit>/<workflow file>`.
+
+- The graph: a job is a box, a matrix one box with its legs in it, and a line
+  leads from each job to the ones that need it. A line another way already
+  shows is left out.
+- While the run goes on, its state is the one its jobs are queued from, on
+  the device that sent it. Afterwards, and on every other device, it is worked
+  out from the workflow at the commit and the jobs' records.
+- It opens at the first job that failed, else the one running, and at the step
+  that failed. A step shows its last 1 MB, a log 8 MB in all; the whole log can
+  be saved. Colours and lines written over again are left out.
+- The search goes over the whole log shown and opens the steps it finds
+  something in.
+- Stop ends the run: jobs on a box are stopped, jobs not sent yet are recorded
+  as cancelled, and a job with `if: always()` still runs, as on GitHub.
+- Run again takes all of the workflow, or only what did not pass and the jobs
+  it needs (their outputs and artifacts are gone by then). The attempts before
+  stay readable. A run a person or the clock started is not run again
+  from here yet: its inputs are not kept.
+- A log is there once its job ends. Reading it while it grows is not built.
+- Another member's repository shows its runs as a list, without this page.
+
 ## Where jobs run
 
 - Your own hardware: your boxes, and your computers running the app.

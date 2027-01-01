@@ -1324,6 +1324,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitRun"].as_str() {
+            walk_git()?.push_run(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(repo) = value["gitTaller"].as_str() {
             walk_git()?.push_taller(repo, "taller")?;
             commonty_git::app::tell_moved(repo);
@@ -2672,6 +2676,16 @@ fn desktop() -> Vec<Step> {
         s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
         s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
         still("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')", "where this computer can't draw a STEP file, its words stay as they are"),
+        // a run as a graph, opened where it failed; found in its log, stopped,
+        // and what did not pass run again
+        s("GitRunList", "__w.world({ gitRun: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Actions'))", "=[...document.querySelectorAll('.rrow')].map((r) => `${r.querySelector('c-badge').textContent} ${r.querySelector('.run-name')?.textContent}`).join() === 'Failing garden.yml'"),
+        s("GitRun", "__w.click('.run-name', 'garden.yml')", "=document.querySelector('.run-head h1')?.textContent === 'Garden' && document.querySelectorAll('.run-graph .node').length === 4 && document.querySelectorAll('.run-graph .leg').length === 5 && document.querySelectorAll('.run-graph polyline').length === 3 && document.querySelector('.run-graph .leg[aria-pressed=true]')?.title === 'test (linux)' && document.querySelector('.log-step[aria-expanded=true] .name')?.textContent === 'Test'"),
+        s("GitRunSearch", "__w.type('.log-find input', 'beans')", "=document.querySelector('.log-find .count')?.textContent === '1 of 2' && document.querySelectorAll('.log-step[aria-expanded=true]').length === 2 && document.querySelector('mark.current')?.textContent === 'Beans'"),
+        s("GitRunNext", "document.querySelector('.log-find c-iconbutton:last-child button').click()", "=((r) => (window.__note = `${document.querySelector('.log-find .count')?.textContent}, at ${Math.round(r.top)} of ${innerHeight}`) && document.querySelector('.log-find .count')?.textContent === '2 of 2' && document.querySelector('mark.current')?.textContent === 'beans' && r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.current').getBoundingClientRect())"),
+        s("GitRunJob", "[...document.querySelectorAll('.run-graph .leg')].find((b) => b.title === 'docs').click()", "=document.querySelector('.run-job h2')?.textContent === 'docs' && document.querySelector('.run-job .note')?.textContent === 'Waiting for a box'"),
+        s("GitRunStopped", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent === 'Failed' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Passed,Failed,Cancelled,Cancelled,Did not run'"),
+        s("GitRunAgain", "__w.click('.run-head button', 'Run failed jobs again')", "=document.querySelector('.run-head c-badge')?.textContent === 'Running' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Queued,Waiting,Queued,Waiting'"),
+        s("GitRunOver", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent !== 'Running' && [...document.querySelectorAll('.run-head button')].some((b) => b.textContent === 'Run failed jobs again')"),
         // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
         // its files, newest commit and README before its copy is whole
         s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),

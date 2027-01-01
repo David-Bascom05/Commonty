@@ -269,6 +269,11 @@ crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub name: S
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub resolved: Resolved
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub runs_on: Vec<String>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub timeout_minutes: Option<u64>
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shape
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shape :: pub id: String
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shape :: pub matrix: bool
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shape :: pub name: String
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shape :: pub needs: Vec<String>
 crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency
 crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency :: pub cancel: bool
 crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency :: pub group: String
@@ -295,8 +300,10 @@ crate::graph: impl Graph :: pub fn advance(&self, progress: &mut Progress, base:
 crate::graph: impl Graph :: pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String>
 crate::graph: impl Graph :: pub fn concurrency(&self, base: &Contexts) -> Result<Option<Concurrency>, String>
 crate::graph: impl Graph :: pub fn counts(&self, job: &str) -> bool
+crate::graph: impl Graph :: pub fn leg_names(&self, job: &str, progress: &Progress, base: &Contexts) -> Result<Vec<String>, String>
 crate::graph: impl Graph :: pub fn needed(&self, job: &str) -> bool
 crate::graph: impl Graph :: pub fn parse(workflow: &[u8]) -> Result<Graph, String>
+crate::graph: impl Graph :: pub fn shape(&self) -> Result<Vec<Shape>, String>
 crate::graph: impl Graph :: pub fn start(&self) -> Result<Progress, String>
 crate::graph: impl Graph :: pub fn to_cancel(&self, progress: &Progress) -> Result<Vec<(String, usize)>, String>
 crate::graph: impl Progress
@@ -305,6 +312,8 @@ crate::graph: impl Progress :: pub fn finished(&self, job: &str) -> bool
 crate::graph: impl Progress :: pub fn report(&mut self, job: &str, leg: usize, conclusion: Conclusion, outputs: BTreeMap<String, String>) -> Result<(), String>
 crate::graph: impl Progress :: pub fn running(&self) -> usize
 crate::graph: impl Progress :: pub fn stops(&self, job: &str) -> bool
+crate::graph: impl Shape
+crate::graph: impl Shape :: pub fn fits(&self, leg: &str) -> Option<usize>
 crate::graph: pub const DEFAULT_TIMEOUT_MINUTES: u64
 crate::graph: pub const MOST_JOBS: usize
 crate::graph: pub const MOST_LEGS: usize

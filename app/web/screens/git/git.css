@@ -581,3 +581,63 @@ c-repohead .forked a { color: var(--link); }
   .git .pull-files { grid-template-columns: minmax(0, 1fr); }
   .git .pull-list { position: static; max-height: 220px; }
 }
+
+/* a run: its jobs as a graph, and one job's log */
+.git .rrow .run-name { font-weight: 600; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .rrow .run-name:hover { text-decoration: underline; }
+.git .run-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.git .run-head .tools { margin: 0; flex-wrap: wrap; }
+.git .run-by { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.git .run-by a { color: var(--link); }
+.git .run-graph { padding: 18px; margin-bottom: 16px; overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--panel); }
+/* every box and the lines lie in one cell, each moved to its place by its margins */
+.git .run-graph .plane { display: grid; }
+.git .run-graph .plane > * { grid-area: 1 / 1; place-self: start; }
+.git .run-graph svg { pointer-events: none; }
+.git .run-graph polyline { fill: none; stroke: var(--ink-off); stroke-width: 1.5; }
+.git .run-graph .node { box-sizing: border-box; display: flex; flex-direction: column; padding: 7px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); }
+.git .run-graph .of { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 8px; font-size: var(--t-sm); }
+.git .run-graph .of b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .run-graph .of span { flex: none; color: var(--ink-3); }
+.git .run-graph .legs { flex: 1; min-height: 0; overflow-y: auto; }
+.git .run-graph .leg { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: var(--t-sm) var(--sans); text-align: left; cursor: pointer; }
+.git .run-graph .leg:hover { background: var(--panel); }
+.git .run-graph .leg[aria-pressed="true"] { background: var(--picked); font-weight: 600; }
+.git .run-graph .leg .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .run-graph .leg .took { flex: none; color: var(--ink-3); font-weight: 400; }
+.git .run-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--grey-bg); color: var(--grey-ink); }
+.git .run-mark.green { background: var(--ok-bg); color: var(--ok-ink); }
+.git .run-mark.red { background: var(--warn-bg); color: var(--warn-ink); }
+.git .run-mark.amber { background: var(--wait-bg); color: var(--wait-ink); }
+.git .run-mark.blue { background: var(--picked); color: var(--navy); }
+.git .run-mark.going .icon { animation: c-spin 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .git .run-mark.going .icon { animation: none; } }
+.git .run-job { padding: 16px 18px; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--paper); display: flex; flex-direction: column; gap: 12px; }
+.git .run-job[hidden] { display: none; }
+.git .run-job .tools { margin: 0; flex-wrap: wrap; }
+.git .run-job h2 { margin: 0; font-size: var(--t-md); overflow-wrap: anywhere; }
+.git .run-job .job-took { color: var(--ink-3); font-size: var(--t-sm); }
+.git .run-job .note { margin: 0; }
+.git .run-job .outs { display: flex; flex-wrap: wrap; gap: 8px; }
+.git .log-find { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 6px 0; background: var(--paper); }
+.git .log-find c-search { flex: 0 1 320px; min-width: 0; }
+.git .log-find .before .icon { transform: rotate(180deg); }
+.git .log-find:not(.searching) .count, .git .log-find:not(.searching) c-iconbutton { display: none; }
+.git .log-find .count { min-width: 64px; font-size: var(--t-sm); color: var(--ink-3); }
+.git .log-steps { border: 1px solid var(--line-soft); border-radius: var(--r-sm); overflow: clip; }
+.git .log-part + .log-part { border-top: 1px solid var(--line-soft); }
+.git .log-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 12px; border: 0; background: none; color: var(--ink); font: 600 var(--t-sm) var(--sans); text-align: left; cursor: pointer; }
+.git .log-step:hover { background: var(--panel); }
+.git .log-step > .icon:first-child { color: var(--ink-3); }
+.git .log-step[aria-expanded="false"] > .icon:first-child { transform: rotate(-90deg); }
+.git .log-step .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.git .log-step .took { color: var(--ink-3); font-weight: 400; }
+.git .log-body { border-top: 1px solid var(--line-soft); }
+.git .log-body .note { padding: 10px 12px; }
+.git .log-lines { padding: 8px 0; overflow-x: auto; background: var(--panel); }
+.git .log-lines .piece { display: flex; content-visibility: auto; }
+.git .log-lines pre { margin: 0; font: var(--t-sm)/1.5 var(--mono); white-space: pre; tab-size: 8; }
+.git .log-lines .n { flex: none; min-width: 52px; padding: 0 12px; text-align: right; color: var(--ink-4); user-select: none; }
+.git .log-lines mark { background: var(--mark); color: inherit; border-radius: 2px; }
+.git .log-lines mark.current { outline: 2px solid var(--focus); }
+@media (pointer: coarse) { .git .log-step, .git .run-graph .leg { min-height: 34px; } .git .log-step { min-height: 44px; } }

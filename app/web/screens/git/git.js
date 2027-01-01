@@ -20,7 +20,8 @@ import { pieces } from "../../shared/preview/pieces.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/tabs.js";
-import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
+import { approvals, ciData, ciSettings, liveRun, runCard } from "./ci.js";
+import { forgetLogs, grouped, runPage, runRow } from "./runs.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
@@ -57,6 +58,8 @@ export const to = {
   activity: (o, r) => `/${enc(o)}/${enc(r)}/activity`,
   settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
+  // one workflow's run for a commit, with one of its jobs open
+  run: (o, r, commit, workflow, job) => `/${enc(o)}/${enc(r)}/actions/${enc(commit)}/${String(workflow).split("/").map(enc).join("/")}${qs({ job })}`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
   images: (o, r, ref) => `/${enc(o)}/${enc(r)}/images${qs({ ref })}`,
@@ -106,7 +109,9 @@ export function parse(href) {
       return segs.length <= 4 && SECTIONS.some(([key]) => key === section) ? { view: "settings", ...base, section } : { view: "missing" };
     }
     case "activity": return segs.length === 3 ? { view: "activity", ...base } : { view: "missing" };
-    case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
+    case "actions":
+      if (segs.length === 3) return { view: "actions", ...base };
+      return segs.length > 4 && /^[0-9a-f]{40}$/.test(segs[3]) ? { view: "run", ...base, id: segs[3], workflow: segs.slice(4).join("/"), job: q.get("job") ?? "" } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
     case "images": return segs.length === 3 ? { view: "images", ...base } : { view: "missing" };
@@ -143,6 +148,7 @@ export function up(href) {
     }
     case "blame": return to.blob(p.owner, p.repo, p.ref, p.path);
     case "commit": return to.commits(p.owner, p.repo);
+    case "run": return to.actions(p.owner, p.repo);
     case "thread": case "newIssue": case "newPull":
       if (p.files) return p.file ? to.pullFiles(p.owner, p.repo, p.number) : to.pull(p.owner, p.repo, p.number);
       return p.kind === "pull" || p.view === "newPull" ? to.pulls(p.owner, p.repo) : to.issues(p.owner, p.repo);
@@ -166,6 +172,7 @@ export function title(href) {
     case "newIssue": return "New issue";
     case "newPull": return "New pull request";
     case "activity": return `Activity in ${p.owner}/${p.repo}`;
+    case "run": return `${p.workflow.split("/").pop()} in ${p.owner}/${p.repo}`;
     case "blame": return `Blame of ${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
     default: return `${p.owner}/${p.repo}`;
   }
@@ -312,7 +319,7 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, run, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
@@ -1303,7 +1310,7 @@ function commitRuns(p, host) {
     const row = (run) => {
       const [word, tone] = run.live ? ["Running", "blue"] : CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       return el("div", { className: "rrow" }, el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run),
-        el("span", { className: "grow" }), link(to.actions(p.owner, p.repo), { text: "All runs" })));
+        el("span", { className: "grow" }), ownRuns(p, host) && run.conclusion !== "invalid" ? link(to.run(p.owner, p.repo, p.id, run.workflow, run.job), { text: "Open" }) : link(to.actions(p.owner, p.repo), { text: "All runs" })));
     };
     card.replaceChildren(...[...going, ...latest].map(row), ...(older.length
       ? [el("details", { className: "older-runs" }, el("summary", { text: plural(older.length, "earlier attempt") }), ...older.map(row))] : []));
@@ -1436,37 +1443,38 @@ function askDelete(label, what, act) {
 
 const CONCLUSION = { success: ["Passed", "green"], failure: ["Failed", "red"], cancelled: ["Cancelled", "grey"], skipped: ["Skipped", "grey"], neutral: ["Neutral", "grey"], timed_out: ["Timed out", "red"] };
 
-// CI runs, newest first, each output read or saved; the member's own
-// repository also lists its caches
+// one's own runs have a page each; the site has no way to another's
+const ownRuns = (p, host) => !host.web && p.owner === host.me();
+
+function run(p, host, root) {
+  if (!ownRuns(p, host)) { problem("Not found", root); return; }
+  repoPage(p, host, root, "actions", (main) => runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals: host.readOnly ? () => el("div") : approvals }));
+}
+
+// CI runs, newest first: one's own each lead to their page, of another's
+// repository each job's outputs are saved from here. One's own also lists its
+// caches
 function actions(p, host, root) {
   repoPage(p, host, root, "actions", (main) => {
-    const mine = !host.web && !host.readOnly && p.owner === host.me();
+    const mine = ownRuns(p, host) && !host.readOnly;
     const list = el("div", { className: "card rrows" }, loading());
     main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" })), list);
-    main.insertBefore(approvals(p, host), list);
+    if (mine) main.insertBefore(approvals(p, host), list);
     let runs = [];
-    const save = async (run, o) => {
-      try { const r = await host.data.saveRun(p.repo, run.run, o.name); host.toast(`Saved to ${r.path}`); }
-      catch (e) { host.fail(e); }
-    };
-    const draw = () => list.replaceChildren(...(runs.length ? runs.map((run) => {
+    const row = (run) => {
       const commitLink = run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null;
       if (run.live) return liveRun(run, commitLink);
       const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
-      const outs = (run.outputs ?? []).map((o) => fileOf(host, p, o, mine ? () => save(run, o) : null, { className: "out", text: `${o.name} · ${size(o.size)}` }));
+      const outs = (run.outputs ?? []).map((o) => fileOf(host, p, o, null, { className: "out", text: `${o.name} · ${size(o.size)}` }));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
           el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run)),
           el("span", { className: "by" }, commitLink,
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
-          outs.length ? el("div", { className: "outs" }, ...outs) : null,
-          ...(mine ? summaryOf(p, host, run) : [])),
-        mine ? askDelete("Delete", "run", async () => {
-          try { await host.data.deleteRun(p.repo, run.run); runs = runs.filter((x) => x !== run); host.toast("Run deleted"); draw(); }
-          catch (e) { host.fail(e); }
-        }) : null);
-    }) : [nothing("No runs yet")]));
+          outs.length ? el("div", { className: "outs" }, ...outs) : null));
+    };
+    const draw = () => list.replaceChildren(...(runs.length ? (ownRuns(p, host) ? grouped(runs).map((g) => runRow(p, g, { to, short, ago })) : runs.map(row)) : [nothing("No runs yet")]));
     const refresh = () => host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
     refresh();
     if (!mine) return;
@@ -2542,7 +2550,7 @@ export function appData(call, me, onChange) {
     // and the list are read again when next drawn, now if shown
     moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
-    forget: () => { k.clear(); cards.clear(); looked.clear(); ahead.clear(); },
+    forget: () => { k.clear(); cards.clear(); looked.clear(); ahead.clear(); forgetLogs(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {

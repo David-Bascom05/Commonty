@@ -119,6 +119,9 @@ pub struct Dispatched {
     /// asked for once more (queue.rs, again): true for every job
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<bool>,
+    /// and then only this workflow's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -160,7 +163,7 @@ impl Seen {
 /// The pull requests whose dispatched revision has `commit` as its head are
 /// due once more; their numbers. A closed one is never due, so its mark does
 /// nothing
-pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Vec<u64>, String> {
+pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool, only: Option<&str>) -> Result<Vec<u64>, String> {
     let Some(h) = crate::collabapp::held(c, local, &local.username, repo, false)? else { return Ok(vec![]) };
     let mut seen = Seen::load(local, repo);
     let mut due = Vec::new();
@@ -168,7 +171,9 @@ pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: 
         let head = t.revisions.iter().max_by_key(|r| r.n).map(|r| crate::record::hex(&r.head));
         if head.as_deref() == Some(commit) {
             if let Some(d) = seen.pulls.get_mut(&t.number) {
-                d.again = Some(all);
+                // two workflows asked for before the pass over them: all of them
+                d.only = only.filter(|w| d.again.is_none() || d.only.as_deref() == Some(w)).map(String::from);
+                d.again = Some(all || d.again == Some(true));
                 due.push(t.number);
             }
         }
@@ -240,7 +245,10 @@ pub fn queue(
             eprintln!("git: {repo}: pull request #{}: its head is not here yet", p.number);
             continue;
         }
-        let files = workflow_files(&at, &p.head_sha, &settings.folder)?;
+        // one workflow asked for again; a new revision runs them all
+        let only = seen.pulls.get(&p.number).filter(|d| d.again.is_some() && d.rev == p.rev && d.content == p.content).and_then(|d| d.only.clone());
+        let mut files = workflow_files(&at, &p.head_sha, &settings.folder)?;
+        files.retain(|(path, _)| only.as_ref().is_none_or(|w| path == w));
         let author = names(&p.author).unwrap_or_else(|| crate::record::hex(&p.author)[..12].to_string());
         let event = Event::pull_request(&r, false, action, p.number, &p.title, &p.base, &p.base_sha, &p.head, &p.head_sha, fork.as_ref().map(|(f, _)| f), p.draft, &author, &author, None);
         let d = Dispatch {
@@ -262,7 +270,9 @@ pub fn queue(
             }
         }
         let (specs, invalid) = dispatch(&d, &files, &event, &queue)?;
-        queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
+        if only.is_none() {
+            queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
+        }
         for (path, why) in invalid {
             eprintln!("git: {repo}: {path}: {why}");
         }
@@ -273,7 +283,7 @@ pub fn queue(
             crate::queue::prove(&held.runs(&p.head_sha, None), &specs, &queue)?;
         }
         queued.extend(specs);
-        seen.pulls.insert(p.number, Dispatched { rev: p.rev, content: p.content.clone(), ran, again: None });
+        seen.pulls.insert(p.number, Dispatched { rev: p.rev, content: p.content.clone(), ran, again: None, only: None });
     }
     seen.save(local, repo)?;
     Ok(queued)
@@ -419,7 +429,7 @@ mod tests {
         assert!(!open_pulls(&acc, &commonty_git_core::collab::fold(&acc, &early), &early, &none)[0].approved);
         // what this device dispatched: the approved content, waiting
         let mut seen = Seen::default();
-        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None });
+        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None, only: None });
         assert_eq!(seen.due(&pulls).len(), 1);
         // the stranger posts other code as revision 1 after the approval
         recs.push(rec(9, 4, 25, revision(1, 6)));
@@ -429,7 +439,7 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert!(!due[0].0.approved);
         // dispatched as waiting, it stays unapproved: two contents were posted
-        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None });
+        seen.pulls.insert(1, Dispatched { rev: 1, content: pulls[0].content.clone(), ran: false, again: None, only: None });
         let pulls = open_pulls(&acc, &commonty_git_core::collab::fold(&acc, &recs), &recs, &seen);
         assert!(!pulls[0].approved && seen.due(&pulls).is_empty());
     }
@@ -468,10 +478,10 @@ mod tests {
         let mut seen = Seen::default();
         let due = seen.due(&[pull(4, 1, false)]);
         assert_eq!(due.iter().map(|(p, a)| (p.number, *a)).collect::<Vec<_>>(), [(4, "opened")]);
-        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: false, again: None });
+        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: false, again: None, only: None });
         assert!(seen.due(&[pull(4, 1, false)]).is_empty());
         assert_eq!(seen.due(&[pull(4, 1, true)]).len(), 1);
-        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: true, again: None });
+        seen.pulls.insert(4, Dispatched { rev: 1, content: "c1".into(), ran: true, again: None, only: None });
         assert!(seen.due(&[pull(4, 1, true)]).is_empty());
         let due = seen.due(&[pull(4, 2, false)]);
         assert_eq!(due[0].1, "synchronize");

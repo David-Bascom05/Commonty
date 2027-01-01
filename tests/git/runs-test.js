@@ -1,0 +1,113 @@
+// The page of a run: its graph, the failed job's log opened where it failed, a
+// search that opens the step it finds something in, a log's text never read as
+// a page, and stop and run again asking for what they say. The app is made up;
+// the verdict is the page's text
+import "./kit/late.js";
+import { render, to } from "./screens/git/git.js";
+
+const bad = [], asked = [];
+const is = (got, want, what) => { if (got !== want) bad.push(`${what}: ${got}, not ${want}`); };
+const commit = "ab".repeat(20), workflow = ".commonty/workflows/test.yml";
+const t = Math.floor(Date.now() / 1000) - 600;
+const rec = (run, conclusion, started = t, ms = 80) => ({ run, conclusion, started, finished: started + ms, outputs: [{ name: "log", kind: "log", size: 48213 }, { name: "artifacts.tar", kind: "artifact", size: 1200000 }] });
+const leg = (name, state, record = null, more = {}) => ({ name, state, record, earlier: [], ...more });
+let page = { workflow, name: "Tests", going: true, began: t, state: "failing", jobs: [
+  { id: "build", needs: [], state: "legs", legs: [leg("build", "success", rec("r1", "success"))] },
+  { id: "lint", needs: [], state: "legs", legs: [leg("lint", "running", null, { sent: t + 500 })] },
+  { id: "test", needs: ["build"], state: "legs", legs: [leg("test (linux)", "failure", rec("r2", "failure"), { earlier: [rec("r0", "success", t - 4000)] }), leg("test (mac)", "queued"), leg("test (windows)", "waiting")] },
+  { id: "docs", needs: ["build"], state: "skipped", why: null, legs: [] },
+  { id: "deploy", needs: ["build", "test", "lint", "docs"], state: "waiting", why: null, legs: [] }] };
+const steps = [{ name: "Set up", conclusion: "success", ms: 4200, text: "$ make deps\nneedle one\n", cut: false },
+  { name: "Test", conclusion: "failure", ms: 61000, text: `$ make test\n${Array.from({ length: 1200 }, (_, i) => `row ${i}`).join("\n")}\n<img src=x onerror="window.pwned=1"> Needle two\nExit code 2\n`, cut: true }];
+const answers = {
+  repo: async (o, r) => ({ name: r, defaultBranch: "main", public: false }),
+  runs: async () => [{ commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
+  runPage: async () => structuredClone(page),
+  runSteps: async (r, run) => { asked.push(["steps", run]); return steps; },
+  runStop: async (r, c, w) => { asked.push(["stop", c, w]); page = { ...page, going: false, again: true, state: "failure" }; return { over: 2 }; },
+  runAgain: async (r, c, w, all) => { asked.push(["again", c, w, all]); return { queued: 2 }; },
+};
+const host = {
+  web: false, readOnly: false, me: () => "david", go() {}, toast() {}, fail: (e) => bad.push(`failed: ${e}`),
+  data: new Proxy(answers, { get: (a, k) => a[k] ?? (async () => []) }),
+};
+const settle = () => new Promise((r) => { setTimeout(r, 250); });
+const work = document.getElementById("work");
+const all = (s) => [...work.querySelectorAll(s)];
+const press = async (name) => {
+  const b = all("button").find((x) => (x.ariaLabel ?? x.textContent) === name);
+  if (!b) throw new Error(`no "${name}" button`);
+  b.click();
+  await settle();
+};
+
+try {
+  work.append(render(to.actions("david", "garden"), host));
+  await settle();
+  is(work.querySelector(".run-name")?.getAttribute("href"), to.run("david", "garden", commit, workflow), "the list leads to the run");
+  work.replaceChildren(render(to.run("david", "garden", commit, workflow), host));
+  await settle();
+  is(all(".run-graph .node").length, 5, "the jobs drawn");
+  is(all(".run-graph polyline").length, 5, "the lines drawn");
+  is(work.querySelector('.leg[aria-pressed="true"]')?.title, "test (linux)", "opened at the failed job");
+  is(all('.log-step[aria-expanded="true"] .name').map((n) => n.textContent).join(), "Test", "and its failed step");
+  is(window.pwned, undefined, "a log runs nothing");
+  is(all(".log-lines img").length, 0, "a log is text");
+  const input = work.querySelector(".log-find input");
+  input.value = "needle";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
+  is(work.querySelector(".log-find .count").textContent, "1 of 2", "found, whatever its case");
+  is(all('.log-step[aria-expanded="true"]').length, 2, "the steps found in are open");
+  await press("Next match");
+  is(work.querySelector("mark.current")?.textContent, "Needle", "the next one");
+  for (const at of ["1 of 2", "2 of 2"]) {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    is(work.querySelector(".log-find .count").textContent, at, "Enter goes to the next");
+  }
+  // drawn again while the run goes on: what is open and looked for stays
+  page.jobs[1].legs[0].state = "success";
+  await new Promise((r) => { setTimeout(r, 3300); });
+  is(work.querySelector(".log-find .count").textContent, "2 of 2", "the place kept");
+  all(".leg").find((b) => b.title === "deploy").click();
+  await settle();
+  is(work.querySelector(".run-job .note")?.textContent, "Waiting for build, test, lint, docs", "why it waits");
+  await press("Stop");
+  is(JSON.stringify(asked.at(-1)), JSON.stringify(["stop", commit, workflow]), "stopped");
+  await press("Run failed jobs again");
+  is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, false]), "only what failed");
+  await press("Run all again");
+  is(JSON.stringify(asked.at(-1)), JSON.stringify(["again", commit, workflow, true]), "all of it");
+  is(asked.filter((a) => a[0] === "steps").length, 1, "a log is read once");
+  // Git draws its screen again while the page asks how the run stands: the
+  // old page's answer is the new one's too, and it shows
+  const usual = answers.runPage, held = [];
+  const going = { ...page, going: true, state: "running" }, over = { ...page, going: false, again: true, state: "failure" };
+  const draw = () => work.replaceChildren(render(`/david/garden/actions/${commit}/${encodeURIComponent(workflow)}`, host));
+  const buttons = () => all(".run-head button").map((b) => b.textContent).join();
+  page = going;
+  draw();
+  await settle();
+  is(buttons(), "Stop", "it goes on");
+  answers.runPage = () => new Promise((r) => { held.push(r); });
+  draw();
+  await settle();
+  draw();
+  await settle();
+  for (const r of held) r(structuredClone(over));
+  await settle();
+  is(buttons(), "Run failed jobs again,Run all again", "a run that is over is shown so on the page drawn last");
+  // asked before a newer answer, come after it: the newer one stands
+  held.length = 0;
+  draw();
+  await settle();
+  draw();
+  await settle();
+  held[1](structuredClone(going));
+  await settle();
+  held[0](structuredClone(over));
+  await settle();
+  is(buttons(), "Stop", "a late answer changes nothing");
+  answers.runPage = usual;
+} catch (e) { bad.push(`${e?.stack ?? e}`); }
+document.getElementById("out").textContent = bad.length ? `RUNS WRONG\n${bad.join("\n")}` : "RUNS OK";

@@ -211,7 +211,7 @@ fn a_commit_runs_again_what_did_not_pass_or_all_of_it() {
     let tip = main_tip(&w);
     let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
     local.names_key = Some(w.names_key());
-    let again = |commit: &str, all: bool| commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", commit, all);
+    let again = |commit: &str, all: bool| commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", commit, all, None);
     check(&w, &tip, 1, Conclusion::Success);
     assert_eq!(again(&tip, false).unwrap()["queued"], 1);
     assert_eq!(waiting(tmp.path(), &tip), ["build"]);
@@ -244,6 +244,54 @@ fn a_commit_runs_again_what_did_not_pass_or_all_of_it() {
 
     let why = again(&"0".repeat(40), false).unwrap_err();
     assert!(why.contains("no branch"), "{why}");
+}
+
+// a run's page: its jobs, the failed one's log, a stop that leaves a record of
+// what never ran, and only what did not pass run again
+#[test]
+fn a_run_is_read_stopped_and_run_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    w.push_example("garden").unwrap();
+    let commit = w.push_run("garden").unwrap();
+    let workflow = ".commonty/workflows/garden.yml";
+    let of = |what: &str| json!({ "do": what, "repo": "garden", "commit": commit, "workflow": workflow });
+    let legs = |v: &Value| -> Vec<(String, String)> {
+        v["jobs"].as_array().unwrap().iter().flat_map(|j| {
+            let own = vec![json!({ "name": j["id"], "state": j["state"] })];
+            j["legs"].as_array().filter(|l| !l.is_empty()).cloned().unwrap_or(own)
+        }).map(|l| (l["name"].as_str().unwrap().into(), l["state"].as_str().unwrap().into())).collect()
+    };
+    let is = |v: &Value, want: &[(&str, &str)]| assert_eq!(legs(v), want.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>(), "{v}");
+    let page = ask(&w, of("runPage"));
+    assert_eq!((page["name"].as_str(), page["state"].as_str()), (Some("Garden"), Some("failing")));
+    is(&page, &[("build", "success"), ("test (linux)", "failure"), ("test (mac)", "queued"), ("docs", "queued"), ("deploy", "waiting")]);
+    let run = page["jobs"][1]["legs"][0]["record"]["run"].as_str().unwrap().to_string();
+    let log = ask(&w, json!({ "do": "runSteps", "repo": "garden", "run": run }));
+    assert_eq!(log[1]["conclusion"], "failure");
+    assert!(log[1]["text"].as_str().unwrap().contains("row 700: beans are late"));
+    refused(&w, json!({ "do": "runAgain", "repo": "garden", "commit": commit, "workflow": workflow, "all": false }));
+
+    ask(&w, of("runStop"));
+    assert!(waiting(tmp.path(), &commit).is_empty());
+    let page = ask(&w, of("runPage"));
+    assert_eq!((page["going"].as_bool(), page["state"].as_str()), (Some(false), Some("failure")));
+    is(&page, &[("build", "success"), ("test (linux)", "failure"), ("test (mac)", "cancelled"), ("docs", "cancelled"), ("deploy", "notRun")]);
+
+    let mut again = of("runAgain");
+    again["all"] = json!(false);
+    ask(&w, again);
+    let page = ask(&w, of("runPage"));
+    assert_eq!(page["state"], "running");
+    // the jobs after it need what it made, so what passed runs once more
+    is(&page, &[("build", "queued"), ("test", "waiting"), ("docs", "queued"), ("deploy", "waiting")]);
+    w.job_done("garden", "build", true, "").unwrap();
+    let page = ask(&w, of("runPage"));
+    // a new attempt, the failed one behind it
+    let linux = &page["jobs"][1]["legs"][0];
+    assert_eq!((linux["state"].as_str(), linux["record"].is_null(), linux["earlier"][0]["run"].as_str()), (Some("queued"), true, Some(run.as_str())), "{page}");
+    assert_eq!(page["jobs"][0]["legs"][0]["state"], "success", "{page}");
 }
 
 // the pass over pull requests finds them and queues their workflows

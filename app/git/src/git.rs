@@ -60,6 +60,8 @@ pub fn changes(a: &Action) -> bool {
         // the workflows are read, and their jobs made, with git
         | Action::Workflows { .. }
         | Action::RunWorkflow { .. }
+        | Action::RunStop { .. }
+        | Action::RunAgain { .. }
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
         | Action::CacheDelete { .. }
@@ -121,6 +123,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
+        | Action::RunPage { .. }
+        | Action::RunSteps { .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
         | Action::SecretDelete { .. }
@@ -437,6 +441,20 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        // a run going on: since when each of its jobs has been on a box
+        let answer = match (&action, answer) {
+            (Action::RunPage { .. }, Ok(mut page)) if page["going"] == true => {
+                let sent = crate::ci::CiExt::sent_jobs(self).unwrap_or_else(|e| {
+                    eprintln!("git: CI: when the jobs were sent cannot be read: {e}");
+                    Default::default()
+                });
+                for leg in page["jobs"].as_array_mut().into_iter().flatten().flat_map(|j| j["legs"].as_array_mut().into_iter().flatten()) {
+                    leg["sent"] = serde_json::json!(leg["job"].as_str().and_then(|j| sent.get(j)));
+                }
+                Ok(page)
+            }
+            (_, answer) => answer,
+        };
         if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
             let me = me.clone();
             self.behind("git", move |sitting| stars_follow(sitting.device(), &me));
