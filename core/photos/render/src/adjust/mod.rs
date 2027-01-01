@@ -241,7 +241,9 @@ impl Shares {
 /// The surroundings measured last, and of what: most sliders do not change
 /// them, so they are not measured again while one of those is moved.
 #[derive(Default)]
-pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>);
+pub struct Kept(Mutex<Option<Measured>>);
+// by which settings, and what it was
+type Measured = ([f32; 4], Arc<(Around, f64)>);
 impl Kept {
     fn or(&self, of: [f32; 4], measure: impl FnOnce() -> (Around, f64)) -> Arc<(Around, f64)> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
