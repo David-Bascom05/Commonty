@@ -70,7 +70,8 @@
 .ph-bar .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy-deep); }
 .ph-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--head-ink); font-size: 14px; }
 .ph-facts { display: flex; flex-direction: column; gap: 14px; }
-.ph-fact { display: flex; gap: 12px; font-size: 14px; }
+.ph-fact { display: flex; align-items: baseline; gap: 12px; font-size: 14px; }
+.ph-fact c-button { margin: -7px 0; }
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
 .ph-fact c-button { margin: -9px 0; }
 .ph-caption { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }

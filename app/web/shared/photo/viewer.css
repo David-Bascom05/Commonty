@@ -6,8 +6,9 @@
 .ph-viewer { height: calc(100vh - var(--header)); overflow-y: auto; scrollbar-width: none; background: var(--navy-deep); color: #fff; }
 .ph-left { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .ph-bar { position: absolute; inset: 0 0 auto; z-index: 2; height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 12px; pointer-events: none; background: linear-gradient(var(--ph-shade), transparent); }
-.ph-bar .ph-act { pointer-events: auto; }
+.ph-bar .ph-act { pointer-events: auto; flex: 0 1 44px; min-width: 0; }
 .ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.ph-act[hidden] { display: none; }
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
 /* (the green of the dark ground: kit.css, .c-dark) */
 .ph-act.here { color: #7CCBA2; } /* green that reads on the viewer's navy, as the film player's */
@@ -39,3 +40,4 @@
 .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; pointer-events: auto; }
 .ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
 .ph-info { min-height: 45%; background: var(--paper); color: var(--ink); }
+@media (max-width: 720px) { .ph-bar { gap: 0; padding: 0 4px; } }

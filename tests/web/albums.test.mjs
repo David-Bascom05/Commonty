@@ -36,7 +36,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -76,6 +76,7 @@ globalThis.IntersectionObserver = class {
 };
 globalThis.devicePixelRatio = 1;
 globalThis.innerHeight = 800;
+globalThis.innerWidth = 1280;
 globalThis.document = { getElementById: () => el("div") };
 globalThis.window = globalThis;
 

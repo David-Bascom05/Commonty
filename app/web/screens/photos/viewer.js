@@ -11,6 +11,8 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { day, full } from "./said.js";
+import { addFact, drawAgain, rows, shows as tell } from "./one.js";
+import { actsForOne, said } from "./acts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
@@ -84,6 +86,23 @@ export function playIn(stage, url, id, opened, download) {
   return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
 }
 
+// the details' own rows; others add theirs (one.js)
+addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
+// when and where, corrected (dates.js, places.js)
+const mended = (id) => ({ done: () => drawAgain(id) });
+addFact({ name: "Taken", at: 10, shows: (d) => full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }),
+  act: { title: "Change", about: "Change the date", does: ({ id }) => import("./dates.js").then((m) => m.correctDates([id], mended(id))) } });
+addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
+const shot = { id: null, p: null };
+const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
+addFact({ name: "Lens", at: 21, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(lens) });
+addFact({ name: "Exposure", at: 22, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(exposure) });
+addFact({ name: "Size", at: 30, shows: (d) => measure(d, bytes) });
+addFact({ name: "Place", at: 40, shows: (d, one) => place(d) || (one.readOnly ? "" : "Not known"),
+  act: { title: "Change", about: "Change the place", does: ({ id }) => import("./places.js").then((m) => m.correctPlaces([id], mended(id))) } });
+addFact({ name: "People", at: 50, shows: (d) => d.people?.join(", ") });
+addFact({ name: "File", at: 90, shows: (d) => d.name });
+
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
 // an album's photos as its page has them, for the way on and back in it
@@ -116,7 +135,7 @@ export const photo = {
     let left = false; // another screen is shown
     // the stop of the video playing now, if one is
     let stopVideo = null;
-    let looked = null; // waits for the details to be looked at
+    let below = null; // the rows of its details
     nowIn(hiddenView(view));
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: line.now.id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
@@ -181,6 +200,26 @@ export const photo = {
     const trashed = view === "trash" || view === "hiddenTrash", hidden = hiddenView(view);
     const edit = () => go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
     const out = () => away(trashed ? "restore" : "trash");
+    // the photo shown, as the other parts are told of it; and what they add
+    const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away });
+    const adds = p.readOnly ? [] : actsForOne(view);
+    const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
+    const own = innerWidth > 720 ? adds.filter((a) => a.bar) : [], rest = adds.filter((a) => !own.includes(a));
+    const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key })]);
+    const more = act("More", "more", () => {
+      const now = one();
+      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) })), { label: "More" }), fail);
+    });
+    const drawAdded = () => {
+      const now = one();
+      for (const [a, b] of added) {
+        b.hidden = !a.has(now);
+        b.ariaLabel = b.title = said(a.title, [now.entry]);
+        b.replaceChildren(icon(said(a.icon, [now.entry]), 20));
+        if (a.on) b.ariaPressed = String(Boolean(a.on(now)));
+      }
+      more.hidden = !rest.some((a) => a.has(now));
+    };
     const eye = viewer({
       close,
       // looked at from another app: nothing here changes it
@@ -193,11 +232,13 @@ export const photo = {
         ...(hidden || trashed ? [] : [keeper]),
         act("Download", "download", (e) => save(e.currentTarget)),
         ...(hidden || trashed ? [] : [archiver]),
+        ...added.map(([, b]) => b),
         act(hidden ? "Unhide" : "Hide", "lock", () => away("hide", !hidden)),
         trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
+        more,
       ],
       // what is in Trash has nowhere further to go by a key
-      keys: p.readOnly ? {} : { f: () => heart.click(), e: edit, ...(trashed ? {} : { Delete: out }) },
+      keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) show(); },
       again: picture,
       original: (id) => {
@@ -209,7 +250,7 @@ export const photo = {
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { left = true; looked?.disconnect(); stopVideo?.(); unkept(); eye.leave(); leftHidden(); };
+    photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); unkept(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -227,6 +268,8 @@ export const photo = {
       drawKept();
       drawHeart();
       drawArchive();
+      drawAdded();
+      tell(one(), redraw);
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));
@@ -245,36 +288,11 @@ export const photo = {
       let d;
       try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
       if (line.now !== e) return;
-      const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      const taken = row("Taken", full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }));
-      // when and where, corrected (dates.js, places.js)
-      const where = row("Place", place(d) || (p.readOnly ? "" : "Not known"));
-      const again = { done: () => { if (root.isConnected && line.now === e) details(e); } };
-      const mend = (to, label, onclick) => to?.append(el("c-button", { label: "Change", size: "small", variant: "quiet", title: label, onclick }));
-      if (!p.readOnly) {
-        mend(taken, "Change the date", () => import("./dates.js").then((m) => m.correctDates([e.id], again), fail));
-        mend(where, "Change the place", () => import("./places.js").then((m) => m.correctPlaces([e.id], again), fail));
-      }
-      const camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), where, d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
-      // read from the original, so only once the details are looked at
-      looked?.disconnect();
-      looked = null;
-      if (e.media !== 1) {
-        looked = new IntersectionObserver((seen) => {
-          if (!seen.some((x) => x.isIntersecting)) return;
-          looked?.disconnect();
-          invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
-            if (line.now !== e) return;
-            const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
-            (camera ?? taken)?.after(...more);
-          }, () => { /* the original is out of reach: the rest of the details stand */ });
-        });
-        looked.observe(facts);
-      }
+      below?.leave();
+      below = rows(d, one());
       info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        facts));
+        below.el));
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
@@ -284,6 +302,12 @@ export const photo = {
     // one opened from another app, which knows no month
     const around = () => ready().then(() => line.begin()).catch(fail).then(() => { if (!left) show(); });
     around();
+    // asked for by another part: read again. Words being written are kept first
+    const redraw = () => {
+      if (info.contains(document.activeElement)) document.activeElement.blur();
+      forgetMonths();
+      around();
+    };
     // another device's photos: those beside this one read again, and it stays
     photo.changed = (services) => {
       if (!services.includes("photos")) return;
