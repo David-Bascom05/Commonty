@@ -1011,7 +1011,8 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if what == "words" {
-            // the text read in it, each line with its place (photos_words.rs)
+            // the text read in it, each line with its place (photos_words.rs); of many, the line a search found each by
+            if action["ids"].is_array() { return Ok(crate::photos_words::said(self, &p, &checked(&p.read(), action, shown)?, action["find"].as_str().unwrap_or_default())); }
             let i = p.read().get(&id(action)?, shown).ok_or("no such photo")?.clone();
             return Ok(crate::photos_words::of(self, &i, action["find"].as_str()));
         }

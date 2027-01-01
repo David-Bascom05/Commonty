@@ -60,6 +60,7 @@ pub const COMMANDS: &[&str] = &[
     "git_add",
     "projects",
     "dictation",
+    "open_fit",
     "passwords",
     "people",
     "explain",

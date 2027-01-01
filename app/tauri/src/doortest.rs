@@ -267,6 +267,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("scan_code", json!({})),
         ("opened_code", json!({})),
         ("opened_note", json!({})),
+        ("open_fit", json!({ "asked": { "kind": "link", "value": "https://example.org" } })),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),

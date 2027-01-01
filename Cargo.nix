@@ -6521,6 +6521,10 @@ rec {
             packageId = "commonty-app-updater";
           }
           {
+            name = "commonty-calendar";
+            packageId = "commonty-calendar";
+          }
+          {
             name = "commonty-ci-client";
             packageId = "commonty-ci-client";
           }
@@ -6682,6 +6686,10 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
           }
           {
             name = "num-bigint";

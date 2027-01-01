@@ -139,6 +139,13 @@ pub fn line(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, typed: &str) -> Op
     Some(w.as_ref()?.line(i, &words)?.text.to_string())
 }
 
+/// Of each of these photos that the search `typed` finds by its text: the line
+pub fn said(device: &Device, p: &Shared, ids: &[Id], typed: &str) -> Value {
+    let held = open(device);
+    let (lib, w) = (p.read(), held.read());
+    json!({ "said": ids.iter().filter_map(|id| Some((hex::encode(id), json!(line(&w, lib.get(id, false)?, typed)?)))).collect::<serde_json::Map<_, _>>() })
+}
+
 fn shown(l: &Line, found: bool) -> Value {
     let fits: Vec<Value> = fits(&l.text).into_iter().map(|f| json!({ "kind": format!("{:?}", f.kind).to_lowercase(), "from": f.from, "to": f.to, "value": f.value, "or": f.or })).collect();
     let mut v = json!({ "text": l.text, "at": l.corners, "ends": l.ends, "sure": l.sure, "fits": fits });

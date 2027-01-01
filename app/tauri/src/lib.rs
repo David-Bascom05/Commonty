@@ -21,6 +21,7 @@ mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
+mod fits_open;
 mod frametest;
 mod headless;
 mod leaving;
@@ -148,6 +149,7 @@ fn handler() -> Handler {
         commands::games,
         commands::guests,
         commands::photos,
+        commands::open_fit,
         commands::movies,
         commands::music,
         commands::dictation,

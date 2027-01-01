@@ -7,6 +7,7 @@ import { register } from "node:module";
 
 // every module the two screens and the picking import is a stand-in that reads `globalThis.page`
 const stands = {
+  "kit/style.js": `export const adopt = () => {};`,
   "kit/dom.js": `export const el = (...a) => globalThis.page.el(...a); export const icon = () => null;`,
   "kit/button.js": ``, "kit/tabs.js": ``, "kit/field.js": ``, "kit/iconbutton.js": ``, "photos/parts.js": ``,
   "kit/menu.js": `export const menuButton = (host, items) => { host.items = items; return host; };`,
@@ -35,7 +36,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|phototext)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };

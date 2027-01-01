@@ -24,6 +24,7 @@ import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
 import { saver } from "./many.js";
 import { photo, playIn } from "./viewer.js";
+import { foundBy } from "./phototext.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
@@ -683,6 +684,7 @@ export const photos = {
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         }));
       }
+      foundBy(view, rowEl).catch((e) => console.info("photos: what the text says", e));
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
     }

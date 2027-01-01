@@ -1175,6 +1175,12 @@ in
     cat log
     mv log $out
   '';
+  # the text read in a photo, taken and used (tests/window/photos-words.mjs)
+  photos-words-window = inBrowser "photos-words-window" [ ] ''
+    node ${./window}/photos-words.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''

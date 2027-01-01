@@ -1060,6 +1060,10 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     })
 }
 
+/// What fits a part of a text read in a picture, pressed by the person (docs/design/photos-text.md)
+#[tauri::command(async)]
+pub fn open_fit(app: tauri::AppHandle, device: State<'_, Device>, asked: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| crate::fits_open::open(&app, &asked)) }
+
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)

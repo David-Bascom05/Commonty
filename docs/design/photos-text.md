@@ -71,3 +71,27 @@ With a runner of our own on ggml, made to prove the model, on 4 cores of a share
 - The test set of real receipts, letters and screens, and of Chinese photos, is still to be gathered: the 19 of 20 of the
   spec is shown on made-up pictures only.
 - Phones: the engine is not built for Android yet, so nothing is read there.
+
+## Taken in the photo
+
+`app/web/shared/reading/over.js` lays the lines over a picture: letters that are there and not seen, each word as wide as it is
+in the picture, turned as its line is. It knows no app. Photos uses it in the viewer (`screens/photos/phototext.js`); Files and
+Mail can hand it a picture's box, its lines and what can be done with them.
+
+- The mouse pressed over words takes them, and moves the picture everywhere else. A finger moves the picture, and takes words
+  once it rests on one. "Select the text", under More, takes all. Then: copy, search, and what fits.
+- What fits is one element, whatever words it has: pressed, it says the whole address, number or date first, and then what can
+  be done. A date that can be read two ways (03/04) is offered both ways.
+- `open_fit` (`app/tauri/src/fits_open.rs`) does it, and makes what it opens from the kind alone: a web address without a name
+  before the host, a number of digits, a search on OpenStreetMap, an event file, saved where the
+  person says, that every calendar reads (Commonty's own is not built yet). A mail address opens
+  a new mail in Commonty.
+- The results of a search say on the tile which line was found, and the photo opens with it marked.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A sign's link goes elsewhere than it seems to, or is no web address | the whole address is shown first; `name@host`, other schemes and a backslash are refused | `what_a_picture_says_opens_only_what_its_kind_is`, `photos-words.mjs` |
+| A "number" that dials a code (`*#06#`) | digits alone, with a plus before them | the same |
+| Something is opened by looking at the photo | only a press in the menu does | `photos-words.mjs` |
+
+Showing an address on a map tells OpenStreetMap's site that address, as the browser opens it there.
