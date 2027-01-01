@@ -60,6 +60,27 @@ fn photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back() 
     for bad in [json!({ "do": "memoryAway" }), json!({ "do": "memoryAway", "place": {} }), json!({ "do": "memories", "day": "today" })] { assert!(t.laptop.photos(&bad).is_err(), "{bad}"); }
 }
 
+// Hidden and deleted in the library itself, as many at once, a program or an
+// import may do it, with nothing that tidies after it: the library is asked
+// each time a memory is shown
+#[test]
+fn photos_a_memory_never_shows_a_hidden_deleted_or_archived_photo_that_nothing_tidied() {
+    let t = two();
+    add(&t, &[2022, 2024]);
+    let lib = crate::photos::library_of(&t.laptop).unwrap();
+    memories::look(&lib, || true).unwrap();
+    let ids = || row(&t.laptop).iter().map(|m| m["ids"].as_array().unwrap().iter().map(|i| i.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let [all, old] = <[Vec<String>; 2]>::try_from(ids()).unwrap();
+    assert!(all.len() == 5 && old.len() == 5);
+    let b = crate::photos::Store(&t.laptop);
+    let key = |id: &str| commonty_photos_core::fingerprint::parse(id).unwrap();
+    lib.write().change(&b, &key(&all[0]), 1, |l| l.hide(&key(&all[0]), true)).unwrap();
+    lib.write().change(&b, &key(&all[1]), 1, |l| l.trash(&key(&all[1]), 1)).unwrap();
+    lib.write().change(&b, &key(&old[0]), 1, |l| { l.items.get_mut(&old[0]).ok_or("gone")?.other.insert("archived".into(), json!(true)); Ok(()) }).unwrap();
+    assert!(lib.read().local("memories-seen").unwrap().is_some_and(|b| String::from_utf8(b).unwrap().contains(&all[0])), "something tidied after it, so this tries nothing");
+    assert_eq!(ids(), [all[2..].to_vec(), old[1..].to_vec()]);
+}
+
 #[test]
 fn photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing() {
     let t = two();

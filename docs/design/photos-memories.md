@@ -16,7 +16,7 @@ away (`photos/memories-away`) and which were seen in the last 60 days (`photos/m
 | --- | --- | --- |
 | A day or a place put away comes back in some kind | taken out of the photos before any kind is looked for, with those near it in time that have no place | `what_is_put_away_comes_back_in_no_kind` |
 | It comes back on another device | one record for the account; while it cannot be read, or a later version's is in it, there are no memories | `photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back`, `put_away_on_two_devices_apart_both_stay_away`, `what_a_later_version_put_away_is_kept_and_no_memory_is_shown_meanwhile` |
-| A hidden or deleted photo stays in one | worked out anew each time; an open slideshow asks again at every change | `photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing`, tests/web/photos_memories.test.mjs |
+| A hidden, deleted or archived photo stays in one | worked out anew each time; an open slideshow asks again at every change | `photos_a_memory_never_shows_a_hidden_deleted_or_archived_photo_that_nothing_tidied`, `photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing`, tests/web/photos_memories.test.mjs |
 
 ## Measured
 
@@ -30,4 +30,4 @@ their width, five of them have under 100. A tile is small, so a slight blur does
 - Nothing tells whether eyes are open: `eyes` (core/photos/render/src/seen.rs) is where a model
   would be asked. Receipts are told by how a tile looks, tried on drawn pictures only.
 - Films are in no memory.
-- A person is put away once there are people; archived photos are left out once `facts.rs` has them.
+- A person is put away once there are people.
