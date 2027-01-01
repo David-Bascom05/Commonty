@@ -153,6 +153,94 @@ fn the_other_steps_do_what_their_names_say() {
     near(&y, &(0..3).map(|o| x.iter().zip(&m[o * 48..]).map(|(a, b)| a * b).sum::<f32>() + (o + 1) as f32).collect::<Vec<_>>());
 }
 
+#[test]
+fn a_number_a_channel_goes_to_its_channel_whatever_the_shape() {
+    let x = some(3 * 4);
+    for shape in [vec![1i64, 3, 4], vec![1, 3, 2, 2]] {
+        let wide = vec![1i64; shape.len() - 2];
+        let by = [&[3], wide.as_slice()].concat();
+        let f = file(&[1, 3, 2, 2], &[whole("s", &shape), step("Reshape", &["x", "s"], "r", &[]), given("m", &by, &[2.0, 3.0, 4.0]), step("Mul", &["r", "m"], "y", &[])]);
+        near(&run([1, 3, 2, 2], &f, &x).1, &x.iter().enumerate().map(|(i, v)| v * [2.0, 3.0, 4.0][i / 4]).collect::<Vec<_>>());
+    }
+}
+
+/// The steps MediaPipe's networks have besides (Portrait)
+#[test]
+fn growing_folding_out_summing_and_holding_between_two_ends() {
+    let x = some(8 * 2 * 3);
+    let f = |parts: &[Vec<u8>]| run([1, 8, 2, 3], &file(&[1, 8, 2, 3], parts), &x);
+    let at = |c: usize, h: usize, w: usize| x[(c * 2 + h) * 3 + w];
+    // held between two ends, as inputs and as an older file says it; what it was given stays as it was
+    let ends = [given("a", &[], &[0.0]), given("b", &[], &[0.5])].concat();
+    near(&f(&[ends, step("Clip", &["x", "a", "b"], "c", &[]), step("Add", &["c", "x"], "y", &[])]).1, &x.iter().map(|v| v.clamp(0.0, 0.5) + v).collect::<Vec<_>>());
+    let real = |name: &str, v: f32| bytes(5, &[bytes(1, name.as_bytes()), varint(2 << 3 | 5), v.to_le_bytes().to_vec(), number(20, 1)].concat());
+    near(&f(&[step("Clip", &["x"], "y", &[real("max", 0.25)])]).1, &x.iter().map(|v| v.min(0.25)).collect::<Vec<_>>());
+    // squares of two by two from four channels each, in both orders
+    let text = |name: &str, v: &str| bytes(5, &[bytes(1, name.as_bytes()), bytes(4, v.as_bytes()), number(20, 3)].concat());
+    for (mode, last) in [("DCR", false), ("CRD", true)] {
+        let (shape, y) = f(&[step("DepthToSpace", &["x"], "y", &[one("blocksize", 2), text("mode", mode)])]);
+        assert_eq!(shape, [1, 2, 4, 6]);
+        for (i, v) in y.iter().enumerate() {
+            let (c, h, w) = (i / 24, i / 6 % 4, i % 6);
+            let part = (h % 2) * 2 + w % 2;
+            assert_eq!(*v, at(if last { c * 4 + part } else { part * 2 + c }, h / 2, w / 2), "{mode} {i}");
+        }
+    }
+    // each place makes a square of its own
+    let k = some(8 * 3 * 2 * 2);
+    let (shape, y) = f(&[given("k", &[8, 3, 2, 2], &k), given("b", &[3], &[1.0, 2.0, 3.0]), step("ConvTranspose", &["x", "k", "b"], "y", &[wholes("strides", &[2, 2])])]);
+    assert_eq!(shape, [1, 3, 4, 6]);
+    let made: Vec<f32> = (0..3 * 4 * 6).map(|i| {
+        let (c, h, w) = (i / 24, i / 6 % 4, i % 6);
+        (0..8).map(|e| at(e, h / 2, w / 2) * k[((e * 3 + c) * 2 + h % 2) * 2 + w % 2]).sum::<f32>() + (c + 1) as f32
+    }).collect();
+    near(&y, &made);
+    // a sum over each dimension in turn, which stays as one, said both ways
+    for axis in 1..4 {
+        let size = [1, 8, 2, 3];
+        let mut left = size;
+        left[axis] = 1;
+        let mut sums = vec![0.0; left.iter().product()];
+        for (i, v) in x.iter().enumerate() {
+            let mut w = [0, i / 6, i / 3 % 2, i % 3];
+            w[axis] = 0;
+            sums[(w[1] * left[2] + w[2]) * left[3] + w[3]] += v;
+        }
+        for (parts, from) in [(vec![whole("a", &[axis as i64 - 4])], vec!["x", "a"]), (vec![], vec!["x"])] {
+            let said = if from.len() == 1 { vec![wholes("axes", &[axis as i64])] } else { vec![] };
+            let (shape, y) = f(&[parts.concat(), step("ReduceSum", &from, "s", &said), step("Mul", &["x", "s"], "y", &[])]);
+            assert_eq!(shape, size);
+            // and multiplied back, one repeated in the middle
+            near(&y, &x.iter().enumerate().map(|(i, v)| {
+                let mut w = [0, i / 6, i / 3 % 2, i % 3];
+                w[axis] = 0;
+                v * sums[(w[1] * left[2] + w[2]) * left[3] + w[3]]
+            }).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
+fn a_picture_grows_smoothly_as_half_pixels_say() {
+    let text = |name: &str, v: &str| bytes(5, &[bytes(1, name.as_bytes()), bytes(4, v.as_bytes()), number(20, 3)].concat());
+    let (h, w) = (3usize, 4usize);
+    let x = some(2 * h * w);
+    for by in [2usize, 4, 8] {
+        let f = |more: &[Vec<u8>]| file(&[1, 2, h as i64, w as i64], &[given("s", &[4], &[1.0, 1.0, by as f32, by as f32]), step("Resize", &["x", "", "s"], "y", &[vec![text("mode", "linear")], more.to_vec()].concat())]);
+        let (shape, y) = run([1, 2, h, w], &f(&[text("coordinate_transformation_mode", "half_pixel")]), &x);
+        assert_eq!(shape, [1, 2, h * by, w * by]);
+        let made: Vec<f32> = (0..y.len()).map(|i| {
+            let (c, j, i) = (i / (h * by * w * by), i / (w * by) % (h * by), i % (w * by));
+            let along = |p: usize, n: usize| { let v = ((p as f32 + 0.5) / by as f32 - 0.5).clamp(0.0, (n - 1) as f32); (v as usize, (v as usize + 1).min(n - 1), v.fract()) };
+            let ((a, b, t), (l, r, u)) = (along(j, h), along(i, w));
+            let at = |h2: usize, w2: usize| x[(c * h + h2) * w + w2];
+            (at(a, l) * (1.0 - u) + at(a, r) * u) * (1.0 - t) + (at(b, l) * (1.0 - u) + at(b, r) * u) * t
+        }).collect();
+        near(&y, &made);
+        refused([1, 2, h, w], &f(&[text("coordinate_transformation_mode", "align_corners")]));
+    }
+}
+
 // Threat: a model file is data of a hostile kind
 #[test]
 fn a_file_cut_short_or_with_bytes_changed_is_refused_or_still_ends() {

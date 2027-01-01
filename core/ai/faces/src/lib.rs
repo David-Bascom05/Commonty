@@ -12,7 +12,7 @@ pub mod models;
 pub mod own;
 mod picture;
 
-pub use find::Ready;
+pub use find::{At, Finder, Found, Points, Ready};
 pub use picture::Picture;
 use serde::{Deserialize, Serialize};
 

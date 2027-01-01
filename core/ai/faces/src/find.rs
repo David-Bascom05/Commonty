@@ -25,7 +25,8 @@ const PLACES: [(f32, f32); 5] = [(38.2946, 51.6963), (73.5318, 51.5014), (56.025
 /// Those five among the mesh's points, as they lie in the picture from left to right
 const POINTS: [usize; 5] = [468, 473, 1, 61, 291];
 
-type At = (f32, f32);
+/// A place in the picture's pixels
+pub type At = (f32, f32);
 
 /// The turn and the size that bring `from` nearest to `to` (least squares), from a place of `to` to one of `from`
 fn straight(from: &[At; 5], to: &[At; 5]) -> Option<Map> {
@@ -93,40 +94,73 @@ fn boxes(out: &[Out], w: usize, h: usize) -> Result<Vec<Box4>, String> {
     Ok(out)
 }
 
-/// The networks, ready: what finds faces, what finds their points, and what makes their numbers
-pub struct Ready {
-    id: String,
-    likeness: Option<Likeness>,
-    wants: Wants,
+/// A face as it lies in a picture
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub place: Place,
+    /// how sure the finder is that it is a face, 0 to 1
+    pub sure: f32,
+    /// its larger side, in the picture's pixels
+    pub size: f32,
+    /// Face Mesh's 478 points in the picture's pixels, some past its edge: 468 to 472 are the iris that is left in
+    /// the picture, its middle first, 473 to 477 the other
+    pub points: Vec<At>,
+}
+
+impl Found {
+    fn five(&self) -> [At; 5] {
+        POINTS.map(|i| self.points[i])
+    }
+}
+
+/// How well a face's points are to be found
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Points {
+    /// well enough to put it straight: one look, and a second when it leans
+    Near,
+    /// well enough to draw on it: the square round the face is cut again from its points until it rests
+    Resting,
+}
+
+/// How far the square may still move, in parts of its side, and how often it is cut
+const RESTS: f32 = 0.03;
+const ROUNDS: usize = 5;
+
+/// Where faces are, with their points. It compares nobody, and has no model that could
+pub struct Finder {
     threads: u32,
     finder: Graph,
     /// made for the shape of picture last seen: turned pictures come mixed with others
     shapes: Vec<((usize, usize), Net)>,
     points: Net,
-    numbers: Net,
 }
 
-impl Ready {
-    /// From the files' bytes, each of them checked against its hash, or a person's own. `id`: that file's hash.
-    /// `known`: what a model of Commonty's list wants and means; None: a person's own, which is asked itself
-    pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String> {
-        let (finder, file) = (onnx::read(finder)?, onnx::read(numbers)?);
-        let points = Net::open(&onnx::read(points)?, [1, MESH, MESH, 3], threads)?;
-        let (wants, likeness) = match known {
-            Some((w, l)) => (w, Some(l)),
-            None => (own::wants(&file), own::likeness(&file.said)),
-        };
-        let mut numbers = Net::open(&file, [1, 3, STRAIGHT, STRAIGHT], threads)?;
-        // what it makes of a grey square: one row of numbers, and not too many
-        let grey = numbers.run(&vec![(127.0 - wants.less) / wants.over; 3 * STRAIGHT * STRAIGHT])?;
-        match grey.as_slice() {
-            [(_, shape, _)] if (32..=2048).contains(&shape.iter().product::<usize>()) => {}
-            _ => return Err("this model does not turn a face into numbers".into()),
-        }
-        Ok(Ready { id: id.into(), likeness, wants, threads, finder, shapes: Vec::new(), points, numbers })
+impl Finder {
+    /// From the files' bytes, each checked against its hash
+    pub fn open(finder: &[u8], points: &[u8], threads: u32) -> Result<Finder, String> {
+        Ok(Finder { threads, finder: onnx::read(finder)?, shapes: Vec::new(), points: Net::open(&onnx::read(points)?, [1, MESH, MESH, 3], threads)? })
     }
 
-    fn find(&mut self, picture: &Picture, halves: &Halves) -> Result<Vec<Box4>, String> {
+    pub fn look(&mut self, picture: &Picture, points: Points) -> Result<Vec<Found>, String> {
+        self.within(picture, &Halves::of(picture), points)
+    }
+
+    fn within(&mut self, picture: &Picture, halves: &Halves, how: Points) -> Result<Vec<Found>, String> {
+        let (w, h) = (picture.size().0 as f32, picture.size().1 as f32);
+        let mut out = Vec::new();
+        for b in self.boxes(picture, halves)? {
+            let size = (b.r - b.l).max(b.b - b.t);
+            if size < LEAST {
+                continue;
+            }
+            let Some(points) = self.mesh(halves, &b, how)? else { continue };
+            let (l, t, r, d) = (b.l.clamp(0.0, w), b.t.clamp(0.0, h), b.r.clamp(0.0, w), b.b.clamp(0.0, h));
+            out.push(Found { place: Place { x: l / w, y: t / h, w: (r - l) / w, h: (d - t) / h }, sure: b.sure, size, points });
+        }
+        Ok(out)
+    }
+
+    fn boxes(&mut self, picture: &Picture, halves: &Halves) -> Result<Vec<Box4>, String> {
         let (w, h) = picture.size();
         let scale = w.max(h) as f32 / SHOWN as f32;
         let side = |n: usize| ((n as f32 / scale).round() as usize).next_multiple_of(32).clamp(32, SHOWN);
@@ -154,11 +188,12 @@ impl Ready {
         Ok(found)
     }
 
-    /// The five points of the face in `b`, in the picture's pixels; None: on a second look it is no face
-    fn five(&mut self, halves: &Halves, b: &Box4) -> Result<Option<[At; 5]>, String> {
-        let (x, y) = ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0);
-        let (mut x, mut y, mut scale, mut turn) = (x, y, (b.r - b.l).max(b.b - b.t) * ROUND / MESH as f32, 0.0f32);
-        for again in [true, false] {
+    /// The points of the face in `b`; None: on a second look it is no face
+    fn mesh(&mut self, halves: &Halves, b: &Box4, how: Points) -> Result<Option<Vec<At>>, String> {
+        let (mut x, mut y, mut turn) = ((b.l + b.r) / 2.0, (b.t + b.b) / 2.0, 0.0f32);
+        let mut scale = (b.r - b.l).max(b.b - b.t) * ROUND / MESH as f32;
+        let most = if how == Points::Near { 2 } else { ROUNDS };
+        for round in 1..=most {
             let map = Map::about(x, y, scale, turn, MESH as f32 / 2.0);
             let mut input = vec![0.0; MESH * MESH * 3];
             halves.cut(map, MESH, MESH, |c, i, v| input[i * 3 + c] = v / 255.0);
@@ -168,21 +203,54 @@ impl Ready {
             if points.len() != 478 || there.is_nan() || *there < 0.0 || points.iter().flatten().any(|v| !v.is_finite()) {
                 return Ok(None);
             }
-            let at = |i: usize| map.of((points[i][0], points[i][1]));
-            let five = POINTS.map(at);
-            let angle = (five[1].1 - five[0].1).atan2(five[1].0 - five[0].0);
-            // the network knows faces that are upright: one that leans is looked at again, put upright
-            if !again || (angle - turn).abs() < 0.35 {
-                return Ok(Some(five));
-            }
+            let points: Vec<At> = points.iter().map(|p| map.of((p[0], p[1]))).collect();
+            let (one, two) = (points[POINTS[0]], points[POINTS[1]]);
+            let angle = (two.1 - one.1).atan2(two.0 - one.0);
             let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-            for i in 0..468 {
-                let p = at(i);
+            for p in &points[..468] {
                 (l, t, r, b) = (l.min(p.0), t.min(p.1), r.max(p.0), b.max(p.1));
             }
-            (x, y, scale, turn) = ((l + r) / 2.0, (t + b) / 2.0, (r - l).max(b - t) * ROUND / MESH as f32, angle);
+            let to = ((l + r) / 2.0, (t + b) / 2.0, (r - l).max(b - t) * ROUND / MESH as f32);
+            // the network knows faces that are upright: one that leans is looked at again, put upright
+            let leans = (angle - turn).sin().abs() >= 0.35 || (angle - turn).cos() < 0.0;
+            let moved = (to.0 - x).abs().max((to.1 - y).abs()).max((to.2 - scale).abs() * MESH as f32) / (scale * MESH as f32);
+            let rests = moved < RESTS && (angle - turn).sin().abs() < RESTS;
+            if round == most || if how == Points::Near { !leans } else { rests && !leans } {
+                return Ok(Some(points));
+            }
+            (x, y, scale, turn) = (to.0, to.1, to.2, angle);
         }
         Ok(None)
+    }
+}
+
+/// The networks, ready: what finds faces and their points, and what makes their numbers
+pub struct Ready {
+    id: String,
+    likeness: Option<Likeness>,
+    wants: Wants,
+    finder: Finder,
+    numbers: Net,
+}
+
+impl Ready {
+    /// From the files' bytes, each of them checked against its hash, or a person's own. `id`: that file's hash.
+    /// `known`: what a model of Commonty's list wants and means; None: a person's own, which is asked itself
+    pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String> {
+        let finder = Finder::open(finder, points, threads)?;
+        let file = onnx::read(numbers)?;
+        let (wants, likeness) = match known {
+            Some((w, l)) => (w, Some(l)),
+            None => (own::wants(&file), own::likeness(&file.said)),
+        };
+        let mut numbers = Net::open(&file, [1, 3, STRAIGHT, STRAIGHT], threads)?;
+        // what it makes of a grey square: one row of numbers, and not too many
+        let grey = numbers.run(&vec![(127.0 - wants.less) / wants.over; 3 * STRAIGHT * STRAIGHT])?;
+        match grey.as_slice() {
+            [(_, shape, _)] if (32..=2048).contains(&shape.iter().product::<usize>()) => {}
+            _ => return Err("this model does not turn a face into numbers".into()),
+        }
+        Ok(Ready { id: id.into(), likeness, wants, finder, numbers })
     }
 
     fn numbers(&mut self, halves: &Halves, five: &[At; 5]) -> Result<Option<Vec<f32>>, String> {
@@ -210,18 +278,12 @@ impl Faces for Ready {
     }
     fn look(&mut self, picture: &Picture) -> Result<Vec<Face>, String> {
         let halves = Halves::of(picture);
-        let (w, h) = (picture.size().0 as f32, picture.size().1 as f32);
         let mut out = Vec::new();
-        for b in self.find(picture, &halves)? {
-            let size = (b.r - b.l).max(b.b - b.t);
-            if size < LEAST {
-                continue;
-            }
-            let Some(five) = self.five(&halves, &b)? else { continue };
+        for f in self.finder.within(picture, &halves, Points::Near)? {
+            let five = f.five();
             let Some(numbers) = self.numbers(&halves, &five)? else { continue };
-            let clear = ((size - LEAST) / 56.0).clamp(0.05, 1.0) * (1.5 - turned(&five)).clamp(0.05, 1.0);
-            let (l, t, r, d) = (b.l.clamp(0.0, w), b.t.clamp(0.0, h), b.r.clamp(0.0, w), b.b.clamp(0.0, h));
-            out.push(Face { place: Place { x: l / w, y: t / h, w: (r - l) / w, h: (d - t) / h }, sure: b.sure, clear, numbers });
+            let clear = ((f.size - LEAST) / 56.0).clamp(0.05, 1.0) * (1.5 - turned(&five)).clamp(0.05, 1.0);
+            out.push(Face { place: f.place, sure: f.sure, clear, numbers });
         }
         Ok(out)
     }

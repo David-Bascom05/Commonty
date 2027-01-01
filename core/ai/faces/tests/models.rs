@@ -1,7 +1,7 @@
 //! The list's own files, for real: made-up faces are found, put straight and told apart.
 mod common;
 use common::{auraface, beside, dark, finder, leaning, light, points, sface, turned, Rgb};
-use commonty_ai_faces::{like, models, Face, Faces, Picture, Ready};
+use commonty_ai_faces::{like, models, Face, Faces, Finder, Picture, Points, Ready};
 use std::path::PathBuf;
 
 fn bytes(p: PathBuf) -> Vec<u8> {
@@ -54,6 +54,35 @@ fn each_face_of_a_picture_has_its_own_place_and_a_picture_without_one_has_none()
         assert!(look(&mut r, &Rgb { w, h, bytes: vec![200; w * h * 3] }).is_empty());
     }
     assert!(Picture::new(10, 10, &[0; 299]).is_err() && Picture::new(0, 0, &[]).is_err() && Picture::new(1 << 40, 1 << 40, &[]).is_err());
+}
+
+/// For who draws on a face (Portrait): with no model that compares
+#[test]
+fn a_finder_alone_gives_every_point_steady_enough_to_draw_on() {
+    let mut r = Finder::open(&bytes(finder()), &bytes(points()), 4).unwrap();
+    for (name, p) in [("light", light()), ("dark", dark()), ("leaning", leaning()), ("turned", turned())] {
+        let mut look = |p: &Rgb| r.look(&Picture::new(p.w, p.h, &p.bytes).unwrap(), Points::Resting).unwrap().remove(0);
+        let f = look(&p);
+        assert_eq!(f.points.len(), 478);
+        // the irises lie in a row with the nose under them, and each one's four edges round its middle
+        let mid = |i: usize| f.points[i + 1..i + 5].iter().fold((0.0, 0.0), |a, p| (a.0 + p.0 / 4.0, a.1 + p.1 / 4.0));
+        let apart = (f.points[473].0 - f.points[468].0).hypot(f.points[473].1 - f.points[468].1);
+        for i in [468, 473] {
+            assert!((mid(i).0 - f.points[i].0).hypot(mid(i).1 - f.points[i].1) < 0.05 * apart, "{name}");
+        }
+        // the same picture moved by a few pixels: the same points, moved
+        let (dx, dy) = (7, 5);
+        let moved = Rgb { w: p.w - dx, h: p.h - dy, bytes: (dy..p.h).flat_map(|y| p.bytes[(y * p.w + dx) * 3..(y + 1) * p.w * 3].to_vec()).collect() };
+        let g = look(&moved);
+        let most = f.points.iter().zip(&g.points).map(|(a, b)| (a.0 - b.0 - dx as f32).hypot(a.1 - b.1 - dy as f32)).fold(0.0, f32::max);
+        assert!(most < 0.06 * apart, "{name}: {most} of {apart}");
+    }
+    // a face cut by the picture's edge keeps its points beyond it
+    let p = light();
+    let w = p.w / 2;
+    let half = Rgb { w, h: p.h, bytes: (0..p.h).flat_map(|y| p.bytes[y * p.w * 3..(y * p.w + w) * 3].to_vec()).collect() };
+    let found = r.look(&Picture::new(half.w, half.h, &half.bytes).unwrap(), Points::Resting).unwrap();
+    assert!(found.len() == 1 && found[0].points.iter().any(|p| p.0 > w as f32));
 }
 
 /// A person's own file: known by what it is, not by its name
