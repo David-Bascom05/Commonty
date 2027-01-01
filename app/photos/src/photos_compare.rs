@@ -171,9 +171,10 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
         let kept = g.kept();
         let on = approval::handed_on(lib.library(), &g.go, &kept);
         for id in &g.go {
-            let done = lib.change(&b, id, at, |l| {
-                l.trash(id, at)?;
-                if let Some(i) = l.items.get_mut(&hex::encode(id)) { approval::goes(i, &kept); }
+            // with what shows as a part of it (a Live Photo's moving half)
+            let done = lib.change_all(&b, id, at, |l, i| {
+                l.trash(i, at)?;
+                if let Some(i) = l.items.get_mut(&hex::encode(i)).filter(|i| i.id == *id) { approval::goes(i, &kept); }
                 Ok(())
             });
             // what went stays said, so that it can be taken back
@@ -199,7 +200,7 @@ fn undo(device: &Device, p: &Shared, at: i64, ids: &[Id]) -> Result<Value, Strin
     let mut back = 0;
     for id in ids {
         if lib.get(id, false).is_none_or(|i| i.trashed != Some(at)) { continue; }
-        lib.change(&b, id, now() as i64, |l| restore(l, id))?;
+        lib.change_all(&b, id, now() as i64, restore)?;
         back += 1;
     }
     Ok(json!({ "back": back }))
@@ -216,7 +217,7 @@ pub(crate) fn bring_back(device: &Device, p: &Shared) -> Result<(), String> {
     if approval::lost(p.read().library()).is_empty() { return Ok(()); }
     let b = Store(device);
     let mut lib = p.write();
-    for id in approval::lost(lib.library()) { lib.change(&b, &id, now() as i64, |l| restore(l, &id))?; }
+    for id in approval::lost(lib.library()) { lib.change_all(&b, &id, now() as i64, restore)?; }
     Ok(())
 }
 
@@ -286,6 +287,19 @@ mod on_a_device {
             let t = t.read();
             self.ids.iter().filter(|i| t.library().get(&id(i).unwrap()).is_some_and(|i| i.trashed.is_some())).cloned().collect()
         }
+    }
+
+    #[test]
+    fn a_moving_half_goes_and_comes_back_with_its_photo() {
+        use commonty_photos_core::facts::{As, Facts, With};
+        let h = here(3);
+        let (photo, half) = (id(&h.ids[0]).unwrap(), id(&h.ids[2]).unwrap());
+        library_of(&h.d).unwrap().write().change(&Store(&h.d), &half, 1_800_000_000, |l| l.set_facts(&half, &Facts { with: Some(With { of: photo, part: As::Motion }), ..Default::default() })).unwrap();
+        let did = h.ask(json!({ "do": "compareApprove", "groups": [{ "all": h.shown(&[0, 1]), "go": [h.ids[0]] }] })).unwrap();
+        assert_eq!(did["went"], json!([h.ids[0]]));
+        assert_eq!(h.trash(), [h.ids[0].clone(), h.ids[2].clone()]);
+        h.ask(json!({ "do": "compareUndo", "at": did["at"], "ids": did["went"] })).unwrap();
+        assert!(h.trash().is_empty());
     }
 
     #[test]
