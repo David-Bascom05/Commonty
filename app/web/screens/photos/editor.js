@@ -184,7 +184,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(comparingNow ? {} : seenEdit(recipe), comparingNow ? null : ed.over);
+      drawn.want(comparingNow ? null : seenEdit(recipe), comparingNow ? null : ed.over);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;

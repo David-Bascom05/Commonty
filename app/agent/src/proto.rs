@@ -2204,7 +2204,7 @@ mod tests {
             r["do"] = json!("find");
             assert!(p(r).is_err(), "{bad}");
         }
-        assert!(Grant { write: false, albums: Some(vec![]) }.check().is_err());
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
     }
 
     #[test]

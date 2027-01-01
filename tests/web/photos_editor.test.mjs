@@ -609,7 +609,7 @@ test("held, the photo is as it was taken; let go, as it is edited, and no step i
   compare.fire("pointerdown", { button: 0, stopPropagation() {} });
   assert.deepEqual([page.wanted, compare.ariaPressed], [null, "true"]);
   compare.fire("lostpointercapture");
-  assert.deepEqual([page.wanted, compare.ariaPressed], [{ exposure: { v: 1, amount: 0.5 } }, "false"]);
+  assert.deepEqual([page.wanted, compare.ariaPressed], [{ tools: { exposure: { v: 1, amount: 0.5 } } }, "false"]);
   compare.fire("keydown", { key: " ", stopPropagation() {} });
   assert.equal(page.wanted, null);
   compare.fire("blur");

@@ -7,7 +7,7 @@ use crate::photos::{library_of, Bring, PhotosExt, Store};
 use crate::photos_import::{own_begun, own_ended, own_picked, progress, stopped, Progress, PhotosImportExt, ONE};
 use commonty_app_device::device::{now, Device};
 use commonty_photos_core::export::Album;
-use commonty_photos_core::facts::{As, Facts, Import, With};
+use commonty_photos_core::facts::{As, Facts, With};
 use commonty_photos_core::fingerprint;
 use commonty_photos_import::own::{self, Own};
 use commonty_photos_store::library::{Photos, Upload, BIG};
@@ -171,7 +171,7 @@ fn one(device: &Device, o: &Own, ids: &BTreeMap<Id, Id>) -> Result<Ready, String
 fn bring(o: &Own, id: Id, ids: &BTreeMap<Id, Id>) -> Result<Bring, String> {
     let p = &o.photo;
     let with = p.motion_of.as_deref().and_then(fingerprint::parse).and_then(|m| ids.get(&m)).map(|of| With { of: *of, part: As::Motion });
-    let facts = Facts { people: p.people.clone(), archived: p.archived, with, bare: false, import: Some(Import { export: "Commonty".into(), at: 0 }), ..Facts::default() };
+    let facts = Facts { people: p.people.clone(), archived: p.archived, with, bare: false, import: Some("Commonty".into()), ..Facts::default() };
     let given = Given {
         taken: Some(p.taken_seconds), offset: Some(p.offset_minutes), place: p.place.as_ref().map(|x| (x.lat, x.lon)),
         caption: p.caption.clone(), favourite: p.favourite, hidden: p.hidden, trashed: None, id: Some(id), facts,

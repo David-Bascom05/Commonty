@@ -6410,7 +6410,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
         // the editor's picture through its tools, and its looks, as the app answers them
-        "look" => WALK_LOOK.draw(&[0; 32], &serde_json::from_value(action["recipe"].clone()).unwrap_or_default(), || Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(walk_screen(commonty_photos_core::pack::Size::Screen))?, (6048, 4024))), || true).map(|n| json!({ "n": n })),
+        what @ ("look" | "graph" | "auto") => WALK_LOOK.ask(what, &[0; 32], &serde_json::from_value(action["recipe"].clone()).unwrap_or_default(), action, || Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(walk_screen(commonty_photos_core::pack::Size::Screen))?, (6048, 4024))), || true),
         "filters" if action["id"].is_null() => commonty_app_photos::photos_filters::general(action, &WALK_LOOKS),
         "filters" => commonty_app_photos::photos_filters::of_photo(action, &WALK_LOOKS, (6048, 4024), || Ok(walk_screen(commonty_photos_core::pack::Size::Screen).clone()), &WalkSeen),
         "crop" => commonty_app_photos::photos_crop::crop(action, &commonty_photos_render::Looked::new((6048, 4024), || photo(&format!("walk/s/{}", action["id"].as_str().unwrap_or(""))).map(|p| p.0))),

@@ -9266,17 +9266,17 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
-          }
-          {
-            name = "commonty-ai-runtime";
-            packageId = "commonty-ai-runtime";
-          }
-          {
-            name = "commonty-ai-reading";
-            packageId = "commonty-ai-reading";
           }
           {
             name = "commonty-app-core";
@@ -13163,12 +13163,12 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
-            name = "commonty-photos-remove";
-            packageId = "commonty-photos-remove";
-          }
-          {
             name = "commonty-photos-pieces";
             packageId = "commonty-photos-pieces";
+          }
+          {
+            name = "commonty-photos-remove";
+            packageId = "commonty-photos-remove";
           }
           {
             name = "commonty-photos-select";

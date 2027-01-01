@@ -22,8 +22,8 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
-crate: pub mod fonts
 crate: pub mod find
+crate: pub mod fonts
 crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
@@ -588,14 +588,6 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
-crate::fonts: impl Device
-crate::fonts: impl Device :: pub fn font_bytes(&self, id: &str, weight: u16) -> Result<Vec<u8>, String>
-crate::fonts: impl Device :: pub fn fonts(&self, action: &Value) -> Result<Value, String>
-crate::fonts: impl Device :: pub fn fonts_list(&self) -> Result<Value, String>
-crate::fonts: impl OfSitting for Held
-crate::fonts: impl Shelf for Device
-crate::fonts: pub const OWN: &str
-crate::fonts: pub fn listed(here: impl Fn(&File) -> bool) -> Vec<Value>
 crate::find: #[cfg(any(test, feature = "testing"))] pub fn held_to(d: &Device, app: &str, words: &str, hidden: &[&str])
 crate::find: #[derive(Clone)] pub struct Until
 crate::find: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum How
@@ -658,6 +650,14 @@ crate::find: pub struct Ask :: pub space: String
 crate::find: pub struct Ask :: pub words: String
 crate::find: pub trait Finder: Sync + Send
 crate::find: pub trait Finder: Sync + Send :: fn find(&self, ask: &Ask) -> Result<Found, String>
+crate::fonts: impl Device
+crate::fonts: impl Device :: pub fn font_bytes(&self, id: &str, weight: u16) -> Result<Vec<u8>, String>
+crate::fonts: impl Device :: pub fn fonts(&self, action: &Value) -> Result<Value, String>
+crate::fonts: impl Device :: pub fn fonts_list(&self) -> Result<Value, String>
+crate::fonts: impl OfSitting for Held
+crate::fonts: impl Shelf for Device
+crate::fonts: pub const OWN: &str
+crate::fonts: pub fn listed(here: impl Fn(&File) -> bool) -> Vec<Value>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>

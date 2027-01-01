@@ -27,7 +27,6 @@ crate: pub mod photos_locked
 crate: pub mod photos_look
 crate: pub mod photos_many
 crate: pub mod photos_memories
-crate: pub mod photos_many
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
@@ -381,12 +380,6 @@ crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, o
 crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
 crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_look: impl crate::photos_parts::Part for Looks
-crate::photos_look: #[derive(Default)] pub struct Looks
-crate::photos_look: impl Looks
-crate::photos_look: impl Looks :: pub fn clear(&self)
-crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
-crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
-crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Archive(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)
@@ -417,7 +410,6 @@ crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Me
 crate::photos_memories: pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String>
 crate::photos_memories: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
-crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -478,9 +470,8 @@ crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Fou
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
 crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
-crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
 crate::photos_search: impl Query :: pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], read: impl Fn(&str) -> bool) -> bool
-crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
+crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
 crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
@@ -525,11 +516,10 @@ crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Va
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
 crate::photos_towns: pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)>
 crate::photos_undo: impl OfSitting for Lately
-crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_words: #[derive(Default)] pub struct Held
-crate::photos_words: impl Drop for After<'_>
 crate::photos_words: impl Held
 crate::photos_words: impl Held :: pub fn read(&self) -> RwLockReadGuard<'_, Option<Words>>
+crate::photos_words: impl crate::photos_parts::Part for Held
 crate::photos_words: pub fn again(device: &Device)
 crate::photos_words: pub fn follow(device: &Device)
 crate::photos_words: pub fn for_program(device: &Device, item: &Item) -> Value
@@ -541,7 +531,6 @@ crate::photos_words: pub fn open(device: &Device) -> Arc<Held>
 crate::photos_words: pub fn picture(device: &Device, id: &Id) -> Result<Option<Picture>, String>
 crate::photos_words: pub fn says(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, word: &str) -> bool
 crate::photos_words: pub fn wanting(device: &Device, by: &str) -> Result<Vec<Id>, String>
-crate::photos_words: pub struct After<'a>(pub &'a Device)
 crate::photos_words: pub struct Picture
 crate::photos_words: pub struct Picture :: pub height: u32
 crate::photos_words: pub struct Picture :: pub item: Item

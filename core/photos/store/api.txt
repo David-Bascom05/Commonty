@@ -91,9 +91,9 @@ crate::copies: impl Photos
 crate::copies: impl Photos :: pub fn copied(&self, b: &dyn Blobs, of: &[u8; 32], open: bool) -> Result<Pictures, String>
 crate::copies: impl Photos :: pub fn copy(&mut self, b: &dyn Blobs, of: &[u8; 32], recipe: &Recipe, p: Pictures, now: i64) -> Result<[u8; 32], String>
 crate::copies: impl Photos :: pub fn orphans(&self) -> Vec<[u8; 32]>
-crate::copies: pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String>
-crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String>
-crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize
+crate::copies: pub fn drawn(b: &dyn Blobs, shelf: &dyn Shelf, i: &Item) -> Result<Option<Drawn>, String>
+crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], now: i64) -> Result<bool, String>
+crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, now: i64) -> usize
 crate::copies: pub struct Drawn
 crate::copies: pub struct Drawn :: pub file: Vec<u8>
 crate::copies: pub struct Drawn :: pub pictures: Renditions
@@ -454,6 +454,9 @@ crate::stickers: pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, Strin
 crate::stickers: pub fn keep_style(b: &dyn Blobs, name: &str, words: &Words) -> Result<Kept, String>
 crate::stickers: pub fn picture(b: &dyn Blobs, of: &str) -> Option<Vec<u8>>
 crate::stickers: pub fn read(b: &dyn Blobs) -> Kept
+crate::stickers: pub struct On<'a>
+crate::stickers: pub struct On<'a> :: pub b: &'a dyn Blobs
+crate::stickers: pub struct On<'a> :: pub shelf: &'a dyn commonty_photos_pieces::Shelf
 crate::switches: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Switches(BTreeMap<String, Set>)
 crate::switches: impl Switches
 crate::switches: impl Switches :: pub fn on(&self, key: &str) -> bool
@@ -520,9 +523,6 @@ crate::talk: pub trait Place :: fn get(&self, name: &str) -> Result<Vec<u8>, Str
 crate::talk: pub trait Place :: fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::talk: pub trait Place :: fn signed(&self, name: &str) -> Option<(Key, u64)>
 crate::talk: pub trait Place :: fn version(&self, name: &str) -> Option<String>
-crate::stickers: pub struct On<'a>
-crate::stickers: pub struct On<'a> :: pub b: &'a dyn Blobs
-crate::stickers: pub struct On<'a> :: pub shelf: &'a dyn commonty_photos_pieces::Shelf
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)
@@ -579,6 +579,7 @@ crate::words: impl Words
 crate::words: impl Words :: pub fn adding(&self, lib: &Library, by: &str, read: &[(Item, Text)]) -> Plan
 crate::words: impl Words :: pub fn forget(&mut self, b: &dyn Blobs) -> Result<(), String>
 crate::words: impl Words :: pub fn has(&self, i: &Item, by: &str) -> bool
+crate::words: impl Words :: pub fn holds(&self, id: &Id) -> bool
 crate::words: impl Words :: pub fn leaving(&self, lib: &Library) -> Plan
 crate::words: impl Words :: pub fn line(&self, i: &Item, words: &[String]) -> Option<Found<'_>>
 crate::words: impl Words :: pub fn lines<'a>(&'a self, i: &Item, word: &'a str) -> impl Iterator<Item = usize> + 'a

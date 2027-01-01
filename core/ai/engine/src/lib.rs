@@ -5,7 +5,6 @@
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
-mod form;
 pub mod graph;
 pub mod net;
 pub mod onnx;

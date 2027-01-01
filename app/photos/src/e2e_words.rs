@@ -102,7 +102,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     let album = "a".repeat(32);
     ask(json!({ "do": "albumNew", "album": album, "name": "Bills", "ids": [] }));
     ask(json!({ "do": "albumAdd", "album": album, "ids": [receipt] }));
-    let some = Grant { write: false, albums: Some(vec![album]) };
+    let some = Grant { write: false, edit: false, albums: Some(vec![album]) };
     assert!(of(receipt, &some).is_ok() && of(secret, &some).is_err());
     assert_eq!((listed("total", &some), listed("garden", &some)), (1, 0));
 
