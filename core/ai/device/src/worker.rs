@@ -145,7 +145,7 @@ fn shut_in_with<const N: usize>(files: [&Path; N]) -> Result<[Vec<u8>; N], Strin
 
 fn faces(files: &FaceFiles) -> Result<Ready, String> {
     let [finder, points, numbers] = shut_in_with([&files.finder, &files.points, &files.numbers])?;
-    Ready::open(&files.id, &finder, &points, &numbers, files.known, models::cores())
+    Ready::open(&files.id, &finder, &points, numbers, files.known, models::cores(), Arc::default())
 }
 
 fn reader(files: &TextFiles, stop: &Arc<AtomicBool>) -> Result<Reader, String> {

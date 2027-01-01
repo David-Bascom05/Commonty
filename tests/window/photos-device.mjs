@@ -34,7 +34,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const who = people ? ["Ada", "", "Bo", "", "Cy", "", ""].map((name, n) => ({ key: hex(700 + n, 32), name, n, hidden: false, photos: all.filter((e, k) => !e.media && (k + n * 3) % (4 + n) === 0).map((e) => e.id) })) : [];
   const placed = (id, p) => { const k = parseInt(id.slice(0, 16), 16), at = who.filter((x) => x.photos.includes(id)).indexOf(p); return { x: 0.08 + at * 0.2 + (k % 5) * 0.01, y: 0.3 + (k % 3) * 0.06, w: 0.12, h: 0.16 }; };
   let pairs = people ? [[0, 5], [1, 6], [2, 3]].map((p) => p.map((n) => who[n].key)) : [];
-  const model = { on: people, looks: !phone, chosen: "a1", here: false, seen: 0, of: 3000, getting: { got: 120e6, size: 268e6 }, wifi: false, failed: null,
+  const model = { on: people, looks: true, own: !phone, chosen: "a1", here: false, seen: 0, of: 3000, getting: { got: 120e6, size: 268e6 }, wifi: false, failed: null,
     models: [{ id: "a1", name: "AuraFace", size: 260694151 }, { id: "b2", name: "SFace", size: 38696353 }] };
   const dev = (window.__dev = { model, who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };

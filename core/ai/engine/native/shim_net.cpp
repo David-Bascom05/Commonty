@@ -36,7 +36,8 @@ struct Net {
     // the weights in the order they came in, for a picture of any size; and how many of them this one has asked for
     std::vector<ggml_tensor *> kept;
     size_t asked = 0;
-    std::vector<std::pair<ggml_tensor *, const float *>> given;
+    struct Given { ggml_tensor * to; const float * from, * by; int64_t parts; };
+    std::vector<Given> given;
     // each stays where it is: a step holds its address
     std::deque<Way> ways;
     std::deque<Ends> ends;
@@ -340,15 +341,16 @@ int ce_net_begin(Net * n, int things) {
     return 0;
 }
 
-// `data` stays the caller's, until ce_net_ready; none for one that is here from before, which is to be of the same shape
-int ce_net_weight(Net * n, const float * data, const int64_t * ne) {
+// `data` stays the caller's, until ce_net_ready; none for one that is here from before, which is to be of the same shape.
+// `by`: each of as many equal parts of them times one number, or none. The caller's too
+int ce_net_weight(Net * n, const float * data, const int64_t * ne, const float * by, int64_t parts) {
     if (!data) {
         if (n->asked >= n->kept.size() || !std::equal(ne, ne + 4, n->kept[n->asked]->ne)) return -1;
         n->made.push_back(n->kept[n->asked++]);
         return (int) n->made.size() - 1;
     }
     ggml_tensor * t = ggml_new_tensor_4d(n->weights, GGML_TYPE_F32, ne[0], ne[1], ne[2], ne[3]);
-    n->given.emplace_back(t, data);
+    n->given.push_back({t, data, by, parts});
     n->kept.push_back(t);
     n->made.push_back(t);
     return (int) n->made.size() - 1;
@@ -446,7 +448,12 @@ int ce_net_ready(Net * n, const int * out, int count) {
     if (!n->given.empty()) {
         n->held = ggml_backend_alloc_ctx_tensors(n->weights, n->cpu);
         if (!n->held) return 1;
-        for (auto & [t, from] : n->given) ggml_backend_tensor_set(t, from, 0, ggml_nbytes(t));
+        for (const auto & g : n->given) {
+            float * to = (float *) g.to->data;
+            const int64_t each = ggml_nelements(g.to) / (g.by ? g.parts : 1);
+            if (!g.by) std::memcpy(to, g.from, ggml_nbytes(g.to));
+            else for (int64_t i = 0; i < each * g.parts; ++i) to[i] = g.from[i] * g.by[i / each];
+        }
         n->given.clear();
     }
     if (n->asked != 0 && n->asked != n->kept.size()) return 1;
