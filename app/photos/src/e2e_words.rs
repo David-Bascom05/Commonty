@@ -149,6 +149,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     assert!(wanting(&d, MODEL).is_err() && picture(&d, &id(letter)).is_err() && d.photos(&json!({ "do": "words", "id": letter })).is_err());
     d.unlock(pin().as_ref().map(|s| s.as_str())).unwrap();
     assert_eq!(found("turned"), [letter], "there after a lock");
+    assert_eq!(ask(json!({ "do": "words", "id": letter }))["edit"]["turns"], 1, "with the edit its places are in");
     forget(&d).unwrap();
     assert!(found("turned").is_empty() && files(&d) == 0);
 }

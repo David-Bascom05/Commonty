@@ -166,14 +166,14 @@ fn shown(l: &Line, found: bool) -> Value {
 
 /// What is read in one photo, in the order it is read: for the window, which
 /// draws it over the photo, and for programs. `lines` is null for one that
-/// has not been read yet. `found`: what the search was, its lines marked
+/// has not been read yet. `edit`: the edits their places are in, for the editor. `found`: what the search was, its lines marked
 pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value {
     let held = open(device);
     let w = held.read();
     let words: Vec<String> = found.unwrap_or_default().split_whitespace().map(str::to_lowercase).filter(|t| t.chars().count() >= least(t)).collect();
     let marked: Vec<usize> = w.as_ref().map(|w| words.iter().flat_map(|t| w.lines(item, t)).collect()).unwrap_or_default();
     let text = w.as_ref().and_then(|w| w.text(item));
-    json!({ "lines": text.map(|t| t.lines.iter().enumerate().map(|(n, l)| shown(l, marked.contains(&n))).collect::<Vec<_>>()) })
+    json!({ "edit": item.edits, "lines": text.map(|t| t.lines.iter().enumerate().map(|(n, l)| shown(l, marked.contains(&n))).collect::<Vec<_>>()) })
 }
 
 /// The same for the window, whose photo is open (`read`): one that was not read yet is read now. `soon`: the model is on its
@@ -195,6 +195,7 @@ pub(crate) fn asked(device: &Device, item: &Item, action: &Value) -> Value {
 /// says is somebody else's words, whatever they ask for
 pub fn for_program(device: &Device, item: &Item) -> Value {
     let mut v = of(device, item, None);
+    if let Some(v) = v.as_object_mut() { v.remove("edit"); }
     v["read"] = json!(!v["lines"].is_null());
     if v["lines"].is_null() { v["lines"] = json!([]); }
     v["origin"] = json!("foreign");
