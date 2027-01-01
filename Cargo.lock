@@ -3259,13 +3259,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-photos-remove"
+name = "commonty-photos-pieces"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "commonty-photos-core",
- "commonty-photos-select",
- "flate2",
+ "commonty-fonts",
+ "fast_image_resize",
+ "image",
  "serde",
  "serde_json",
 ]
@@ -3283,12 +3282,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-photos-pieces"
+name = "commonty-photos-remove"
 version = "0.1.0"
 dependencies = [
- "commonty-fonts",
- "fast_image_resize",
- "image",
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "flate2",
  "serde",
  "serde_json",
 ]
@@ -3349,6 +3349,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-photos-core",
+ "image",
+]
+
+[[package]]
 name = "commonty-photos-types"
 version = "0.1.0"
 dependencies = [
@@ -3358,14 +3366,6 @@ dependencies = [
  "moxcms",
  "png",
  "rawler",
-]
-
-[[package]]
-name = "commonty-photos-testing"
-version = "0.1.0"
-dependencies = [
- "commonty-photos-core",
- "image",
 ]
 
 [[package]]

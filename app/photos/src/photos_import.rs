@@ -133,7 +133,7 @@ impl Pending {
     }
     fn upload(&self, bytes: Vec<u8>, id: Option<[u8; 32]>, (with, copy_of): Links, now: i64) -> Upload {
         let f = &self.found;
-        let facts = Facts { people: f.people.clone(), archived: f.archived, bare: f.once && f.bare, with, copy_of, import: f.once.then(|| From { export: f.export.clone(), at: 0 }) };
+        let facts = Facts { people: f.people.clone(), archived: f.archived, bare: f.once && f.bare, with, copy_of, import: f.once.then(|| From { export: f.export.clone(), at: 0 }), ..Facts::default() };
         Upload { name: f.name.clone(), bytes, from: Some(f.from.clone()), modified: f.modified,
             given: Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, id, offset: f.offset, hidden: f.hidden, trashed: f.trashed.then_some(now), facts } }
     }

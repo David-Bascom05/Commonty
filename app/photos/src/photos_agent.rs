@@ -473,7 +473,7 @@ mod tests {
         assert!(ask("a", &Grant::read_only(), Request::PhotosFavourite { ids: hex.clone(), on: false }).is_err());
         // archived, it is still a photo to a program, and it needs the right to sort
         assert!(ask("a", &Grant::read_only(), Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
-        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
+        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).unwrap()["changed"], 1);
         let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
         assert_eq!((listed(None), listed(Some("timeline")), listed(Some("archive"))), (4, 3, 1));
@@ -483,7 +483,7 @@ mod tests {
         // another program, one the person trashed, and a grant of other albums
         assert!(ask("b", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..3].to_vec() }).is_err());
-        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &Grant::read_only(), Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert_eq!(trashed(), 3, "nothing was restored");
         assert_eq!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).unwrap()["changed"], 1);
