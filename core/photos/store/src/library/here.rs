@@ -44,6 +44,8 @@ impl Photos {
         for i in &ids {
             let Some(item) = shown(i) else { continue };
             names.insert(original(&item.content));
+            // what moves of it
+            names.extend(self.lib.parts(i).iter().filter_map(|p| self.lib.get(p)).map(|p| original(&p.content)));
             // one with no picture yet has no tile either
             let tiles: Vec<_> = [Size::Grid, Size::Grid2x].iter().filter_map(|s| self.packs.at.get(&at_key(*s, i))).collect();
             if !tiles.is_empty() {
