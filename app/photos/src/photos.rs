@@ -18,6 +18,7 @@ use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
 use crate::photos_search;
+use crate::{photos_many, photos_undo};
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -143,6 +144,7 @@ fn record(name: &str) -> Option<merged::Join> {
     if name.contains(" (conflict from ") { return None; }
     if name.starts_with("photos/e/") { return Some(joined::entry); }
     if name.starts_with(store::DETAILS) { return Some(joined::details); }
+    if name.starts_with(store::collages::DOCS) { return Some(commonty_photos_collage::join); }
     name.starts_with(store::ALBUMS).then_some(joined::album as merged::Join)
 }
 
@@ -258,7 +260,7 @@ pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(
 /// is: sealed on this device, and sent by the next sync.
 pub struct Sending<'a> {
     d: &'a Device,
-    here: bool,
+    pub(crate) here: bool,
     session: Mutex<Option<commonty_storage::client::Direct>>,
     // sessions given up: what was sent in one is not stored, so nothing
     // stored before it is committed (`sources_done`)
@@ -359,7 +361,7 @@ impl Blobs for Sending<'_> {
 // One import's writes at a time (an import, a program's, a backup's): what
 // they place and store is never raced by another's. The library itself is
 // held only to read where a file goes and to commit
-static WRITERS: Mutex<()> = Mutex::new(());
+pub(crate) static WRITERS: Mutex<()> = Mutex::new(());
 /// One writer of the library at a time (imports, the mending pass).
 pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -403,6 +405,14 @@ pub fn read_again(device: &Device) {
 }
 
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
+/// After hiding: the small pictures of what is hidden go. One that could not
+/// go is hidden all the same, and the next pass drops it.
+pub(crate) fn tidied(device: &Device, done: photos_many::What, p: &Shared) {
+    if matches!(done, photos_many::What::Hide(_)) {
+        if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); }
+    }
+}
+
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
@@ -512,7 +522,8 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     let edit = of.and_then(shown_as);
     let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
-        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
+        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id),
+        "collage": of.and_then(store::collages::of) })
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
@@ -773,6 +784,7 @@ impl PhotosExt for Device {
     /// original only where `what` says so. Edits that cannot be read or drawn
     /// now are an error, never the original instead: something may be blurred.
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
+        if action["collage"].is_string() { return crate::photos_collage::file(self, action); }
         if action["what"] == "original" { return self.photos_original(action); }
         self.photos_unlocked()?;
         let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
@@ -785,6 +797,7 @@ impl PhotosExt for Device {
     /// photo is read. Refused here where it is more than a phone can hand on
     fn photos_download_name(&self, action: &Value) -> Result<String, String> {
         self.photos_unlocked()?;
+        if action["collage"].is_string() { return crate::photos_collage::file_name(self, action); }
         let p = photos(self)?.read();
         let i = p.get(&id(action)?, self.hidden_open()).ok_or("no such photo")?;
         if action["what"] != "original" && shown_as(i).is_some() { return Ok(edited_name(&i.name)); }
@@ -918,6 +931,7 @@ impl PhotosExt for Device {
             p.refresh(&b)?;
             return Ok(json!({ "ok": true }));
         }
+        if what.starts_with("collage") || what.starts_with("sticker") { return crate::photos_collage::asked(self, what, action); }
         let shown = self.hidden_open();
         if what == "ahead" {
             // the photos on screen and near it, to fit to the viewer first
@@ -1072,6 +1086,25 @@ impl PhotosExt for Device {
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
+        // one thing to many photos, and what takes the last back (photos_many.rs,
+        // photos_undo.rs): each answers with the word its own undoing needs
+        if matches!(what, "many" | "undo") {
+            let now = commonty_app_device::device::now() as i64;
+            let (done, did, with) = if what == "undo" {
+                let word = action["of"].as_str().ok_or("say what to take back")?;
+                let (back, ids) = photos_undo::take(self, word)?;
+                let did = photos_many::each(&p, &b, back, &ids, now);
+                if did.error.is_some() { photos_undo::left(self, word, back, ids.into_iter().filter(|i| !did.changed.contains(i)).collect()); }
+                (back, did, None)
+            } else {
+                let ids = checked(&p.read(), action, shown)?;
+                let what = photos_many::What::of(action["what"].as_str().unwrap_or_default(), action["on"].as_bool().unwrap_or(true))?;
+                (what, photos_many::many(&p, &b, what, &ids, now, shown)?, action["with"].as_str())
+            };
+            tidied(self, done, &p);
+            let undo = photos_undo::did(self, done.back(), &did.changed, with);
+            return Ok(json!({ "changed": did.changed.iter().map(hex::encode).collect::<Vec<_>>(), "error": did.error, "undo": undo }));
+        }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
@@ -1080,6 +1113,7 @@ impl PhotosExt for Device {
                 let on = action["on"].as_bool().unwrap_or(true);
                 let now = commonty_app_device::device::now() as i64;
                 let caption = action["text"].as_str().map(str::to_string);
+                if what == "hide" && !on { crate::photos_collage::may_show(&lib, &b, &i)?; }
                 lib.change(&b, &i, now, |l| match what {
                     "favourite" => l.favourite(&i, on),
                     "hide" => l.hide(&i, on),
@@ -1090,6 +1124,7 @@ impl PhotosExt for Device {
                 // in place first, so that a pass making glances meanwhile keeps none of it
                 drop(lib);
                 // (it is hidden all the same: the next pass drops it)
+                if what == "hide" && on { p.write().hide_collages(&b, now)?; }
                 if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
@@ -1383,7 +1418,7 @@ fn reserved(name: &str) -> bool {
 // A new file in `folder`, named as the photo is: only the last part of the
 // name (it may come from another device or an import), numbered if taken
 #[cfg(not(target_os = "android"))]
-fn save_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn save_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let name: String = name.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).take(180).collect();

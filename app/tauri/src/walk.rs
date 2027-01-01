@@ -521,6 +521,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "emoji" => true,
+        "fonts" => what != "get",
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
         // its chats and settings are records on the device; an answer is not
@@ -643,6 +644,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
+        // the list as it is, with none of the large ones here
+        "fonts" => Ok(json!({ "fonts": commonty_app_device::fonts::listed(|f| matches!(f.at, commonty_fonts::Where::Here(_))) })),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
@@ -3170,7 +3173,7 @@ fn desktop() -> Vec<Step> {
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
-        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
+        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && document.querySelector('.ph-act[aria-label=Favourite]').ariaPressed === 'true'"),
         // Back is to the library; the map is opened again for the steps after
         s("PhotoMapBack", "(() => { window.__back = false; document.querySelector('.ph-act[aria-label=Back]').click(); setTimeout(() => { window.__back = Boolean(document.querySelector('.ph-nav button')) && !document.querySelector('.ph-viewer'); __w.click('.ph-nav button', 'Map'); }, 400); })()", "=window.__back && document.querySelector('.ph-map canvas') && document.querySelector('.ph-map-zoom button')"),
         // the way back to it: the same map, where it was left
@@ -6410,7 +6413,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
-        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "many" if action["what"] == "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "changed": action["ids"], "undo": "1" })) }
         "open" | "month" if action["view"] == "hiddenTrash" => {
             let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
             if action["do"] == "month" { return Ok(there); }

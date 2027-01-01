@@ -35,11 +35,14 @@ impl Backend for App {
         let v = (self.answers)(&req)?;
         // a file's bytes follow its size
         Ok(match (&req, v["bytes"].as_str()) {
-            (Request::FilesGet { .. } | Request::GitRunOutput { .. }, Some(b)) => {
+            (Request::FilesGet { .. } | Request::GitRunOutput { .. } | Request::PhotosCollages { .. }, Some(b)) => {
                 Reply::Then(json!({ "size": b.len() }), vec![Box::new(std::io::Cursor::new(b.as_bytes().to_vec()))])
             }
             _ => Reply::Json(v),
         })
+    }
+    fn serve_photos(&self, req: Request, _: &peer::Program, _: &Grant, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        self.serve(req, None, confirm)
     }
     fn service_on(&self, _: Service) -> Result<(), String> {
         if self.off.load(Ordering::SeqCst) { Err("Git is off for programs on this computer. Turn it on in the Commonty app: Settings, Developer settings".into()) } else { Ok(()) }
@@ -291,4 +294,27 @@ fn secrets_and_on_failure_print_the_name_and_the_choice() {
     assert_eq!(said(&["git", "secrets", "tool"]), "DEPLOY_TOKEN\nKEY\n");
     assert_eq!(said(&["git", "on-failure", "tool"]), "default\n");
     assert_eq!(said(&["git", "on-failure", "tool", "stop"]), "stop\n");
+}
+
+#[test]
+fn a_collage_is_made_then_saved_and_never_over_a_file_or_half_asked() {
+    let id = "ab".repeat(16);
+    let back = id.clone();
+    let w = World::new(move |r| Ok(match r {
+        Request::PhotosCollage(c) => { assert!(c.ids.len() == 2 && c.size.as_deref() == Some("a4")); json!({ "id": back }) }
+        Request::PhotosCollages { of: Some(of), kind: Some(k), .. } => { assert!(*of == back && k == "pdf"); json!({ "bytes": "%PDF-1" }) }
+        _ => Value::Null,
+    }));
+    let (a, b) = ("1".repeat(64), "2".repeat(64));
+    let args = ["photos", "collage", &a, &b, "--size", "a4", "--save", "us.pdf"];
+    let o = w.run(&args);
+    assert!(o.status.success() && text(&o.stdout).trim() == id, "{}", text(&o.stderr));
+    assert_eq!(std::fs::read(w.tmp.path().join("us.pdf")).unwrap(), b"%PDF-1");
+    assert_eq!(w.asked(), ["photos.collage", "photos.collages"]);
+    // a second time the file is there: nothing is made that could not be saved
+    assert!(!w.run(&args).status.success() && w.asked().is_empty());
+    assert!(!w.run(&["photos", "collage", &a, "--save", "us.doc"]).status.success() && w.asked().is_empty());
+    // one there is, only saved
+    let o = w.run(&["photos", "collage", "--of", &id, "--save", "us.pdf", "--force"]);
+    assert!(o.status.success() && w.asked() == ["photos.collages"], "{}", text(&o.stderr));
 }
