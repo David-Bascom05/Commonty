@@ -21,9 +21,8 @@ import urllib.request
 
 AGENT = {"User-Agent": "photo-preview-script/1.0"}
 OPEN = re.compile(r"^(cc0|public domain|pd|cc by(-sa)? \d)", re.I)
-# places a family might have gone to, and things it might have pointed a camera at
-PLACES = ["Lisbon", "Kyoto", "Boston", "Iceland", "Zürich", "Prague", "Scotland", "Brittany", "Norway", "Vienna", "Cape Town", "New Zealand", "Venice", "Hamburg", "California", "Taiwan"]
-THINGS = ["cats", "dogs", "birds", "flowers", "food", "beaches", "mountains", "sunsets", "bridges", "trains", "markets", "gardens"]
+# where in the alphabet the quality images are looked at, for a mix of them
+BEGIN = ["Aba", "Amst", "Bar", "Ber", "Brid", "Cas", "Cat", "Dog", "Dub", "Flo", "Gar", "Ice", "Kyo", "Lak", "Lis", "Mar", "Mou", "Nor", "Par", "Por", "Pra", "Rom", "Sco", "Sun", "Ven", "Vie", "Wie", "Zür"]
 
 
 def get(url, tries=6):
@@ -42,11 +41,12 @@ def plain(s, most=60):
 
 
 def commons(most):
-    """Quality images, by search, with the date and place their files say"""
+    """Quality images, by name, with the date and place their files say"""
     ask, seen = [], set()
-    for what, n in [(f'"{p}"', 90) for p in PLACES] + [(t, 30) for t in THINGS]:
-        q = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 50, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size",
-             "iiurlwidth": 1280, "gsrsearch": f'incategory:"Quality images" filetype:bitmap {what}'}
+    for begin in BEGIN:
+        n = most // len(BEGIN) + 1
+        q = {"action": "query", "format": "json", "generator": "categorymembers", "gcmtitle": "Category:Quality images", "gcmtype": "file", "gcmsort": "sortkey", "gcmstartsortkeyprefix": begin, "gcmlimit": 50, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size",
+             "iiurlwidth": 1280}
         ask.append((q, n))
 
     def one(a):
@@ -58,12 +58,12 @@ def commons(most):
                     r = json.loads(get("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({**q, **more})))
                 except Exception as e:
                     r = {"error": str(e)}
-                # its search asks us to come back when it is busy
+                # it asks us to come back when it is busy
                 if "error" not in r:
                     break
                 time.sleep(4 * (turn + 1))
             if "error" in r:
-                print("commons:", q["gsrsearch"], r["error"], file=sys.stderr)
+                print("commons:", q["gcmstartsortkeyprefix"], r["error"], file=sys.stderr)
                 break
             for p in (r.get("query", {}).get("pages", {}) or {}).values():
                 i = (p.get("imageinfo") or [{}])[0]
