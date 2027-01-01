@@ -133,6 +133,7 @@ crate::book_asks: impl Asks :: pub fn failed(&mut self, key: Key, t: u64)
 crate::book_asks: impl Asks :: pub fn heard_from(&mut self, key: &Key) -> bool
 crate::book_asks: impl Asks :: pub fn held_back(&mut self, key: Key, t: u64)
 crate::book_asks: impl Asks :: pub fn know(&mut self, boxes: &[Key], missing: &[Key], t: u64)
+crate::book_asks: impl Asks :: pub fn meet(&mut self, key: Key, t: u64)
 crate::book_asks: impl Asks :: pub fn next(&self) -> Option<u64>
 crate::book_asks: impl Asks :: pub fn round(&self, boxes: &[Key]) -> Vec<Key>
 crate::book_asks: pub const AT_ONCE: usize
@@ -506,6 +507,7 @@ crate::noise: pub type FromHandler = std::sync::Arc<dyn Fn(&[u8], std::net::Sock
 crate::noise: pub type Handler = std::sync::Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>
 crate::observe: impl Observer
 crate::observe: impl Observer :: pub fn new(me: Key) -> Observer
+crate::observe: impl Observer :: pub fn news(&self) -> bool
 crate::observe: impl Observer :: pub fn note(&self, key: Key, addr: SocketAddr, t: u64)
 crate::observe: impl Observer :: pub fn statements(&self, t: u64, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Vec<Statement>
 crate::observe: pub const SEEN_FOR: u64

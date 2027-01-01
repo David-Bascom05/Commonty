@@ -249,7 +249,7 @@ impl Certificate {
         if self.commit!=*blake3::hash(bytes).as_bytes() || self.namespace!=e.namespace || self.signer!=e.signer
             || self.protected!=e.protected || self.requirement_list!=e.requirement_list || (self.requirement_list.is_none() && self.requirements!=e.requirements) || self.bindings!=e.bindings || self.assignment_epoch!=e.assignment_epoch{return Err(bad());}
         if !e.protected && (e.bootstrap_anchors.is_empty() || e.bootstrap_anchors.iter().any(|anchor|
-            !self.bindings.contains(anchor) || !self.receipts.iter().any(|receipt|receipt.authority==anchor.authority))) {return Err(bad());}
+            !self.bindings.iter().any(|b|b.same_box(anchor)) || !self.receipts.iter().any(|receipt|receipt.authority==anchor.authority))) {return Err(bad());}
         Ok(())
     }
     pub fn verify_for_envelope(&self,bytes:&[u8])->Result<(),Error>{
