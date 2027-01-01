@@ -32,7 +32,6 @@ export const sharedPhoto = {
     const drawLikes = (now) => {
       heart.hidden = !now.say;
       heart.ariaPressed = String(now.liked);
-      heart.classList.toggle("here", now.liked);
     };
     const keep = act("Save to my Photos", "plus", async () => {
       const e = list[at];
@@ -64,7 +63,7 @@ export const sharedPhoto = {
       at = i;
       eye.ends(list[at - 1], list[at + 1]);
       if (!other) return;
-      said.textContent = `${when(e.taken, false)} · ${e.by}`;
+      said.textContent = `${e.by} · ${when(e.taken, false)}`;
       said.title = `Added by ${e.by}`;
       keep.hidden = e.by === "You";
       stopVideo?.();

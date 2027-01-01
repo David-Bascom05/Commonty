@@ -38,7 +38,8 @@
 .ph-cannot { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
 .ph-cannot .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .ph-info-in { max-width: 960px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
-/* who added it, in the bar */
+/* who added it, in the bar, and whether the person likes it */
+.ph-bar .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy-deep); }
 .ph-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--head-ink); font-size: 14px; }
 .ph-facts { display: flex; flex-direction: column; gap: 14px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }

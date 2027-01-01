@@ -64,7 +64,7 @@ test("the arrows go through the whole album, photos and videos, each with its ow
 
 test("who added it is shown, and what its camera says once the details are looked at", async () => {
   const page = await open("1", { sharedDetails: { camera: "Z 6", bytes: 9, shot: { aperture: 2 } } });
-  assert.ok(page.eye.actions[1].textContent.endsWith("Ann"));
+  assert.ok(page.eye.actions[1].textContent.startsWith("Ann"));
   assert.ok(page.words().includes("Ann"));
   assert.ok(!page.asked.some((a) => a.do === "sharedDetails"), "the original is not read before");
   page.look();
