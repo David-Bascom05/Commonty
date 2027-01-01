@@ -3,7 +3,7 @@
 //! screen's. What the stages are given is its light, and not the screen's
 //! picture of it.
 use crate::{light::Picture, Photo};
-use commonty_photos_types::{open_or_inside, Light};
+use commonty_photos_types::{open_or_inside, Gain, Light};
 use image::RgbImage;
 
 /// The photo, for its edit to be drawn: whole, or `side` on its longer side,
@@ -22,16 +22,17 @@ pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String> {
 /// Upright and as a screen shows it, of a file that is so once it is opened
 pub(crate) fn opened(original: &[u8]) -> Result<RgbImage, String> { screens(&commonty_photos_types::open(original)?) }
 
-fn screens(photo: &commonty_photos_types::Photo) -> Result<RgbImage, String> {
+pub(crate) fn screens(photo: &commonty_photos_types::Photo) -> Result<RgbImage, String> {
     let (w, h) = photo.size();
     RgbImage::from_raw(w, h, photo.srgb()).ok_or_else(|| "a picture".into())
 }
 
-/// The same of every file, and whether it holds more than that: a raw file
+/// The same of every file, whether it holds more than that, and what
+/// of it is brighter than white: a raw file
 /// shows its camera's picture, and is developed for an edit
-pub(crate) fn seen(original: &[u8]) -> Result<(RgbImage, bool), String> {
+pub(crate) fn seen(original: &[u8]) -> Result<(RgbImage, bool, Option<Gain>), String> {
     use commonty_photos_core::{kept, raw};
-    if raw::is_raw(kept::sniff(original)) { return Ok((crate::edit::source(original)?, true)); }
+    if raw::is_raw(kept::sniff(original)) { return Ok((crate::edit::source(original)?, true, None)); }
     let photo = commonty_photos_types::open(original)?;
-    Ok((screens(&photo)?, !photo.is_screens()))
+    Ok((screens(&photo)?, !photo.is_screens(), crate::hdr::of(original, &photo)))
 }

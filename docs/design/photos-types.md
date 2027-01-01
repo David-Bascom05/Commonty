@@ -229,3 +229,40 @@ JPEG, PNG, TIFF (16 bits) or AVIF, its longer side no more than asked. Programs 
   where: who passes a copy on does not pass on a place without knowing.
 
 HEIC is not written yet, which macOS could do.
+
+## HDR on a screen
+
+Only the open photo is drawn brighter than the page. The picture a window is given for
+it, whole (`fit`) or as the pieces of a zoom (`Deep::piece`), is a JPEG with the photo's
+gain map beside it (`gain.rs`); an engine that does not know it draws the plain one. The
+grid's tiles have none. So nothing in the page asks what a screen can, and there is one
+picture, not two.
+
+- A JPEG's own gain map is used. HEIC, AVIF, JPEG XL, PNG and TIFF whose light goes past
+  white (PQ, HLG, linear) get one made of it (`Gain::of`).
+- An edited photo has its edit's (`hdr::through`), and what hides something hides it there.
+- A whole picture made smaller carries the map as it is: in the measurement it cost
+  no more than the differences between runs.
+- A photo added before this has its plain picture until its pictures are made again; its
+  zoom has the HDR part at once.
+- Not yet: Apple's own gain map in HEIC and JPEG, and one inside HEIC or AVIF.
+- A gain map with a colour of its own for each place is read in the photo's space and
+  laid on a picture in sRGB, which shifts a strong colour a little.
+
+What each web view does with it. "Said" is its maker's own text, "seen" is tried here,
+and "open" is neither:
+
+| Web view | HDR in an `<img>` | |
+|---|---|---|
+| WebKitGTK (Linux) | no | WebKit turns HDR display on for macOS 26, iOS and visionOS alone (`PlatformEnableCocoa.h`; `PlatformEnableGlib.h` names none). It draws the plain picture |
+| WKWebView (macOS, iOS) | from 26 | said for Safari 26 on both; that the same holds in an app's web view is open |
+| WebView2 (Windows) | open | its engine is Chromium. Here Chromium 159 knows `dynamic-range-limit` and decodes the file; brighter than white can't be seen without an HDR screen |
+| Android's WebView | open, and not as it is | Android 14 shows HDR only in a window whose colour mode is `COLOR_MODE_HDR`, which the app does not set |
+
+Sources: [WebKit's flags](https://github.com/WebKit/WebKit/tree/main/Source/WTF/wtf),
+[Safari 26.0](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/),
+[Android](https://developer.android.com/media/grow/ultra-hdr/display).
+
+Left: the switch in Photos' settings (`dynamic-range-limit: standard` on the open photo
+where it is off), Android's colour mode while such a photo is open, and a look at each on
+a real HDR screen.

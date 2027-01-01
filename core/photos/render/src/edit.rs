@@ -38,7 +38,7 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { Ok(crate::hdr::kept(original, recipe, made(original, recipe, None)?, commonty_photos_types::Space::Srgb)) }
 
 /// The same of a smaller picture of the photo, whose original is `whole`.
-pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { made(picture, recipe, Some(whole)) }
+pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { Ok(crate::hdr::kept(picture, recipe, made(picture, recipe, Some(whole))?, commonty_photos_types::Space::Srgb)) }
 
 fn made(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<Vec<u8>, String> {
     let img = drawn(original, recipe, whole)?;
