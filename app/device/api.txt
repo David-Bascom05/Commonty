@@ -821,11 +821,11 @@ crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub name: String
 crate::notify: pub fn kept_secret(device: &[u8; 32], kept: &Value) -> Option<Zeroizing<[u8; 32]>>
-crate::notify: pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value
-crate::notify::phone: pub fn again(on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>)
+crate::notify: pub fn store(device: &[u8; 32], secret: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value
+crate::notify::phone: pub fn again(settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>)
 crate::notify::phone: pub fn forget()
 crate::notify::phone: pub fn public_for(service: &str, on: &dyn Fn(&str) -> bool) -> Option<String>
-crate::notify::phone: pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
+crate::notify::phone: pub fn refresh(device: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
 crate::notify::phone: pub fn set_names(prefix: String, names: Names)
 crate::on_tv: #[derive(Clone)] pub struct Shelf
 crate::on_tv: #[derive(Clone)] pub struct Shelf :: pub list: Arc<Listed>

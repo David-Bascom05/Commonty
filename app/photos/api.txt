@@ -240,6 +240,7 @@ crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
+crate::photos_news: impl OfSitting for Waiting
 crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
 crate::photos_on_tv: impl TvApp for TvPhotos
 crate::photos_on_tv: impl TvPhotos
