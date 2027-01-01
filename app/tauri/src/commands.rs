@@ -723,7 +723,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("add") => {
             let _ = &app;
             device.photos_unlocked()?;
-            let files = commonty_app_device::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
+            let files = phone_files()?.into_iter().map(|(n, b)| (n, b, 0)).collect();
             device.photos_add(files)
         }
         // a photo as edited, or its original where that was picked, or a video
@@ -1284,8 +1284,30 @@ mod sitting_tests {
 }
 
 // a phone's picker gives a file's bytes, all in memory
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 const PHONE_MOST: usize = 500 << 20;
+#[cfg(target_os = "android")]
+fn phone_files() -> Result<Vec<(String, Vec<u8>)>, String> {
+    commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })
+}
+
+#[cfg(test)]
+mod phone_limits {
+    // `pick_files` takes bytes. A bare number there reads like megabytes, and
+    // every photo was refused for being over 500 bytes: each limit has a name
+    #[test]
+    fn a_phone_s_limit_is_a_named_number_of_bytes() {
+        let source = include_str!("commands.rs");
+        let call = concat!("android::pick", "_files(");
+        let limits: Vec<&str> = source.split(call).skip(1).filter_map(|rest| rest.split(')').next()).collect();
+        assert!(!limits.is_empty());
+        for limit in limits {
+            let name = limit.rsplit("::").next().unwrap_or(limit);
+            assert!(name.chars().all(|c| c.is_ascii_uppercase() || c == '_'), "a phone may pick at most {limit} bytes: give the limit a name");
+        }
+        assert_eq!(super::PHONE_MOST, 500 * 1024 * 1024);
+    }
+}
 
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused
@@ -1307,7 +1329,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let _ = (&app, folders);
-            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+            return device.upload_bytes(phone_files()?, to);
         }
     }
     let _ = &app;
