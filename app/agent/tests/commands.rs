@@ -104,6 +104,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "album-remove") => json!({ "do": "photos.albumRemove", "album": album, "ids": [photo] }),
         ("photos", "trash") => json!({ "do": "photos.trash", "ids": [photo] }),
         ("photos", "restore" | "hide") => json!({ "do": format!("photos.{verb}"), "ids": [photo] }),
+        ("photos", "archive") => json!({ "do": "photos.archive", "ids": [photo], "on": true }),
         ("photos", "favourite") => json!({ "do": "photos.favourite", "ids": [photo], "on": true }),
         ("computer", "list") => json!({ "do": "computers.list" }),
         // the login ssh asks the app to sign

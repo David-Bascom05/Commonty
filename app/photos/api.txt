@@ -234,6 +234,7 @@ crate::photos_locked: pub trait PhotosLockedExt
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Archive(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Hide(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Restore

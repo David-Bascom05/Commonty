@@ -21,7 +21,7 @@ const stands = {
     export const month = async (view, m) => globalThis.page.months[m] ?? []; export const again = () => {};
     export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
-    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+    export const ARCHIVED = 16; export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,

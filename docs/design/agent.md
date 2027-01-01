@@ -95,6 +95,7 @@ photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
 photos.restore { ids }                       only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }
+photos.archive { ids, on }
 photos.hide   { ids }                        asks every time
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app

@@ -43,10 +43,13 @@ impl Item {
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
 
+    /// The one alone, nothing copied: every view asks it of every photo
+    pub fn archived(&self) -> bool { self.other.get("archived") == Some(&Value::Bool(true)) }
+
     pub fn facts(&self) -> Facts {
         Facts {
             people: self.people().map(str::to_string).collect(),
-            archived: self.other.get("archived") == Some(&Value::Bool(true)),
+            archived: self.archived(),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
         }
@@ -62,6 +65,13 @@ impl Item {
 }
 
 impl Library {
+    /// Out of the timeline, or back in it. Hidden ones are not in it anyway:
+    /// whether they are archived is as it was before they were hidden.
+    pub fn archive(&mut self, id: &[u8; 32], on: bool) -> Result<(), String> {
+        let f = Facts { archived: on, ..self.get(id).ok_or("no such photo")?.facts() };
+        self.set_facts(id, &f)
+    }
+
     pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String> {
         self.items.get_mut(&hex::encode(id)).ok_or("no such photo")?.set_facts(f);
         Ok(())
@@ -98,6 +108,28 @@ mod tests {
             i.other.insert("with".into(), w);
             assert_eq!(i.facts().with, None);
         }
+    }
+
+    #[test]
+    fn archived_is_out_of_the_timeline_and_nowhere_else() {
+        let mut l = Library::default();
+        for n in 1..=3 { l.add(item(n, i64::from(n))).unwrap(); }
+        let ids = |l: &Library, v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
+        l.favourite(&[1; 32], true).unwrap();
+        l.archive(&[1; 32], true).unwrap();
+        assert_eq!((ids(&l, View::Timeline), ids(&l, View::Archive), ids(&l, View::Favourites)), (vec![2, 3], vec![1], vec![1]));
+        assert!(l.entries(View::Archive)[0].flags & crate::index::ARCHIVED != 0);
+        // hidden or in Trash, it is there alone; back from there it is archived still
+        l.hide(&[1; 32], true).unwrap();
+        assert_eq!((ids(&l, View::Archive), ids(&l, View::Hidden)), (vec![], vec![1]));
+        l.hide(&[1; 32], false).unwrap();
+        l.trash(&[1; 32], 9).unwrap();
+        assert_eq!((ids(&l, View::Archive), ids(&l, View::Trash)), (vec![], vec![1]));
+        l.restore(&[1; 32]).unwrap();
+        assert_eq!(ids(&l, View::Archive), [1]);
+        l.archive(&[1; 32], false).unwrap();
+        assert_eq!((ids(&l, View::Timeline), ids(&l, View::Archive)), (vec![1, 2, 3], vec![]));
+        assert!(l.get(&[1; 32]).unwrap().other.is_empty());
     }
 
     #[test]

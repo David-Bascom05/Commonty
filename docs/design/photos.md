@@ -1386,7 +1386,7 @@ by hand the best is one the person would have kept in nine of ten.
 
 ## Archive: the spec
 
-Decided with David 2027-01-01, not built.
+Decided with David 2027-01-01. Built, but for Clutter and what waits for memories (below).
 
 - **Archive takes a photo out of the timeline and out of memories, and nowhere else.** It stays in search,
   in its albums and with whoever it is shared, and on a page of its own, Archive. It is no secret:
@@ -1403,6 +1403,14 @@ Decided with David 2027-01-01, not built.
 - Agents and the CLI: `photos.archive`, with the permission that sorting into albums has.
 
 **Done when** 1,000 photos are archived at one press and back with one Undo, each shown within a tenth of a second.
+
+**As built**: `Library::archive` sets the fact; the timeline leaves archived ones out, and the view
+Archive has them alone. Everything else still counts them: search, the map, albums, Favourites,
+Files, and "All photos" kept on a device. A hidden photo is never archived; one that was archived
+and is hidden shows in Hidden alone. Many at once is `photos_many.rs`, whose Undo takes back only
+those it changed. The page takes the photos out of the grid before the device has written them
+(`photos.js`, `without`), and draws the grid as the device has it once it is done.
+`photos.list { view: "archive" }` and `commonty photos list --archived` list them.
 
 ## Exporting the library: the spec
 
@@ -1675,6 +1683,7 @@ photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
 photos.restore { ids }                                                     only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }
+photos.archive { ids, on }
 photos.hide    { ids }                                                     asks every time
 photos.exportAll                                                           asks every time
 ```
