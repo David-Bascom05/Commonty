@@ -167,3 +167,4 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
 | A name lost by two devices at once | `photos_what_two_devices_say_of_people_at_once_is_all_kept` |
 | A program reads names without leave | `photos_a_program_has_names_only_with_leave_and_never_numbers` |
 | A hidden person is named somewhere | `photos_a_hidden_person_is_named_nowhere_and_their_photos_stay` |
+| A face that was blurred or drawn over is seen in a circle | `photos_a_face_that_was_covered_is_in_no_circle` |

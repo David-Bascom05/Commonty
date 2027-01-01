@@ -172,14 +172,20 @@ fn person(shown: &Shown, said: &mut People, key: &str) -> Result<Id, String> {
     Ok(id)
 }
 
-// the picture of a person: the face the user chose, or the clearest
-fn cover(s: &State, g: &Group) -> Option<Spot> {
-    let chosen = g.who.as_ref().and_then(|w| s.said.cover(w)).filter(|c| s.shown.photos(g).contains(&c.photo));
-    chosen.or_else(|| g.faces.first().map(|f| s.shown.seen[*f].spot.clone()))
+/// Whether a circle may show a face out of this photo. Circles are cut from it as it was taken, so never from one with
+/// something drawn or blurred on it: that may be to cover the face
+fn open(lib: &commonty_photos_store::Photos, photo: &str) -> bool {
+    commonty_photos_core::fingerprint::parse(photo).and_then(|i| lib.get(&i, false)).is_some_and(|i| i.edits.as_ref().is_none_or(|e| e.markup.is_empty()))
 }
 
-fn card(s: &State, g: &Group) -> Value {
-    json!({ "key": s.shown.key(g), "name": g.who.as_ref().map(|w| s.said.name(w)).unwrap_or_default(), "count": s.shown.photos(g).len(), "cover": cover(s, g) })
+// the picture of a person: the face the user chose, or the clearest
+fn cover(s: &State, lib: &commonty_photos_store::Photos, g: &Group) -> Option<Spot> {
+    let chosen = g.who.as_ref().and_then(|w| s.said.cover(w)).filter(|c| s.shown.photos(g).contains(&c.photo) && open(lib, &c.photo));
+    chosen.or_else(|| g.faces.iter().map(|f| &s.shown.seen[*f].spot).find(|f| open(lib, &f.photo)).cloned())
+}
+
+fn card(s: &State, lib: &commonty_photos_store::Photos, g: &Group) -> Value {
+    json!({ "key": s.shown.key(g), "name": g.who.as_ref().map(|w| s.said.name(w)).unwrap_or_default(), "count": s.shown.photos(g).len(), "cover": cover(s, lib, g) })
 }
 
 fn hidden(s: &State, g: &Group) -> bool { g.who.as_ref().is_some_and(|w| s.said.hidden(w)) }
@@ -233,39 +239,47 @@ pub fn ask(device: &Device, what: &str, a: &Value) -> Result<Value, String> {
     match what {
         "people" => {
             let s = state(device)?;
+            let lib = library_of(device)?;
+            let lib = lib.read();
             let hide = a["hidden"].as_bool().unwrap_or(false);
             // who has a name stands first, each by how many photos they are in
             let (mut all, rest): (Vec<&Group>, Vec<&Group>) = on_page(&s, hide).partition(|g| is_named(&s, g));
             all.sort_by_cached_key(|g| (std::cmp::Reverse(s.shown.photos(g).len()), g.who.as_ref().map(|w| s.said.name(w).to_lowercase())));
             all.extend(rest);
-            Ok(json!({ "people": all.into_iter().map(|g| card(&s, g)).collect::<Vec<_>>(), "questions": questions(&s).len(),
+            Ok(json!({ "people": all.into_iter().map(|g| card(&s, &lib, g)).collect::<Vec<_>>(), "questions": questions(&s).len(),
                 "hidden": s.shown.groups.iter().filter(|g| hidden(&s, g)).count() }))
         }
         "person" => {
             let s = state(device)?;
+            let lib = library_of(device)?;
+            let lib = lib.read();
             let key = text(a, "key")?;
             let key = if s.said.0.contains_key(key) { s.said.root(key) } else { key.to_string() };
             let g = s.shown.group(&key).ok_or("nobody is here any more")?;
-            let mut c = card(&s, g);
+            let mut c = card(&s, &lib, g);
             c["hidden"] = json!(hidden(&s, g));
             Ok(c)
         }
         // who is in one photo, for its details
         "peopleIn" => {
             let s = state(device)?;
+            let lib = library_of(device)?;
+            let lib = lib.read();
             let p = text(a, "id")?;
             let all = s.shown.groups.iter().filter(|g| !hidden(&s, g) && (is_named(&s, g) || s.shown.photos(g).len() >= SHOWN));
             Ok(json!(all.filter_map(|g| {
                 let f = g.faces.iter().map(|f| &s.shown.seen[*f]).find(|f| f.spot.photo == p);
                 if f.is_none() && !s.shown.photos(g).iter().any(|x| *x == p) { return None; }
-                let mut c = card(&s, g);
-                c["cover"] = f.map_or_else(|| c["cover"].clone(), |f| json!(f.spot));
+                let mut c = card(&s, &lib, g);
+                if let Some(f) = f.filter(|f| open(&lib, &f.spot.photo)) { c["cover"] = json!(f.spot); }
                 Some(c)
             }).collect::<Vec<_>>()))
         }
         "peopleSame" => {
             let s = state(device)?;
-            Ok(json!(questions(&s).into_iter().map(|(x, y)| json!({ "one": card(&s, x), "two": card(&s, y) })).collect::<Vec<_>>()))
+            let lib = library_of(device)?;
+            let lib = lib.read();
+            Ok(json!(questions(&s).into_iter().map(|(x, y)| json!({ "one": card(&s, &lib, x), "two": card(&s, &lib, y) })).collect::<Vec<_>>()))
         }
         "personName" => {
             let (key, name) = (text(a, "key")?, commonty_photos_people::said::named(text(a, "name")?));
@@ -287,6 +301,7 @@ pub fn ask(device: &Device, what: &str, a: &Value) -> Result<Value, String> {
                 Ok(json!({ "key": id }))
             })
         }
+        "personCover" if !open(&library_of(device)?.read(), text(a, "id")?) => Err("something is drawn on that photo: choose another".into()),
         "personCover" => say(device, |shown, said| {
             let id = person(shown, said, text(a, "key")?)?;
             let photo = BTreeSet::from([text(a, "id")?.to_string()]);
