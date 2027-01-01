@@ -27,6 +27,7 @@ import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
+import { day, heading as monthName } from "./said.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -381,7 +382,6 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
@@ -637,7 +637,7 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${when(e.taken, false)}`;
+        b.ariaLabel = `Photo, ${day(e)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
@@ -1216,8 +1216,10 @@ export const photoSettings = {
   },
 };
 
-// Import: an Ente library and Google Photos (its Takeout export). What to import
-// is picked in the system's dialog; the Ente key is optional and only used
+// Import: an Ente library, Google Photos (its Takeout export) and a library
+// Commonty exported. What to import
+// is picked in the system's dialog, Takeout's parts as they were downloaded;
+// the Ente key is optional and only used
 // for this import (photos_import.rs)
 export const photoImport = {
   frame: "app",
@@ -1225,24 +1227,57 @@ export const photoImport = {
   render() {
     const ask = (action, pin) => invoke("photos", { action, pin: pin ?? null });
     const picked = (label) => el("span", { className: "ph-picked", text: label });
-    const folders = picked(""), records = picked(""), dump = picked(""), takeout = picked("");
+    const folders = picked(""), records = picked(""), dump = picked(""), takeout = picked(""), own = picked("");
     const key = el("input", { type: "password", className: "ph-input", id: "ente-key", autocomplete: "off", placeholder: "Optional", ariaLabel: "Ente master key" });
     const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
     const status = el("p", { className: "ph-status" });
     const failures = el("ul", { className: "ph-failures" });
-    const runBox = el("section", { className: "ph-card ph-run wide fill", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures);
+    const trash = el("c-toggle", { label: "Photos in Google's trash", checked: false });
+    const partner = el("c-toggle", { label: "Photos a partner shared", checked: true });
+    const stop = el("button", { type: "button", className: "ph-btn", text: "Stop", onclick: () => ask({ do: "importStop" }).then(show, fail) });
+    const runBox = el("section", { className: "ph-card ph-run wide", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures, el("div", { className: "ph-tools" }, stop));
+    const last = el("section", { className: "ph-card ph-outcome wide", hidden: true });
+    // what came in, what did not and why; its lines only where there is something to say
+    const count = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    const drawLast = (o) => {
+      last.hidden = !o;
+      if (!o) return;
+      const line = (label, text, names) => [el("div", { className: "ph-line" }, el("span", { text: label }), el("span", { className: "ph-picked", text })), names?.length && el("ul", { className: "ph-failures" }, ...names.map((n) => el("li", { text: n })))];
+      const told = ([name, why]) => `${name}: ${why}`;
+      last.replaceChildren(el("h2", { text: "Last import" }), ...[
+        o.files && line("In the export", count(o.files, "file", "files")),
+        line("Imported", count(o.came, "file", "files")),
+        o.already && line("Already here", count(o.already, "file", "files")),
+        o.copies && line("The same photo again, in an album", count(o.copies, "file", "files")),
+        o.albums && line("Albums", o.albums.toLocaleString()),
+        o.trash && line("Left in Google's trash", count(o.trash, "file", "files")),
+        o.partner && line("Left out, a partner's", count(o.partner, "file", "files")),
+        o.missing.length && line("Missing", count(o.missing.length, "part", "parts"), o.missing),
+        o.broken.length && line("Not read to the end", count(o.broken.length, "part", "parts"), o.broken.map(told)),
+        o.noFile && line("In none of the parts", count(o.noFile, "photo", "photos"), o.noFileNames),
+        o.bare && line(o.missing.length || o.broken.length ? "Google's details not found yet" : "Without Google's details", count(o.bare, "file", "files")),
+        o.lockedShown && line("Locked in Google, shown here", count(o.lockedShown, "photo", "photos")),
+        o.failed && line("Not imported", count(o.failed, "file", "files"), o.failures.map(told)),
+        o.left && line("Not reached when it was stopped", count(o.left, "file", "files")),
+        o.elsewhere && line("Of other Google apps", count(o.elsewhere, "file", "files")),
+      ].flat().filter(Boolean), ...(o.again && (o.missing.length || o.broken.length || o.noFile || o.bare || o.failed || o.left) ? [el("div", { className: "ph-tools" }, btn("Try again", () => begin({ do: "importAgain" })))] : []));
+    };
     let polling = 0;
     const show = (st) => {
       folders.textContent = st.folders.length ? st.folders.join(", ") : "None";
       records.textContent = st.records ?? "None";
       dump.textContent = st.dump ?? "None";
-      takeout.textContent = st.takeout ?? "None";
+      own.textContent = st.own?.length ? st.own.join(", ") : "None";
+      takeout.textContent = st.takeout?.length ? st.takeout.join(", ") : "None";
+      if (!st.running) drawLast(st.outcome);
+      else last.hidden = true;
+      stop.hidden = !st.running && !st.waiting;
       // a long path cut short says itself whole on hover
-      for (const p of [folders, records, dump, takeout]) p.title = p.textContent;
-      runBox.hidden = !st.running && !st.total && !st.stage;
+      for (const p of [folders, records, dump, takeout, own]) p.title = p.textContent;
+      runBox.hidden = !st.running && !st.waiting && (!st.stage || (st.stage === "Done" && Boolean(st.outcome)));
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
-      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}${st.waiting ? `, ${st.waiting.toLocaleString()} to go on by itself` : ""}` : "";
+      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()}${st.total ? ` of ${st.total.toLocaleString()}` : ""}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}${st.waiting ? `, ${st.waiting.toLocaleString()} to go on by itself` : ""}` : "";
       failures.replaceChildren(...st.failures.map((f) => el("li", { text: f })));
       clearTimeout(polling);
       if (st.running || st.stage === "Reading files") polling = setTimeout(refresh, 500);
@@ -1252,25 +1287,33 @@ export const photoImport = {
     const start = (source) => {
       const k = source === "ente" ? key.value.trim() : "";
       key.value = "";
-      ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
+      begin({ do: "importStart", source, trash: trash.checked, partner: partner.checked }, k);
+    };
+    const begin = (action, k) => {
+      ask(action, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
     };
     const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
     const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);
-    return el("div", { className: "ph-page ph-full" }, side("import"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("import"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
-      el("div", { className: "ph-cards import" }, card("Ente",
+      el("div", { className: "ph-cards import" }, card("Google Photos",
+        row("Takeout export", takeout, btn("Choose files", () => pick("takeout")), btn("Choose folder", () => pick("takeoutFolder"))),
+        el("div", { className: "ph-line" }, trash), el("div", { className: "ph-line" }, partner),
+        el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
+      card("Ente",
         row("Originals", folders, btn("Choose folders", () => pick("folders"))),
         row("Records", records, btn("Choose file", () => pick("records"))),
         row("Database dump", dump, btn("Choose file", () => pick("dump"))),
         el("label", { className: "ph-line", htmlFor: "ente-key" }, el("span", { text: "Master key, for albums, captions and places" }), key),
         el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
-      card("Google Photos",
-        row("Takeout export", takeout, btn("Choose folder", () => pick("takeout"))),
-        el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true))),
-      runBox)));
+      card("Commonty",
+        row("Exported library", own, btn("Choose zips", () => pick("own")), btn("Choose folder", () => pick("ownFolder"))),
+        el("p", { text: "Photos others shared with you come in as your own copies." }),
+        el("div", { className: "ph-tools" }, btn("Import from Commonty", () => start("own"), true))),
+      runBox, last)));
   },
 };
 

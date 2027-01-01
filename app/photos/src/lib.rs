@@ -7,6 +7,8 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_added_away;
 #[cfg(all(test, unix))]
+mod e2e_takeout;
+#[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_tv;
@@ -30,13 +32,18 @@ pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
+pub mod photos_dates;
+pub mod towns;
 pub mod photos_draft;
+#[cfg(not(target_os = "android"))]
+pub mod photos_export;
 pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_import_own;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
