@@ -36,6 +36,7 @@ pub mod hooks;
 pub mod instance;
 pub mod invites;
 pub mod kept;
+pub mod metered;
 pub mod net;
 pub mod notes;
 pub mod notify;

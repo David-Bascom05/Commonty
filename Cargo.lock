@@ -1508,7 +1508,10 @@ name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
+ "commonty-ai-faces",
  "commonty-ai-runtime",
+ "image",
+ "libc",
  "rustix",
  "serde",
  "serde_json",
@@ -1528,11 +1531,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-ai-reading"
+name = "commonty-ai-faces"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "image",
  "serde",
- "serde_json",
+ "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]
@@ -1585,7 +1592,6 @@ dependencies = [
  "commonty-app-projects",
  "commonty-app-translate",
  "commonty-app-updater",
- "commonty-calendar",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
@@ -1626,7 +1632,6 @@ dependencies = [
  "gtk",
  "hex",
  "image",
- "jiff 1.1.0",
  "minisign",
  "num-bigint 0.5.1",
  "objc2-app-kit",
@@ -1803,6 +1808,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
  "zstd",
 ]
@@ -2151,7 +2158,9 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
- "commonty-ai-reading",
+ "commonty-ai-device",
+ "commonty-ai-faces",
+ "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
@@ -2160,6 +2169,7 @@ dependencies = [
  "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-import",
+ "commonty-photos-people",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-shared-take",
@@ -2173,7 +2183,9 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
+ "ureq",
  "zeroize",
 ]
 
@@ -3158,6 +3170,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-people"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -3176,15 +3196,16 @@ dependencies = [
 name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-keys",
  "commonty-accounts-testing",
  "commonty-accounts-worker",
- "commonty-ai-reading",
  "commonty-photos-codecs",
  "commonty-photos-core",
+ "commonty-photos-people",
  "commonty-photos-render",
  "commonty-storage",
  "commonty-storage-media",

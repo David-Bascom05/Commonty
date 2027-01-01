@@ -4,13 +4,13 @@
 //   addAct({ title: "Collage", icon: "grid", most: 200, does: ({ ids }) => go("photoCollage", { ids }) });
 "use strict";
 
-const ALL = ["timeline", "favourites", "search", "hidden"];
+const ALL = ["timeline", "favourites", "search", "person", "hidden"];
 const acts = [];
 
 // `title`, `icon`: words and a kit icon, or `(entries) => ` either, when they
 //   follow what is selected;
 // `views`: where it is offered, of "timeline", "favourites", "search",
-//   "hidden", "trash", "hiddenTrash" or a view of one's own. Left out: all but
+//   "person" (one's photos), "hidden", "trash", "hiddenTrash" or a view of one's own. Left out: all but
 //   the two of Trash;
 // `least`, `most`: how many photos it takes, 1 and no end when left out. With
 //   fewer or more it stands there and cannot be pressed;
@@ -28,8 +28,8 @@ export function addAct({ title, icon, views = ALL, least = 1, most = Infinity, b
 }
 
 // those of a view, for many photos or for the one shown; a search is one
-// whatever was typed
-const of = (view) => acts.filter((a) => a.views.includes(view.startsWith("search/") ? "search" : view));
+// whatever was typed, and a person whoever it is
+const of = (view) => acts.filter((a) => a.views.includes(/^(search|person)\//.exec(view)?.[1] ?? view));
 export const actsFor = (view) => of(view).filter((a) => a.many);
 export const actsForOne = (view) => of(view).filter((a) => a.one && a.least <= 1);
 export const fits = (a, n) => n >= a.least && n <= a.most;

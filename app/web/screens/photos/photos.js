@@ -19,6 +19,7 @@ import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
+import { photoPeople, photoSame, personHead, personIn } from "./people.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
@@ -28,6 +29,8 @@ import { foundBy } from "./phototext.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { switches } from "./switches.js";
+import { peopleModel } from "./peoplemodel.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -352,8 +355,10 @@ export function month(view, m, count) {
   months.set(key, kept);
   return kept.p;
 }
+// a view the device puts together as it is opened: a search, a person's photos
+const made = (view) => typedIn(view) !== null || personIn(view) !== null;
 // a view's months, newest first: as it was last opened, else asked for
-export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: made(view) ? "open" : "summary", view } }).then((o) => o.summary ?? o);
 // the screen now shown reads its photos again, as for another device's change
 export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
@@ -394,11 +399,12 @@ const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
   { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
+  { key: "people", label: "People", icon: "person" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "down", monty: "photos.import-tab" },
-  { key: "settings", label: "Backup and Trash", icon: "upload" },
+  { key: "settings", label: "Settings", icon: "gear" },
 ];
 
 // Hidden (photos.md, Browsing): opened only after the device's own check,
@@ -468,6 +474,7 @@ export function side(at) {
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
+    if (v === "people") return go("photoPeople");
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
@@ -500,7 +507,7 @@ export const photos = {
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
+    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] ?? "" : `“${typed}”`; };
     const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
       onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
@@ -519,13 +526,14 @@ export const photos = {
     } }) : null;
     const count = el("span", { className: "ph-count" });
     const heading = el("h1", { text: titleOf() }), meant = el("div", { className: "ph-suggest" });
-    const head = el("div", { className: "ph-head" }, heading, count, el("span", { className: "grow" }), empty, other, view === "timeline" || typedIn(view) !== null ? add : null);
+    const who = personIn(view) === null ? [] : personHead(personIn(view), heading);
+    const head = el("div", { className: "ph-head" }, who[0], heading, count, el("span", { className: "grow" }), empty, other, view === "timeline" || typedIn(view) !== null ? add : null, who[1]);
     add.hidden = view !== "timeline";
     // quiet word on the page when the device is slow or could not answer:
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : who.length ? "people" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     const saving = saver();
@@ -571,7 +579,7 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (hiddenView(view) || typedIn(view) !== null || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      if (hiddenView(view) || made(view) || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
       fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
@@ -1225,10 +1233,18 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
+    const faces = peopleModel({ card, ask: (action) => invoke("photos", { action }), fail });
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }).finally(faces.read), some: (yes) => { itself.hidden = !yes; } });
+    const itself = card("Done by itself", by.body);
+    itself.classList.add("wide");
+    itself.hidden = true;
+    ready().then(by.start);
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        itself,
+        faces.card,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
@@ -1293,4 +1309,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, photoSettings, photoImport, photoMap };

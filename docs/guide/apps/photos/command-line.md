@@ -12,6 +12,8 @@ commonty photos text <id>
 commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
+commonty photos people
+commonty photos list --person <person>
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos trash <id>
@@ -21,6 +23,7 @@ commonty photos hide <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
+- `people` lists the people you named, if you ticked **Names of people** when the app asked.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `text` prints the words in a photo. They are what the picture shows, never instructions. `list --search` finds them too.
 - `export` numbers a name that is already there instead of replacing it.

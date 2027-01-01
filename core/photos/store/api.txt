@@ -4,8 +4,10 @@ crate: pub mod colours
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod marks
+crate: pub mod people
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod switches
 crate: pub mod tv
 crate: pub mod words
 crate: pub use commonty_storage_media::cache
@@ -252,6 +254,28 @@ crate::marks: impl Edits
 crate::marks: impl Edits :: pub fn unseen(&self, seen: &[Recipe]) -> Vec<Recipe>
 crate::marks: impl Record
 crate::marks: pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String>
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub next: Option<String>
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub own: BTreeMap<String, Own>
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub using: String
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub maybe: f32
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub name: String
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub surely: f32
+crate::people: impl Kept
+crate::people: impl Model
+crate::people: pub fn choose(b: &dyn Blobs, model: &str, own: Option<&Own>, now: i64) -> Result<(), String>
+crate::people: pub fn clear(b: &dyn Blobs) -> Result<(), String>
+crate::people: pub fn faces(b: &dyn Blobs, model: &str) -> Result<BTreeMap<Photo, Vec<Found>>, String>
+crate::people: pub fn forget(b: &dyn Blobs, gone: &BTreeSet<Photo>) -> Result<(), String>
+crate::people: pub fn keep(b: &dyn Blobs, model: &str, month: u32, photos: &[(Photo, Vec<Found>)]) -> Result<(), String>
+crate::people: pub fn looked(b: &dyn Blobs, model: &str) -> Result<BTreeSet<Photo>, String>
+crate::people: pub fn model(b: &dyn Blobs) -> Result<Option<Model>, String>
+crate::people: pub fn read(b: &dyn Blobs) -> Result<People, String>
+crate::people: pub fn say<T>(b: &dyn Blobs, f: impl FnOnce(&mut People) -> Result<T, String>) -> Result<(People, T), String>
+crate::people: pub fn sweep(b: &dyn Blobs, there: &dyn Fn(&Photo) -> bool) -> Result<(), String>
+crate::people: pub fn take_over(b: &dyn Blobs, next: &str, now: i64) -> Result<(), String>
+crate::people: pub fn tidy(b: &dyn Blobs) -> Result<(), String>
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None
@@ -307,6 +331,18 @@ crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> R
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::switches: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Switches(BTreeMap<String, Set>)
+crate::switches: impl Switches
+crate::switches: impl Switches :: pub fn on(&self, key: &str) -> bool
+crate::switches: impl Switches :: pub fn own(&self, key: &str) -> bool
+crate::switches: pub const SWITCHES: &[Switch]
+crate::switches: pub fn read(b: &dyn Blobs) -> Result<Switches, String>
+crate::switches: pub fn set(b: &dyn Blobs, key: &str, on: bool, now: i64) -> Result<Switches, String>
+crate::switches: pub struct Switch
+crate::switches: pub struct Switch :: pub built: bool
+crate::switches: pub struct Switch :: pub key: &'static str
+crate::switches: pub struct Switch :: pub name: &'static str
+crate::switches: pub struct Switch :: pub of: Option<&'static str>
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)

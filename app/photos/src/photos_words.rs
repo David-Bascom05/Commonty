@@ -2,7 +2,9 @@
 //! photo, kept (core/photos/store words.rs), found by the search, and given to
 //! the window and to programs. Which model reads, and when, is not here: who
 //! runs the background look at pictures asks `wanting`, `picture` and `keep`.
-use crate::photos::{library_of, Store};
+use crate::photos::{library_of, parts, Store};
+use crate::photos_after::After;
+use crate::photos_parts::Part;
 use commonty_ai_reading::{fits::fits, Line, Text};
 use commonty_app_device::device::Device;
 use commonty_photos_core::{library::Item, pack::Size};
@@ -12,6 +14,9 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
 type Id = [u8; 32];
+
+/// Its switch in Photos' settings
+pub const KEY: &str = "text";
 
 /// The open library's text; gone with it at a lock.
 #[derive(Default)]
@@ -48,10 +53,20 @@ impl Held {
     }
 }
 
+impl Part for Held {
+    fn locked(&self) { *self.all.write().unwrap_or_else(PoisonError::into_inner) = None; }
+    // (never Hidden's)
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, id: &Id) -> bool { self.read().as_ref().is_some_and(|w| w.holds(id)) }
+}
+
+fn words_of(device: &Device) -> Result<Arc<Held>, String> { Ok(parts(device)?.of::<Held>()) }
+
 /// The photos the model `by` has still to read, the newest first: none of
 /// Hidden, of Trash, or a video
 pub fn wanting(device: &Device, by: &str) -> Result<Vec<Id>, String> {
-    let (held, b) = (crate::photos::words_of(device)?, Store(device));
+    let (held, b) = (words_of(device)?, Store(device));
     held.ready(&b, false)?;
     let p = library_of(device)?;
     let (lib, words) = (p.read(), held.read());
@@ -76,13 +91,15 @@ pub fn picture(device: &Device, id: &Id) -> Result<Option<Picture>, String> {
 /// Keeps what was read, several photos at once: a month is written whole.
 /// One hidden, deleted or edited since its picture was taken is left out
 pub fn keep(device: &Device, by: &str, read: &[(Item, Text)]) -> Result<(), String> {
-    let (held, p) = (crate::photos::words_of(device)?, library_of(device)?);
+    let (held, p) = (words_of(device)?, library_of(device)?);
+    // switched off while it was read
+    if !crate::photos_switches::on(device, KEY) { return Ok(()); }
     held.change(&Store(device), &p, |w, lib| w.adding(lib.library(), by, read))
 }
 
 /// All of it taken away: reading was switched off
 pub fn forget(device: &Device) -> Result<(), String> {
-    let held = crate::photos::words_of(device)?;
+    let held = words_of(device)?;
     let _one = held.one();
     let mut w = Words::default();
     w.forget(&Store(device))?;
@@ -90,31 +107,24 @@ pub fn forget(device: &Device) -> Result<(), String> {
     Ok(())
 }
 
-/// Made before the library is changed, so that it ends after: the text of
-/// what was hidden or deleted is taken out of storage, behind the window. It
-/// is found and given no more from the change itself on
-pub struct After<'a>(pub &'a Device);
-impl Drop for After<'_> {
-    fn drop(&mut self) {
-        let device = self.0;
-        let gone = || -> Result<bool, String> {
-            let (held, p) = (crate::photos::words_of(device)?, library_of(device)?);
-            let (lib, words) = (p.read(), held.read());
-            Ok(words.as_ref().is_some_and(|w| !w.leaving(lib.library()).is_empty()))
-        };
-        if gone().unwrap_or(false) { device.behind("photos", |s| follow(s.device())); }
-    }
+/// The text of what was hidden or deleted is found and given no more from the change itself on (`Words::text`). Here it
+/// leaves memory, and storage behind the window
+pub(crate) fn after(a: &After) -> Result<(), String> {
+    let held = words_of(a.device)?;
+    let some = { let lib = a.lib.read(); held.all.write().unwrap_or_else(PoisonError::into_inner).as_mut().is_some_and(|w| w.let_go(lib.library())) };
+    if some { a.device.behind("photos", |s| follow(s.device())); }
+    Ok(())
 }
 
 /// The same at once. Left undone by a stop, the next unlock does it
 pub fn follow(device: &Device) {
-    let done = || { let (held, p) = (crate::photos::words_of(device)?, library_of(device)?); held.change(&Store(device), &p, |w, lib| w.leaving(lib.library())) };
+    let done = || { let (held, p) = (words_of(device)?, library_of(device)?); held.change(&Store(device), &p, |w, lib| w.leaving(lib.library())) };
     if let Err(e) = done() { eprintln!("photos: the text of photos that are gone stays for now: {e}"); }
 }
 
 /// What other devices read is taken in, and what they hid or deleted leaves
 pub fn again(device: &Device) {
-    match crate::photos::words_of(device).and_then(|h| h.ready(&Store(device), true)) {
+    match words_of(device).and_then(|h| h.ready(&Store(device), true)) {
         Ok(()) => follow(device),
         Err(e) => eprintln!("photos: text in photos not read again: {e}"),
     }
@@ -122,7 +132,7 @@ pub fn again(device: &Device) {
 
 /// Opened for a search; without it the search goes on by all else
 pub fn open(device: &Device) -> Arc<Held> {
-    let held = crate::photos::words_of(device).unwrap_or_default();
+    let held = words_of(device).unwrap_or_default();
     if let Err(e) = held.ready(&Store(device), false) { eprintln!("photos: text in photos not read: {e}"); }
     held
 }

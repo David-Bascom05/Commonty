@@ -7,6 +7,8 @@
 //! none is left behind by an app that is gone.
 use crate::models::{self, Hardware};
 use commonty_ai_engine::Ggml;
+use commonty_ai_faces::models::Wants;
+use commonty_ai_faces::{Face, Faces, Likeness, Picture, Ready};
 use commonty_ai_runtime::backend::{Backend, Done, Event, Flow, Job, LoadSpec};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -23,6 +25,8 @@ pub const FLAG: &str = "--ai-engine";
 const SILENT: Duration = Duration::from_secs(60);
 /// A model read from a slow disk, and a graphics driver preparing for it
 const LOADING: Duration = Duration::from_secs(240);
+/// A picture looked at: every face in it, on a slow computer
+const LOOKING: Duration = Duration::from_secs(60);
 /// What is kept of a start is some 40 MB
 const MOST_START: usize = 512 << 20;
 
@@ -34,6 +38,34 @@ enum Ask {
     Start(usize),
     Run(Job),
     Stop,
+    /// what finds and compares faces, by its files
+    Faces(FaceFiles),
+    /// a picture's width and height, its bytes after this line
+    Look(usize, usize),
+}
+
+/// The files that find faces and tell them apart (commonty-ai-faces): each checked against its hash by whoever asks, or a
+/// person's own
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaceFiles {
+    /// the hash of `numbers`, by which what it makes is known
+    pub id: String,
+    pub finder: PathBuf,
+    pub points: PathBuf,
+    pub numbers: PathBuf,
+    /// None: a person's own file, which is asked itself
+    pub known: Option<(Wants, Likeness)>,
+}
+
+impl Ask {
+    /// how many bytes come after its line
+    fn more(&self) -> usize {
+        match self {
+            Ask::Start(n) => *n,
+            Ask::Look(w, h) => w.saturating_mul(*h).saturating_mul(3),
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,6 +78,9 @@ enum Answer {
     Start(usize),
     Done(Done),
     Failed(String),
+    /// what finds faces is ready, and at what likeness its numbers mean one person, when that is known
+    Ready(Option<Likeness>),
+    Seen(Vec<Face>),
 }
 
 fn send<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
@@ -74,6 +109,21 @@ fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool) -> Result<bool, S
         return Ok(true);
     }
     engine.load(&spec(0, 8_192), path, None).map(|()| false).map_err(|e| e.to_string())
+}
+
+/// The files read, this process shut in, and only then a byte of them taken apart
+fn faces(files: &FaceFiles) -> Result<Ready, String> {
+    let read = |p: &Path| {
+        let file = std::fs::File::open(p).map_err(|e| format!("the model could not be read: {e}"))?;
+        let mut bytes = Vec::new();
+        let most = commonty_ai_engine::onnx::MOST_BYTES as u64;
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, most + 1), &mut bytes).map_err(|e| format!("the model could not be read: {e}"))?;
+        Ok::<_, String>(bytes)
+    };
+    let (finder, points, numbers) = (read(&files.finder)?, read(&files.points)?, read(&files.numbers)?);
+    #[cfg(target_os = "linux")]
+    crate::shut::shut().map_err(|e| format!("the model's process could not be shut in: {e}"))?;
+    Ready::open(&files.id, &finder, &points, &numbers, files.known, models::cores())
 }
 
 /// No crash file of this process. The limit alone does not stop a system that
@@ -111,7 +161,7 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
     // Stop comes while an answer is written, so the input is read beside it
     std::thread::spawn(move || {
         let mut asked = std::io::stdin().lock();
-        while let Some((ask, bytes)) = next(&mut asked, |a| if let Ask::Start(n) = a { *n } else { 0 }) {
+        while let Some((ask, bytes)) = next(&mut asked, Ask::more) {
             match ask {
                 Ask::Stop => heard.store(true, Ordering::SeqCst),
                 ask => {
@@ -125,6 +175,7 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
         std::process::exit(0);
     });
     let engine = Ggml::new();
+    let mut ready: Option<Ready> = None;
     for (ask, bytes) in asks {
         let answer = match ask {
             Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
@@ -148,6 +199,15 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
                 continue;
             }
             Ask::Stop => continue,
+            Ask::Faces(files) => faces(&files).map_or_else(Answer::Failed, |r| {
+                let like = r.likeness();
+                ready = Some(r);
+                Answer::Ready(like)
+            }),
+            Ask::Look(w, h) => {
+                let seen = Picture::new(w, h, &bytes).and_then(|p| ready.as_mut().ok_or("no model is loaded")?.look(&p));
+                seen.map_or_else(Answer::Failed, Answer::Seen)
+            }
         };
         if send(out, &answer).is_err() {
             return 1;
@@ -162,6 +222,8 @@ struct Live {
     answers: Receiver<(Answer, Vec<u8>)>,
     /// the model in it, and whether on the GPU
     model: Option<(String, bool)>,
+    /// what finds faces in it
+    faces: Option<(FaceFiles, Option<Likeness>)>,
 }
 
 impl Live {
@@ -282,7 +344,7 @@ impl Worker {
         });
         let child = Arc::new(Mutex::new(child));
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.clone());
-        Ok(Live { child, stdin, answers, model: None })
+        Ok(Live { child, stdin, answers, model: None, faces: None })
     }
 }
 
@@ -342,6 +404,45 @@ impl Turn<'_> {
                     l.model = Some((sha256.into(), on));
                     Ok(on)
                 }
+                _ => Err("not an answer".into()),
+            }
+        })
+    }
+
+    /// What finds faces, ready; the likeness at which two are one person, None when a person's own file does not
+    /// say. Its process opens no file after them, so another model is another process
+    pub fn faces(&self, files: &FaceFiles) -> Result<Option<Likeness>, String> {
+        let other = self.with(|l| Ok(l.faces.as_ref().is_some_and(|f| f.0 != *files) || l.model.is_some()))?;
+        if other {
+            // (an error ends it)
+            let _ = self.with(|_| Err::<(), _>(String::new()));
+        }
+        self.with(|l| {
+            if let Some((_, like)) = l.faces {
+                return Ok(like);
+            }
+            send(&mut l.stdin, &Ask::Faces(files.clone())).map_err(|e| e.to_string())?;
+            match l.wait(LOADING)? {
+                Answer::Ready(like) => {
+                    l.faces = Some((files.clone(), like));
+                    Ok(like)
+                }
+                _ => Err("not an answer".into()),
+            }
+        })
+    }
+
+    /// The faces of a picture. Never starts a process: one ended since `faces` (a lock) is given no picture
+    pub fn look(&self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String> {
+        // held here too: the other side reads as many bytes as it is told
+        Picture::new(w, h, rgb)?;
+        self.with(|l| {
+            if l.faces.is_none() {
+                return Err("no model is loaded".into());
+            }
+            send(&mut l.stdin, &Ask::Look(w, h)).and_then(|()| l.stdin.write_all(rgb)).and_then(|()| l.stdin.flush()).map_err(|e| e.to_string())?;
+            match l.wait(LOOKING)? {
+                Answer::Seen(f) => Ok(f),
                 _ => Err("not an answer".into()),
             }
         })
