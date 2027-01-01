@@ -63,5 +63,5 @@ crate::theirs: impl Opened
 crate::theirs: impl Opened :: pub fn file<'a>(e: &'a Entry, role: &str) -> Option<&'a SharedFile>
 crate::theirs: impl Opened :: pub fn find(&self, thing: &str) -> Result<&Entry, String>
 crate::theirs: impl Opened :: pub fn read(&self, f: &SharedFile, most: u64) -> Result<Vec<u8>, String>
-crate::theirs: impl Opened :: pub fn shown(&self, app: &str, e: &Entry, most: u64) -> Result<Option<Vec<u8>>, String>
-crate::theirs: impl std::io::Read for Reads<'_>
+crate::theirs: impl Opened :: pub fn shown(self: &Arc<Self>, app: &str, e: &Entry, most: u64) -> Result<Option<Vec<u8>>, String>
+crate::theirs: impl std::io::Read for Reads
