@@ -93,14 +93,23 @@ test("a photo hidden or deleted meanwhile leaves it at once, and the memory when
 test("never again is one press, and then and now offers its place alone", async () => {
   await opened("trips", ["a"]);
   const names = () => stand.menus[0]().map((i) => i.label).filter(Boolean);
-  assert.deepEqual(names(), ["Make an album", "9 to 16 August 2025", "Rome"]);
+  assert.deepEqual(names(), ["Make an album", "Make a collage", "9 to 16 August 2025", "Rome"]);
   stand.menus[0]().find((i) => i.label === "Rome").onpick();
   await settle();
   assert.deepEqual(stand.did.at(-1), { do: "memoryAway", place: { lat: 1, lon: 2, km: 3, name: "Rome" } });
   assert.equal(stand.went.length, 1);
   photoMemory.leave();
   await opened("thenAndNow", ["a"]);
-  assert.deepEqual(names(), ["Make an album", "Rome"]);
+  assert.deepEqual(names(), ["Make an album", "Make a collage", "Rome"]);
+  photoMemory.leave();
+});
+
+test("a collage begins with the memory's photos and its name, and goes back to it", async () => {
+  await opened("trips", ["a", "b"]);
+  stand.menus[0]().find((i) => i.label === "Make a collage").onpick();
+  const [name, params] = stand.went.at(-1);
+  assert.deepEqual([name, params.ids, params.title, params.back.name], ["photoCollage", ["a", "b"], "Rome", "photoMemory"]);
+  assert.ok(params.back.params.key);
   photoMemory.leave();
 });
 

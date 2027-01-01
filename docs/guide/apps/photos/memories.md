@@ -11,7 +11,7 @@ Your device picks the photos itself. Screenshots, receipts, hidden photos and ph
 
 1. Open **Photos** and click a memory. It goes on by itself.
 2. Click the picture to stop it. The arrows go through the photos.
-3. To keep it, click **More**, then **Make an album**.
+3. To keep it, click **More**, then **Make an album** or **Make a collage**.
 
 ## Never see a day or a place again
 

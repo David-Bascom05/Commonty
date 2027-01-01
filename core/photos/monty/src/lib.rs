@@ -30,6 +30,7 @@ pub fn manifest() -> Manifest {
                 vec![item("album", "album")],
                 "photos",
             ),
+            view("photos.collages", "Collages", "Your collages, to open one or make a new one", &["collages", "photo collages"], "photos/collages"),
             view("photos.map", "Map", "Your photos on a map, by where they were taken", &["photo map", "where was this taken"], "photos/map"),
             view("photos.hidden", "Hidden", "Photos you hid, opened only after this device's own check", &["hidden photos", "private photos"], "photos/hidden"),
             view("photos.trash", "Trash", "Photos you deleted, kept for a while, to restore or empty", &["bin", "deleted photos", "recycle bin"], "photos/trash"),
@@ -49,6 +50,9 @@ pub fn manifest() -> Manifest {
             action("photos.make-video", "Make a video", "Make a short video of the best photos from one day to another; it is added to Photos", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Change, "photos.video", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
+            // the member sees the photos it will have first (photos.md, Collages): they are
+            // the ones of photos.list, named here one by one
+            action("photos.collage-make", "Make a collage", "Make a collage of photos the member has been shown, arranged on a page", vec![ids()], Effect::Change, "photos.collage", None, "photos"),
             // agent.md: asks every time. Its undo is Restore in the Trash view,
             // which is not an agent request, so no undo is published
             action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", None, "photos"),
@@ -239,6 +243,10 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.albums", "where are my albums"), p("photos.albums", "albums"),
         p("photos.album", "open the holiday album"), p("photos.album", "go to the Lisbon 2026 album"), p("photos.album", "show me the wedding album"),
         p("photos.album", "that album of the kids"), p("photos.album", "album summer trip"),
+        p("photos.collages", "show my collages"), p("photos.collages", "open collages"), p("photos.collages", "where are my collages"),
+        p("photos.collages", "collages"), p("photos.collages", "photo collages"),
+        p("photos.collage-make", "make a collage of grandma's birthday"), p("photos.collage-make", "make a collage of these photos"),
+        p("photos.collage-make", "put these pictures on one page"), p("photos.collage-make", "a collage of our holiday"), p("photos.collage-make", "turn the selected photos into a collage"),
         p("photos.map", "show my photos on a map"), p("photos.map", "where were my photos taken"), p("photos.map", "open the map"),
         p("photos.map", "photo map"), p("photos.map", "map of my pictures"),
         p("photos.hidden", "open hidden photos"), p("photos.hidden", "show my private photos"), p("photos.hidden", "hidden"),

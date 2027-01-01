@@ -101,6 +101,7 @@ export const photoMemory = {
     const more = iconButton("More", "more");
     import("../../kit/menu.js").then(({ menuButton }) => menuButton(more, () => [
       { label: "Make an album", icon: "folder", onpick: () => addTo(null, list.map((e) => e.id), memory.title).catch(fail) },
+      { label: "Make a collage", icon: "grid", onpick: () => go("photoCollage", { ids: list.map((e) => e.id), title: memory.title, back: { name: "photoMemory", params: p } }) },
       ...(films ? [{ label: "Make a video", icon: "film", onpick: () => film(false) }, { label: "Make a video with music", icon: "music", onpick: () => film(true) }] : []),
       "-", ...never(memory, back)]), fail);
     const film = (music) => { stop(); makeVideo(list.map((e) => e.id), memory.title, music); };

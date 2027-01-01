@@ -12,8 +12,10 @@
 //!   photos/memories-seen   the memories seen lately
 //!   photos/switches        what Photos does by itself, on or off (switches.rs)
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
+//!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
+//!   photos/stickers        the person's own stickers and text styles (stickers.rs)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
 //!
 //! A shared album is a namespace of its own (album.rs).
@@ -27,6 +29,7 @@ pub mod memories;
 pub mod pmtiles;
 pub mod shared;
 pub mod switches;
+pub mod stickers;
 mod turns;
 pub mod tv;
 

@@ -36,6 +36,8 @@ of a day that was put away, and, if it has no place, of a day at a place that wa
 | It comes back on another device | one record for the account; while it cannot be read, or a later version's is in it, there are no memories | `photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back`, `put_away_on_two_devices_apart_both_stay_away`, `what_a_later_version_put_away_is_kept_and_no_memory_is_shown_meanwhile` |
 | A hidden, deleted or archived photo stays in one | worked out anew each time; an open slideshow asks again at every change | `photos_a_memory_never_shows_a_hidden_deleted_or_archived_photo_that_nothing_tidied`, `photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing`, tests/web/photos_memories.test.mjs |
 
+A collage opens in its own page with the memory's photos and name, and goes back to the memory.
+
 A video (app/photos/src/photos_film.rs) is 1080 lines, lying or standing as most of its photos do,
 3.2 seconds a photo. The app draws every picture of it (core/photos/render/src/show.rs); ffmpeg
 only puts them together with the music, contained as it is over a film, and writes into memory,
@@ -47,6 +49,7 @@ so that nothing of it is unsealed on a disk. It is added to Photos. For programs
 | A video is made with a photo hidden, deleted or put away meanwhile | each is looked up again before it is drawn and all at the end; then it is made again without it | `photos_a_video_is_not_made_with_a_photo_hidden_or_put_away_meanwhile` |
 | A blurred part of a photo shows in a video | drawn with its edits, or left out where they can't be read | `photos_a_video_shows_a_photo_with_its_edits_or_not_at_all` |
 | A music file that is none reads other files | only sound formats, in ffmpeg's sandbox | `music_that_names_other_files_is_refused_and_an_error_ends_it` |
+| A collage brings back photos of a day put away | its picture is in no memory | `photos_a_collage_is_in_no_memory` |
 | A program given some albums sees or adds more | memories of their photos alone, and no video | `photos_a_programs_memories_are_of_the_albums_it_was_given_alone` |
 
 ## Measured
@@ -60,7 +63,7 @@ their width, five of them have under 100. A tile is small, so a slight blur does
 
 ## Left open
 
-- The collage, and a small free set of music: for now the music is a file the person picks.
+- A small free set of music: for now the music is a file the person picks.
 - A video is made on Linux alone, where the app finds ffmpeg and can contain it. Elsewhere it is not offered.
 - Nothing tells whether eyes are open: `eyes` (core/photos/render/src/seen.rs) is where a model
   would be asked. Receipts are told by how a tile looks, tried on drawn pictures only.

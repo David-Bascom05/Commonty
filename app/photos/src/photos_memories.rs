@@ -29,8 +29,8 @@ fn keep(lib: &Photos, all: &Looks) -> Result<(), String> { lib.put_local(SEEN, &
 
 // a photo that may be in a memory: no screenshot, no film; Hidden and Trash
 // are not in the timeline, and others' photos are not in the library. Nor one
-// that was archived
-fn may(i: &Item) -> bool { !i.facts().archived && !i.hidden && i.trashed.is_none() && !i.screenshot && i.media != Media::Video as u8 }
+// that was archived, nor a collage: it may have photos of a day put away
+fn may(i: &Item) -> bool { commonty_photos_store::library::collages::of(i).is_none() && !i.facts().archived && !i.hidden && i.trashed.is_none() && !i.screenshot && i.media != Media::Video as u8 }
 
 /// Looks at the photos that were not yet, from the packs of tiles this device
 /// holds. `go` says whether to go on.
