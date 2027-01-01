@@ -143,8 +143,8 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
         assert!(by["people"].as_array().unwrap().len() == 1 && ["x", "y", "w", "h"].iter().all(|k| near(k)), "{by} {faces}");
     }
 
-    // gone with the photo
-    ask(json!({ "do": "trash", "id": id })).unwrap();
+    // gone with the photo it is on
+    ask(json!({ "do": "trash", "id": made })).unwrap();
     d.photos_open_hidden(&pin()).unwrap();
     ask(json!({ "do": "emptyTrash" })).unwrap();
     assert_eq!(stored(), Vec::<String>::new(), "nothing found outlives its photo");

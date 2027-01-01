@@ -92,6 +92,9 @@
   .ph-cmp-facts { font-size: var(--t-xs); }
   .ph-cmp-rows { margin: 4px 12px; }
   .ph-main .ph-clean-body { margin: 0 -4px; }
+  /* its name, then what can be done: more than one row of the timeline holds */
+  .ph-timeline .ph-head.ph-clean-head { flex-wrap: wrap; }
+  .ph-clean-head > h1 { flex: 1 0 40%; }
   .ph-kind { flex-wrap: wrap; gap: 4px 14px; }
   .ph-kind .much { order: 1; flex-basis: 100%; padding-left: 34px; }
 }
