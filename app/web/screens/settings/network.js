@@ -6,31 +6,45 @@
 
 import { el } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
-import { invoke, fail, go, status } from "../../app.js";
+import { invoke, fail, go, status, toast } from "../../app.js";
 
 const ask = (action) => invoke("network", { action });
 
-const whose = (k) => ({ member: "Yours", org: "Organisation", game: "Game server" })[k] ?? k;
+const kind = { org: "Organisation", game: "Game server" };
 
-// one computer, its addresses behind a press
-function computer({ name, v6, v4, hosted }, more) {
+// a section with its heading: badges beside the name, a button at the end
+function section(title, badges, body, button) {
+  const name = el("h2", { text: title }), said = badges.filter(Boolean);
+  const head = said.length ? el("div", { className: "sect-head net-name" }, name, ...said) : name;
+  return el("section", { className: "sect" }, button ? el("div", { className: "sect-head" }, head, el("div", { className: "buttons" }, button)) : head, body);
+}
+
+function address([label, value]) {
+  const words = el("code", { text: value });
+  return el("div", { className: "address" }, el("span", { text: label }), words, el("c-iconbutton", { icon: "copy", label: `Copy ${value}`, size: "small", onclick: async () => {
+    try { await navigator.clipboard.writeText(value); toast("Copied"); } catch { getSelection().selectAllChildren(words); }
+  } }));
+}
+
+// one computer by its short name, the whole one under it, its addresses behind a press
+function computer({ name, v6, v4, hosted }, { meta = name, ...more }) {
   let shown = null;
-  const row = el("c-row", { icon: hosted ? "box" : "laptop", title: name, action: "Addresses", ...more });
+  const row = el("c-row", { icon: hosted ? "box" : "laptop", title: name.split(".")[0], meta, action: "Addresses", ...more });
   row.onaction = () => {
     if (shown) { shown.remove(); shown = null; return; }
-    shown = el("div", { className: "at" }, ...[name, v4, v6].filter(Boolean).map((value) => el("c-codebox", { value })));
+    shown = el("div", { className: "at" }, ...[["Name", name], ["IPv4", v4], ["IPv6", v6]].filter(([, value]) => value).map(address));
     row.after(shown);
   };
   return row;
 }
 
 function network(n) {
-  return el("section", { className: "sect" },
+  const me = `${n.me}.internal`;
+  return section(n.kind === "member" ? "Your network" : n.label,
+    // connected is as it should be, and not said
+    [kind[n.kind] && el("c-badge", { text: kind[n.kind], tone: "grey" }), n.joined ? null : el("c-badge", { text: "Connecting", tone: "amber" })],
     el("div", { className: "card rows" },
-      el("c-row", { icon: n.kind === "game" ? "game" : n.kind === "org" ? "team" : "person", title: n.label,
-        badge: n.joined ? "Connected" : "Connecting", badgeTone: n.joined ? "green" : "amber",
-        meta: n.joined?.system ? `${whose(n.kind)} · through the system, ${n.joined.system}` : whose(n.kind) }),
-      computer({ name: `${n.me}.internal`, v6: n.v6, v4: n.v4 }, { badge: "This device" }),
+      computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", meta: n.joined?.system ? `${me}\nJoined through the system, ${n.joined.system}` : me }),
       // a link is made when something is sent: without one a computer is not down
       ...n.nodes.map((x) => computer(x, x.connected ? { badge: "Connected" } : { badge: "Idle", badgeTone: "grey" }))));
 }
@@ -70,9 +84,8 @@ function forwards(all, done) {
     r.onaction = async () => { try { await ask({ do: "unforward", local: f.local }); done(); } catch (e) { fail(e); } };
     return r;
   });
-  return el("section", { className: "sect" }, el("h2", { text: "Forwards" }),
-    rows.length ? el("div", { className: "card rows" }, ...rows) : null,
-    el("c-button", { label: "Add", icon: "plus", variant: "secondary", size: "small", onclick: () => newForward(done) }));
+  return section("Forwards", [], el("div", { className: "card rows" }, ...(rows.length ? rows : [el("c-empty", { quiet: true, title: "No port is forwarded" })])),
+    el("c-button", { label: "Forward a port", variant: "secondary", size: "small", onclick: () => newForward(done) }));
 }
 
 function systemRow(s, done, title = "Join through the system") {
@@ -111,7 +124,7 @@ export function networkTab() {
     body.replaceChildren(...[
       ...(s.networks.length ? s.networks.map(network) : [none()]),
       s.networks.length || s.forwards.length ? forwards(s.forwards, draw) : null,
-      el("section", { className: "sect" }, el("h2", { text: "This device" }), el("div", { className: "card rows" }, systemRow(s, draw)))].filter(Boolean));
+      section("This device", [], el("div", { className: "card rows" }, systemRow(s, draw)))].filter(Boolean));
   }).catch((e) => { body.replaceChildren(el("section", { className: "sect wide" }, el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: draw }) }))); });
   draw();
   return body;
