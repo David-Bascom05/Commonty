@@ -133,7 +133,7 @@
     "v": 1,
     "app": "0.13.0",
     "commit": "b2c5825ac",
-    "platform": "ios",
+    "platform": "beos",
     "arch": "x86_64",
     "os": "Ubuntu 24.04.3 LTS 6.8.0",
     "kind": "panic",
