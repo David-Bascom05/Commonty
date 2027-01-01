@@ -17,5 +17,19 @@ What is built of "Live Photos and motion photos: the spec" (photos.md), and how.
 
 What can't be read is no mark and no film, and the picture stays as it was.
 
-**Open:** joining as they come in, those already in the library, playing, another moment as the
-photo, effects, saving and sharing.
+## Joining
+
+`Photos::commit` (core/photos/store/src/library.rs) is where every way in ends: phone backup,
+each import, adding by hand. It joins what just came with what is there (`Library::moments`),
+so whichever of the two files comes last makes them one. Nobody has to call anything.
+
+- They stay two entries, and the film's has the link `with` to its picture (facts.rs). So both
+  originals are kept as they came, and a version that doesn't know the link shows two.
+- A film hidden or in Trash by itself is left there. A picture has one film.
+- Those of an earlier version are joined in the background after an unlock (photos_mend.rs).
+  Each short film is asked for its mark, then only the pictures one may belong to, and those
+  named as the ones with a film inside are (`PXL_….MP.jpg`, `MVIMG_…`). Reading every picture
+  would fetch the whole library from a box. So a Samsung's picture that was in the library
+  before is not found: nothing but its file says that it has a film.
+
+**Open:** playing, another moment as the photo, effects, saving and sharing.
