@@ -73,6 +73,31 @@ fn a_refresh_from_a_slow_box_keeps_no_picture_waiting() {
     });
 }
 
+// a storage that was closed, as a lock closes it
+struct Closed;
+impl Blobs for Closed {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("locked".into()) }
+    fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("locked".into()) }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("locked".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("locked".into()) }
+    fn age(&self) -> Option<i64> { None }
+}
+
+// what can't be looked up is not a name that is taken: it was asked for
+// name after name, without an end
+#[test]
+fn an_upload_ends_when_its_storage_closes() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, _) = library(dir.path(), &mem);
+    let (say, ended) = channel();
+    std::thread::spawn(move || {
+        let up = Upload { name: "9.jpg".into(), bytes: commonty_photos_render::sample(64, 48, 9), from: None, modified: T, given: Given::default() };
+        let mut made = commonty_photos_store::library::make(&p.fp_key(), up);
+        let _ = say.send(p.place(&Closed, &mut made).map(drop));
+    });
+    assert_eq!(ended.recv_timeout(HANGS).expect("no end to it"), Err("locked".into()));
+}
+
 #[test]
 fn a_picture_from_a_slow_box_keeps_no_change_and_no_other_picture_waiting() {
     let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
