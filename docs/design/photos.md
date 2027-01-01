@@ -1384,6 +1384,52 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
+## Looking at one photo: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **The photo has the whole window.** The app's header goes. At the top: back, the day and time, and
+  the place under it. Bars and buttons go after two seconds without movement and come back at a tap or
+  a move of the mouse; they stay while the keyboard or a screen reader is in them.
+- **On without end**: swipe, arrows and keys go through the whole of what was opened (the timeline, an
+  album, a search), never stopping at a month.
+- **Gestures on a phone**: down closes, back to the photo's place in the grid; up shows the details;
+  double tap zooms to where the finger was; two fingers zoom and turn back. The photo follows the
+  finger and can be let go half way. While zoomed a swipe moves the photo. Each has a key and a button.
+- **Actions here**: share, add to album, favourite (which shows its state), edit, archive, hide, Trash, with Undo.
+- **A strip of small photos** along the bottom, shown with the bars, to drag along quickly.
+- **The next ones are ready**: the neighbours on both sides are decoded ahead, more in the direction of
+  travel, and given back at once for memory. What shows first is the sharpest there is, never a blur or a
+  spinner for a photo that is on the device.
+- **HDR**: gain maps (Ultra HDR from Pixel and Samsung, Apple's own, ISO 21496-1) and HDR HEIC and AVIF show
+  bright where system, web view and screen can, and as the plain picture everywhere else. Only the open photo, never the
+  grid; a switch in Photos' settings. Where a system's web view can't, the page of the spec says which.
+- One viewer for the library, albums, shared albums, Files and mail; what isn't allowed there is not shown.
+- Less movement, when the system asks for it: no sliding.
+
+**Done when** on a middling laptop and a three-year-old phone the next photo is there within 16 ms in a library of
+100,000, closing lands on the right tile, and each gesture is tried on a touch screen and by keyboard.
+
+## Checked photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **A photo is "checked" when a device of the person read every stored piece of its original from the
+  boxes and each was whole**, by the one check Backups uses. Nothing else counts, and the word
+  "safe" is never said.
+- **It lives in Photos' backup settings and nowhere else** (David, 2027-01-01), so that Photos itself stays
+  clear: no line on the main page, no badge, nothing in a photo's details. There: "41,210 photos checked. 12 are
+  only on this phone." Pressed, it lists which and why: only here, on its way, not yet checked, damaged
+  and being mended, each with the day it was last checked.
+- New photos are checked soon after they are stored, older ones in turn, slowly, in the
+  background, off mobile data and battery. What is damaged is mended from the other pieces, then checked again.
+- The result is kept with the version checked, so a changed or moved file counts as not yet checked.
+- A phone may clear only photos that are checked.
+- That all boxes stand in one home is not said here.
+
+**Done when** any one damaged or missing piece is found and mended in a test, the line never counts a
+photo whose check is older than its stored pieces, and a full round of 100,000 photos says what it costs in traffic.
+
 ## Archive: the spec
 
 Decided with David 2027-01-01. Built, but for Clutter and what waits for memories (below).
