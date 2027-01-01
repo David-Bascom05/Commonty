@@ -66,6 +66,12 @@ crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFi
 crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
+crate::closed: impl Photos
+crate::closed: impl Photos :: pub fn close(&self, c: Closed) -> Result<bool, String>
+crate::closed: impl Photos :: pub fn closed(&self) -> Arc<Closed>
+crate::closed: impl Photos :: pub fn shows_for(&self, id: &[u8; 32]) -> Option<Vec<[u8; 32]>>
+crate::closed: impl Photos :: pub fn turn(&self) -> u64
+crate::closed: impl Photos :: pub fn under(&self) -> BTreeMap<u32, u32>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub recent: Vec<String>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub saved: Vec<Saved>

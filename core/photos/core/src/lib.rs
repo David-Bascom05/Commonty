@@ -4,6 +4,7 @@ pub mod adjust;
 pub mod alike;
 pub mod approval;
 pub mod auto;
+pub mod closed;
 pub mod copies;
 pub mod dates;
 pub mod exif;

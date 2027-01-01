@@ -11,7 +11,7 @@ use commonty_photos_store::library::Locals;
 use commonty_photos_store::{switches::SWITCHES, Blobs, Photos, Shared};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,15 @@ const READS: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 
 /// What is known of the photos' looks; gone from memory with the library at a lock.
 #[derive(Default)]
-pub struct Looks { of: Mutex<Option<Known>>, making: AtomicBool }
+pub struct Looks {
+    of: Mutex<Option<Known>>,
+    making: AtomicBool,
+    // counts what was looked at
+    turn: AtomicU64,
+    // the library and the looks that what shows as one was worked out from;
+    // held while it is, so that an older answer never comes after a newer
+    closed: Mutex<Option<(u64, u64)>>,
+}
 #[derive(Default)]
 struct Known { looks: HashMap<Id, (Look, Stamp)>, closer: BTreeMap<Pair, Closer> }
 // of the pack its tile was in: another tile, another look
@@ -61,7 +69,7 @@ fn keep(l: &Locals, k: &Known) -> Result<(), String> {
     l.put(CLOSER, &k.closer.iter().flat_map(|((a, b), is)| a.iter().chain(b).copied().chain([*is as u8]).collect::<Vec<_>>()).collect::<Vec<_>>())
 }
 
-struct Seen<'a>(&'a HashMap<Id, (Look, Stamp)>);
+pub(crate) struct Seen<'a>(&'a HashMap<Id, (Look, Stamp)>);
 impl similar::Seen for Seen<'_> { fn look(&self, id: &Id) -> Option<&Look> { self.0.get(id).map(|l| &l.0) } }
 
 /// The groups there are by what is known now.
@@ -81,6 +89,7 @@ impl Looks {
         let there = |id: &Id| lib.library().get(id).is_some_and(|i| !i.hidden && i.trashed.is_none());
         known.looks.retain(|id, _| there(id));
         known.closer.retain(|(a, b), _| there(a) && there(b));
+        if (known.looks.len(), known.closer.len()) != had { self.turn.fetch_add(1, Ordering::SeqCst); }
         if (known.looks.len(), known.closer.len()) == had { Ok(()) } else { keep(&lib.locals(), known) }
     }
 
@@ -132,6 +141,7 @@ impl Looks {
                 k.looks.extend(made.into_iter().map(|(id, l)| (id, (l, stamp))));
             }
             new = true;
+            self.turn.fetch_add(1, Ordering::SeqCst);
             keep_now(false)?;
         }
         let pairs = {
@@ -171,8 +181,25 @@ impl Looks {
         Found { series: similar::series(lib.library(), &seen), copies: similar::copies(lib.library(), &known.closer), left }
     }
 
-    /// All of it, here and from the disk.
-    pub fn forget(&self, l: &Locals) -> Result<(), String> {
+    /// `f` once for each library and looks there are, one at a time, while
+    /// it is `wanted`. False where nothing is another.
+    pub(crate) fn closing(&self, lib: &Shared, wanted: impl Fn() -> bool, f: impl FnOnce(&Photos, &Seen) -> Result<bool, String>) -> Result<bool, String> {
+        let mut last = held(&self.closed);
+        let p = lib.read();
+        let now = (p.turn(), self.turn.load(Ordering::SeqCst));
+        if *last == Some(now) || !wanted() { return Ok(false); }
+        let looks = held(&self.of).get_or_insert_with(|| read(&p.locals())).looks.clone();
+        let did = f(&p, &Seen(&looks))?;
+        *last = Some(now);
+        Ok(did)
+    }
+
+    /// All of it, here and from the disk, and the timeline is as it was.
+    pub fn forget(&self, lib: &Photos) -> Result<(), String> {
+        let mut last = held(&self.closed);
+        *last = None;
+        lib.close(Default::default())?;
+        let l = &lib.locals();
         *held(&self.of) = None;
         for name in [LOOKS, CLOSER] { if l.get(name)?.is_some_and(|b| !b.is_empty()) { l.put(name, &[])?; } }
         Ok(())
@@ -180,12 +207,13 @@ impl Looks {
 }
 
 /// Whether the person wants it: never by itself before its switch is on the page.
-fn wanted(device: &Device) -> bool { SWITCHES.iter().any(|s| s.key == SWITCH && s.built) && crate::photos_switches::on(device, SWITCH) }
+pub(crate) fn wanted(device: &Device) -> bool { SWITCHES.iter().any(|s| s.key == SWITCH && s.built) && crate::photos_switches::on(device, SWITCH) }
 
 /// The pass behind the window, for this sitting.
 pub fn pass(device: &Device, lib: &Shared, looks: &Looks, quiet: impl Fn()) {
     let Some(s) = device.this_sitting() else { return };
     if !wanted(device) { return; }
+    crate::photos_series::close(device, lib, looks);
     // asked now and then: a switch is a read of its own
     let asked = Mutex::new((Instant::now(), true));
     let on = || {
@@ -195,7 +223,16 @@ pub fn pass(device: &Device, lib: &Shared, looks: &Looks, quiet: impl Fn()) {
         a.1
     };
     if let Err(e) = looks.make(lib, &Store(device), READS, on, quiet) { eprintln!("photos: looks not kept: {e}"); }
-    if s.now() && !wanted(device) { if let Err(e) = looks.forget(&lib.read().locals()) { eprintln!("photos: looks not deleted: {e}"); } }
+    if s.now() && !wanted(device) { if let Err(e) = looks.forget(&lib.read()) { eprintln!("photos: looks not deleted: {e}"); } }
+    crate::photos_series::close(device, lib, looks);
+}
+
+/// Turned off: nothing of it stays, and the timeline shows every photo.
+pub fn off(device: &Device) -> Result<(), String> {
+    if !crate::photos::used_here(device) { return Ok(()); }
+    crate::photos::with_looks(device, |lib, looks| looks.forget(&lib.read()))?;
+    device.tell_page("photos");
+    Ok(())
 }
 
 /// The groups there are, for the window.
@@ -221,13 +258,13 @@ impl crate::photos_parts::Part for Looks {
 }
 
 #[cfg(all(test, unix, not(target_os = "android")))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use commonty_photos_store::{library::Upload, Added};
     use std::sync::atomic::AtomicUsize;
 
     #[derive(Default)]
-    struct Mem(Mutex<BTreeMap<String, Vec<u8>>>, AtomicUsize);
+    pub(crate) struct Mem(Mutex<BTreeMap<String, Vec<u8>>>, AtomicUsize);
     impl Blobs for Mem {
         fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.1.fetch_add(1, Ordering::SeqCst); held(&self.0).get(n).cloned().ok_or(format!("no {n}")) }
         fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { held(&self.0).insert(n.into(), b.to_vec()); Ok(()) }
@@ -235,7 +272,7 @@ mod tests {
         fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { Ok(held(&self.0).iter().filter(|(n, _)| n.starts_with(p)).map(|(n, b)| (n.clone(), b.len().to_string())).collect()) }
         fn age(&self) -> Option<i64> { Some(0) }
     }
-    const T: i64 = 1_790_000_000;
+    pub(crate) const T: i64 = 1_790_000_000;
 
     // a made-up view of soft hills, seen from `x` further on
     fn view(seed: u32, x: u32, w: u32, h: u32, quality: u8) -> Vec<u8> {
@@ -252,10 +289,10 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&img).unwrap();
         out
     }
-    fn open(dir: &std::path::Path) -> Photos { Photos::open(dir, [1; 32], [2; 32]).unwrap() }
-    struct World { dir: tempfile::TempDir, p: Shared, b: Mem, ids: Vec<Id> }
+    pub(crate) fn open(dir: &std::path::Path) -> Photos { Photos::open(dir, [1; 32], [2; 32]).unwrap() }
+    pub(crate) struct World { pub dir: tempfile::TempDir, pub p: Shared, pub b: Mem, pub ids: Vec<Id> }
     // three of one moment, another view, and the first again as a chat sends it
-    fn world() -> World {
+    pub(crate) fn world() -> World {
         let (dir, b) = (tempfile::tempdir().unwrap(), Mem::default());
         let mut p = open(dir.path());
         let ups: Vec<Upload> = [(view(1, 0, 1600, 1200, 92), T), (view(1, 30, 1600, 1200, 92), T + 2), (view(1, 55, 1600, 1200, 92), T + 4), (view(3, 0, 1600, 1200, 92), T + 5), (view(1, 0, 1000, 750, 75), T + 90_000)]
@@ -264,8 +301,8 @@ mod tests {
         World { dir, p: Shared::new(p), b, ids }
     }
     impl World {
-        fn make(&self, l: &Looks) { l.make(&self.p, &self.b, true, || true, || ()).unwrap(); }
-        fn is(&self, ids: &[Id]) -> Vec<usize> { ids.iter().map(|i| self.ids.iter().position(|j| i == j).unwrap()).collect() }
+        pub(crate) fn make(&self, l: &Looks) { l.make(&self.p, &self.b, true, || true, || ()).unwrap(); }
+        pub(crate) fn is(&self, ids: &[Id]) -> Vec<usize> { ids.iter().map(|i| self.ids.iter().position(|j| i == j).unwrap()).collect() }
     }
 
     #[test]
@@ -309,7 +346,7 @@ mod tests {
         let w = world();
         let l = Looks::default();
         w.make(&l);
-        l.forget(&w.p.read().locals()).unwrap();
+        l.forget(&w.p.read()).unwrap();
         let kept = read(&open(w.dir.path()).locals());
         assert!(kept.looks.is_empty() && kept.closer.is_empty());
         assert_eq!(l.found(&w.p.read()).left, 5);

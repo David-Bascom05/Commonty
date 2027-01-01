@@ -5,11 +5,12 @@
 //!
 //! A device works out a `Look` of each photo from its tile, once. Series and
 //! copies are then found from the looks and what the library knows.
+use crate::copies::original_of;
 use crate::alike::{sharpness, Grey};
 use crate::library::{Item, Library};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-type Id = [u8; 32];
+pub type Id = [u8; 32];
 
 // a look's grey is this many squares a side, its tint this many
 const SIDE: usize = 24;
@@ -133,16 +134,32 @@ impl Seen for HashMap<Id, Look> { fn look(&self, id: &Id) -> Option<&Look> { sel
 pub struct Series { pub ids: Vec<Id>, pub best: Id, pub sure: bool }
 
 // a photo by itself: never Hidden's, Trash's, a part of another or a video
-fn plain(lib: &Library) -> impl Iterator<Item = &Item> { lib.items.values().filter(|i| !i.hidden && i.trashed.is_none() && i.media != 1 && lib.lead(i).is_none()) }
+pub(crate) fn plain(lib: &Library) -> impl Iterator<Item = &Item> { lib.items.values().filter(|i| !i.hidden && i.trashed.is_none() && i.media != 1 && lib.lead(i).is_none()) }
 
-/// The series there are. What the person took out of one is in none, and
-/// what they put in one is in that one (`Library::apart`, `beside`).
+// the original an edited copy is shown with: no shot of its own. None for one
+// that stands by itself, and where the original is not there
+pub(crate) fn copy(lib: &Library, i: &Item) -> Option<Id> {
+    let s = i.stands();
+    if s.apart || s.beside.is_some() { return None; }
+    original_of(i).filter(|o| *o != i.id && lib.get(o).is_some_and(|o| !o.hidden && o.trashed.is_none() && lib.lead(o).is_none() && o.archived() == i.archived()))
+}
+// the one the person put it beside; beside a copy is beside its original
+pub(crate) fn beside(lib: &Library, i: &Item) -> Option<Id> {
+    let to = i.stands().beside?;
+    Some(lib.get(&to).and_then(|t| copy(lib, t)).unwrap_or(to)).filter(|t| *t != i.id)
+}
+
+/// The series there are. What the person took out of one is in none, what
+/// they put in one is in that one (`Stands`), and edited copies are left out:
+/// they are with their originals (closed.rs).
 pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series> {
-    let mut all: Vec<&Item> = plain(lib).filter(|i| !i.screenshot && !i.stands().apart).collect();
+    let mut all: Vec<&Item> = plain(lib).filter(|i| copy(lib, i).is_none()).collect();
     all.sort_by_key(|i| (i.taken, i.id));
     struct Open<'a> { of: Vec<&'a Item>, sure: bool }
     let (mut open, mut done): (Vec<Open>, Vec<Open>) = (Vec::new(), Vec::new());
-    for i in all.iter().copied().filter(|i| i.stands().beside.is_none()) {
+    for i in all.iter().copied().filter(|i| beside(lib, i).is_none()) {
+        // by itself, unless something is put beside it
+        if i.screenshot || i.stands().apart { done.push(Open { of: vec![i], sure: true }); continue; }
         let (still, over): (Vec<Open>, Vec<Open>) = open.into_iter().partition(|o| i.taken - o.of[o.of.len() - 1].taken <= NEXT && i.taken - o.of[0].taken <= LONGEST);
         open = still;
         done.extend(over);
@@ -161,10 +178,10 @@ pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series> {
     done.extend(open);
     // put in by hand: with that one, wherever it is now, and then it is sure
     let mut by: BTreeMap<Id, usize> = done.iter().enumerate().flat_map(|(n, o)| o.of.iter().map(move |i| (i.id, n))).collect();
-    let mut wait: Vec<&Item> = all.iter().copied().filter(|i| i.stands().beside.is_some()).collect();
+    let mut wait: Vec<&Item> = all.iter().copied().filter(|i| beside(lib, i).is_some()).collect();
     loop {
         let before = wait.len();
-        wait.retain(|i| match i.stands().beside.and_then(|w| by.get(&w).copied()) {
+        wait.retain(|i| match beside(lib, i).and_then(|w| by.get(&w).copied()) {
             Some(n) => { done[n].of.push(i); by.insert(i.id, n); false }
             None => true,
         });
@@ -179,7 +196,8 @@ pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series> {
 /// The one to show for the others: what the person put on top, else a
 /// favourite, else an edited one, else the one with the better faces and the
 /// sharper picture.
-pub fn best(of: &[&Item], seen: &impl Seen) -> Id {
+pub fn best(of: &[&Item], seen: &impl Seen) -> Id { best_of(of, seen, |i| i.favourite).unwrap_or_default() }
+pub(crate) fn best_of(of: &[&Item], seen: &impl Seen, loved: impl Fn(&Item) -> bool) -> Option<Id> {
     let sharpest = of.iter().filter_map(|i| seen.look(&i.id)).map(|l| l.sharp).fold(0.0, f32::max);
     let score = |i: &Item| {
         let sharp = seen.look(&i.id).map_or(0.0, |l| if sharpest > 0.0 { l.sharp / sharpest } else { 1.0 });
@@ -188,9 +206,9 @@ pub fn best(of: &[&Item], seen: &impl Seen) -> Id {
         sharp + seen.faces(&i.id).map_or(0.0, |f| 1.5 * f.open + 0.5 * f.turned - if f.cut { 0.5 } else { 0.0 })
     };
     of.iter().max_by(|a, b| {
-        (a.stands().top, a.favourite, a.edits.is_some()).cmp(&(b.stands().top, b.favourite, b.edits.is_some()))
+        (a.stands().top, loved(a), a.edits.is_some()).cmp(&(b.stands().top, loved(b), b.edits.is_some()))
             .then(score(a).total_cmp(&score(b))).then((b.taken, b.id).cmp(&(a.taken, a.id)))
-    }).map_or([0; 32], |i| i.id)
+    }).map(|i| i.id)
 }
 
 /// Two entries that may be one picture, to be looked at closer (`same`).

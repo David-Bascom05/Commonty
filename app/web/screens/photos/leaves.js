@@ -7,6 +7,12 @@ export const ARCHIVED = 16;
 export const kept = (entries) => entries.length > 0 && entries.every((e) => e.flags & ARCHIVED);
 export const archiveWords = (entries) => (kept(entries) ? "Put back in the timeline" : "Archive");
 
+// the photos entries stand for: a closed series (series.js) is all of its own
+export const every = (entries) => entries.flatMap((e) => e.of ?? [e.id]);
+// What to compare of those selected: several closed series one after another,
+// each by itself; else all of them together
+export const groupsOf = (entries) => (entries.length && entries.every((e) => e.of) ? entries.map((e) => ({ ids: e.of, best: e.id })) : [{ ids: every(entries) }]);
+
 // whether photos are in this view still once that is done to them
 export const stays = (what, view, on) => (what === "favourite" ? view !== "favourites" || on : what === "archive" && view !== "timeline" && view !== "archive");
 

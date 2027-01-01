@@ -278,6 +278,8 @@ pub struct Photos {
     gone: Arc<RwLock<HashMap<String, u64>>>,
     fp_key: [u8; 32],
     locals: Arc<Locals>,
+    // what shows as one in the timeline (closed.rs)
+    pub(crate) closed: crate::closed::Held,
     lib: Shared<Library>,
     packs: Shared<Packs>,
     stamps: Shared<BTreeMap<String, String>>,
@@ -752,7 +754,7 @@ impl Photos {
             local.lib.take(i.item.clone());
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.item.id), (0, i));
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), closed: Arc::default(), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -1533,14 +1535,15 @@ impl Photos {
     fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
+        let all = self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
             View::Timeline => !i.hidden && i.trashed.is_none() && !i.archived(),
             View::Archive => !i.hidden && i.trashed.is_none() && i.archived(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
             View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
-        }).map(core::entry).collect()
+        }).map(core::entry).collect();
+        if view == View::Timeline { crate::closed::as_one(&self.closed(), all) } else { all }
     }
 
     pub fn summary(&self, view: View, open: bool) -> Vec<index::Month> {

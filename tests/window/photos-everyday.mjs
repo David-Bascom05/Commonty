@@ -49,6 +49,81 @@ parts.along = async () => {
   }
 };
 
+// Shots of one moment are one tile with a count; opened they are all there;
+// another is put on top, one taken out, and what is done to one is done to all
+parts.series = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1, series: [[2, 5], [9, 3]] });
+    const id = (n) => p.run(`window.__dev.all[${n}].id`), ids = await Promise.all([2, 3, 4, 5, 6].map(id));
+    const tile = (i) => `document.querySelector('.ph-tile[data-id="${i}"]')`, toast = (t) => `[...document.querySelectorAll('.c-toast')].at(-1)?.textContent.includes(${JSON.stringify(t)})`;
+    const undo = () => p.run("[...[...document.querySelectorAll('.c-toast')].at(-1).querySelectorAll('button')].find((b) => b.textContent.includes('Undo')).click()");
+    const count = (i, n) => `${tile(i)}?.querySelector('.ph-of')?.textContent === '${n}'`;
+    await p.settles(count(ids[0], 5), "the one on top says how many it is");
+    hold(await p.run(`${JSON.stringify(ids.slice(1))}.every((i) => !document.querySelector('.ph-tile[data-id="' + i + '"]'))`), "those under it are not in the grid");
+    hold((await p.run(`${tile(ids[0])}.ariaLabel`)).endsWith(", 5 similar"), "a screen reader hears it");
+    hold(await p.run(`document.querySelector(".ph-head").textContent.includes("59 photos")`), "the count is of all the photos, those under another too");
+    await p.picture("series-grid");
+    // opened: the strip, and another on top
+    await p.run(`${tile(ids[0])}.click()`);
+    await p.settles("document.querySelectorAll('.ph-shots button').length === 5", "opened, all five are there");
+    hold(await p.run("document.querySelector('.ph-shots [aria-current]').ariaLabel") === "5 of 5, on top", "the one on top is shown");
+    await p.until("document.querySelectorAll('.ph-shots button img, .ph-shots button canvas').length === 5", "their pictures");
+    await p.picture("series-open");
+    await p.run("document.querySelectorAll('.ph-shots button')[1].click()");
+    await p.settles("document.querySelector('.ph-shots [aria-current]')?.ariaLabel === '2 of 5' && document.querySelector('.ph-viewer .ph-pic')", "another is shown by a press");
+    await p.picture("series-other");
+    // Next goes on through the timeline from there, and Back comes to it again
+    await p.key("ArrowRight");
+    await p.settles(`${AT} === 7`, "Next goes on to the photo after the series");
+    await p.key("ArrowLeft");
+    await p.settles(`${AT} === 5 && document.querySelector('.ph-shots [aria-current]')`, "and back to the shot picked");
+    const act = async (t) => { if (await p.run(`Boolean([...document.querySelectorAll('.ph-bar button')].find((b) => b.ariaLabel === ${JSON.stringify(t)} && b.offsetParent))`)) return p.press(t); await p.press("More"); await p.until(`[...document.querySelectorAll('[role^=menuitem]')].some((b) => b.textContent.trim() === ${JSON.stringify(t)})`, `${t} in More`); await p.run(`[...document.querySelectorAll('[role^=menuitem]')].find((b) => b.textContent.trim() === ${JSON.stringify(t)}).click()`); };
+    await act("Put on top");
+    await p.settles(toast("Put on top"), "it is said");
+    await p.settles("document.querySelector('.ph-shots [aria-current]')?.ariaLabel === '2 of 5, on top'", "and seen");
+    await p.key("Escape");
+    await p.settles(count(ids[3], 5), "the grid has the other one on top");
+    // the open one on top is archived with all it shows for, and Undo brings them back
+    await p.run(`${tile(ids[3])}.click()`);
+    await p.until("document.querySelectorAll('.ph-shots button').length === 5", "opened");
+    await act("Archive");
+    await p.settles(toast("5 photos archived"), "Archive on the one on top takes the whole series");
+    hold(await p.run(`${JSON.stringify(ids)}.every((i) => window.__dev.byId.get(i).archived) && window.__dev.all.filter((e) => e.archived).length === 5`), "those five and no other are archived");
+    await undo();
+    await p.settles("window.__dev.all.every((e) => !e.archived)", "and back");
+    await p.key("Escape");
+    await p.settles(count(ids[3], 5), "in the grid again");
+    // one taken out stands by itself, and Undo puts it back
+    await p.run(`${tile(ids[3])}.click()`);
+    await p.until("document.querySelectorAll('.ph-shots button').length === 5", "opened again");
+    await act("Show by itself");
+    await p.settles(`${toast("Shows by itself")} && document.querySelector('.ph-viewer') && !document.querySelector('.ph-shots')`, "taken out, it has no strip");
+    await p.key("Escape");
+    await p.settles(`${tile(ids[3])} && !${tile(ids[3])}.querySelector('.ph-of') && [...document.querySelectorAll('.ph-of')].some((c) => c.textContent === '4')`, "by itself in the grid, and four are left");
+    await undo();
+    await p.settles(count(ids[3], 5), "Undo puts it back, on top as it was");
+    // selected, it counts as all it is, and all of it goes and comes back
+    await p.press("Select");
+    await p.run(`${tile(ids[3])}.click()`);
+    await p.settles("document.querySelector('.ph-many').textContent.includes('5 selected')", "one closed series selected is five photos");
+    await p.picture("series-selected");
+    await p.press("Move to Trash");
+    await p.settles(toast("5 photos moved to Trash"), "all five are said");
+    hold(await p.run(`${JSON.stringify(ids)}.every((i) => window.__dev.byId.get(i).trashed) && window.__dev.all.filter((e) => e.trashed).length === 5 + window.__dev.all.filter((e, k) => k % 97 === 50).length`), "those five and no other are in Trash");
+    await undo();
+    await p.settles(count(ids[3], 5), "and back with one Undo");
+    // put together by hand
+    const two = await Promise.all([0, 1].map(id));
+    await p.press("Select");
+    for (const i of two) await p.run(`${tile(i)}.click()`);
+    await p.press("More");
+    await p.until("[...document.querySelectorAll('[role^=menuitem]')].some((b) => b.textContent.trim() === 'Show as one')", "Show as one");
+    await p.run("[...document.querySelectorAll('[role^=menuitem]')].find((b) => b.textContent.trim() === 'Show as one').click()");
+    await p.settles(count(two[0], 2), "two put together show as one");
+    await p.close();
+  }
+};
+
 // Trash and Hide go on to the next, and Undo brings it back
 parts.undo = async () => {
   const p = await photos(WIDE, { photos: 60, years: 1 });
