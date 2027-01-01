@@ -27,6 +27,10 @@ built of it, and how.
   (`photos_an_export_never_takes_the_place_of_another_photo`).
 - Albums come back with their ids, so two of one name stay two
   (`photos_an_exported_library_comes_back_as_it_was`).
+- Another's photo from a shared album comes in as the person's own copy, and the Import page says so:
+  the zip stands without the album it was shared in.
+- Our own field says what is a favourite, never the stars: somebody's ratings are not favourites
+  (`photos_stars_are_never_taken_for_a_favourite`).
 - A list may be made by hand: a name that leads out of the folder, through a link too, is not followed
   (`a_list_that_names_a_file_outside_its_export_is_not_followed`).
 
