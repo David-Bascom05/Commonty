@@ -35,7 +35,8 @@ const APP = `(() => {
     session: () => ({ token: "t" }), summary, importState: () => ({ running: false, folders: [], failures: [] }), addedLater: () => [], shot: () => ({}), deep: () => ({ width: 4000, height: 3000 }),
     open: () => { const s = summary(); return { token: "t", summary: s, first: { month: s[0].month, entries: month(s[0].month) }, suggest: [] }; },
     month: (a) => month(a.month),
-    details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null }; },
+    details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null, inFile: e.taken === file.get(e.id).taken ? null : { ...given(file.get(e.id)), place: null, copy: true } }; },
+    download: () => ({ saved: true }),
     places: () => [], mapStatus: () => ({ planet: false }),
     towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
     datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset && e.place === to[i].place).length;
@@ -118,6 +119,11 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Change");
   await p.until(`!${SAY}`, "closed");
   await settles("[...document.querySelectorAll('.ph-fact')].some((x) => /Taken.*About 1974/.test(x.textContent))", "the details say it");
+  // and what the file has instead, with a copy that says the new; only once corrected
+  await settles(details("In the file", "/2024.*no place|2024.*Hallstatt/"), "what the file says is there too");
+  await picture("dates-in-file");
+  await inRow("In the file");
+  await settles("window.__dev.asked.some((a) => a.do === 'download' && a.what === 'corrected')", "the copy is asked for");
   await press("Undo");
   await settles("[...document.querySelectorAll('.ph-fact')].some((x) => /Taken.*2024/.test(x.textContent))", "and Undo has it back");
 
