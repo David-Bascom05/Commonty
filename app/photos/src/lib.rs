@@ -15,6 +15,8 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
+mod e2e_collage;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -29,6 +31,7 @@ pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_collage;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;
@@ -104,6 +107,7 @@ impl Service for Photos {
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("photos") {
             photos::read_again(device);
+            photos_collage::hide(device);
         }
     }
     fn tv_folders(&self) -> &'static [&'static str] {

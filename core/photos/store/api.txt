@@ -255,6 +255,7 @@ crate::library::collages: pub struct Picture :: pub hidden: bool
 crate::library::collages: pub struct Picture :: pub id: String
 crate::library::collages: pub struct Picture :: pub made: i64
 crate::library::collages: pub struct Picture :: pub ready: Ready
+crate::library::collages::leaving: impl Checked
 crate::library::collages::leaving: impl Photos
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
