@@ -3,6 +3,7 @@ crate: pub mod access
 crate: pub mod away
 crate: pub mod budget
 crate: pub mod codes
+crate: pub mod contacts
 crate: pub mod content
 crate: pub mod ordered
 crate: pub mod ownership
@@ -50,6 +51,24 @@ crate::codes: pub fn new_secret() -> Result<Zeroizing<[u8; 16]>, String>
 crate::codes: pub fn parse_guest_link(text: &str) -> Result<Zeroizing<[u8; 16]>, String>
 crate::codes: pub fn parse_invite_code(code: &str) -> Result<Zeroizing<[u8; 16]>, String>
 crate::codes: pub fn unbase32(s: &str) -> Option<Vec<u8>>
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put :: Newer(u64)
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put :: Took
+crate::contacts: impl Users
+crate::contacts: impl Users :: pub fn accept_contact(&self, person: &Key, invited: &dyn Speaker, own: &dyn Speaker, seal: &Key, who: &Who) -> Result<(), String>
+crate::contacts: impl Users :: pub fn contact_act(&self, person: &Key, own: &dyn Speaker, who: &Who, change: Change) -> Result<(), String>
+crate::contacts: impl Users :: pub fn contacts_open(&self) -> Result<bool, String>
+crate::contacts: impl Users :: pub fn put_contact_part(&self, account: &Key, by: &dyn Speaker, app: &str, naming: u64, number: u64, part: Option<&Key>) -> Result<Put, String>
+crate::contacts: impl Users :: pub fn send_contact(&self, step: Signed) -> Result<(), String>
+crate::contacts: impl Users :: pub fn sign_contact(&self, st: &State, account: &Key, by: &dyn Speaker, change: Change) -> Result<Signed, String>
+crate::contacts: impl Users :: pub fn take_contact_part(&self, person: &Key, own: &dyn Speaker, who: &Who, app: &str, naming: u64) -> Result<Option<(u64, Key)>, String>
+crate::contacts: impl Users :: pub fn worker_time(&self) -> Result<u64, String>
+crate::contacts: impl Who<'_>
+crate::contacts: impl Who<'_> :: pub fn proof(&self, fleet: &Key, person: &Key, message: &[u8]) -> Proof
+crate::contacts: pub struct Who<'a>
+crate::contacts: pub struct Who<'a> :: pub account: Key
+crate::contacts: pub struct Who<'a> :: pub device: &'a dyn Speaker
+crate::contacts: pub struct Who<'a> :: pub salt: Key
 crate::content: impl Users
 crate::content: impl Users :: pub fn content_commit(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, previous: &Key, head: &Head, operation: Operation) -> Result<Receipt, String>
 crate::content: impl Users :: pub fn content_gate(&self, namespace: &Namespace) -> Result<Gate, String>

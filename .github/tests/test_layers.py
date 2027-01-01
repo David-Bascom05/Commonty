@@ -223,6 +223,8 @@ WRITES = {
     "app/pages/src/lib.rs": (0, 1, "no: which objects of a device that left still count, written down from what the boxes have"),
     "app/pages/src/shared.rs": (0, 3, "no: a shared page's words are in its journal and among what waits, sealed on this device's disk, until shared content has them"),
     "app/pages/src/shared_files.rs": (0, 3, "no: a shared page's file is on this device, or in one's own storage, until shared content has it"),
+    "app/recovery/src/mine.rs": (0, 1, "no: a recovery contact's space, made anew from the person's own things, which stay where they are"),
+    "app/recovery/src/theirs.rs": (0, 1, "no: a copy of somebody else's thing, which stays with them; the page says it is saved only once it is here whole"),
     "app/projects/src/together.rs": (0, 1, "no: a shared team's changes, saved with core's saves in one's own storage first; put for the others until they are there"),
     "app/projects/src/together/given.rs": (0, 3, "no: a project's copy for its guest, made from what is saved with core's saves, until it is there"),
     "app/projects/src/together/pictures.rs": (0, 2, "no: a picture for the others in a team, from the writer's own, which stays"),

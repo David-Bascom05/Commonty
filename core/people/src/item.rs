@@ -62,6 +62,9 @@ pub enum Say {
     /// to a friend: the name and picture shown to them, in the text beside it
     /// (face.rs), whose hash this is
     Face([u8; 32]),
+    /// to a friend: you are my recovery contact (recovery-contacts.md); the text
+    /// beside it, whose hash this is, holds the keys to answer with
+    Contact([u8; 32]),
 }
 
 impl Say {
@@ -74,6 +77,7 @@ impl Say {
             Say::Servers(h) => (5, *h),
             Say::Join(id) => (6, *id),
             Say::Face(h) => (7, *h),
+            Say::Contact(h) => (8, *h),
         }
     }
     fn of(kind: u8, pass: [u8; 32]) -> Option<Say> {
@@ -85,6 +89,7 @@ impl Say {
             5 => Say::Servers(pass),
             6 => Say::Join(pass),
             7 => Say::Face(pass),
+            8 => Say::Contact(pass),
             _ => return None,
         })
     }
@@ -122,7 +127,7 @@ impl Item {
     // whether `text` is what this item says goes beside it
     fn fits(&self, text: &[u8]) -> bool {
         match self.say {
-            Say::Servers(h) | Say::Face(h) => !text.is_empty() && blake3::hash(text) == h,
+            Say::Servers(h) | Say::Face(h) | Say::Contact(h) => !text.is_empty() && blake3::hash(text) == h,
             _ => text.is_empty(),
         }
     }
@@ -146,7 +151,7 @@ impl Item {
         self.seal_with(b"", mail_key, device, sign)
     }
 
-    /// The same with the text of `Say::Servers` or `Say::Face`. The signature covers its hash
+    /// The same with the text of `Say::Servers`, `Say::Face` or `Say::Contact`. The signature covers its hash
     pub fn seal_with(&self, text: &[u8], mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String> {
         if text.len() > MOST_TEXT || !self.fits(text) {
             return Err("that text is not this item's".into());

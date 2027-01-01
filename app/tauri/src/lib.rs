@@ -48,6 +48,7 @@ mod walk_files;
 mod walk_here;
 mod walk_games;
 mod walk_people;
+mod walk_recovery;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -168,6 +169,7 @@ fn handler() -> Handler {
         commands::projects,
         commands::passwords,
         commands::people,
+        commands::recovery,
         commands::explain,
         commands::files,
         commands::tv,

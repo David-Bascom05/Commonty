@@ -9,6 +9,7 @@ import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_AP
 import { arrange } from "../kit/arrange.js";
 import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
+import { contactNote } from "./settings/contacts.js";
 
 function greeting() {
   const h = new Date().getHours();
@@ -117,8 +118,10 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { tone: "warn", text: `“${ask.by}” asked for a new recovery key. If this wasn't you, call it off.` }),
         el("c-button", { label: "Call off", variant: "secondary", size: "small", onclick: () => go("cancelAskRecovery") }))
       : null;
+    // the recovery contact asks, or looks: on every device until it is said no to
+    const contact = contactNote();
     // the recovery key asked for now and then: still at hand?
-    const check = !warn && !askNote && status.account?.recoveryCheckDue
+    const check = !warn && !askNote && !contact && status.account?.recoveryCheckDue
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
@@ -153,7 +156,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check, addedNote, servers,
+      unstored, damaged, warn, askNote, contact, check, addedNote, servers,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

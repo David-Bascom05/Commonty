@@ -109,6 +109,7 @@ impl Users {
         s.set_allowance(hex32_of(self.env.secret("ALLOWANCE_SEED").ok().map(|v| v.to_string())), hex32_of(self.env.var("STORAGE_WORKER_KEY").ok().map(|v| v.to_string())));
         s.set_allowance_storage(self.env.var("STORAGE_URL").ok().map(|v| v.to_string()));
         s.set_root_ask(self.env.var("ROOT_ASK").map(|v| v.to_string() == "open").unwrap_or(false));
+        s.set_contacts(self.env.var("CONTACTS").map(|v| v.to_string() == "open").unwrap_or(false));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);

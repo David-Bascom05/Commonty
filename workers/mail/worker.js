@@ -883,6 +883,48 @@ export async function sendNotice(env, msg) {
       [`The new key takes over at ${at(msg.until)} UTC.`],
       ["If this wasn't you, open Commonty on any of your devices and call it off before then."],
     ]);
+  } else if (msg.op === 'contact-named') {
+    // a recovery contact (docs/design/recovery-contacts.md) was chosen: it
+    // counts from `until`, and any device ends it before or after
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.until)) return text(400, 'contact-named: username and until');
+    subject = 'You chose a recovery contact';
+    lines = [
+      `A recovery contact was chosen for the Commonty account ${msg.username}. It counts from ${at(msg.until)} UTC.`,
+      '',
+      "If it wasn't you, open Commonty on any of your devices and end it under Settings, Account, Recovery contacts.",
+    ];
+    page = noticePage('You chose a recovery contact', [
+      ['A recovery contact was chosen for ', { b: msg.username }, `. It counts from ${at(msg.until)} UTC.`],
+      ["If this wasn't you, open Commonty on any of your devices and end it under Settings, Account, Recovery contacts."],
+    ]);
+  } else if (msg.op === 'contact-asked' || msg.op === 'contact-open') {
+    // the contact asks: it opens at `until` unless a device or the recovery
+    // key says no; or it is open since `until`. `contact` is empty when the
+    // person opened it themselves
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.until) || (msg.contact !== '' && !oneLine(msg.contact, 39))) {
+      return text(400, `${msg.op}: username, contact and until`);
+    }
+    const who = msg.contact || 'Your recovery contact';
+    const asked = msg.op === 'contact-asked';
+    subject = asked ? `${who} asks to see your things` : `${who} can see your things`;
+    lines = asked
+      ? [
+          `${who} asked to see what you chose to leave them in the Commonty account ${msg.username}.`,
+          `It opens at ${at(msg.until)} UTC unless you say no.`,
+          '',
+          'Say no in Commonty on any of your devices.',
+        ]
+      : [
+          `${who} can see what you chose to leave them in the Commonty account ${msg.username}, since ${at(msg.until)} UTC.`,
+          '',
+          'Close it again in Commonty on any of your devices.',
+        ];
+    page = noticePage(subject, [
+      asked
+        ? [{ b: who }, ' asked to see what you chose to leave them in ', { b: msg.username }, `. It opens at ${at(msg.until)} UTC unless you say no.`]
+        : [{ b: who }, ' can see what you chose to leave them in ', { b: msg.username }, ` since ${at(msg.until)} UTC.`],
+      [asked ? 'Say no in Commonty on any of your devices.' : 'Close it again in Commonty on any of your devices.'],
+    ]);
   } else if (msg.op === 'account-closed') {
     // closed with the recovery key (docs/design/accounts.md, Closing an
     // account): restorable and downloadable until `until`, then erased

@@ -17,6 +17,7 @@ import { montyTab } from "./monty.js";
 import { keptHere } from "./here.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
+import { contactSection, contactInside, contactBody, contactShows } from "./contacts.js";
 
 keysUse({ invoke, fail, when });
 
@@ -80,6 +81,7 @@ function account() {
     tvs(),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
     section("Recovery key", rows(recoveryRow(), testRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
+    contactSection(),
     section("Close account", rows(closeRow())));
 }
 
@@ -712,7 +714,7 @@ const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Se
 // what a search looks for in each tab: its rows and headings by their titles,
 // and what else they may be called (kit/settings.js)
 const FIND = {
-  account: () => [["Signing in", "devices"], "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
+  account: () => [["Signing in", "devices"], "Add a device", ["Password", "sign in"], "Recovery key", ...(contactShows() ? [["Recovery contact", "trust heir family death"]] : []), ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
   apps: () => built().map((a) => a.name),
   admin: () => [["Invites", "email people"], "Members", ["Boxes in the fleet", "key records owner"]],
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
@@ -756,8 +758,8 @@ export const settings = {
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, keys: () => el("c-sections", { className: "tab" }, el("section", { className: "sect wide" }, keyList())), admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
-    inside = tab === "orgs" ? orgInside(p) : null;
+    const body = tab === "orgs" ? orgsTab(p) : tab === "account" && p.contact ? contactBody(p) : { account, apps: appsTab, network: networkTab, keys: () => el("c-sections", { className: "tab" }, el("section", { className: "sect wide" }, keyList())), admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    inside = tab === "orgs" ? orgInside(p) : tab === "account" ? contactInside(p) : null;
     return el("c-settings", { className: "settings", inside, sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
       onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },

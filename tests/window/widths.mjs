@@ -31,6 +31,9 @@ const APP = `(() => {
     my_boxes: () => [{ id: "1", name: "Living room", up: true }, { id: "2", name: "Cellar", up: false }],
     storage_usage: () => ({ used: 4e9, limit: 189e9 }),
     control: (a) => ({ joined: [box("a1b2"), box("c3d4")], adminBoxes: { published: true, boxes: [box("a1b2")] } })[a.do],
+    recovery: (a) => (a.do === "look" ? { all: 2, things: [{ id: "1", title: "Holiday in the mountains, the whole family at the lake.jpg", at: now, kind: "image/jpeg", size: 4e6, file: true }, { id: "2", title: "Notes.txt", file: true }] }
+      : { shows: true, me: "ann", on: true, waits: [14, 30, 60, 90], oldApp: window.__old, boxes: 3, friends: [{ id: "5", name: "bo" }], contact: window.__contact ?? null,
+        apps: ["photos", "files", "mail", "passwords"].map((app, i) => ({ app, on: i < 2, chosen: i < 2, can: i < 2, state: ["kept", "left"][i] ?? "", inside: 1204 })), theirs: [{ id: "7", name: "cleo", state: "open", since: now, until: null, days: 30 }] }),
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, { name: "bo", key: "2" }], invites: [{ key: "1", email: "bo@example.com", sent: now }] })[a.do],
     monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
     network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "desktop.ann.internal", hosted: false, v6: "fd7a::2", v4: "100.64.0.3", connected: true }, { name: "db.blog.internal", hosted: true, v6: "fd7a::3", v4: null, connected: false }] }] }),
@@ -62,6 +65,10 @@ const APP = `(() => {
 
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
 const PAGES = [
+  { ...settings("account", { contact: "mine" }), name: "Settings, a recovery contact to choose", ready: ".contacts > section" },
+  { ...settings("account", { contact: "mine" }), name: "Settings, a recovery contact who asks", ready: ".contacts > section", first: `window.__contact = { id: "5", name: "bo", state: "asks", since: ${Math.floor(Date.now() / 1000)}, until: ${Math.floor(Date.now() / 1000) + 2e6}, days: 30 }; window.__old = true` },
+  { ...settings("account", { contact: "7" }), name: "Settings, somebody's recovery contact", ready: ".contacts > section", first: "window.__contact = null; window.__old = false" },
+  { ...settings("account", { contact: "7", app: "photos" }), name: "Settings, what somebody let in", ready: ".contacts c-row" },
   ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "keys", "orgs", "developer"].map((t) => settings(t)),
   { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
@@ -118,7 +125,8 @@ if (pictures) await mkdir(pictures, { recursive: true });
 const failed = [];
 let looked = 0;
 const site = await serve(web), b = await browser(chromium);
-const open = async (p, { screen, params, ready }, what) => {
+const open = async (p, { screen, params, ready, first }, what) => {
+  if (first) await p.run(first);
   await p.run(`window.__went = import("./app.js").then((m) => m.go(${JSON.stringify(screen)}, ${JSON.stringify(params)}))`);
   await p.until(`document.querySelector(${JSON.stringify(ready)})`, what);
   // drawn, and what its answers made taller placed again
@@ -187,7 +195,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
   if (width === 1440 || width === 390) try { await settingsPage(p, width === 390); } catch (e) { failed.push(`the settings page, ${width}: ${e.message}`); }
   if (width === 1920) try {
     // a section in use grows: each of the others stays in its column
-    await open(p, PAGES[0], "Settings, for a section that grows");
+    await open(p, settings("account"), "Settings, for a section that grows");
     const columns = "[...document.querySelectorAll('c-sections > section')].map((c) => (c.getBoundingClientRect().left > 960 ? 'right' : 'left')).join()";
     const before = await p.run(columns);
     const { x, y } = await p.run("(({ x, y }) => ({ x: x + 4, y: y + 4 }))(document.querySelector('c-sections > section h2').getBoundingClientRect())");
@@ -202,7 +210,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
     // the page is placed in the frame after the one that tells its new size
     await p.run("new Promise((r) => { let n = 3; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); })");
     await p.rest();
-    for (const w of await p.run(WRONG(PAGES[0].room, false))) failed.push(`Settings made narrow: ${w}`);
+    for (const w of await p.run(WRONG(settings("account").room, false))) failed.push(`Settings made narrow: ${w}`);
   } catch (e) { failed.push(`a section that grows: ${e.message}`); }
   await p.close();
 }));
