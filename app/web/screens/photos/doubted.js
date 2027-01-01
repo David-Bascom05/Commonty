@@ -19,7 +19,7 @@ export function withDoubted(nav, views) {
   put();
   setTimeout(async () => {
     if (!nav.isConnected) return;
-    const n = (await invoke("photos", { action: { do: "datesDoubted" } }).catch(() => null))?.count;
+    const n = (await invoke("photos", { action: { do: "datesDoubted" } }).catch(() => null))?.count; // the menu is without it until the next page asks again
     if (n === undefined || n === count) return;
     count = n;
     const held = nav.contains(document.activeElement);

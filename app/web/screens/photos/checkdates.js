@@ -44,7 +44,7 @@ export function checkDates(count) {
   };
   const button = (label, variant, press, title = null) => { const b = el("c-button", { label, size: "small", variant, title, onclick: () => press(b) }); return b; };
   const row = (r) => {
-    const pic = el("button", { type: "button", className: "pic", ariaLabel: `Open ${r.name}`, onclick: () => go("photo", { id: r.id }) });
+    const pic = el("button", { type: "button", className: "pic", ariaLabel: `Open ${r.name}`, onclick: () => go("photo", { id: r.id }) }); // a whole picture is the button: the kit has no tile
     if (r.tile) { const img = el("img", { alt: "", loading: "lazy", src: tileUrl(r.id) }); img.onerror = () => img.remove(); pic.append(img); }
     return el("div", { className: "ph-doubt-row" }, pic,
       el("div", { className: "ph-doubt-says" }, el("span", { text: r.name }), el("span", { className: "was", text: full(r.was) }),

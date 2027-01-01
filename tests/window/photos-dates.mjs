@@ -38,7 +38,7 @@ const APP = `(() => {
     open: () => { const s = summary(); return { token: "t", summary: s, first: { month: s[0].month, entries: month(s[0].month) }, suggest: [] }; },
     month: (a) => month(a.month),
     details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null }; },
-    places: () => [], albums: () => [], mapStatus: () => ({ planet: false }),
+    places: () => [], albums: () => [], sharedList: () => [], mapStatus: () => ({ planet: false }),
     towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
     datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset && e.place === to[i].place).length;
       const near = (p) => p && { ...p, near: Math.abs(p.lat - 47.5) < 0.2 ? "Hallstatt" : null };
