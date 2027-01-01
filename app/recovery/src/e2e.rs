@@ -421,7 +421,6 @@ fn naming_asks_for_the_unlock_and_a_friend_and_ending_takes_all_away() {
     hide(&ann, 1, false);
     ann.recovery(&Ask::App { app: "photos".into(), on: true }).unwrap();
     w.until(&[&ann, &bob], "kept", || photos(&ann)["inside"] == 1);
-    assert!(ann.recovery(&Ask::Open { pin: None }).is_err(), "opening asks for the unlock too");
     let spaces = || ann.with_client(|c| Ok(c.list().iter().filter(|l| l.name.starts_with(commonty_accounts_contacts::keep::FOLDER)).count())).unwrap();
     assert!(spaces() > 0);
     // the account's switch: everything out, the contact stays
@@ -432,6 +431,33 @@ fn naming_asks_for_the_unlock_and_a_friend_and_ending_takes_all_away() {
     w.until(&[&ann, &bob], "nobody's contact", || list(&bob)["theirs"] == json!([]));
     assert_eq!(list(&ann)["contact"], Value::Null);
     assert!(bob.recovery(&Ask::AskThem { person: id(&ann) }).is_err());
+}
+
+// without a wait, which is for when she can't: her own unlock, each time
+#[test]
+fn ann_opens_it_at_once_with_her_unlock_alone() {
+    let (w, ann, bob) = named();
+    w.later(WEEK + 60);
+    for wrong in [None, Some(Zeroizing::new("111111".into()))] {
+        assert!(ann.recovery(&Ask::Open { pin: wrong }).is_err());
+        w.pass();
+        assert!(look(&bob, &ann).is_err() && state(&ann) != "open");
+    }
+    ann.recovery(&Ask::Open { pin: pin() }).unwrap();
+    w.pass();
+    assert_eq!(look(&bob, &ann).unwrap(), ["01.jpg", "02.jpg"]);
+    // what he read is good for a minute, then it is what ann has in
+    hide(&ann, 1, true);
+    w.until(&[&ann], "one picture in", || photos(&ann)["inside"] == 1 && photos(&ann)["state"] == "kept");
+    let sitting = bob.this_sitting().unwrap();
+    sitting.memory(|k: &mut crate::Known| k.opened.values_mut().for_each(|o| Arc::get_mut(o).unwrap().older(61))).unwrap();
+    assert_eq!(look(&bob, &ann).unwrap(), ["02.jpg"]);
+    // no contact any more, and nothing made for one stays
+    let spaces = || ann.with_client(|c| Ok(c.list().iter().filter(|l| l.name.starts_with(commonty_accounts_contacts::keep::FOLDER)).count())).unwrap();
+    assert!(spaces() > 0);
+    ann.recovery(&Ask::End).unwrap();
+    bob.recovery(&Ask::Save { person: id(&ann), app: "photos".into(), things: vec![name(2)] }).unwrap_err();
+    w.until(&[&ann], "the pages gone", || spaces() == 0);
 }
 
 #[test]
