@@ -66,6 +66,12 @@ pub struct Record {
     /// when the rating or the list last changed
     #[serde(default)]
     pub marked: i64,
+    /// when the one that did not change last did: none, as in a record an
+    /// older version wrote, says that both are of `marked`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed_at: Option<i64>,
 }
 
 impl Record {
@@ -76,15 +82,30 @@ impl Record {
     pub fn rate(&mut self, stars: Option<u8>, when: i64) -> Result<(), String> {
         if stars.is_some_and(|s| !(1..=5).contains(&s)) { return Err("a rating is one to five stars".into()); }
         self.rating = stars;
-        self.marked = self.marked.max(when);
+        let (rated, listed) = self.when();
+        self.at(rated.max(when), listed);
         Ok(())
     }
+    pub fn list(&mut self, on: bool, when: i64) {
+        self.listed = on;
+        let (rated, listed) = self.when();
+        self.at(rated, listed.max(when));
+    }
+    // when the rating changed, and when the list did
+    fn when(&self) -> (i64, i64) { (self.rated_at.unwrap_or(self.marked), self.listed_at.unwrap_or(self.marked)) }
+    fn at(&mut self, rated: i64, listed: i64) {
+        self.marked = rated.max(listed);
+        (self.rated_at, self.listed_at) = (Some(rated).filter(|t| *t < self.marked), Some(listed).filter(|t| *t < self.marked));
+    }
     /// Two devices' records of the same title, put together: each video's
-    /// later place, and the rating and list of the later mark.
+    /// later place, the later rating, and the list as it was put later.
     pub fn merge(&self, other: &Record) -> Record {
         let mut out = self.clone();
         for (v, p) in &other.places { out.set_place(v, p.clone()); }
-        if other.marked > self.marked { out.rating = other.rating; out.listed = other.listed; out.marked = other.marked; }
+        let (mine, theirs) = (self.when(), other.when());
+        if theirs.0 > mine.0 { out.rating = other.rating; }
+        if theirs.1 > mine.1 { out.listed = other.listed; }
+        out.at(mine.0.max(theirs.0), mine.1.max(theirs.1));
         out
     }
     /// Its newest place.

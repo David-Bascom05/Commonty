@@ -55,7 +55,7 @@ crate: impl Movies :: pub fn records(&self) -> &Records
 crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
 crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
 crate: impl Movies :: pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String>
-crate: impl Movies :: pub fn sent(&mut self, title: &str) -> Result<(), String>
+crate: impl Movies :: pub fn sent(&mut self, title: &str, r: &Record) -> Result<(), String>
 crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>
 crate: impl Movies :: pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String>
 crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String>

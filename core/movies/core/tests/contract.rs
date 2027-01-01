@@ -92,6 +92,17 @@ fn records_merge_to_the_same_result_in_any_order() {
     b.rate(Some(5), 8).unwrap();
     let ab = a.merge(&b);
     assert_eq!(ab, b.merge(&a));
+    let (mut c, mut d) = (a.clone(), b.clone());
+    c.list(true, 9);
+    d.list(false, 7);
+    let all = [&a, &b, &c, &d];
+    for x in all {
+        for y in all {
+            for z in all {
+                assert_eq!(x.merge(y).merge(z), z.merge(&y.merge(x)));
+            }
+        }
+    }
     assert_eq!(ab.places["v1"].at, 900);
     assert_eq!(ab.rating, Some(5));
     assert!(ab.places["v2"].done, "a tie keeps the further place");

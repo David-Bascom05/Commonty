@@ -1026,15 +1026,15 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     send_unsent(o, mine)
 }
 
-// A place kept here whose save to the person's own storage failed is sent with
-// the next save or sync, with the library free
+// A place, rating or list mark kept here whose save to the person's own storage
+// failed is sent with the next save or sync, with the library free
 fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
     for title in titles {
         let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
-        match Movies::store_record_as(mine, &name, record) {
-            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?,
-            Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+        match Movies::store_record_as(mine, &name, record.clone()) {
+            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title, &record)?,
+            Err(e) => eprintln!("movies: the record of {title} not sent yet: {e}"),
         }
     }
     Ok(())

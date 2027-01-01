@@ -175,8 +175,10 @@ crate::probe: pub trait At :: fn read_at(&self, at: u64, len: usize) -> Option<V
 crate::probe: pub trait At :: fn size(&self) -> u64
 crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record
 crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub listed: bool
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub listed_at: Option<i64>
 crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub marked: i64
 crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub places: BTreeMap<String, Place>
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub rated_at: Option<i64>
 crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub rating: Option<u8>
 crate::progress: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Personal(String)
 crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place
@@ -194,6 +196,7 @@ crate::progress: impl Place :: pub fn new(at: u32, of: Option<u32>, when: i64, d
 crate::progress: impl Place :: pub fn resume_from(&self, resume: bool) -> u32
 crate::progress: impl Place :: pub fn started(&self) -> bool
 crate::progress: impl Record
+crate::progress: impl Record :: pub fn list(&mut self, on: bool, when: i64)
 crate::progress: impl Record :: pub fn merge(&self, other: &Record) -> Record
 crate::progress: impl Record :: pub fn newest(&self) -> Option<(&str, &Place)>
 crate::progress: impl Record :: pub fn rate(&mut self, stars: Option<u8>, when: i64) -> Result<(), String>

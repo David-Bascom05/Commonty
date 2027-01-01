@@ -830,7 +830,8 @@ impl Movies {
         let title = self.place_here(video, p, store)?;
         if store {
             self.store_record(mine, &title)?;
-            self.sent(&title)?;
+            self.local.unsent.remove(&title);
+            self.save()?;
         }
         Ok(())
     }
@@ -850,9 +851,10 @@ impl Movies {
         Ok(title)
     }
 
-    /// The title's record reached the person's own storage.
-    pub fn sent(&mut self, title: &str) -> Result<(), String> {
-        if self.local.unsent.remove(title) { self.save()?; }
+    /// This record of the title reached the person's own storage. Changed
+    /// here since, it stays marked: that change is not there yet.
+    pub fn sent(&mut self, title: &str, r: &Record) -> Result<(), String> {
+        if self.local.records.get(title) == Some(r) && self.local.unsent.remove(title) { self.save()?; }
         Ok(())
     }
 
@@ -862,8 +864,8 @@ impl Movies {
         let mut sent = 0;
         for title in self.unsent() {
             match self.store_record(mine, &title) {
-                Ok(()) => { self.sent(&title)?; sent += 1; }
-                Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+                Ok(()) => { self.local.unsent.remove(&title); self.save()?; sent += 1; }
+                Err(e) => eprintln!("movies: the record of {title} not sent yet: {e}"),
             }
         }
         Ok(sent)
@@ -888,20 +890,27 @@ impl Movies {
         }).map(drop)
     }
 
+    /// The person's rating, kept here at once as a place is: what their own
+    /// storage does not take now (offline) is sent with the next sync.
     pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String> {
         if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
         self.local.records.entry(title.to_string()).or_default().rate(stars, now)?;
-        self.save()?;
-        self.store_record(mine, title)
+        self.kept_here(mine, title)
     }
 
+    // a record changed here: marked, kept, and sent now if storage takes it
+    fn kept_here(&mut self, mine: &Mine, title: &str) -> Result<(), String> {
+        self.local.unsent.insert(title.to_string());
+        self.save()?;
+        self.send_unsent(mine).map(drop)
+    }
+
+    /// On My list or not, kept as a rating is.
     pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String> {
         if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
         let r = self.local.records.entry(title.to_string()).or_default();
-        r.listed = on;
-        r.marked = r.marked.max(now);
-        self.save()?;
-        self.store_record(mine, title)
+        r.list(on, now);
+        self.kept_here(mine, title)
     }
 
     // A record goes only to the person's own storage, under the one name

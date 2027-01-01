@@ -295,6 +295,16 @@ Always per person (M5), never shared, even in a shared library:
   the title is in: no one else in a family, and no box, reads it.
 - Saved on pause, on close, every two minutes while playing, and kept on
   the device at once; the later of two devices' records wins per video.
+- A rating and My list are kept on the device at once too. What the person's
+  own storage cannot take now, offline or with the boxes away, is never
+  refused: it is marked, and sent with the next sync.
+- Each of the two goes by its own time: a rating on the phone and My list on
+  the laptop are both kept. The record's `marked` is the later one's, and
+  the other's is beside it (`rated_at`, `listed_at`). Up to 0.14 there was
+  `marked` alone, and it counts for both in a record without the others.
+  Such a device reads the new record, and drops the two fields when it next
+  writes it (a place, a rating, My list): then the later record's rating
+  and list win together, as between two of them, until one is changed again.
 - Continue watching: titles part-way watched, newest first; a show stands
   for its newest episode part-way watched, else the one after the last
   watched. Play on a show plays its next episode; the end of an episode
