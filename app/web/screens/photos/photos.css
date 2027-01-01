@@ -199,7 +199,7 @@
 .ph-tools-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ph-shared-body { flex: 1; min-height: 0; padding-bottom: 20px; }
 /* a family's library holds thousands: months off the screen are not laid out */
-.ph-family-month { content-visibility: auto; contain-intrinsic-size: auto 600px; margin-bottom: 20px; }
+.ph-family-month { margin-bottom: 20px; }
 .ph-family-month h2 { margin: 0 0 8px; }
 .ph-sq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px; }
 .ph-sq { position: relative; aspect-ratio: 1; padding: 0; border: 0; background: var(--panel); cursor: pointer; overflow: hidden; }

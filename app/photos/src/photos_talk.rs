@@ -300,3 +300,20 @@ fn counts(d: &Device, album: &str) -> Result<Value, String> {
     for l in &t.lines { all.entry(&l.on).or_default().1 += 1; }
     Ok(json!(all))
 }
+
+/// An album in which `members` each like 250 photos and, together, wrote
+/// `comments`: for the speed test alone
+#[cfg(all(test, unix))]
+pub(crate) fn fill(d: &Device, album: &str, photos: &[String], members: usize, comments: usize) {
+    change(d, &record(album), |k: &mut Known| {
+        k.say = true;
+        for m in 0..members {
+            let who = format!("{:064x}", m + 1);
+            k.names.insert(who.clone(), format!("Member {m}"));
+            let likes: serde_json::Map<String, Value> = (0..250).map(|i| (photos[(i * 20 + m) % photos.len()].clone(), json!({ "at": i }))).collect();
+            let notes: serde_json::Map<String, Value> = (0..comments).filter(|i| i % members == m)
+                .map(|i| (format!("{i:032x}"), json!({ "on": photos[i * 7 % photos.len()], "text": "What a day that was, we should go there again", "at": i }))).collect();
+            k.kept.said.insert(who, ("1".into(), serde_json::from_value(json!({ "likes": likes, "notes": notes })).unwrap()));
+        }
+    }).unwrap();
+}

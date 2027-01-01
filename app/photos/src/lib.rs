@@ -29,6 +29,8 @@ mod e2e_news;
 #[cfg(all(test, unix))]
 mod e2e_shared_view;
 #[cfg(all(test, unix))]
+mod e2e_large;
+#[cfg(all(test, unix))]
 mod e2e_talk;
 pub mod map;
 // they stand on the test device, which is unix-only

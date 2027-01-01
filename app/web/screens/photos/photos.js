@@ -24,6 +24,7 @@ import { librarySelect, addShared } from "./pick.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
+import { squares as grid } from "./squares.js";
 import { watched } from "../../shared/take/watched.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
 import { bell, visit } from "./news.js";
@@ -973,13 +974,16 @@ export const sharedUrl = (album, kind, id) => `${base}a/${album}/${kind}/${id}`;
 // an entry's tile (named by its hash, so a changed tile is a new picture),
 // else its screen picture
 export const sharedTile = (album, id, tile) => (tile ? sharedUrl(album, "t", `${id}-${tile}`) : sharedUrl(album, "s", id));
-// where each month begins and ends in entries that are newest first
+// entries that are newest first, by month
 function byMonth(entries) {
   const out = [];
-  entries.forEach((e, i) => {
-    const label = new Date(e.taken * 1000).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    if (out.at(-1)?.label === label) out.at(-1).to = i + 1; else out.push({ label, from: i, to: i + 1 });
-  });
+  // (a label is made once for each month: making one takes far longer than a date)
+  let last = null;
+  for (const e of entries) {
+    const d = new Date(e.taken * 1000), month = d.getFullYear() * 12 + d.getMonth();
+    if (month !== last) { last = month; out.push({ label: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }), entries: [] }); }
+    out.at(-1).entries.push(e);
+  }
   return out;
 }
 // what was last seen of the shared albums, kept for this opening
@@ -1009,6 +1013,8 @@ export const photoShared = {
     let picked = new Set();
     // the family library: only the person's own photos shown, and what goes in by itself
     let own = false, gives = null;
+    // the squares on the page
+    let page = null;
     const given = el("p", { className: "ph-status", hidden: true });
     const shown = () => (v?.entries ?? []).filter((e) => !own || e.by === "You");
     // the photo the person comes back from, and whether they go to one
@@ -1041,8 +1047,9 @@ export const photoShared = {
     const count = async () => {
       if (!album) return;
       try { said = await talkCounts(album); } catch (e) { fail(e); return; }
-      for (const b of body.querySelectorAll(".ph-sq[data-id]")) { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); markNew(b); }
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) dress(b);
     };
+    const dress = (b) => { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); markNew(b); };
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const wrote = act("Comments", () => {
       talking = talk({ album, on: "" });
@@ -1090,7 +1097,8 @@ export const photoShared = {
       // or press; the first videos' opening read and held ready to play
       for (const e of entries.slice(0, 4)) decoded(sharedUrl(album, "s", e.id));
       readyVideos(entries.slice(0, 12).filter((e) => e.media === 1).map((e) => e.id), (id) => sharedUrl(album, "m", id));
-      const tiles = entries.map((e) => {
+      page?.stop();
+      page = grid(space ? byMonth(entries) : [{ entries }], (e) => {
         const b = tile(e, () => {
           if (!selecting) { inPhoto = true; go("sharedPhoto", { album, id: e.id, from: p.from ?? ["photoShared", { album }], visit: seen, tapped: performance.now() }); return; }
           if (picked.has(e.id)) picked.delete(e.id); else picked.add(e.id);
@@ -1101,12 +1109,12 @@ export const photoShared = {
         const soon = () => (e.media === 1 ? videoAhead(sharedUrl(album, "m", e.id)) : decoded(sharedUrl(album, "s", e.id)));
         b.addEventListener("pointerenter", soon, { once: true });
         b.addEventListener("pointerdown", soon, { once: true });
+        dress(b);
         return b;
       });
-      if (space) body.replaceChildren(...byMonth(entries).map(({ label, from, to }) => el("section", { className: "ph-family-month" },
-        el("h2", { text: label }), el("div", { className: "ph-sq-grid" }, ...tiles.slice(from, to)))));
-      else body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...tiles));
-      if (back) { const b = tiles[entries.findIndex((e) => e.id === back)]; back = null; if (b) requestAnimationFrame(() => b.scrollIntoView({ block: "center" })); }
+      body.replaceChildren(page.root);
+      page.draw();
+      if (back) { const id = back, now = page; back = null; requestAnimationFrame(() => now.to(id)); }
       drawGrid.tools = () => { tools.firstChild.textContent = removeText(); };
       count();
     }
@@ -1189,7 +1197,7 @@ export const photoShared = {
         if (mode === "grid") draw();
       }, fail);
     };
-    photoShared.leave = () => { photoShared.changed = null; if (!inPhoto) seen?.leave(); };
+    photoShared.leave = () => { photoShared.changed = null; if (!inPhoto) seen?.leave(); page?.stop(); };
     ready().then(async () => {
       if (space && !album) {
         const kept = await invoke("photos", { action: { do: "sharedFamily", org: space.id } });

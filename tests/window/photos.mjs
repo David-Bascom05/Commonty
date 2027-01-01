@@ -102,6 +102,44 @@ const site = await serve(web), b = await browser(chromium);
   hold(turned.fits, `a turned video is fitted once its size is known: ${turned.after}`);
   await p.close();
 }
+// a shared album of 5,000 photos with 2,000 comments: only those near the window
+// are in the page, which is as long as with all of them; the last is there at
+// its end, and the person comes back to the photo they opened
+for (const [width, height] of [[390, 844], [1280, 800]]) {
+  const many = APP.replace(/entries: \[\{ id: id\(1, 1\)[^\]]*\]/, "entries: Array.from({ length: 5000 }, (_, i) => ({ id: id(1, i + 1), tile: 'ab', taken: 1764000000 - i * 7200, by: 'ann', width: 4000, height: 3000, media: 0, duration: 0 }))")
+    .replace("sharedTalkCounts: {}", "sharedTalkCounts: Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [id(1, i * 2 + 1), [1, 1]]))");
+  const p = await page(b, { width, height, coarse: width < 500, script: many });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  const where = `5,000 photos at ${width}x${height}`, tiles = [];
+  for (let i = 0; i < 5; i++) {
+    await go(p, "home");
+    await p.until("document.querySelector('.home-page .app')", "Home again");
+    tiles.push(await p.run(`import("./app.js").then(async (m) => {
+      const t = performance.now(), frame = () => new Promise(requestAnimationFrame);
+      m.go("photoShared", { album: "a1" });
+      while (!document.querySelector(".ph-sq img") || !document.querySelector(".ph-said")) await frame();
+      await frame();
+      return Math.round(performance.now() - t);
+    })`));
+  }
+  console.log(`${where}: shown in ${tiles.join(", ")} ms`);
+  hold(Math.min(...tiles) < 60, `${where}: shown in ${tiles.join(", ")} ms, never under 60 (the device has the other 40)`);
+  const at = () => p.run(`(() => { const s = [...document.querySelectorAll(".ph-sq")], r = s.map((x) => x.getBoundingClientRect()); return { n: s.length, high: document.querySelector(".ph-sq-grid").getBoundingClientRect().height, first: Number("0x" + s[0].dataset.id.slice(32)), last: Number("0x" + s.at(-1).dataset.id.slice(32)), seen: r.filter((x) => x.bottom > 0 && x.top < innerHeight).length, row: r[0].height, cols: r.filter((x) => x.top === r[0].top).length }; })()`);
+  const top = await at();
+  hold(top.first === 1 && top.n < 200 && top.seen > 5, `${where}: ${top.n} in the page, ${top.seen} seen, from ${top.first}`);
+  hold(Math.abs(top.high - Math.ceil(5000 / top.cols) * top.row) < 5000 * 4, `${where}: the page is ${top.high} high`);
+  await p.run(`(() => { const all = document.querySelectorAll(".ph-sq"); all[all.length - 1].scrollIntoView(); for (const e of document.querySelectorAll("*")) if (e.scrollHeight > e.clientHeight + 50000) e.scrollTop = e.scrollHeight; })()`);
+  await p.until("[...document.querySelectorAll('.ph-sq')].some((s) => s.dataset.id.endsWith((5000).toString(16).padStart(32, '0')))", `${where}: the last photo`);
+  const end = await at();
+  hold(end.last === 5000 && end.n < 200 && Math.abs(end.high - top.high) < 2, `${where}: at its end ${end.n} in the page, to ${end.last}, ${end.high} high`);
+  // into one of them and back
+  const id = await p.run("(() => { const s = [...document.querySelectorAll('.ph-sq')].at(-3); s.click(); return s.dataset.id; })()");
+  await p.until("document.querySelector('.ph-viewer .ph-pic')", `${where}: one opened`);
+  await p.run("document.querySelector('.ph-viewer .ph-act[aria-label=Back]').click()");
+  await p.until(`(() => { const r = document.querySelector('.ph-sq[data-id="${id}"]')?.getBoundingClientRect(); return r && r.top < innerHeight && r.bottom > 0; })()`, `${where}: back at the photo`);
+  await p.close();
+}
 for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [1000, 700]]) {
   const p = await page(b, { width, height, coarse: width < 500, script: APP });
   await p.open(site.url);

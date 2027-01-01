@@ -155,3 +155,19 @@ code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
 | Turned off on one device, on again by another | the later choice counts | `the_later_choice_counts_and_of_two_at_once_the_one_that_gives_nothing` |
 | A record that does not read lets photos in | nothing goes in then | `a_choice_that_does_not_come_lets_nothing_in` |
 | An older app drops what a newer one wrote | fields it does not know are kept | `what_a_later_version_keeps_in_a_choice_stays` |
+
+## A large shared album
+
+An album of 5,000 photos, 20 members and 2,000 comments shows its first
+photos, with their likes and comments, in under 100 ms from what the device
+holds. The code is screens/photos/squares.js.
+
+- Only the rows near the window are in the page. Those left out are room above
+  and under them, so the page is as long as with all of them.
+- The device answers from its sealed copy, with no box asked; the album is read
+  again from the boxes behind, and drawn again only if something changed.
+
+| Held to | Tested |
+| --- | --- |
+| The window: first photos and counts within 60 ms of the answers, under 200 squares in the page, the last photo at its end, back at the photo one came from | tests/window/photos.mjs |
+| The device: the album and the counts on its photos within 40 ms | `an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_device` |
