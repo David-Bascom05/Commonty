@@ -46,6 +46,7 @@ pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_looked;
 pub mod photos_named;
 mod photos_news;
 pub mod photos_search;
@@ -121,7 +122,7 @@ impl Service for Photos {
     }
     fn after_sync(&self, device: &Device) {
         // what waited for a box (photos_talk.rs)
-        device.behind("photos", |s| s.device().photos_talk_send());
+        device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); });
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

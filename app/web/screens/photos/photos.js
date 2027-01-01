@@ -25,7 +25,7 @@ import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
-import { bell, looked } from "./news.js";
+import { bell, visit } from "./news.js";
 import { talk, counts as talkCounts } from "./talk.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
@@ -1000,6 +1000,7 @@ export const photoShared = {
     window.__shared = { first: -1, people: -1 };
     const title = el("h1", { text: space ? "Photos" : sharedViews.get(album)?.name ?? "" });
     const meta = el("span", { className: "ph-count" });
+    const fresh = el("span", { className: "ph-fresh" });
     const body = el("div", { className: "ph-shared-body" });
     const tools = el("div", { className: "ph-tools-row" });
     let v = sharedViews.get(album) ?? null;
@@ -1012,6 +1013,20 @@ export const photoShared = {
     let said = {}, talking = null, popped = null;
     // its news: on or off on this device
     let ring = null;
+    // what is new since the person last looked, for as long as they are here
+    let seen = null;
+    const markNew = (b) => {
+      const { first, photos, comments } = seen?.now ?? { photos: new Set(), comments: new Set() };
+      const isNew = !first && photos.has(b.dataset.id);
+      if (isNew && !b.querySelector(".ph-new-dot")) { b.append(el("span", { className: "ph-new-dot" })); b.ariaLabel = `New photo, ${b.ariaLabel.replace("Photo, ", "")}`; }
+      b.querySelector(".ph-said")?.classList.toggle("new", !first && comments.has(b.dataset.id));
+    };
+    const showNew = () => {
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) markNew(b);
+      const { first, photos, comments } = seen.now;
+      fresh.textContent = !first && photos.size ? `${photos.size} new` : "";
+      wrote.textContent = !first && comments.has("") ? "New comments" : "Comments";
+    };
     const saidOn = (e) => {
       const [likes = 0, lines = 0] = said[e.id] ?? [];
       return likes + lines ? el("span", { className: "ph-said", ariaLabel: `${likes} likes, ${lines} comments` },
@@ -1020,9 +1035,13 @@ export const photoShared = {
     const count = async () => {
       if (!album) return;
       try { said = await talkCounts(album); } catch (e) { fail(e); return; }
-      for (const b of body.querySelectorAll(".ph-sq[data-id]")) { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); }
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); markNew(b); }
     };
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
+    const wrote = act("Comments", () => {
+      talking = talk({ album, on: "" });
+      popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
+    });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
@@ -1054,10 +1073,7 @@ export const photoShared = {
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
-        selecting || !v ? null : act("Comments", () => {
-          talking = talk({ album, on: "" });
-          popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
-        }),
+        selecting || !v ? null : wrote,
         selecting || !v ? null : ring,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
@@ -1172,7 +1188,7 @@ export const photoShared = {
       if (mode !== "photo") { stopVideo?.(); stopVideo = null; }
       if (v) {
         ring ??= bell(album);
-        looked(album);
+        if (!seen) { seen = visit(album, showNew); seen.read(); }
         if (!space) title.textContent = v.name;
         const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`;
         meta.textContent = space ? n : `${n} · ${v.orgName}`;
@@ -1185,6 +1201,7 @@ export const photoShared = {
       if (!services.includes("photos") || !album) return;
       talking?.read();
       count();
+      seen?.read();
       invoke("photos", { action: { do: "sharedOpen", album } }).then((kept) => {
         if (!kept || JSON.stringify(kept) === JSON.stringify(v)) return;
         const open = mode === "photo" ? v?.entries[at]?.id : null;
@@ -1195,7 +1212,7 @@ export const photoShared = {
       }, fail);
     };
     addEventListener("keydown", onKey);
-    photoShared.leave = () => { photoShared.changed = null; stopVideo?.(); removeEventListener("keydown", onKey); };
+    photoShared.leave = () => { photoShared.changed = null; seen?.leave(); stopVideo?.(); removeEventListener("keydown", onKey); };
     ready().then(async () => {
       if (space && !album) {
         const kept = await invoke("photos", { action: { do: "sharedFamily", org: space.id } });
@@ -1215,7 +1232,7 @@ export const photoShared = {
     return el("div", { className: "ph-page" }, side(space ? "timeline" : "albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" },
         space ? null : el("button", { type: "button", className: "ph-act", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20)),
-        title, meta, el("span", { className: "grow" }), tools),
+        title, meta, fresh, el("span", { className: "grow" }), tools),
       body));
   },
 };

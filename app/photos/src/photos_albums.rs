@@ -234,7 +234,7 @@ impl PhotosAlbumsExt for Device {
         let text = |k: &str| action[k].as_str().unwrap_or_default().to_string();
         match action["do"].as_str().unwrap_or_default() {
             // what was last seen, at once
-            "sharedList" => Ok(self.shared_cache_get("albums").unwrap_or_else(|| json!([]))),
+            "sharedList" => Ok(crate::photos_looked::cards(self, self.shared_cache_get("albums").unwrap_or_else(|| json!([])))),
             "sharedOpen" => {
                 let ns = parse(&text("album"))?;
                 Ok(self.shared_cache_get(&format!("a/{}", named(&ns))).unwrap_or(Value::Null))
@@ -246,7 +246,7 @@ impl PhotosAlbumsExt for Device {
             }
             "sharedFamilySync" => self.shared_family(&text("org")),
             // read again from the users service and the boxes
-            "sharedRefresh" => self.shared_refresh(),
+            "sharedRefresh" => Ok(crate::photos_looked::cards(self, self.shared_refresh()?)),
             "sharedSync" => self.shared_sync(&parse(&text("album"))?),
             "sharedNew" => {
                 let record = key_of(&text("org"))?;
@@ -298,7 +298,7 @@ impl PhotosAlbumsExt for Device {
                 self.thing_share(&ns, &text("person"), (action["do"] == "sharedInvite").then_some(rung.as_str()), pin)
             }
             w if w.starts_with("sharedTalk") => self.photos_talk(action),
-            "sharedLooked" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
+            "sharedLooked" | "sharedNew" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
             _ => Err("not a Photos request".into()),
         }
     }
@@ -434,6 +434,7 @@ impl PhotosAlbumsExt for Device {
             "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
+        crate::photos_looked::count(self, &album);
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
         s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
         Ok(v)

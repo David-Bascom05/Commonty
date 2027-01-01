@@ -272,6 +272,11 @@
 .ph-shared-view + .ph-talk { padding: 16px 16px 88px; margin: 0 auto; }
 .ph-said { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--navy-deep); color: #fff; font: 600 13px var(--sans); }
 .ph-said span { display: flex; align-items: center; gap: 4px; }
+/* what is new since the person last looked (news.js) */
+.ph-said.new { background: var(--green); }
+.ph-new { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--green); color: #fff; font: 600 13px var(--sans); }
+.ph-new-dot { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--green); border: 2px solid #fff; }
+.ph-fresh:not(:empty) { color: var(--green); font-weight: 600; }
 .ph-shared-mark { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--navy-deep); color: var(--paper); }
 .ph-album-page { padding-bottom: 24px; }
 .ph-album-head { flex-shrink: 0; display: flex; gap: 20px; align-items: flex-end; }
