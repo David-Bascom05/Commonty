@@ -24,6 +24,7 @@
 .flow.wide > * { width: 620px; }
 .flow .card-in { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 32px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-card); }
 .flow h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.flow p { margin: 0; }
 .flow .hint { margin: 0; font-size: 14px; color: var(--ink-2); }
 /* a form, and what takes its place step by step, stand in the card as its own parts do */
 .flow form, .flow .part { display: contents; }
@@ -62,9 +63,9 @@
 @media (max-width: 720px) {
   .app-ask { padding: 4px 16px 16px; }
 }
-.licences { padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; }
-.licence-picks { display: flex; gap: 8px; flex-wrap: wrap; }
-.licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
+/* a licence's lines are 80 letters long */
+.flow.licences > * { width: 780px; }
+.licence-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
 
 /* Network: the networks side by side, a forward's fields on one line */
 .network-tab .rows > .at { display: grid; gap: 8px; padding: 0 20px 16px 58px; border-top: 0; }

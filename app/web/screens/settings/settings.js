@@ -544,7 +544,7 @@ function device() {
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
-      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
+      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore?.replace(/^(?:the|a) (.)/, (_, c) => c.toUpperCase()), badgeTone: "grey" }),
       el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
       el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
@@ -740,7 +740,7 @@ function flow(title, wide, ...children) {
   return flowFrom("account", title, wide, ...children);
 }
 
-function flowFrom(tab, title, wide, ...children) {
+export function flowFrom(tab, title, wide, ...children) {
   return el("div", { className: `flow${wide ? " wide" : ""}` },
     el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab }) }, icon("back"), "Settings")),
     el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
@@ -764,6 +764,7 @@ function form(fn, ...children) {
 
 const again = () => (needsPin() ? el("c-pin", { id: "again", label: "Device PIN" }) : null);
 const back = () => { go("settings", { tab: "account" }); return true; };
+export const toDevice = () => { go("settings", { tab: "device" }); return true; };
 
 // the approving side: this device shows a code for the new one (or reads the
 // new one's), says who is asking, and lets them in only when told to
@@ -954,16 +955,16 @@ export const licences = {
   sub: true,
   render() {
     const text = el("pre", { className: "licence-text" });
-    const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { text.textContent = t; }, fail);
-    const pick = (label, file) => el("button", { type: "button", className: "act", text: label, onclick: () => show(file) });
+    const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { if (pick.value === file) text.textContent = t; }, fail);
+    const pick = el("c-select", { label: "Licence", value: "NOTICES.txt", options: [["Notices", "NOTICES.txt"], ["AGPL 3.0", "AGPL-3.0.txt"], ["LGPL 2.1", "LGPL-2.1.txt"],
+      ["GPL 2.0", "GPL-2.0.txt"], ["MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"], ["BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"], ["Apache 2.0 (fonts)", "Apache-2.0.txt"], ["OFL 1.1 (fonts)", "OFL-1.1.txt"], ["Unicode", "unicode.txt"]].map(([label, value]) => ({ value, label })) });
+    pick.addEventListener("change", () => show(pick.value));
     show("NOTICES.txt");
-    return el("div", { className: "licences" },
-      el("h1", { className: "page-title", text: "Licences" }),
-      el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
-        pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("MPL 2.0 (ForgeCAD)", "MPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
-        pick("Apache 2.0 (fonts)", "Apache-2.0.txt"), pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Unicode", "unicode.txt")),
-      text);
+    const page = flowFrom("device", "Licences", true, pick, text);
+    page.classList.add("licences");
+    return page;
   },
+  back: toDevice,
 };
 
 export const replaceRecovery = {
