@@ -1,4 +1,4 @@
-// One thing done to photos (docs/design/photos.md, Everyday use), one or
+// One thing done to photos (docs/design/photos-everyday.md), one or
 // thousands: to Trash and back, a favourite, hidden. Said in a few words, with
 // one Undo for just the photos it changed.
 "use strict";
