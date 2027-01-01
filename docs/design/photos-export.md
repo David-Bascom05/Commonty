@@ -18,7 +18,8 @@ built of it, and how.
   `file_taken`; in the XMP `commonty:DateSure`, `commonty:FileDate`, as its standard fields have no
   word for "summer 1974"). Read back, both are there again. A place taken away is said nowhere, only
   that it was; corrections before the last one are not in the zip.
-- A favourite is five stars in the XMP, which other programs show, and a field of ours.
+- A favourite is five stars in the XMP, which other programs show, and a field of ours. A photo that is
+  none has no rating at all.
 
 ## Read back
 
@@ -31,6 +32,10 @@ built of it, and how.
   (`photos_an_export_never_takes_the_place_of_another_photo`).
 - Albums come back with their ids, so two of one name stay two
   (`photos_an_exported_library_comes_back_as_it_was`).
+- Another's photo from a shared album comes in as the person's own copy, and the Import page says so:
+  the zip stands without the album it was shared in.
+- Our own field says what is a favourite, never the stars: somebody's ratings are not favourites
+  (`photos_stars_are_never_taken_for_a_favourite`).
 - A list may be made by hand: a name that leads out of the folder, through a link too, is not followed
   (`a_list_that_names_a_file_outside_its_export_is_not_followed`).
 
@@ -52,9 +57,10 @@ built of it, and how.
 - Another's photo in a shared album has beside it only what the album shows
   (`photos_anothers_photo_has_neither_its_place_nor_its_edits_beside_it`).
 - Who is on a photo is beside it only when that was ticked.
+- Decided: when a shared album can say that its photos may not be downloaded, the export leaves them
+  out and the page says how many. There is no such setting yet: each member can save an original
+  today, so each is in the export.
 
 ## Open
 
-- A shared album has no setting yet by which its photos may not be downloaded: each member can save an
-  original today, so each is in the export. When there is one, `photos_export.rs` asks it.
 - The files opened in Lightroom, digiKam, darktable and Immich, and unpacked on Windows and macOS.
