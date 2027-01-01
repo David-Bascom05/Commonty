@@ -680,6 +680,8 @@ kept on the photo itself.
     who are shown.
   - **Only to my library.** Nobody else sees that there is a copy.
   For a photo in no album and shared with nobody, Save just saves.
+- **Nothing is replaced** (David, 2027-01-01): a copy saved to an album is there beside the
+  original, which stays until somebody takes it out by hand or through Clean up.
 - The same for many photos at once: asked once, for all of them.
 - For agents: `photos.edit` gives back the new photo's id; `to: library | album:<id>`, which is the
   library when not said. A program saves to a shared album only if it may add there.
@@ -1266,6 +1268,9 @@ very large videos. Each with how much space it takes.
   faded; any can be changed by a press. "Approve 48 groups" says how many photos and how much
   space, and does it in one step to undo. Groups the app is less sure of are kept apart and are
   not in an approval of all until they are looked at.
+- **Edited copies with their originals** are a kind of their own there, in the library and in an
+  album: nothing is marked, and the person says which goes. In an album it is taken out of the
+  album, and stays in the library.
 - What is not kept goes to **Trash**, with its usual days. Favourites, edited ones, those in an
   album, and those shared are never marked to go, only by hand. What the kept one lacks (a date, a
   place, a caption, albums) is offered to it first.
