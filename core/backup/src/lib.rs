@@ -19,10 +19,13 @@ pub mod image;
 pub mod parttable;
 pub mod paths;
 pub mod permit;
+pub mod pieced;
 pub mod restore;
 pub mod retention;
 #[cfg(target_os = "linux")]
 pub mod running;
+#[cfg(windows)]
+pub mod shadow;
 pub mod snapshot;
 pub mod still;
 pub mod store;

@@ -547,6 +547,8 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
+          # a made-up disk of the running Windows saved by its shadow copies: required here
+          COMMONTY_BACKUP_SHADOW: "1"
           # the longest takes half of the time by itself: two at a time end
           # with it, and a Mac has three processors
           TEST_RUN_JOBS: "2"

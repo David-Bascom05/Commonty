@@ -19,6 +19,10 @@ zstd = { version = "0.13", default-features = false }
 # FIEMAP, O_DIRECT, posix_fadvise
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# volumes and their shadow copies
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Ioctl"] }
+
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"

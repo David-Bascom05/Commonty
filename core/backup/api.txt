@@ -2,6 +2,7 @@
 crate: #[cfg(target_os = "linux")] pub mod container
 crate: #[cfg(target_os = "linux")] pub mod freeze
 crate: #[cfg(target_os = "linux")] pub mod running
+crate: #[cfg(windows)] pub mod shadow
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: Altered(ChunkId)
 crate: #[derive(Debug)] pub enum Error :: Corrupt(String)
@@ -24,6 +25,7 @@ crate: pub mod image
 crate: pub mod parttable
 crate: pub mod paths
 crate: pub mod permit
+crate: pub mod pieced
 crate: pub mod restore
 crate: pub mod retention
 crate: pub mod snapshot
@@ -407,6 +409,14 @@ crate::permit: pub struct Held<'a>
 crate::permit: pub struct InstallGate<'a>
 crate::permit: pub struct Target<'a>
 crate::permit: pub trait Disk: ReadAt + WriteAt
+crate::pieced: impl Pieced
+crate::pieced: impl Pieced :: pub fn new(disk: Box<dyn ReadAt>, mut pieces: Vec<Piece>) -> Result<Self>
+crate::pieced: impl ReadAt for Pieced
+crate::pieced: pub struct Piece
+crate::pieced: pub struct Piece :: pub dev: Box<dyn ReadAt>
+crate::pieced: pub struct Piece :: pub free: RangeSet
+crate::pieced: pub struct Piece :: pub start: u64
+crate::pieced: pub struct Pieced
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: BtrfsResize
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: Ntfsresize
@@ -483,6 +493,22 @@ crate::running: impl Machine for Linux
 crate::running: impl ReadAt for Direct
 crate::running: impl Trace
 crate::running: pub struct Linux
+crate::shadow: impl Com
+crate::shadow: impl Device
+crate::shadow: impl Drop for Com
+crate::shadow: impl Drop for Set
+crate::shadow: impl ReadAt for Device
+crate::shadow: impl Set
+crate::shadow: impl Shadow
+crate::shadow: impl Shadow :: pub fn new(wanted: &[Wanted]) -> Result<Self>
+crate::shadow: pub fn disk_of(folder: &std::path::Path) -> Result<u32>
+crate::shadow: pub struct Shadow
+crate::shadow: pub struct Shadow :: pub disks: Vec<Pieced>
+crate::shadow: pub struct Shadow :: pub left_out: Vec<(String, String)>
+crate::shadow: pub struct Wanted<'a>
+crate::shadow: pub struct Wanted<'a> :: pub model: &'a str
+crate::shadow: pub struct Wanted<'a> :: pub number: u32
+crate::shadow: pub struct Wanted<'a> :: pub serial: &'a str
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Computer
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Folders
