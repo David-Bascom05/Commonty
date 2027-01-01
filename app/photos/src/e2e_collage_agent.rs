@@ -43,6 +43,11 @@ fn a_program_makes_a_collage_sets_every_part_and_saves_it() {
         let (said, bytes) = program(&d, &all(), json!({ "do": "photos.collages", "of": id, "as": kind })).unwrap();
         assert!(bytes.starts_with(starts) && said["size"] == bytes.len(), "{kind}");
     }
+    // as many originals as it has photos, each asked for before any is drawn
+    let save = |taken: &mut dyn FnMut() -> Result<(), String>| crate::photos_collage_agent::file(&d, &all(), id.as_str().unwrap(), "jpeg", None, taken);
+    let mut n = 0;
+    assert!(save(&mut || { n += 1; Ok(()) }).is_ok() && n == 4);
+    assert_eq!(save(&mut || Err("no more".into())).unwrap_err(), "no more");
     // one that may only read makes and changes none
     let reads: Grant = serde_json::from_value(json!({ "write": false, "albums": null })).unwrap();
     assert!(program(&d, &reads, json!({ "do": "photos.collage", "ids": ids })).is_err());
