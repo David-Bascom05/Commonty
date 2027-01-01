@@ -10,7 +10,6 @@ crate: pub mod facts
 crate: pub mod found
 crate: pub mod frame
 crate: pub mod guides
-crate: pub mod facts
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -240,6 +239,10 @@ crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn len(&self) -> 
 crate::export::zip: pub fn cost(name: &str, bytes: u64) -> u64
 crate::export::zip: pub fn walk<F: Read + Seek>(f: &mut F, see: &mut dyn FnMut(&Entry, &[u8])) -> Result<(Vec<Entry>, u64)>
 crate::export::zip: pub struct Zip<F>
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub apart: bool
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub beside: Option<[u8; 32]>
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub top: Option<i64>
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
@@ -264,6 +267,8 @@ crate::facts: impl Item :: pub fn may_move(&self) -> bool
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
 crate::facts: impl Item :: pub fn set_dates(&mut self, d: &Dates)
 crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
+crate::facts: impl Item :: pub fn set_stands(&mut self, s: &Stands)
+crate::facts: impl Item :: pub fn stands(&self) -> Stands
 crate::facts: impl Item :: pub fn still_untouched(&mut self)
 crate::facts: impl Item :: pub fn untouched(&self) -> bool
 crate::facts: impl Library
@@ -377,38 +382,6 @@ crate::guides: pub const MOST: usize
 crate::guides: pub const MOST_STRETCH: f64
 crate::guides: pub fn follow(guides: &[Guide], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Result<Found, Refused>
 crate::guides: pub fn kind(from: (f64, f64), to: (f64, f64), (w, h): (f64, f64), turns: u8) -> Kind
-crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands
-crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub apart: bool
-crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub beside: Option<[u8; 32]>
-crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub top: Option<i64>
-crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
-crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
-crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
-crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub of: [u8; 32]
-crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub part: As
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub archived: bool
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub bare: bool
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub import: Option<Import>
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
-crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import
-crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub at: i64
-crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub export: String
-crate::facts: impl Item
-crate::facts: impl Item :: pub fn archived(&self) -> bool
-crate::facts: impl Item :: pub fn facts(&self) -> Facts
-crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
-crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
-crate::facts: impl Item :: pub fn still_untouched(&mut self)
-crate::facts: impl Item :: pub fn untouched(&self) -> bool
-crate::facts: impl Item :: pub fn set_stands(&mut self, s: &Stands)
-crate::facts: impl Item :: pub fn stands(&self) -> Stands
-crate::facts: impl Library
-crate::facts: impl Library :: pub fn lead(&self, i: &Item) -> Option<&Item>
-crate::facts: impl Library :: pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
-crate::facts: impl Library :: pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String>
-crate::facts: pub const MOST_MOTION_MS: u32
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -726,10 +699,6 @@ crate::recipe: impl Serialize for Mark
 crate::recipe: impl<'de> Deserialize<'de> for Mark
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
-crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special
-crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Archive
-crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Locked
-crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Trash
 crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces
 crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces :: pub cut: bool
 crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces :: pub open: f32
@@ -763,6 +732,10 @@ crate::similar: pub trait Seen
 crate::similar: pub trait Seen :: fn faces(&self, _id: &Id) -> Option<Faces>
 crate::similar: pub trait Seen :: fn look(&self, id: &Id) -> Option<&Look>
 crate::similar: pub type Pair = (Id, Id)
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Archive
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Locked
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Trash
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub archived: bool
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub description: Option<String>

@@ -27,9 +27,9 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_select
 crate: pub mod photos_switches
 crate: pub mod photos_talk
-crate: pub mod photos_select
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod towns
@@ -188,6 +188,8 @@ crate::photos_compare: impl<T> Several<T> :: pub fn held(&self, id: &Id) -> Opti
 crate::photos_compare: pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &Value) -> Result<Value, String>
 crate::photos_compare: pub struct Several<T>
 crate::photos_compare: pub type Compared = Several<Deep>
+crate::photos_copies: impl Saved
+crate::photos_copies: impl Saved :: pub fn json(&self) -> Value
 crate::photos_crop: pub fn crop(action: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
@@ -197,8 +199,6 @@ crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], a
 crate::photos_dates: pub fn shown(d: &Date) -> Value
 crate::photos_dates: pub fn towns(device: &Device, typed: &str) -> Value
 crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String>
-crate::photos_copies: impl Saved
-crate::photos_copies: impl Saved :: pub fn json(&self) -> Value
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -363,15 +363,6 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
-crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
-crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
-crate::photos_switches: pub fn tidy(device: &Device)
-crate::photos_undo: impl OfSitting for Lately
-crate::photos_talk: impl PhotosTalkExt for Device
-crate::photos_talk: impl Place for In<'_, '_>
-crate::photos_talk: pub trait PhotosTalkExt
-crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Value) -> Result<Value, String>
-crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Program(String)
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Window
@@ -388,6 +379,15 @@ crate::photos_select::model: pub fn open(_: &Device) -> Option<Arc<dyn Finder>>
 crate::photos_select::model: pub fn open(d: &Device) -> Option<Arc<dyn Finder>>
 crate::photos_select::model: pub fn state(_: &Device) -> Value
 crate::photos_select::model: pub fn state(d: &Device) -> Value
+crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
+crate::photos_switches: pub fn tidy(device: &Device)
+crate::photos_talk: impl PhotosTalkExt for Device
+crate::photos_talk: impl Place for In<'_, '_>
+crate::photos_talk: pub trait PhotosTalkExt
+crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Value) -> Result<Value, String>
+crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
+crate::photos_undo: impl OfSitting for Lately
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
@@ -405,6 +405,7 @@ crate::prelude: pub use crate::photos_import::PhotosImportExt
 crate::prelude: pub use crate::photos_locked::PhotosLockedExt
 crate::prelude: pub use crate::photos_mend::PhotosMendExt
 crate::prelude: pub use crate::photos_phone::PhotosPhoneExt
+crate::prelude: pub use crate::photos_talk::PhotosTalkExt
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub country: Arc<str>
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub name: Box<str>
@@ -418,4 +419,3 @@ crate::towns: impl Towns :: pub fn find(&self, typed: &str, most: usize) -> Vec<
 crate::towns: impl Towns :: pub fn nearest(&self, lat: f64, lon: f64) -> Option<&Town>
 crate::towns: pub fn fold(s: &str) -> String
 crate::towns: pub fn towns(device: &Device) -> Arc<Towns>
-crate::prelude: pub use crate::photos_talk::PhotosTalkExt
