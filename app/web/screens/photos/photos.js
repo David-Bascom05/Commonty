@@ -17,16 +17,23 @@ export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
+import { withDoubted, photoDates } from "./doubted.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
-import { librarySelect, addShared } from "./pick.js";
+import { addShared } from "./pick.js";
+import { selecting } from "./select.js";
+import { saver } from "./many.js";
+import "./corrections.js";
+import { underMouse } from "./moment.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { switches } from "./switches.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
+import { day, heading as monthName } from "./said.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -349,6 +356,10 @@ export function month(view, m, count) {
   months.set(key, kept);
   return kept.p;
 }
+// a view's months, newest first: as it was last opened, else asked for
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+// the screen now shown reads its photos again, as for another device's change
+export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
@@ -381,17 +392,16 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
-  { key: "favourites", label: "Favourites", icon: "check" },
+  { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "down", monty: "photos.import-tab" },
-  { key: "settings", label: "Backup and Trash", icon: "upload" },
+  { key: "settings", label: "Settings", icon: "gear" },
 ];
 
 // Hidden (photos.md, Browsing): opened only after the device's own check,
@@ -456,12 +466,13 @@ export function side(at) {
   const nav = el("c-sidenav", { className: "ph-nav", dataset: { monty: "photos.nav" } });
   // a family's or an organisation's space has its library and its albums;
   // the rest is the person's own
-  nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
   nav.active = at;
+  if (inOrg()) nav.tabs = VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)); else withDoubted(nav, VIEWS);
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
     if (v === "map") return go("photoMap");
+    if (v === "dates") return go("photoDates");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
@@ -521,8 +532,12 @@ export const photos = {
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
-    const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
-    if (sel) head.querySelector(".grow").after(sel.button);
+    const saving = saver();
+    const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save });
+    underMouse(scroller);
+    head.querySelector(".grow").after(sel.button);
+    page.append(saving.box);
+    queueMicrotask(saving.follow); // one begun before this page was opened
     let tile = 0, cols = 1;
     const GAP = 4, HEAD = 44;
     let summary = [];
@@ -584,8 +599,14 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
-      // back where it was left, once the grid is on the page: before that a
-      // place given to it is forgotten
+      // back where it was left, or where the photo last looked at is when that
+      // is off the screen
+      if (p.see && scroller.clientHeight) {
+        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + cols);
+        if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
+        p.see = null;
+      }
+      // once the grid is on the page: before that a place given to it is forgotten
       if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
@@ -637,11 +658,11 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${when(e.taken, false)}`;
+        b.ariaLabel = `Photo, ${day(e)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
-        b.onclick = (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
-        sel?.tile(b, r.month);
+        b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
+        sel.tile(b, r.month, e);
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -666,7 +687,9 @@ export const photos = {
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
+          if (e.film) b.append(el("span", { className: "ph-film", ariaHidden: "true" }));
         }));
+        if (e.film) b.dataset.film = ""; else delete b.dataset.film;
       }
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
@@ -855,6 +878,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      sel.button.hidden = !total;
       if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
@@ -893,6 +917,7 @@ export const photos = {
     };
     const turn = (to) => {
       if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      sel.stop();
       view = p.view = to;
       p.query = typedIn(to) ?? "";
       heading.textContent = titleOf();
@@ -951,7 +976,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel?.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -1206,10 +1231,16 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
+    const itself = card("Done by itself", by.body);
+    itself.classList.add("wide");
+    itself.hidden = true;
+    ready().then(by.start);
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        itself,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
@@ -1217,7 +1248,8 @@ export const photoSettings = {
 };
 
 // Import: an Ente library and Google Photos (its Takeout export). What to import
-// is picked in the system's dialog; the Ente key is optional and only used
+// is picked in the system's dialog, Takeout's parts as they were downloaded;
+// the Ente key is optional and only used
 // for this import (photos_import.rs)
 export const photoImport = {
   frame: "app",
@@ -1230,19 +1262,51 @@ export const photoImport = {
     const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
     const status = el("p", { className: "ph-status" });
     const failures = el("ul", { className: "ph-failures" });
-    const runBox = el("section", { className: "ph-card ph-run wide fill", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures);
+    const trash = el("c-toggle", { label: "Photos in Google's trash", checked: false });
+    const partner = el("c-toggle", { label: "Photos a partner shared", checked: true });
+    const stop = el("button", { type: "button", className: "ph-btn", text: "Stop", onclick: () => ask({ do: "importStop" }).then(show, fail) });
+    const runBox = el("section", { className: "ph-card ph-run wide", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures, el("div", { className: "ph-tools" }, stop));
+    const last = el("section", { className: "ph-card ph-outcome wide", hidden: true });
+    // what came in, what did not and why; its lines only where there is something to say
+    const count = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    const drawLast = (o) => {
+      last.hidden = !o;
+      if (!o) return;
+      const line = (label, text, names) => [el("div", { className: "ph-line" }, el("span", { text: label }), el("span", { className: "ph-picked", text })), names?.length && el("ul", { className: "ph-failures" }, ...names.map((n) => el("li", { text: n })))];
+      const told = ([name, why]) => `${name}: ${why}`;
+      last.replaceChildren(el("h2", { text: "Last import" }), ...[
+        o.files && line("In the export", count(o.files, "file", "files")),
+        line("Imported", count(o.came, "file", "files")),
+        o.already && line("Already here", count(o.already, "file", "files")),
+        o.copies && line("The same photo again, in an album", count(o.copies, "file", "files")),
+        o.albums && line("Albums", o.albums.toLocaleString()),
+        o.trash && line("Left in Google's trash", count(o.trash, "file", "files")),
+        o.partner && line("Left out, a partner's", count(o.partner, "file", "files")),
+        o.missing.length && line("Missing", count(o.missing.length, "part", "parts"), o.missing),
+        o.broken.length && line("Not read to the end", count(o.broken.length, "part", "parts"), o.broken.map(told)),
+        o.noFile && line("In none of the parts", count(o.noFile, "photo", "photos"), o.noFileNames),
+        o.bare && line(o.missing.length || o.broken.length ? "Google's details not found yet" : "Without Google's details", count(o.bare, "file", "files")),
+        o.lockedShown && line("Locked in Google, shown here", count(o.lockedShown, "photo", "photos")),
+        o.failed && line("Not imported", count(o.failed, "file", "files"), o.failures.map(told)),
+        o.left && line("Not reached when it was stopped", count(o.left, "file", "files")),
+        o.elsewhere && line("Of other Google apps", count(o.elsewhere, "file", "files")),
+      ].flat().filter(Boolean), ...(o.again && (o.missing.length || o.broken.length || o.noFile || o.bare || o.failed || o.left) ? [el("div", { className: "ph-tools" }, btn("Try again", () => begin({ do: "importAgain" })))] : []));
+    };
     let polling = 0;
     const show = (st) => {
       folders.textContent = st.folders.length ? st.folders.join(", ") : "None";
       records.textContent = st.records ?? "None";
       dump.textContent = st.dump ?? "None";
-      takeout.textContent = st.takeout ?? "None";
+      takeout.textContent = st.takeout?.length ? st.takeout.join(", ") : "None";
+      if (!st.running) drawLast(st.outcome);
+      else last.hidden = true;
+      stop.hidden = !st.running && !st.waiting;
       // a long path cut short says itself whole on hover
       for (const p of [folders, records, dump, takeout]) p.title = p.textContent;
-      runBox.hidden = !st.running && !st.total && !st.stage;
+      runBox.hidden = !st.running && !st.waiting && (!st.stage || (st.stage === "Done" && Boolean(st.outcome)));
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
-      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}${st.waiting ? `, ${st.waiting.toLocaleString()} to go on by itself` : ""}` : "";
+      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()}${st.total ? ` of ${st.total.toLocaleString()}` : ""}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}${st.waiting ? `, ${st.waiting.toLocaleString()} to go on by itself` : ""}` : "";
       failures.replaceChildren(...st.failures.map((f) => el("li", { text: f })));
       clearTimeout(polling);
       if (st.running || st.stage === "Reading files") polling = setTimeout(refresh, 500);
@@ -1252,26 +1316,30 @@ export const photoImport = {
     const start = (source) => {
       const k = source === "ente" ? key.value.trim() : "";
       key.value = "";
-      ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
+      begin({ do: "importStart", source, trash: trash.checked, partner: partner.checked }, k);
+    };
+    const begin = (action, k) => {
+      ask(action, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
     };
     const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
     const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);
-    return el("div", { className: "ph-page ph-full" }, side("import"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("import"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
-      el("div", { className: "ph-cards import" }, card("Ente",
+      el("div", { className: "ph-cards import" }, card("Google Photos",
+        row("Takeout export", takeout, btn("Choose files", () => pick("takeout")), btn("Choose folder", () => pick("takeoutFolder"))),
+        el("div", { className: "ph-line" }, trash), el("div", { className: "ph-line" }, partner),
+        el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
+      card("Ente",
         row("Originals", folders, btn("Choose folders", () => pick("folders"))),
         row("Records", records, btn("Choose file", () => pick("records"))),
         row("Database dump", dump, btn("Choose file", () => pick("dump"))),
         el("label", { className: "ph-line", htmlFor: "ente-key" }, el("span", { text: "Master key, for albums, captions and places" }), key),
         el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
-      card("Google Photos",
-        row("Takeout export", takeout, btn("Choose folder", () => pick("takeout"))),
-        el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true))),
-      runBox)));
+      runBox, last)));
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap, photoDates };

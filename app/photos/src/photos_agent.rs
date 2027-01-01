@@ -16,6 +16,7 @@ use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::{Upload, BIG};
 use crate::photos::Bring;
+use crate::photos_many::{self, What};
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -138,6 +139,18 @@ fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Opti
     }
 }
 
+// What each program moved to Trash in this sitting: it may
+// take just that back, by when: one the person put there again is theirs
+#[derive(Default)]
+struct Trashed(HashMap<String, HashMap<Key, i64>>);
+impl OfSitting for Trashed {
+    const APP: &'static str = "photos";
+}
+
+fn done(did: photos_many::Did) -> Result<Reply, String> {
+    did.error.map_or_else(|| Ok(Reply::Json(json!({ "changed": did.changed.len() }))), Err)
+}
+
 fn album_ok(grant: &Grant, album: &str) -> Result<(), String> {
     match &grant.albums {
         Some(a) if !a.iter().any(|x| x == album) => Err("this program was not given that album".into()),
@@ -173,7 +186,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
     };
     let words = text.map(|t| t.to_lowercase());
     let mut out: Vec<Item> = lib.library().items.values()
-        .filter(|i| !i.hidden && i.trashed.is_none())
+        .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| !favourites || i.favourite)
@@ -242,12 +255,19 @@ impl PhotosAgentExt for Device {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
-                if matches!(what.as_str(), "original" | "edited") {
+                let out = crate::photos_live::of(&what);
+                if out.is_some() || matches!(what.as_str(), "original" | "edited") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read();
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                let whole = if what == "edited" { crate::photos::whole_edit(self, &item)? } else { None };
+                if let Some(part) = out.map(|o| crate::photos_live::source(&lib, &item, o, false)).transpose()?.flatten() {
+                    drop(lib);
+                    let bytes = crate::photos_live::made(&part, commonty_photos_store::library::read_original(&b, &part.at)?)?;
+                    return Ok(Reply::Then(json!({ "size": bytes.len(), "name": part.name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                }
+                // the still of one with edits is how it shows
+                let whole = if what == "edited" || out.is_some() { crate::photos::whole_edit(self, &item)? } else { None };
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
@@ -272,7 +292,7 @@ impl PhotosAgentExt for Device {
                 }
                 let file = input.ok_or("no bytes came")?;
                 let place = place.as_deref().and_then(|p| p.split_once(',')).and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
-                let given = Given { taken, place, caption, favourite: false, id: None };
+                let given = Given { taken, place, caption, ..Given::default() };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
                 if let Some(a) = &album {
                     if !p.read().albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
@@ -328,9 +348,34 @@ impl PhotosAgentExt for Device {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }
                 for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
+                    lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
+                    s.memory(|t: &mut Trashed| { t.0.entry(program.to_string()).or_default().insert(*k, now); });
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
+            }
+            // back out of Trash, which no program sees: only what this one put there
+            Request::PhotosRestore { ids } => {
+                write_ok(grant)?;
+                let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
+                let own = s.memory(|t: &mut Trashed| t.0.get(program).cloned()).flatten().unwrap_or_default();
+                {
+                    let lib = p.read();
+                    let given = |k: &Key| grant.albums.as_ref().is_none_or(|l| l.iter().any(|a| lib.library().albums.get(a).is_some_and(|a| a.items.contains(k))));
+                    if keys.iter().any(|k| own.get(k).is_none_or(|at| lib.get(k, false).is_none_or(|i| i.trashed != Some(*at))) || !given(k)) { return Err("no such photo".into()); }
+                }
+                done(photos_many::each(&p, &b, What::Restore, &keys, now))
+            }
+            Request::PhotosFavourite { .. } | Request::PhotosHide { .. } => {
+                write_ok(grant)?;
+                let (ids, what) = match req { Request::PhotosFavourite { ids, on } => (ids, What::Favourite(on)), Request::PhotosHide { ids } => (ids, What::Hide(true)), _ => unreachable!() };
+                let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
+                {
+                    let lib = p.read();
+                    if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
+                }
+                let did = photos_many::many(&p, &b, what, &keys, now, false)?;
+                crate::photos::tidied(self, what, &p);
+                done(did)
             }
             _ => Err("not a Photos request".into()),
         }
@@ -343,6 +388,37 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
+
+    // what a program does to many photos: a hidden or trashed one is no photo
+    // to it, and out of Trash comes only what it put there itself
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn a_program_restores_only_what_it_trashed_and_what_it_hides_is_gone_to_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = crate::photos_undo::tests::device(tmp.path(), 4);
+        let hex: Vec<String> = ids.iter().map(|i| i.as_str().unwrap().to_string()).collect();
+        let ask = |who: &str, grant: &Grant, req: Request| match d.photos_agent(req, who, grant, None, &mut |_| Ok(true)) { Ok(Reply::Json(v)) => Ok(v), Ok(_) => panic!(), Err(e) => Err(e) };
+        let all = Grant::all();
+        let trashed = || d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+        assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 4);
+        assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 0);
+        assert!(ask("a", &Grant::read_only(), Request::PhotosFavourite { ids: hex.clone(), on: false }).is_err());
+        ask("a", &all, Request::PhotosTrash { ids: hex[..2].to_vec() }).unwrap();
+        d.photos(&json!({ "do": "trash", "id": ids[2] })).unwrap();
+        // another program, one the person trashed, and a grant of other albums
+        assert!(ask("b", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..3].to_vec() }).is_err());
+        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &Grant::read_only(), Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert_eq!(trashed(), 3, "nothing was restored");
+        assert_eq!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).unwrap()["changed"], 1);
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err(), "it is not in Trash now");
+        assert_eq!(ask("a", &all, Request::PhotosHide { ids: hex[3..].to_vec() }).unwrap()["changed"], 1);
+        assert!(ask("a", &all, Request::PhotosFavourite { ids: hex[3..].to_vec(), on: false }).is_err());
+        d.lock(commonty_app_core::lock::Why::Asked);
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..2].to_vec() }).is_err(), "a lock ends it");
+    }
 
     // Many requests at once past the limit: one question, all waiting on it;
     // a Deny refuses every one after it until the program is allowed again
