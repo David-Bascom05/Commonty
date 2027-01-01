@@ -251,3 +251,69 @@ fn a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were
     ravi.lock(Why::Asked);
     w.rt.shutdown_background();
 }
+
+// What others add to an album by its link is nowhere until the person says so:
+// not in the library, not in the album, not behind the link.
+#[test]
+fn what_others_add_to_an_album_waits_for_its_owner() {
+    crate::register();
+    let w = world();
+    let d = &w.ann;
+    let photos = |v: Value| d.photos(&v).unwrap();
+    let mine = d.photos_add(vec![("mine.jpg".into(), jpeg(60, false), 1_700_000_000)]).unwrap();
+    let album = "b".repeat(32);
+    let from = format!("album/{album}");
+    photos(json!({ "do": "albumNew", "album": album, "name": "Lake" }));
+    photos(json!({ "do": "albumAdd", "album": album, "ids": [mine[0]["id"]] }));
+    // a folder of this name was there: what is in it came through no link
+    put(d, "Added by link/Lake/old.jpg", &jpeg(1, false));
+    sync(d);
+    let id = ask(d, json!({ "do": "make", "app": "photos", "from": [from] }))["made"].as_str().unwrap().to_string();
+    let address = ready(d, &id)["address"].as_str().unwrap().to_string();
+    assert_eq!(add_to(&w, &address, "a.jpg", b"x"), 0, "nobody said that others may add");
+    ask(d, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": true }));
+    let look = || { sync(d); d.links_now(); };
+    until("the page may add", || { look(); opened(w.site, &address, None).unwrap().0.adds });
+
+    let (good, bad) = (jpeg(90, true), jpeg(200, false));
+    for (name, bytes) in [("good.jpg", &good[..]), ("bad.jpg", &bad), ("song.mp3", b"no photo"), ("torn.jpg", b"torn")] {
+        assert_eq!(add_to(&w, &address, name, bytes), 200);
+    }
+    let waits = || photos(json!({ "do": "guests", "from": from }));
+    until("they came", || { look(); (waits()["count"] == 3).then_some(()) });
+    assert_eq!(photos(json!({ "do": "guests" }))[&from], 3);
+    let of_album = || photos(json!({ "do": "album", "album": album }))["entries"].as_array().unwrap().len();
+    let library = || crate::photos::library_of(d).unwrap().read().library().items.len();
+    let linked = || opened(w.site, &address, None).unwrap().0.items.len();
+    assert_eq!((of_album(), library(), linked()), (1, 1, 1), "nobody was asked yet");
+
+    let file = |name: &str| waits()["files"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap()["file"].clone();
+    let picture = photos(json!({ "do": "guestPicture", "from": from, "files": [file("good.jpg")] }));
+    assert!(picture["picture"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    // only what waits for this album can be named
+    for (from, name) in [(from.as_str(), "Added by link/Lake/old.jpg"), ("album/other", file("bad.jpg").as_str().unwrap())] {
+        for what in ["guestPicture", "guestTake", "guestDrop"] {
+            assert!(d.photos(&json!({ "do": what, "from": from, "files": [name] })).is_err(), "{what} {name}");
+        }
+    }
+    let drop = photos(json!({ "do": "guestDrop", "from": from, "files": [file("bad.jpg")] }));
+    assert_eq!((drop["done"].as_u64(), of_album(), library()), (Some(1), 1, 1));
+    let took = photos(json!({ "do": "guestTake", "from": from, "files": [file("good.jpg")] }));
+    assert_eq!((took["done"].as_u64(), of_album(), library()), (Some(1), 2, 2), "{took}");
+    let left: Vec<Value> = waits()["files"].as_array().unwrap().iter().map(|f| f["name"].clone()).collect();
+    assert_eq!(left, ["torn.jpg"]);
+    assert!(d.get_file("Added by link/Lake/old.jpg").is_ok());
+    // and now others see it, without the place it came with
+    until("the link shows it", || { look(); (linked() == 2).then_some(()) });
+    let got = opened(w.site, &address, None).unwrap().1;
+    assert!(exif::read(&good).lat.is_some() && exif::read(&got["good.jpg"]).lat.is_none());
+
+    // ended, the link leaves what nobody answered yet
+    ask(d, json!({ "do": "end", "id": id }));
+    until("it ended", || { look(); link(d, &id).is_none().then_some(()) });
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    for _ in 0..4 { look(); std::thread::sleep(std::time::Duration::from_millis(300)); }
+    assert_eq!(waits()["count"], 1);
+    d.lock(Why::Asked);
+    w.rt.shutdown_background();
+}

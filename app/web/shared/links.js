@@ -45,10 +45,13 @@ export function stateOf(l) {
 const came = (l) => (l.added?.count ? `${files(l.added.count)} added` : null);
 const broken = (l) => (l.added?.broken ? `${files(l.added.broken)} did not arrive whole` : null);
 const addsSaid = (l) => [howAdded(l), l.added?.broken ? `${broken(l)} and ${l.added.broken === 1 ? "was" : "were"} left out.` : null].filter(Boolean).join(" ");
+// an album asks about each (screens/photos/guests.js)
+const album = (l) => l.app === "photos" && l.from?.length === 1 && !l.from[0].startsWith("photo/");
 const howAdded = (l) => {
   const a = l.added;
   if (a?.failed) return `Something was added and is not here yet: ${a.failed}.`;
   if (a?.full && l.adds) return `${size(a.most)} came, and it takes no more. Turn it off and on to take more.`;
+  if (album(l)) return `Photos they add wait on the album until you approve them. ${size(a?.most ?? 20e9)} at most.`;
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
@@ -85,7 +88,7 @@ export function options(link, changed) {
   const into = el("p", { className: "lk-said", text: addsSaid(l) });
   const open = el("c-button", { label: "Open folder", icon: "folder", variant: "secondary", size: "small", onclick: () => { p.close(); go("files", { folder: l.added.folder }); } });
   open.hidden = !l.added?.count || !go;
-  const adds = switched("Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
+  const adds = switched(album(l) ? "Others may add photos" : "Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
 
   adds.row.hidden = Boolean(l.times || l.own);
   // one its app looks after goes on the day chosen there

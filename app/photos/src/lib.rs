@@ -37,6 +37,7 @@ pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
+mod photos_guests;
 pub mod photos_here;
 pub mod photos_import;
 mod photos_links;

@@ -41,9 +41,10 @@ in
       description = "The page's files.";
     };
     boxes = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "net:.+");
+      type = lib.types.listOf (lib.types.strMatching "net:[0-9a-f]{64}[?](direct|relay)=https?://.+");
       default = [ ];
-      description = "The fleet's boxes that hold the pieces, as the storage catalog names them.";
+      example = [ "net:<the box's storage key, 64 digits>?direct=http://192.168.1.20:7480" ];
+      description = "The fleet's boxes that hold the pieces, each with where it is reached: without that the door does not start. `direct` is the house network; `relay` goes through the storage Worker and counts as its requests.";
     };
     cacheGB = lib.mkOption {
       type = lib.types.ints.between 1 1000;

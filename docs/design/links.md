@@ -214,7 +214,22 @@ What waits whole is never dropped for its age.
 - What is blurred is blurred in every size. If the edits cannot be read or
   drawn, the photo waits; it is never given without them.
 - An album's link follows the album.
-- What others add goes to Files, as with every link, not into the library.
+- **What others add waits for the person** (`app/photos/src/photos_guests.rs`).
+  It comes to the link's folder in Files, as with every link. The album says how
+  many wait, and the person adds each or deletes it. Until then it is not in the
+  library, the album or the link, and it stays when the link ends. Added, it goes
+  into the library and the album, and its file to the trash of Files. Deleted, it
+  goes there too. The limits are those of Adding.
+- Only a photo or a film that Photos can keep is asked about; anything else is
+  only in Files, and so is what is added through a link to a single photo. The
+  folder is the link's own: one that holds something already is passed over, so
+  the album asks about nothing that came another way.
+- The pictures to choose by are made on the device, and the window gets those,
+  never a file a stranger sent. A film shows its name only.
+- Whose album a folder belongs to is kept beside the link's key (`of` in
+  `adding`, `app/device/src/links/added.rs`). An app from before it leaves it out
+  when it writes that record: the album then asks about nothing, and what came is
+  still in Files.
 - **An album shared in an organisation** has a link from whoever manages it, as
   they already say who sees it; nobody else can make one. The other members are
   not told. The person's own photos in it are shown as in their library: with
@@ -231,6 +246,7 @@ What waits whole is never dropped for its age.
 | --- | --- |
 | A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
 | A member shows others' photos to strangers without the right to, or after losing it; a link says where another member was, or who they are | `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
+| What a stranger adds is in the library, the album or the link unasked; the album acts on a file that did not come through its link; what waits is forgotten when the link ends | `what_others_add_to_an_album_waits_for_its_owner` (`app/photos/src/e2e_links.rs`); `tests/web/albums.test.mjs` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
 | A film has the track a camera wrote along with it, or a place loose in the file | `the_track_a_camera_writes_goes_whoever_made_the_camera` and the others in `film.rs` |
 
@@ -521,6 +537,30 @@ Counts are in memory: a door that restarts starts its day again.
 
 An older box may show an older state of a link that still holds: the sealed
 list has no number a browser could check. It cannot mix two states.
+
+## Turning it on
+
+Nothing of this is on. In this order, and only the fleet owner can:
+
+1. A release with this in it, on the boxes, the Workers and the apps. The door
+   asks the users Worker for many lists at once (`ordered/read-many`), which the
+   one of 0.49 does not answer.
+2. At Cloudflare a tunnel of its own, with one route: `links.commonty.org` to
+   `http://127.0.0.1:7496`. No Access login before it and no rule that caches.
+3. Its token as `links-tunnel-token` in the secrets of one box, the fleet owner's
+   own, and in no other's.
+4. In that box's facts (`fleet/boxes/<box>.json`), every box that stores members'
+   files: `"links": { "boxes": ["net:<storage key>?direct=http://<its address at
+   home>:7480", ...] }`. `commonty-storage-box key` says a box's key. The
+   addresses have to stay the same. With `relay=` in place of `direct=` each read
+   is a request to the storage Worker.
+5. Released to that box, `https://links.commonty.org/` shows the page.
+6. Last, `"links": true` in `fleet/fleet.json`, and a release of the apps. Only
+   then do they offer links.
+
+Back: `"links": false` takes the offer away in new apps; links that are out open
+until the facts of step 4 go. The door needs 1 GB of memory at most, 20 GB of disk
+for what it reads again and up to 20 GB for what others add.
 
 ## Later
 

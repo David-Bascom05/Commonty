@@ -81,7 +81,7 @@ MAY = {
         "the list now ordered names the pack no more, or none ever did; only a link's sealed copy goes": "link_show",
         SPENT: "link_send",
     },
-    "app/device/src/links/added.rs": {"the link ended, nothing waits for it at the links site, which said so just now, and two minutes went by: the key to what was added": "link_collects"},
+    "app/device/src/links/added.rs": {"a person pressed Delete or Add for what came through their link, or Add put it in their library first: the file goes to the trash of Files, and only one in a folder of their own links": "links_brought_drop", "the link ended, nothing waits for it at the links site, which said so just now, and two minutes went by: the key to what was added": "link_collects"},
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/held.rs": {
         "this storage had it and a box has it since, or it was deleted there; with the disk nearly full, storage alone has it": "let_stored_go",

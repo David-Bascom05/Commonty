@@ -55,6 +55,11 @@ struct Taking {
     /// Fetched, and perhaps not yet dropped by the box.
     #[serde(default)]
     took: BTreeMap<String, Here>,
+    /// Whose link it is and to what, where its app asks the person about each
+    /// (`links_brought`). An older app leaves it out when it writes this: what
+    /// came is in the folder then, and only there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<(String, Vec<String>)>,
 }
 
 fn owner(secret: &str) -> Option<Owner> {
@@ -126,16 +131,46 @@ impl Device {
     /// as much again.
     pub(super) fn link_takes(&self, seen: &Seen, id: &str, r: &Record) -> Result<(), String> {
         let was = self.link_taking(seen, id)?;
+        let of = (r.app != "files").then(|| (r.app.clone(), r.from.clone()));
         let folder = match &was {
             Some(t) => t.folder.clone(),
-            None => format!("{FOLDER}{}/", safe_name(&seen.of(self, r, &Shown::default())?.0)),
+            None => {
+                let name = safe_name(&seen.of(self, r, &Shown::default())?.0);
+                let called = |n: usize| if n == 1 { format!("{FOLDER}{name}/") } else { format!("{FOLDER}{name} ({n})/") };
+                // what an app asks about is what came through this link alone
+                let others: Vec<String> = match of {
+                    Some(_) => self.links_taking(seen)?.into_iter().map(|t| t.folder).chain(names_taken(&seen.c)).collect(),
+                    None => Vec::new(),
+                };
+                (1..).map(called).find(|f| !others.iter().any(|o| o.to_lowercase().starts_with(&f.to_lowercase()))).ok_or("no name for its folder")?
+            }
         };
         let secrets = match &was {
             Some(t) => t.secrets.clone(),
             None => vec![Zeroizing::new(hex::encode(*Owner::new().map_err(|e| e.to_string())?.secret()))],
         };
         let (count, took) = was.map_or_else(Default::default, |t| (t.count, t.took));
-        self.keep_link(&path(id, "adding"), &Taking { secrets, folder, count, bytes: 0, broken: 0, took })
+        self.keep_link(&path(id, "adding"), &Taking { secrets, folder, count, bytes: 0, broken: 0, took, of })
+    }
+
+    fn links_taking(&self, seen: &Seen) -> Result<Vec<Taking>, String> {
+        let ids = seen.kept.keys().filter_map(|p| p.strip_prefix(DIR)?.strip_suffix("/adding"));
+        ids.filter_map(|id| self.link_taking(seen, id).transpose()).collect()
+    }
+
+    /// Where what others added through the links of `app` lies, and what each
+    /// link is to: also of one that ended, for as long as something is there.
+    pub fn links_brought(&self, app: &str) -> Result<Vec<(Vec<String>, String)>, String> {
+        let all = self.links_taking(&self.links_seen()?)?;
+        Ok(all.into_iter().filter_map(|t| t.of.filter(|o| o.0 == app).map(|o| (o.1, t.folder))).collect())
+    }
+
+    /// One of those files to the trash of Files, once the person answered.
+    pub fn links_brought_drop(&self, app: &str, name: &str) -> Result<(), String> {
+        if !self.links_brought(app)?.iter().any(|(_, folder)| name.starts_with(folder)) {
+            return Err("it did not come through a link".into());
+        }
+        self.by("links").with_client_mut(|c| c.delete(name).map(drop).map_err(|e| e.to_string()))
     }
 
     /// Whether this device could be lost now, and what `seen` has under a
@@ -292,7 +327,9 @@ impl Device {
         let seen = self.links_seen()?;
         ids.retain(|id| !waits.iter().any(|w| w.link == *id));
         for id in ids {
-            let over = self.link_record(&seen, &id)?.is_none_or(|r| r.gone);
+            // its app still asks the person about some of it (`links_brought`)
+            let asks = self.link_taking(&seen, &id)?.is_some_and(|t| t.of.is_some() && seen.c.list().iter().any(|l| l.path.starts_with(&t.folder)));
+            let over = !asks && self.link_record(&seen, &id)?.is_none_or(|r| r.gone);
             let name = format!("{id}/adding");
             let since = s.memory(|l: &mut Looking| if over { l.since.entry(name.clone()).or_insert_with(Instant::now).elapsed() } else { l.since.remove(&name); Duration::ZERO });
             if !more && since.is_some_and(|t| t > GRACE) {

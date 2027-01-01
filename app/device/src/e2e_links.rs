@@ -243,26 +243,6 @@ fn two_devices_that_send_one_link_leave_each_others_files() {
     w.rt.shutdown_background();
 }
 
-/// Adds a file as the page does.
-fn add_to(w: &LinkWorld, address: &str, name: &str, data: &[u8]) -> u16 {
-    let keys = Link::read(address).unwrap().keys(None);
-    let (list, _) = opened(w.site, address, None).unwrap();
-    let Some(adds) = list.adds else { return 0 };
-    let sealed = commonty_links::added::seal_added(&adds, &keys.id, name, &mut &data[..]).unwrap();
-    add_sealed(w, &keys.id, &sealed)
-}
-
-fn add_sealed(w: &LinkWorld, id: &[u8; 32], sealed: &[u8]) -> u16 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(1);
-    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
-    let to = format!("{}/v1/added/{}/{:064x}?at=0&of={}", w.site, hex::encode(id), N.fetch_add(1, Ordering::SeqCst), sealed.len());
-    until("the box answers", || {
-        let status = agent.put(&to).header("cf-connecting-ip", "192.0.2.7").send(sealed).unwrap().status().as_u16();
-        (status != 429).then_some(status)
-    })
-}
-
 #[test]
 fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
     let w = world();

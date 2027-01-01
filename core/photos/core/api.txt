@@ -1,5 +1,6 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod exif
+crate: pub mod film
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -35,6 +36,12 @@ crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
+crate::film: #[derive(Debug, Default)] pub struct Cut
+crate::film: impl Ahead<'_>
+crate::film: impl Cut
+crate::film: impl Cut :: pub fn apply(&self, from: u64, b: &mut[u8])
+crate::film: pub fn cut(total: u64, read: Read<'_>) -> Result<Cut, String>
+crate::film: pub type Read<'a> = &'a dyn Fn(u64, u64) -> Result<Vec<u8>, String>
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -293,5 +300,4 @@ crate::takeout: pub fn pair(paths: &[String]) -> BTreeMap<&str, &str>
 crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
 crate::whereabouts: impl Tiff
 crate::whereabouts: pub fn blank(b: &mut[u8])
-crate::whereabouts: pub fn index(b: &mut[u8])
 crate::whereabouts: pub fn says_where(b: &[u8]) -> bool

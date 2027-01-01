@@ -12,7 +12,7 @@ import { el, icon } from "../../kit/dom.js";
 import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { section } from "../appsettings.js";
-import { invoke, go, fail, toast, when, status, take } from "../../app.js";
+import { invoke, go, fail, toast, when, size, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -31,6 +31,7 @@ import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
+import { guests } from "./guests.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -994,11 +995,11 @@ const libraries = new Map();
 // is told when it is another answer, and which
 let linking = false;
 export function linkable(then) {
-  linksWith({ invoke, fail, size: bytes, when, go });
+  linksWith({ invoke, fail, size, when, go });
   offered().then(({ on }) => { if (on !== linking) { linking = on; then?.(on); } });
   return linking;
 }
-export const copyLink = (from) => { linksWith({ invoke, fail, size: bytes, when, go }); return linkPopup("photos", from); };
+export const copyLink = (from) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("photos", from); };
 
 // One shared album: its photos, who sees it, adding and taking out photos.
 // Shown at once from what this device kept, read again behind.
@@ -1045,6 +1046,9 @@ export const photoShared = {
       draw();
     };
 
+    // what others added by its link waits for whoever made the link
+    const asks = space ? null : guests(`shared/${album}`, () => invoke("photos", { action: { do: "sharedOpen", album } }).then(took, fail));
+
     const removeText = () => (picked.size ? `Remove ${picked.size}${space ? "" : " from album"}` : space ? "Remove" : "Remove from album");
     function drawGrid() {
       const entries = v?.entries ?? [];
@@ -1056,6 +1060,7 @@ export const photoShared = {
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
         // a space's library is no album of anyone's: no link to it, and its people are managed in Settings
         v?.canManage && !space && entries.length && !selecting && linking ? act("Copy link", () => copyLink([`shared/${album}`])) : null,
+        v?.canManage && !space && !selecting ? asks : null,
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
       // the first photos' screen pictures readied now, any other's on hover

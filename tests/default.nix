@@ -713,7 +713,8 @@ in
         usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
         usersUrl = "https://users.invalid";
       };
-      place.links.boxes = [ "net:6666666666666666666666666666666666666666666666666666666666666666" ];
+      bare = "net:6666666666666666666666666666666666666666666666666666666666666666";
+      place.links.boxes = [ "${bare}?direct=http://192.0.2.20:7480" ];
       none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
       tunnel = builtins.toFile "box.yaml" "links-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
       box = storageOf service place none;
@@ -722,6 +723,8 @@ in
       settings = builtins.fromJSON (builtins.unsafeDiscardStringContext box.environment.etc."commonty-links/door.json".source.text);
     in
     assert !(storageOf service { } none).commonty.links.enable;
+    # a box said without where it is reached: the door would refuse to start
+    assert !(builtins.tryEval (builtins.deepSeq (storageOf service { links.boxes = [ bare ]; } none).commonty.links.boxes true)).success;
     assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
     assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
     assert settings.boxes == place.links.boxes && settings.cache_bytes == 20000000000;

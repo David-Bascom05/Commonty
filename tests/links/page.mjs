@@ -652,6 +652,36 @@ async function photos() {
   await p.close();
 }
 
+// ---- an album of 1,000 photos on a phone with a poor line: what is seen is
+// what is fetched, the last is as near as the first, and all of it is saved
+
+async function thousand() {
+  const tile = items[0][1], n = 1000;
+  const album = await link({ title: "Summer", kind: "photos", items: Array.from({ length: n }, (_, i) => [`IMG_${1000 + i}.jpg`, png(30, 20), { w: 30, h: 20 }, { tile }]) });
+  links.set(album.id, album);
+  slow = 300;
+  const from = asked.length, p = await open(album.hash, { width: 390, height: 780 });
+  const pieces = () => asked.slice(from).filter((a) => /packs\/[0-9a-f]+\/\d/.test(a.url)).length;
+  await p.until("document.querySelectorAll('.lk-photo img').length >= 9", "the first photos");
+  await p.rest();
+  check("a thousand are there", (await p.run("document.querySelectorAll('.lk-photo').length")) === n && /1,?000 photos/.test(await words(p)));
+  check("only those near are fetched", (await p.run("document.querySelectorAll('.lk-photo img').length")) < 100 && pieces() < 100, pieces());
+  await p.run("scrollTo(0, 1e7)");
+  await p.until("document.querySelectorAll('.lk-photo')[999].querySelector('img')", "the last one");
+  check("those passed by are not fetched", pieces() < 250, pieces());
+  await press(p, "document.querySelectorAll('.lk-photo')[999]");
+  await p.until("document.querySelector('.lk-bar .name')?.textContent === 'IMG_1999.jpg' && document.querySelector('.lk-stage img')?.naturalWidth > 0", "it opens");
+  await p.close();
+  slow = 0;
+  const q = await open(album.hash, { width: 390, height: 780 });
+  await q.until("document.querySelectorAll('.lk-photo').length === 1000", "the album");
+  await press(q, "[...document.querySelectorAll('c-button button, c-button')].find((b) => b.textContent.trim().startsWith('Download'))");
+  await q.until("saved.length === 1", "all of it saved");
+  const end = await q.run("saved[0].blob.slice(-22).arrayBuffer().then((b) => { const v = new DataView(b); return [v.getUint32(0, true), v.getUint16(10, true)]; })");
+  check("one zip with every photo", end[0] === 0x06054b50 && end[1] === n, end);
+  await q.close();
+}
+
 // ---- how soon: what is seen first waits for nothing that it does not need
 
 async function soon() {
@@ -782,7 +812,7 @@ async function phone() {
   await m.close();
 }
 
-for (const f of [vectors, soon, phone, outside, adds, photos, movies, music, written, once, sent, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, soon, phone, outside, adds, photos, thousand, movies, music, written, once, sent, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

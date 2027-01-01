@@ -116,8 +116,11 @@ const ODD: &str = "the film's index cannot be read, so where it was taken could 
 
 // --- MP4, MOV, 3GP
 
-/// Each box in `b`: its kind, and where it and its content begin and end.
-fn parts(b: &[u8]) -> Option<Vec<([u8; 4], usize, usize, usize)>> {
+/// A box of the file: its kind, where it and its content begin, and its end.
+type Part = ([u8; 4], usize, usize, usize);
+
+/// Each box in `b`.
+fn parts(b: &[u8]) -> Option<Vec<Part>> {
     let (mut out, mut at) = (Vec::new(), 0);
     // four zeroes may end a list
     while at + 8 <= b.len() {
@@ -199,7 +202,7 @@ fn track(trak: &[u8]) -> Option<Track> {
         let at = move |i: u64| -> Option<u64> {
             let i = usize::try_from(i).ok()?;
             match bits {
-                4 => n(b, 12 + i / 2, 1).map(|v| if i.is_multiple_of(2) { v >> 4 } else { v & 15 }),
+                4 => n(b, 12 + i / 2, 1).map(|v| if i % 2 == 0 { v >> 4 } else { v & 15 }),
                 8 | 16 => n(b, 12 + i * bits as usize / 8, bits as usize / 8),
                 _ => None,
             }

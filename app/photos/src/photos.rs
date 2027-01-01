@@ -928,6 +928,10 @@ impl PhotosExt for Device {
             drop(p);
             return self.photos_shared(action);
         }
+        if what.starts_with("guest") {
+            drop(p);
+            return crate::photos_guests::act(self, what, action);
+        }
         if what == "refresh" {
             p.refresh(&b)?;
             return Ok(json!({ "ok": true }));

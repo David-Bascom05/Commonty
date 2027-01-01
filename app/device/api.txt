@@ -853,6 +853,8 @@ crate::links: pub struct Want :: pub version: String
 crate::links: pub type Made = Vec<(String, Vec<u8>)>
 crate::links: pub use commonty_links::seal::WHOLE
 crate::links::added: impl Device
+crate::links::added: impl Device :: pub fn links_brought(&self, app: &str) -> Result<Vec<(Vec<String>, String)>, String>
+crate::links::added: impl Device :: pub fn links_brought_drop(&self, app: &str, name: &str) -> Result<(), String>
 crate::links::added: impl Read for FromBox<'_>
 crate::links::added: impl<R: Read> Read for Checked<R>
 crate::net: #[derive(Default)] pub struct Giving
@@ -1432,6 +1434,8 @@ crate::testing: pub type Change<'a> = &'a(dyn Fn(&Device) -> Result<(), String> 
 crate::testing: pub type Get<'a> = &'a dyn Fn(&Device, &str) -> Result<Vec<u8>, String>
 crate::testing: pub type Put<'a> = &'a dyn Fn(&Device, &str, &[u8]) -> Result<(), String>
 crate::testing: pub use commonty_storage_net::config::place_id
+crate::testing::links: pub fn add_sealed(w: &LinkWorld, id: &[u8; 32], sealed: &[u8]) -> u16
+crate::testing::links: pub fn add_to(w: &LinkWorld, address: &str, name: &str, data: &[u8]) -> u16
 crate::testing::links: pub fn ask(d: &Device, action: Value) -> Value
 crate::testing::links: pub fn known_to_both(w: &LinkWorld, id: &str)
 crate::testing::links: pub fn link(d: &Device, id: &str) -> Option<Value>

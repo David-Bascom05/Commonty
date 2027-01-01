@@ -91,6 +91,26 @@ pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &
     Ok((list, files))
 }
 
+/// Adds a file as the page does.
+pub fn add_to(w: &LinkWorld, address: &str, name: &str, data: &[u8]) -> u16 {
+    let keys = Link::read(address).unwrap().keys(None);
+    let (list, _) = opened(w.site, address, None).unwrap();
+    let Some(adds) = list.adds else { return 0 };
+    let sealed = commonty_links::added::seal_added(&adds, &keys.id, name, &mut &data[..]).unwrap();
+    add_sealed(w, &keys.id, &sealed)
+}
+
+pub fn add_sealed(w: &LinkWorld, id: &[u8; 32], sealed: &[u8]) -> u16 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(1);
+    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+    let to = format!("{}/v1/added/{}/{:064x}?at=0&of={}", w.site, hex::encode(id), N.fetch_add(1, Ordering::SeqCst), sealed.len());
+    until("the box answers", || {
+        let status = agent.put(&to).header("cf-connecting-ip", "192.0.2.7").send(sealed).unwrap().status().as_u16();
+        (status != 429).then_some(status)
+    })
+}
+
 /// The phone has the links and, once it asked and was answered, their keys.
 pub fn known_to_both(w: &LinkWorld, id: &str) {
     sync(&w.ann);

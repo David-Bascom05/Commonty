@@ -271,6 +271,11 @@
 .ph-pick img { pointer-events: none; }
 .ph-check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--paper); background: color-mix(in srgb, var(--navy-deep) 30%, transparent); color: transparent; display: flex; align-items: center; justify-content: center; }
 .ph-pick > .ph-check { position: absolute; left: 8px; top: 8px; z-index: 1; }
+.ph-guests { align-self: flex-start; }
+.ph-guests-popup .ph-sq-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); max-height: 60vh; overflow-y: auto; }
+.ph-guests-popup .ph-sq { display: flex; align-items: center; justify-content: center; color: var(--ink-4); }
+.ph-guest-name { position: absolute; left: 4px; right: 4px; bottom: 4px; font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-guests-popup .drawn > .icon, .ph-guests-popup .drawn > .ph-guest-name { display: none; }
 .ph-day-head .ph-check { border-color: var(--edge); background: var(--paper); }
 .ph-pick.picked > .ph-check, .ph-day-head[aria-pressed="true"] .ph-check { border-color: var(--green); background: var(--green); color: var(--paper); }
 .ph-end { height: 1px; }
