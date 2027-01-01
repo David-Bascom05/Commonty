@@ -80,7 +80,7 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
     if now["canAdd"] != true { return Err("its members may only look at it".into()); }
     note(mine(&now), &mut given)?;
     // an edited copy has its original's date and may be the person's alone:
-    // it goes only when they say so (photos.md, An edited photo in an album)
+    // it goes only when they say so (photos-shared-albums.md, An edited photo in an album)
     let ids: Vec<Key> = { let all = goes(&given); let l = lib.read(); all.into_iter().filter(|i| l.get(i, false).is_some_and(|i| i.edits.is_none())).collect() };
     for step in ids.chunks(STEP) {
         d.photos_unlocked()?;

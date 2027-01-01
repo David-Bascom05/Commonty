@@ -1,4 +1,4 @@
-//! The pictures a shared album has of edited photos (docs/design/photos.md, An
+//! The pictures a shared album has of edited photos (docs/design/photos-shared-albums.md, An
 //! edited photo in an album). Each is a file of its own in the account's
 //! storage, drawn with the edit, never the photo's original; its record,
 //! `photos/drawn/<album>/<id>`, says which photo of the library it was drawn

@@ -1,4 +1,4 @@
-//! What an album's members say in it (docs/design/photos.md, Likes and
+//! What an album's members say in it (docs/design/photos-shared-albums.md, Likes and
 //! comments): who likes a photo or the album, and the comments on them.
 //!
 //! In the album's space, beside its entries (album.rs):
