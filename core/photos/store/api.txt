@@ -1,6 +1,7 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod colours
+crate: pub mod copies
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod marks
@@ -69,6 +70,16 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::copies: impl Photos
+crate::copies: impl Photos :: pub fn copied(&self, b: &dyn Blobs, of: &[u8; 32], open: bool) -> Result<Pictures, String>
+crate::copies: impl Photos :: pub fn copy(&mut self, b: &dyn Blobs, of: &[u8; 32], recipe: &Recipe, p: Pictures, now: i64) -> Result<[u8; 32], String>
+crate::copies: impl Photos :: pub fn orphans(&self) -> Vec<[u8; 32]>
+crate::copies: pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String>
+crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String>
+crate::copies: pub struct Drawn
+crate::copies: pub struct Drawn :: pub file: Vec<u8>
+crate::copies: pub struct Drawn :: pub pictures: Renditions
+crate::copies: pub struct Pictures
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
