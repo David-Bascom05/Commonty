@@ -15,4 +15,3 @@ Open **Settings**, then **Storage**.
 
 - It says there is not enough room: free some space on this device, or stop keeping something.
 - It says files are not on your boxes: add them again if you still have them.
-- It says protection against losing a home is best effort: there are too few homes to keep a copy elsewhere.

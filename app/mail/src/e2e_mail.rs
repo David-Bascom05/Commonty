@@ -383,8 +383,8 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // Fresh signup is allowed on one home, but never reports protected mail.
     // Queue handoff occurs only after its immutable recovery commit exists.
     assert!(!ann.with_client(|c|Ok(c.protection_established())).unwrap());
-    let warned = l["protectionWarning"].as_str().is_some_and(|w| w.contains("Best effort"));
-    assert_eq!(warned, commonty_storage::protection::ON);
+    // and the member is not told: the fleet's owner is, by mail
+    assert!(!l.to_string().to_lowercase().contains("protect"), "{l}");
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob

@@ -185,10 +185,6 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
-    /// Separate from personal storage: every shared namespace needs its own admission.
-    pub shared_protection: Option<SharedProtection>,
-    /// this release protects against losing a home (storage's protection.rs)
-    pub protects: bool,
     /// locked: files on this device alone, which setting it up again leaves
     /// behind (storage's unsent.rs); none when not known
     pub files_alone: Option<usize>,
@@ -199,9 +195,6 @@ pub struct Status {
     pub not_on_boxes: Vec<String>,
     /// which files are not on the boxes could not be read: not known
     pub not_on_boxes_unknown: bool,
-    /// the boxes are in only this many homes (one or two), so the files are
-    /// not protected against losing a home
-    pub homes_short: Option<usize>,
     /// saves kept on this device that could not be read (inbox::unread)
     pub unread_saves: Option<UnreadSaves>,
     /// the saves kept on this device could not be read: not known
@@ -1000,8 +993,6 @@ pub struct MailTurn {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MailList {
-    /// Persistent warning while mail admission or home diversity is incomplete.
-    pub protection_warning: Option<String>,
     pub entries: Vec<MailEntry>,
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases

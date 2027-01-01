@@ -113,6 +113,21 @@ storage() {
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 
+# Whether the fleet's boxes are in too few homes to outlive the loss of one, as
+# the piece server last said (core/storage/net/src/listed.rs; it says nothing in
+# a release without the protection). Like `release`, a check that is always
+# well, so that an older service does not stop a rollout for it
+homes() {
+  local line
+  line=$(journalctl -u commonty-storage.service -o cat --since -1d | grep '^homes: ' | tail -n1) || true
+  [ -n "$line" ] || return 0
+  if [ "$line" = "homes: too few" ]; then
+    jq -cn '{name: "homes", ok: true, detail: "", few: true}'
+  else
+    check homes true
+  fi
+}
+
 # Services left down after failing again and again: how often, how many of
 # those were kills for memory, and what does their job meanwhile
 shed() {
@@ -272,6 +287,7 @@ checks() {
     boxes
     listing
     storage
+    homes
   fi
 }
 

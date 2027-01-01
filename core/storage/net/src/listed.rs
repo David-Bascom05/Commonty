@@ -137,6 +137,32 @@ impl Listed {
         (book.homes_of(&keys, &keys, now()), book.named)
     }
 
+    // Whether the signed list's boxes are in too few homes for protection
+    // against losing one (docs/design/storage.md, Home-loss protection),
+    // counting only homes seen from outside, as the protection does. None
+    // while no fresh list says which boxes there are
+    pub fn homes_short(&self) -> Option<bool> {
+        let keys: Vec<Key> = self.boxes().iter().map(|b| b.key).collect();
+        if keys.is_empty() {
+            return None;
+        }
+        let homes = self.book().homes_of(&keys, &keys, now());
+        let seen: std::collections::BTreeSet<&String> = homes.values().filter(|h| *h != commonty_storage::locate::UNKNOWN).collect();
+        Some(seen.len() < 3)
+    }
+
+    // The same as a line of this box's log, which its report reads
+    // (os/base/alerts/report.sh). One box speaks for the fleet, the first by
+    // key, so that its owner gets one mail and not one per box; the others
+    // say it is well. Only in a build that protects
+    pub fn homes_line(&self, me: &Key) -> Option<&'static str> {
+        if !commonty_storage::protection::ON {
+            return None;
+        }
+        let speaks = self.boxes().iter().map(|b| b.key).min() == Some(*me);
+        Some(if self.homes_short()? && speaks { "homes: too few" } else { "homes: well" })
+    }
+
     // this box's own record, as it signed it now: it replaces whatever was
     // held for it, and is kept whether the list names it yet or not
     pub fn take_own(&self, mut own: crate::reach::Record) {
@@ -350,6 +376,34 @@ mod tests {
         let fewer = signed_list(&worker, &[("home1", [1; 32])]);
         l.heard(&fewer, parse_boxes(&fewer, &wk).unwrap());
         assert!(l.has(&[1; 32]) && !l.has(&[2; 32]));
+    }
+
+    // Three boxes in one house are in too few homes, and one of them says
+    // so; once each is seen in a home of its own, none does. With no fresh
+    // list nothing is said
+    #[test]
+    fn one_box_says_the_fleet_is_in_too_few_homes_until_it_is_not() {
+        use commonty_storage::homes::{Kind, Statement};
+        let worker = SigningKey::from_bytes(&[9; 32]);
+        let wk = worker.verifying_key().to_bytes();
+        let boxes: Vec<SigningKey> = (1..=3).map(|n| SigningKey::from_bytes(&[n; 32])).collect();
+        let keys: Vec<Key> = boxes.iter().map(|k| k.verifying_key().to_bytes()).collect();
+        let text = signed_list(&worker, &[("home1", keys[0]), ("home2", keys[1]), ("home3", keys[2])]);
+        let fleet = |kind: Kind| {
+            let l = Listed::default();
+            assert_eq!((l.homes_short(), l.homes_line(&keys[0])), (None, None), "no list yet");
+            l.heard(&text, parse_boxes(&text, &wk).unwrap());
+            let mut said = Vec::new();
+            for (i, by) in boxes.iter().enumerate() {
+                let other = keys[(i + 1) % 3];
+                said.push(Statement::signed(kind, &keys[i], other, None, now(), &|m| by.sign(m).to_bytes()));
+            }
+            l.take_statements(said, vec![]);
+            (l.homes_short(), keys.iter().filter(|k| l.homes_line(k) == Some("homes: too few")).count())
+        };
+        let on = usize::from(commonty_storage::protection::ON);
+        assert_eq!(fleet(Kind::With), (Some(true), on), "one house: one box says so");
+        assert_eq!(fleet(Kind::Saw), (Some(false), 0), "a home each");
     }
 }
 

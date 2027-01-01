@@ -3,7 +3,7 @@
 # usage: boxes-list.sh <report.sh>
 set -euo pipefail
 
-sed -n '/^check() {/,/^}/p; /^boxes() {/,/^}/p; /^listing() {/,/^}/p; /^alone() {/,/^}/p; /^storage() {/,/^}/p' "$1" >fns.sh
+sed -n '/^check() {/,/^}/p; /^boxes() {/,/^}/p; /^listing() {/,/^}/p; /^alone() {/,/^}/p; /^storage() {/,/^}/p; /^homes() {/,/^}/p' "$1" >fns.sh
 cat >peers <<'END'
 #!/bin/sh
 [ "$1" = peers ] || exit 2
@@ -12,7 +12,7 @@ cat "$ANSWER"
 END
 chmod +x peers
 export BOX=home1 STORAGE_ALONE=1 STORAGE_PEERS=$PWD/peers ANSWER=$PWD/answer STATE_DIRECTORY=$PWD/state
-journalctl() { :; }
+journalctl() { [ -z "${LOG:-}" ] || printf '%s\n' "$LOG"; }
 # shellcheck source=/dev/null
 . ./fns.sh
 
@@ -95,3 +95,12 @@ grep -q boxes-list <<<"$said" && fail "no list to say anything of"
 fresh
 STORAGE_PEERS='' report
 storage_says false || fail "no Worker to ask"
+
+# too few homes: said as the piece server last said it, always as a check that
+# is well, and nothing from a release that does not protect
+says=$(homes)
+[ -z "$says" ] || fail "homes, of a server that says nothing"
+says=$(LOG=$'homes: well\nhomes: too few' homes)
+jq -e '.name == "homes" and .ok and .few' <<<"$says" >/dev/null || fail "too few homes"
+says=$(LOG=$'homes: too few\nhomes: well' homes)
+jq -e '.name == "homes" and .ok and (has("few") | not)' <<<"$says" >/dev/null || fail "enough homes"

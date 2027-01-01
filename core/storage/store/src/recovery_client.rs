@@ -679,15 +679,6 @@ impl Client {
         Ok(if unknown && !(self.account_confirmed() && !self.account.links.is_empty()) { Protection::Unknown } else { Protection::BestEffort })
     }
 
-    /// For files that are not protected because the boxes are in too few
-    /// homes: in how many they are (one or two). None once protected, with
-    /// three homes, or before any box's home is known
-    pub fn homes_short(&self) -> Option<usize> {
-        if self.protection_established() { return None; }
-        let homes: BTreeSet<u64> = self.protection_places().ok()?.into_iter().filter(|p| p.up && p.home != 0).map(|p| p.home).collect();
-        (1..3).contains(&homes.len()).then_some(homes.len())
-    }
-
     // protected, or not known not to be: never best effort by mistake
     pub fn protection_established(&self) -> bool {
         !matches!(self.protection_state(), Ok(Protection::BestEffort))
@@ -734,7 +725,7 @@ impl Client {
                 _=>capacity_unavailable+=1,
             }
         }
-        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat, &v.content)).count();
+        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && !contains_id(&self.cat.index.forgotten, &v.id) && coming(&self.cat, &v.content)).count();
         ProtectionStatus { established, current_protected, on_their_way, pending: !current_protected || on_their_way > 0,granted_bytes,charged_bytes,capacity_unavailable }
     }
 
@@ -1245,10 +1236,10 @@ impl Client {
         let signed=crate::recovery::bounded_json(&manifest,limit)?;
         existing.insert(own.clone(),signed.clone());
         crate::recovery::bounded_json(&existing,limit)?;
+        // the next flush commits it, whatever the last one said
+        self.commit_again()?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
-        // the next flush commits it, whatever the last one said
-        let _=self.dir.remove(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.
@@ -1418,6 +1409,11 @@ impl Client {
         // a file listed by a device that has not finished sending it has
         // nothing here to hold on to yet: the rest is committed without it,
         // and it is covered by the commit after it arrives
+        // A version gone for good (purged, or thinned out of the history) is
+        // no longer held on to: the commits before this one keep it for their
+        // 90 days, and named again here it would stay on the boxes for ever
+        let gone=snapshot.catalog.index.forgotten.clone();
+        snapshot.catalog.index.versions.retain(|v|!contains_id(&gone,&v.id));
         let waiting: BTreeSet<Hash> = snapshot.catalog.index.versions.iter().filter(|v| !v.deleted && coming(&snapshot.catalog, &v.content)).map(|v| v.content).collect();
         snapshot.catalog.index.versions.retain(|v| v.deleted || !waiting.contains(&v.content));
         if protect { self.repair_recovery(&mut snapshot,&places)?; }

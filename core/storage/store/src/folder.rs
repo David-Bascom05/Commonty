@@ -107,6 +107,16 @@ impl Dir {
         let _turn = self.writing()?;
         fs::remove_file(file)
     }
+
+    /// `remove`, and gone after a power cut too. One that was gone already is
+    /// flushed as well: the try before may have stopped short of it
+    pub(crate) fn remove_flushed(&self, name: &str) -> io::Result<()> {
+        match self.remove(self.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        crate::boxes::sync_dir(self)
+    }
 }
 
 impl Deref for Dir {

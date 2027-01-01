@@ -455,7 +455,8 @@ impl Replay {
             .map(|(live, durable)| match data {
                 0 => durable.clone(),
                 2 => live.clone(),
-                _ if live == durable => live.clone(),
+                // the same, or cut shorter and written anew
+                _ if live.len() <= durable.len() => live.clone(),
                 _ => live[..durable.len() + live.len().saturating_sub(durable.len()) / 2].to_vec(),
             })
             .collect();

@@ -964,6 +964,34 @@ test('a normal update and restart send nothing', async () => {
   assert.ok(JSON.parse(body)[0].history.some((e) => /wrong: services/.test(e.text)), 'the blip is in the app\'s history');
 });
 
+test('too few homes is mailed to the owner once, each day again, once when mended, and pauses no rollout', async () => {
+  const few = { name: 'homes', ok: true, detail: '', few: true };
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  await s.report('a', k.a, [...well, few, release(5)]);
+  const about = () => s.mail.filter((m) => /protected against the loss of a home/.test(m.text));
+  later(10 * 60);
+  await s.report('a', k.a, [...well, few, release(5)]);
+  assert.equal(about().length, 1);
+  for (let i = 0; i < 20; i += 1) {
+    later(60 * 60);
+    await s.report('a', k.a, [...well, few, release(5)]);
+  }
+  assert.equal(about().length, 1, 'not again within the day');
+  const next = await may('b', 5, ['a']);
+  assert.equal(next.go, true, next.why);
+  assert.equal(rolloutMail(s).length, 0);
+  later(4 * 60 * 60);
+  await s.report('a', k.a, [...well, few, release(5)]);
+  assert.equal(about().length, 2, 'said again after a day');
+  for (let i = 0; i < 8; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, { name: 'homes', ok: true, detail: '' }, release(5)]);
+  }
+  assert.equal(s.mail.filter((m) => /well again: homes/.test(m.text)).length, 1);
+});
+
 test('a storage problem that stays is mailed once, then once when mended', async () => {
   const [s, key] = await one(true);
   await s.report('home', key, well);
