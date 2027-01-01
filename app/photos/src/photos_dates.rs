@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(ask(json!({ "do": "details", "id": ids[0] }))["near"], "Obertraun");
         assert_eq!(ask(json!({ "do": "places" })).as_array().unwrap().len(), 3);
         let found = ask(json!({ "do": "open", "view": "search/obertraun" }));
-        assert_eq!(found["months"].as_array().unwrap_or_else(|| panic!("{found}")).iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>(), 3, "found by its small town");
+        assert_eq!(found["summary"].as_array().unwrap_or_else(|| panic!("{found}")).iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>(), 3, "found by its small town");
         let away = ask(json!({ "do": "datesSet", "ids": ids, "change": { "place": null } }));
         assert_eq!(ask(json!({ "do": "places" })), json!([]));
         ask(json!({ "do": "datesUndo", "undo": away["undo"] }));
