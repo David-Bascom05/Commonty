@@ -89,8 +89,32 @@ impl Space {
         let text = |s: &str| Some(moxcms::ProfileText::Localizable(vec![moxcms::LocalizableString::new("en".into(), "US".into(), s.into())]));
         p.description = text(name);
         p.copyright = text("CC0");
-        p.encode().map_err(|e| e.to_string())
+        Ok(in_fours(&p.encode().map_err(|e| e.to_string())?))
     }
+}
+
+// a profile of ours as the ICC asks, which the library does not see to: each
+// part, and the whole, a length of whole fours, or libpng takes none of it;
+// and the connection space's white to its last digit
+fn in_fours(icc: &[u8]) -> Vec<u8> {
+    let n = |at: usize| u32::from_be_bytes([icc[at], icc[at + 1], icc[at + 2], icc[at + 3]]) as usize;
+    let tags = n(128);
+    let mut out = icc[..132 + tags * 12].to_vec();
+    let mut moved = std::collections::BTreeMap::new();
+    for t in (0..tags).map(|t| 132 + t * 12) {
+        // some tags share their data
+        let to = *moved.entry(n(t + 4)).or_insert_with(|| {
+            let to = out.len();
+            out.extend_from_slice(&icc[n(t + 4)..][..n(t + 8)]);
+            out.resize(out.len().next_multiple_of(4), 0);
+            to
+        });
+        out[t + 4..t + 8].copy_from_slice(&(to as u32).to_be_bytes());
+    }
+    let len = (out.len() as u32).to_be_bytes();
+    out[..4].copy_from_slice(&len);
+    out[68..80].copy_from_slice(&[0, 0, 0xf6, 0xd6, 0, 1, 0, 0, 0, 0, 0xd3, 0x2d]);
+    out
 }
 
 const BT709: [f64; 5] = [1.0 / 0.45, 1.0 / 1.099_296_8, 0.099_296_8 / 1.099_296_8, 1.0 / 4.5, 0.081_242_9];

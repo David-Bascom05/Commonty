@@ -212,3 +212,16 @@ fn a_picture_too_large_is_refused_before_it_is_read() {
 fn what_is_no_photo_is_refused() {
     for b in [&b""[..], b"hello", b"\0\0\0\x18ftypmp42 a video", b"\xff\xd8\xff junk", b"\x89PNG\r\n\x1a\n"] { assert!(open(b).is_err()); }
 }
+
+// what the ICC asks of a file, which other programs hold one to: libpng
+// leaves out a profile whose length is not in whole fours
+#[test]
+fn a_profile_written_is_as_the_icc_asks() {
+    for space in Space::ALL {
+        let icc = space.icc().unwrap();
+        let n = |at: usize| u32::from_be_bytes(icc[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!((icc.len() % 4, n(0)), (0, icc.len()), "{space:?}");
+        assert_eq!([n(68), n(72), n(76)], [0xf6d6, 0x10000, 0xd32d], "{space:?}: D50");
+        for tag in 0..n(128) { assert!(n(136 + tag * 12) % 4 == 0 && n(136 + tag * 12) + n(140 + tag * 12) <= icc.len(), "{space:?}, tag {tag}"); }
+    }
+}
