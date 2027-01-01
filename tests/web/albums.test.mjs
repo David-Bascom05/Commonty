@@ -18,7 +18,8 @@ const stands = {
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
-    export const month = async (view, m) => globalThis.page.months[m] ?? [];
+    export const month = async (view, m) => globalThis.page.months[m] ?? []; export const again = () => {};
+    export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
@@ -34,7 +35,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -74,6 +75,7 @@ globalThis.IntersectionObserver = class {
 };
 globalThis.devicePixelRatio = 1;
 globalThis.innerHeight = 800;
+globalThis.innerWidth = 1280;
 globalThis.document = { getElementById: () => el("div") };
 globalThis.window = globalThis;
 
@@ -226,6 +228,6 @@ test("picking for an album offers the family's library first, and not one that m
     sharedFamily: () => (page.asked.at(-1).org === "f" ? { album: "lib", view: null } : { album: "x", view: { canAdd: false } }) };
   chooseAlbum(["1"], () => {});
   await settled();
-  const names = page.popped.body.all().filter((e) => e.tag === "c-button").map((e) => e.label);
-  assert.deepEqual(names, ["New album", "ourfamily library", "Maine", "Lake"]);
+  const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
+  assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
 });

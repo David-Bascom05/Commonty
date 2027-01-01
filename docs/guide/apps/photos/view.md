@@ -17,7 +17,7 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 ## See one
 
-1. Click a picture. The arrow keys move to the one before or after.
+1. Click a picture. The arrow keys move to the one before or after, through all your photos.
 2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
 3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
 4. Type in **Caption** to describe it. It is saved when you leave the box.
@@ -25,10 +25,20 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 A video plays when you open it.
 
+## Correct a date
+
+1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **More**, then **Change date**.
+2. Type when it was taken, as surely as you know it: `14 June 1974 15:30`, `June 1974`, `summer 1974`, `1974`, `about 1974` or `the 90s`. Photos shows what it will become.
+3. Click **Change**. **Undo** in the message takes it back.
+
+With many photos, **Move together** takes the date of the first one and moves the rest by the same amount: for a camera whose clock was wrong. **One date** gives all of them the same one. **Time zone** keeps the moment and changes the clock shown.
+
+The file is never changed. **Back to the file's date** shows its own date again.
+
 ## Mark a favourite
 
 1. Open the photo.
-2. Click **Favourite** at the top. Point at a button to see its name.
+2. Click the heart at the top, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo
