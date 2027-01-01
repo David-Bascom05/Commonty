@@ -132,6 +132,9 @@ fn inflate(c: Compression, b: Vec<u8>, most: u64) -> Result<Vec<u8>, String> {
     }
 }
 
+/// A gzip file the app carries, of at most `most` bytes unzipped.
+pub fn gunzip(b: &[u8], most: u64) -> Result<Vec<u8>, String> { inflate(Compression::Gzip, b.to_vec(), most) }
+
 /// The most entries one directory may hold (a planet's leaves hold a few thousand).
 pub const MOST_ENTRIES: u64 = 1 << 20;
 

@@ -12,3 +12,12 @@ The same data and style as the fleet's planet, at low zoom only.
 
 The file's sha256:
 740154c823328d6ef91427e8fdd12f7a06bae8f4ee7e3c970b9060efd427307c  world.pmtiles
+
+towns.tsv.gz: the towns of the world by name, for saying where a photo was
+taken without a network (app/photos/src/towns.rs). Made by towns.py, beside
+this, from GeoNames' files of 2027-01-01 (https://download.geonames.org/export/dump/:
+cities500.zip, admin1CodesASCII.txt, countryInfo.txt), licensed CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/), credited where towns are
+looked for. Changed: only the name, country, region, place and number of
+people are kept, parts of towns and places that are no more are left out.
+896933b64fbfbf505471705e68d5d31f0791cfb235dc78eaa669b44ee3e37b09  towns.tsv.gz

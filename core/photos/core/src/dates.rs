@@ -46,7 +46,7 @@ pub struct Date {
 impl Date {
     /// What the clock showed there, in seconds.
     pub fn local(&self) -> i64 { self.taken.saturating_add(i64::from(self.offset) * 60) }
-    fn of_local(local: i64, offset: i16, sure: Sure) -> Date { Date { taken: local.saturating_sub(i64::from(offset) * 60), offset, sure } }
+    pub(crate) fn of_local(local: i64, offset: i16, sure: Sure) -> Date { Date { taken: local.saturating_sub(i64::from(offset) * 60), offset, sure } }
     /// Moved by so many seconds. One known by the day moves by whole days, one
     /// known by less than that stays.
     pub fn shifted(&self, by: i64) -> Date {
@@ -60,7 +60,7 @@ impl Date {
     }
 }
 
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 /// The clocks there are, in minutes from UTC.
 pub const ZONES: std::ops::RangeInclusive<i16> = -12 * 60..=14 * 60;
 const YEARS: std::ops::RangeInclusive<i64> = 1800..=2200;
