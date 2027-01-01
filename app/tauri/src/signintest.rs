@@ -1,0 +1,154 @@
+//! `--signin-test`: a person signing up on an iPhone, in its simulator alone
+//! (compiled for nothing else). The real window, the real device and the real
+//! key store, against a users service made up for the run
+//! (tests/iphone/simulator.py, COMMONTY_TEST_FLEET): the invite, a username,
+//! the recovery key typed back, Home; then the app locks and is opened again.
+//! Each way is taken by pressing what the screen shows. The simulator has no
+//! Secure Enclave: it says which key was used
+use crate::walk::shot;
+use commonty_app_device::device::Device;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+const MOST: Duration = Duration::from_secs(60);
+
+/// What the script finds and does in the page as it stands: shadow-free kit
+/// parts, by the words on them
+const PAGE: &str = r#"
+const shown = (e) => e.getClientRects().length > 0;
+const button = (words) => [...document.querySelectorAll('button')].find((b) => shown(b) && !b.disabled && b.textContent.trim() === words);
+const input = (label) => [...document.querySelectorAll('c-field')].find((f) => shown(f) && f.querySelector('.label')?.textContent === label)?.querySelector('input');
+const type = (label, text) => { const i = input(label); if (!i) return false; i.focus(); i.value = text; i.dispatchEvent(new Event('input', { bubbles: true })); return true; };
+const says = (words) => document.body.innerText.includes(words);
+"#;
+
+pub fn wanted() -> bool {
+    std::env::args().any(|a| a == "--signin-test")
+}
+
+fn end(why: Result<(), String>) -> ! {
+    match why {
+        Ok(()) => println!("signin: passed"),
+        Err(e) => println!("signin: FAILED: {e}"),
+    }
+    crate::testexit::end(0)
+}
+
+/// What the page answers to `js`, an expression
+fn ask(w: &WebviewWindow, js: &str) -> Option<serde_json::Value> {
+    let (say, heard) = mpsc::channel();
+    w.eval_with_callback(format!("(() => {{ {PAGE}\nreturn {js}; }})()"), move |said| {
+        let _ = say.send(said);
+    })
+    .ok()?;
+    serde_json::from_str(&heard.recv_timeout(Duration::from_secs(10)).ok()?).ok()
+}
+
+fn until(w: &WebviewWindow, what: &str, js: &str) -> Result<(), String> {
+    let start = Instant::now();
+    while start.elapsed() < MOST {
+        if ask(w, js) == Some(true.into()) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // a made-up account's screen: its words say what stood in the way
+    shot("signin-failed");
+    Err(format!("{what}: not within {} s; the screen: {}", MOST.as_secs(), ask(w, "document.body.innerText").unwrap_or_default()))
+}
+
+fn press(w: &WebviewWindow, words: &str) -> Result<(), String> {
+    until(w, &format!("the button {words}"), &format!("(() => {{ const b = button({words:?}); b?.click(); return Boolean(b); }})()"))
+}
+
+fn fill(w: &WebviewWindow, label: &str, text: &str) -> Result<(), String> {
+    until(w, &format!("the field {label}"), &format!("type({label:?}, {text:?})"))
+}
+
+fn says(w: &WebviewWindow, words: &str) -> Result<(), String> {
+    until(w, words, &format!("says({words:?})"))
+}
+
+fn sign_up(app: &AppHandle) -> Result<(), String> {
+    let w = app.get_webview_window("main").ok_or("no window")?;
+    let invite = std::env::var("COMMONTY_TEST_INVITE").map_err(|_| "COMMONTY_TEST_INVITE: no invite")?;
+    println!("signin: the device's key: {}", commonty_app_device::ios::key_place());
+    says(&w, "Welcome to Commonty")?;
+    shot("signin-1-welcome");
+    press(&w, "Join with an invite")?;
+    fill(&w, "Invite code or link", &invite)?;
+    shot("signin-2-invite");
+    press(&w, "Continue")?;
+    says(&w, "Choose a username")?;
+    fill(&w, "Username", "david")?;
+    shot("signin-3-username");
+    press(&w, "Continue")?;
+    says(&w, "Save your recovery key")?;
+    shot("signin-4-recovery");
+    let shown = ask(&w, "document.querySelector('c-codebox code').textContent").and_then(|v| v.as_str().map(str::to_string)).ok_or("no recovery key shown")?;
+    press(&w, "I've saved it")?;
+    says(&w, "Check your recovery key")?;
+    let groups: Vec<&str> = shown.split('-').collect();
+    let asked = ask(&w, "[...document.querySelectorAll('c-field .label')].map((l) => Number(l.textContent.replace('Group ', '')))").ok_or("no groups asked")?;
+    for g in asked.as_array().into_iter().flatten().filter_map(|g| g.as_u64()) {
+        fill(&w, &format!("Group {g}"), groups.get(g as usize).ok_or("a group the key does not have")?)?;
+    }
+    shot("signin-5-check");
+    press(&w, "Create account")?;
+    until(&w, "Home", "says('Files') && says('Photos') && says('Mail')")?;
+    shot("signin-6-home");
+    println!("signin: signed up and on Home");
+
+    let device = app.state::<Device>();
+    crate::leaving::lock(app, commonty_app_core::lock::Why::SystemLocked);
+    if device.is_unlocked() {
+        return Err("locked, and its keys are still here".into());
+    }
+    // no answer from before opens it
+    commonty_app_device::ios::forget();
+    until(&w, "Unlock", "Boolean(button('Unlock'))")?;
+    shot("signin-7-locked");
+    press(&w, "Unlock")?;
+    std::thread::sleep(Duration::from_secs(4));
+    shot("signin-8-asked");
+    if device.is_unlocked() {
+        return Err("opened, and the person had not answered".into());
+    }
+    // whoever drives the simulator answers now, and no more after this
+    println!("signin: asks for the person");
+    until(&w, "Home, unlocked", "says('Files') && says('Photos') && says('Mail')")?;
+    if !device.is_unlocked() {
+        return Err("Home is shown and the device is locked".into());
+    }
+    shot("signin-9-unlocked");
+    println!("signin: locked, and opened again");
+
+    // off the screen: locked before the phone stops it
+    println!("signin: to be left");
+    let start = Instant::now();
+    while commonty_app_device::ios::in_front() {
+        if start.elapsed() > MOST {
+            return Err("still on the screen".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let left = Instant::now();
+    while device.is_unlocked() {
+        if left.elapsed() > MOST {
+            return Err("off the screen for a minute, and not locked".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("signin: locked itself {} s after it was left", left.elapsed().as_secs());
+    until(&w, "Unlock, back on the screen", "Boolean(button('Unlock'))")?;
+    shot("signin-10-back");
+    Ok(())
+}
+
+pub fn run(app: AppHandle) {
+    if !wanted() {
+        return;
+    }
+    std::thread::spawn(move || end(sign_up(&app)));
+}

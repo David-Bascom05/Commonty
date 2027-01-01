@@ -741,7 +741,9 @@ crate::invites: pub fn next(all: &Changes, held: Option<&Held>, who: &[(Key, Sta
 crate::invites: pub type Changes = BTreeMap<String, Change>
 crate::ios: #[cfg(not(target_abi = "sim"))] pub fn test_fleet() -> Option<String>
 crate::ios: #[cfg(target_abi = "sim")] pub fn test_fleet() -> Option<String>
+crate::ios: pub fn forget()
 crate::ios: pub fn in_front() -> bool
+crate::ios: pub fn key_place() -> String
 crate::ios: pub fn lock_settings() -> Result<(), String>
 crate::ios: pub fn metered() -> bool
 crate::ios: pub fn model() -> Result<String, String>

@@ -43,10 +43,19 @@ pub fn on_mobile_data() -> bool {
     metered()
 }
 
-/// The app is locked and off the screen: the phone may stop it, and an answer
-/// of the person's from before opens nothing more
-pub fn rest() {
+/// Where this phone's key lives, in words: a test says which it used
+pub fn key_place() -> String {
+    call("enclave.where", &[]).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// An answer of the person's from before opens nothing more
+pub fn forget() {
     let _ = call("enclave.forget", &[]);
+}
+
+/// The app is locked and off the screen: the phone may stop it
+pub fn rest() {
+    forget();
     let _ = call("phone.rest", &[]);
 }
 

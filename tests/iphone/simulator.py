@@ -2,12 +2,17 @@
 """The iPhone app in Apple's simulator, on a Mac with Xcode: installed, opened,
 then walked through its screens with made-up data (app/tauri/src/walk.rs), a
 picture of each step kept.
-  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures>
+  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures> <commonty-users-local>
+Between the two a person signs up at a users service made up for the run, on
+this Mac (app/tauri/src/signintest.rs), Face ID answered from here.
 A simulator of its own is made for the run and deleted after it. What only a
 real iPhone can show is not tested here: the Secure Enclave, backup while the
 phone is locked, battery use."""
 import json
 import os
+import re
+import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -17,7 +22,8 @@ from pathlib import Path
 APP_ID = "org.commonty.app"
 PHONE = "iPhone 17"
 # the first start of a new simulator is slow; the walk ends by itself before this
-OPENS, WALKS = 300, 2400
+OPENS, SIGNS_IN, WALKS = 300, 600, 2400
+USERS = "127.0.0.1:8788"
 
 
 def simctl(*args, **how):
@@ -83,7 +89,73 @@ class Phone:
         return said
 
 
-def main(app, pictures):
+class FaceID:
+    """Face ID in the simulator: a face known to it, and the app allowed to
+    ask, as a person allows it the first time; then the answer to a question"""
+    def __init__(self, phone):
+        self.phone = phone
+        self.post("-s", "com.apple.BiometricKit.enrollmentChanged", "1")
+        self.post("-p", "com.apple.BiometricKit.enrollmentChanged")
+        db = Path.home() / f"Library/Developer/CoreSimulator/Devices/{phone.id}/data/Library/TCC/TCC.db"
+        with sqlite3.connect(db, timeout=30) as c:
+            c.execute("REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) "
+                      "VALUES ('kTCCServiceFaceID', ?, 0, 2, 2, 1, 0)", (APP_ID,))
+
+    def post(self, *what):
+        simctl("spawn", self.phone.id, "notifyutil", *what, stdout=subprocess.DEVNULL)
+
+    def matches(self):
+        self.post("-p", "com.apple.BiometricKit_Sim.pearl.match")
+
+
+def fleet(admin, names):
+    """The services of the made-up fleet: the users service and no other"""
+    return json.dumps({"usersUrl": f"http://{USERS}", "usersOwner": "05" * 32, "adminKeys": [admin],
+                       "usersNamesKey": names, "sshDomain": "commonty.org"})
+
+
+def sign_in(phone, users):
+    admin = subprocess.run([users, "admin-key"], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+    service = subprocess.Popen([users, "invite", USERS, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        service.stdin.write(secrets.token_hex(32) + "\n")
+        service.stdin.close()
+        said = ""
+        while "serving the users log" not in said or "Invite code: " not in said:
+            line = service.stdout.readline()
+            if not line:
+                raise SystemExit(f"the users service did not start: {said}")
+            said += line
+        # its later lines read too, or a full pipe would stop it
+        threading.Thread(target=service.stdout.read, daemon=True).start()
+        face = FaceID(phone)
+
+        def each(line):
+            if line.startswith("signin: asks for the person"):
+                face.matches()
+            elif line.startswith("signin: to be left"):
+                threading.Thread(target=away, daemon=True).start()
+
+        def away():
+            simctl("launch", phone.id, "com.apple.Preferences", stdout=subprocess.DEVNULL)
+            time.sleep(3)
+            phone.picture("signin-9-left")
+            time.sleep(25)
+            simctl("launch", phone.id, APP_ID, stdout=subprocess.DEVNULL)
+
+        out = phone.run("--signin-test", most=SIGNS_IN, each=each, env={
+            "WALK_SHOT": "1",
+            "COMMONTY_TEST_INVITE": re.search(r"^Invite code: (.+)$", said, re.M)[1].strip(),
+            "COMMONTY_TEST_FLEET": fleet(admin, re.search(r"names key ([0-9a-f]+),", said)[1]),
+        })
+        if "signin: passed" not in out:
+            raise SystemExit("the sign-in did not pass")
+    finally:
+        service.kill()
+        service.wait(10)
+
+
+def main(app, pictures, users):
     phone = Phone(pictures)
     try:
         simctl("install", phone.id, app)
@@ -93,6 +165,7 @@ def main(app, pictures):
         simctl("launch", "--terminate-running-process", phone.id, APP_ID)
         time.sleep(8)
         phone.picture("opened")
+        sign_in(phone, users)
         said = phone.run("--walk", most=WALKS, env={"WALK_SHOT": "1"} | {k: v for k, v in os.environ.items() if k.startswith("WALK_")})
         until = os.environ.get("WALK_UNTIL")
         held = (lambda l: l == f"walk: stopped after {until} (WALK_UNTIL)") if until else (lambda l: l.endswith(" screens, no errors"))
@@ -103,6 +176,6 @@ def main(app, pictures):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         sys.exit(__doc__)
     main(*sys.argv[1:])
