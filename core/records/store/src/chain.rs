@@ -155,6 +155,11 @@ impl Chain {
         Link { number: self.length, prev: self.head, change }
     }
 
+    /// Whether no link was passed over
+    pub fn understood(&self) -> bool {
+        self.others.is_empty()
+    }
+
     /// Whether what `change` says holds already
     pub fn says(&self, change: &Change) -> bool {
         match change {

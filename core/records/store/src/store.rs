@@ -71,6 +71,9 @@ pub enum Withheld {
     Changes,
     /// part of the checkpoint a device begins with
     Pages,
+    /// nothing is lacking: another device wrote in a form this version of the
+    /// app cannot read
+    Newer,
 }
 
 impl std::fmt::Display for Withheld {
@@ -78,6 +81,7 @@ impl std::fmt::Display for Withheld {
         let what = match self {
             Withheld::Changes => "Some changes made on other devices have not arrived for a day or longer.",
             Withheld::Pages => "This device cannot read everything yet, so it shows less than there is.",
+            Withheld::Newer => return write!(f, "Another device uses a newer version of the app. Update this one to see everything."),
         };
         write!(f, "{what} A box lost part of it or is holding it back. Open the app on your other devices: they send what is missing again.")
     }
@@ -149,6 +153,8 @@ pub struct Store {
     withheld: Option<Withheld>,
     /// a settled checkpoint came without all its pages
     short: bool,
+    /// a box gave a whole batch of a form this version does not know
+    newer: bool,
     /// a box has a settled checkpoint under keys that are yet to come: what of an
     /// earlier log counts is not known
     pub(crate) ahead: bool,
@@ -282,7 +288,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, ahead: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, newer: false, ahead: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         if anew.is_err() {
@@ -920,6 +926,7 @@ impl Syncing<'_> {
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
+        self.newer = false;
         self.ahead = false;
         self.sync_with(boxes, now)?;
         // the list may have told only now that this log was closed: what it
@@ -942,6 +949,7 @@ impl Syncing<'_> {
         }
         self.withheld = match since {
             _ if self.short => Some(Withheld::Pages),
+            _ if self.newer => Some(Withheld::Newer),
             // not at once: another device may be sending it just now
             Some(since) if now.abs_diff(since) >= CHECK_MS => Some(Withheld::Changes),
             _ => None,
@@ -1163,6 +1171,56 @@ impl Syncing<'_> {
             return Err(Error::FirstBoxAway);
         }
         Ok(())
+    }
+
+    /// Whether all that every device sent to any of `boxes` is here and was
+    /// read, as they stand at this moment. It asks for names, changes nothing
+    /// and keeps no answer: whoever frees something for good asks again right
+    /// before. Every doubt is a no: a box that does not answer or keeps no
+    /// records, a batch, link or checkpoint not read here or of a form or
+    /// under keys not known here, one that waits for another.
+    ///
+    /// It cannot know of what a box hides and no other box or device has told
+    /// of (records-safety.md, G3), nor of what a device has not sent yet
+    pub fn heard(&mut self, boxes: &[&dyn PieceStore]) -> bool {
+        !boxes.is_empty() && boxes.iter().all(|b| self.heard_of(*b).unwrap_or(false))
+    }
+
+    fn heard_of(&mut self, b: &dyn PieceStore) -> Result<bool, Error> {
+        let dir = self.keys.dir();
+        let next = self.keys.link_name(self.chain.length);
+        let (able, links, batches, settled) = self.away(|| {
+            let under = |what: &str| names(b, &format!("{dir}{what}/"));
+            io::Result::Ok((b.takes_records()?, under("access")?, under("l")?, under("settled")?))
+        })?;
+        if !able || !self.chain.understood() || links.iter().any(|name| *name >= next) {
+            return Ok(false);
+        }
+        let agreed = self.replica.settled().map(|c| (c.id(), c.frontier.clone()));
+        let (id, under) = agreed.unzip();
+        let under = under.unwrap_or_default();
+        let have: u64 = under.values().map(|h| h.count).sum();
+        for name in settled {
+            let total = name.rsplit('/').next().and_then(|n| n.split_once('-')).and_then(|n| n.0.parse::<u64>().ok());
+            if total.is_some_and(|total| total < have) {
+                continue;
+            }
+            // as many batches can be others: of two settled apart one is taken
+            let held = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes));
+            if held.and_then(|(plain, _)| commonty_records::replica::head_id(&plain)) != id {
+                return Ok(false);
+            }
+        }
+        // after the boxes were asked, so that what arrived meanwhile counts
+        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        let logs: BTreeMap<String, LogId> = self.chain.signers.keys().map(|log| (self.keys.log_dir(log), *log)).collect();
+        let here = |name: &String| {
+            let (Some(log), Some(n)) = (name.rfind('/').and_then(|at| logs.get(&name[..=at])), number(name)) else { return false };
+            let count = |f: &commonty_records::checkpoint::Frontier| f.get(log).map_or(0, |h| h.count);
+            // past where a log was closed nothing counts, for nobody
+            n < count(&under) || self.chain.access.cut(log).is_some_and(|(end, _)| n >= end) || n < count(self.replica.applied()) && held.contains(name)
+        };
+        Ok(batches.iter().all(here) && !self.replica.waits() && !self.ahead && !self.short)
     }
 
     /// The rest of a sync for a device that may only read: everything is
@@ -1522,7 +1580,11 @@ impl Syncing<'_> {
                             // of one who left, only that and what `read_up_to`
                             // takes
                             false if leaving.contains_key(&log) && n >= self.stood_on(&log) => {}
-                            false => drop(self.replica.receive(log, n, &bytes)),
+                            false => {
+                                if !self.replica.receive(log, n, &bytes) {
+                                    self.newer |= commonty_records::Seal::open(&self.keys, &log, n, &bytes).is_some_and(|plain| commonty_records::batch::Batch::decode(&plain).is_none());
+                                }
+                            }
                         }
                     }
                 }

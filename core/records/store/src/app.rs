@@ -305,6 +305,12 @@ impl Syncer {
         Syncing::shared(&self.store).sync_at(boxes, now)
     }
 
+    /// [`Store::heard`]: what it says yes to, [`Db::refresh`] shows
+    pub fn heard(&self, boxes: &[&dyn PieceStore]) -> bool {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        Syncing::shared(&self.store).heard(boxes)
+    }
+
     /// [`Store::checkpoint`]
     pub fn checkpoint(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
         let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
