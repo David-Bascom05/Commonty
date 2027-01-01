@@ -21,6 +21,7 @@ crate: pub fn register()
 crate: pub mod prelude
 crate: pub trait RecoveryExt
 crate: pub trait RecoveryExt :: fn recovery(&self, ask: &Ask) -> Result<Value, String>
+crate: pub trait RecoveryExt :: fn recovery_agent(&self, req: commonty_agent::proto::Request) -> Result<Value, String>
 crate: pub trait RecoveryExt :: fn recovery_turn(&self) -> Result<(), String>
 crate::choices: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Said
 crate::choices: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub at: u64

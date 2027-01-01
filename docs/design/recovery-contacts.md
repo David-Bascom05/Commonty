@@ -84,7 +84,10 @@ that its audit isn't finished; `blahaj` names none. Measured: 30 boxes, 16 neede
 - **What may be read**: a list of bundles for each page, by its hash, and one record signed by the person's
   device naming the lists in force. A box reads for a contact only what those name.
 - A bundle also holds other things' sealed chunks. A contact could fetch those bytes and can't open them:
-  the same as an album's reader today.
+  the same as an album's reader today. For the same reason the boxes still give a contact who read a page before
+  a thing was hidden a small file of it, as long as something else in its bundle is in: he had its key by then, and
+  could have saved it. His app reads the list anew before each copy, and at least once a minute; a changed one
+  need not. A new list never has the key.
 - Grid pictures are packed by month, hidden ones among them, so a pack is never pointed at. The contact's app
   makes its small pictures from the screen size. An album keeps copies instead, which here would be a copy.
 
@@ -207,7 +210,7 @@ very thing. No answer, an error, or an app that doesn't know: out.
 | A majority of boxes and the contact together | the Worker's part |
 | The Worker and the boxes together | the contact's part |
 | Something is hidden after the contact got a part | every part is new and the old list is gone |
-| Something is hidden while the contact looks | out of the signed list: refused at the next read |
+| Something is hidden while the contact looks | the boxes refuse its bundles at the next read, but for those something else that is in shares; his app reads the list anew before each copy |
 | A device is removed | every part is new, and it never had the contact's own key |
 | A contact leaves or is removed | membership is checked at each ask, part and read |
 | An old step, list or share is sent again | running numbers; a box never takes a lower one |
