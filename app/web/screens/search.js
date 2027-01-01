@@ -120,7 +120,7 @@ export const search = {
       const total = many(g), rest = total > shown.length || g.more;
       // all of them: the app's own page, or with chips of its own this one
       const view = p.chips.some((c) => c.app === g.app && c.kind) ? null : ownView(g.app, q);
-      const allOf = rest && (view || !alone) ? el("c-button", { label: `Show all${g.n === undefined ? "" : ` ${said(total)}`}`, variant: "secondary", size: "small",
+      const allOf = rest && (view || !alone) ? el("c-button", { label: ["Show all", ...(g.n === undefined ? [] : [said(total)])].join(" "), variant: "secondary", size: "small",
         onclick: () => (view ? go(...view) : narrow(addChip(p.chips, { app: g.app }))) }) : null;
       return el("section", { className: "sect", dataset: { app: g.app } }, el("div", { className: "sect-head" }, el("h2", { text: name }), allOf),
         shots ? el("div", { className: "shots" }, ...shown.map((h) => shot(h, g.url))) : el("div", { className: "card" }, ...shown.map((h) => row(g.app, h.space, h, q))));
