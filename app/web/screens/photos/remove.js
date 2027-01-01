@@ -24,6 +24,7 @@ export function remove(ed) {
   let line = null; // what is being drawn, in places of the edited picture
   let last = null; // the newest thing taken out: { id, which, before, after }, for another result of it
   let busy = false, begun = false, over = false;
+  let clearer = false; // whether the strip is Sharper's
   let behind = false, menu = null; // whether the strip is Background's, and the colours open over it
   const act = { do: "asked", id: ed.id };
   const ask = (action) => invoke("photos", { action: { id: ed.id, ...action } });
@@ -77,6 +78,16 @@ export function remove(ed) {
     if (over) return;
     const { v, ...set } = recipe.tools.background;
     ed.use("background", set, v);
+    ed.done();
+  });
+  const sharp = () => work("Sharper", async () => {
+    const { recipe, said } = await ask({ ...act, recipe: ed.recipe, tools: { sharper: 100 } });
+    if (over) return;
+    if (!said.sharper.amount) { toast("This photo is clear already"); return; }
+    const { v, ...set } = recipe.tools.sharper;
+    last = null;
+    clearer = true;
+    ed.use("sharper", set, v);
     ed.done();
   });
   function background() {
@@ -165,6 +176,12 @@ export function remove(ed) {
     const rule = () => el("i", { className: "ph-ed-line" });
     if (behind && (now || ed.tool("background"))) return behinds();
     behind = false;
+    const t = ed.tool("sharper");
+    if (clearer && t) return [iconButton("Back", "back", () => { clearer = false; again(); }), rule(),
+      // (at 0 it is no tool)
+      el("c-slider", { className: "ph-brush", label: "Sharper", min: 1, max: 100, value: Math.round(t.amount), oninput: (e) => { const { v, ...set } = ed.tool("sharper"); ed.use("sharper", { ...set, amount: e.detail }, v); }, onchange: () => ed.done() }),
+      iconButton("As it was", "x", () => { clearer = false; ed.use("sharper", null); ed.done(); again(); })];
+    clearer = false;
     const out = TOOLS.map(button);
     if (model?.words?.offered) out.push(iconButton("Find", "search", find));
     if (tool === "brush") out.push(rule(), el("c-slider", { className: "ph-brush", label: "Size", min: 1, max: 20, value: Math.round(size * 100), oninput: (e) => { size = e.detail / 100; } }));
@@ -181,6 +198,7 @@ export function remove(ed) {
     }
     else {
       if (ed.tool("background")) out.push(rule(), Object.assign(iconButton("Background", "blur", background), { ariaPressed: "true" }));
+      out.push(rule(), Object.assign(iconButton("Sharper", "sharper", () => { if (t) { clearer = true; again(); } else sharp(); }), { ariaPressed: String(!!t) }));
       out.push(...offer());
     }
     return out;
@@ -192,7 +210,7 @@ export function remove(ed) {
 
   const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1;
   function down(e) {
-    if (!shown() || behind || e.button || !ed.src || busy || e.target.closest?.("button, input")) return;
+    if (!shown() || behind || clearer || e.button || !ed.src || busy || e.target.closest?.("button, input")) return;
     const p = ed.at(e);
     if (!inside(p)) return;
     line = { points: [p], box: ed.box };
@@ -263,11 +281,12 @@ export function remove(ed) {
       }
       g.restore();
     },
-    idle: () => behind,
+    idle: () => behind || clearer,
     key(e) {
       if (e.key === "Escape" && shut()) return true;
       if (e.key === "Escape" && behind) { behind = false; now = null; again(); return true; }
-      if (behind) return false;
+      if (e.key === "Escape" && clearer) { clearer = false; again(); return true; }
+      if (behind || clearer) return false;
       if (e.key === "Escape" && (now || line)) { clear(); line = null; again(); return true; }
       if ((e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") && now) { take(); return true; }
       return false;

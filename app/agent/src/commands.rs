@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--background-blur <amount> | --background <colour> | --background-photo <id> | --keep-background] [--subject <selection>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--background-blur <amount> | --background <colour> | --background-photo <id> | --keep-background] [--subject <selection>] [--sharper <amount>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("remove", "<selection>", "Takes out what `select` selected in this photo, filled from the rest of it."),
@@ -383,6 +383,7 @@ pub const COMMANDS: &[Command] = &[
             opt("background-photo", "<id>", "Another photo behind the subject."),
             flag("keep-background", "The photo's own background again."),
             opt("subject", "<selection>", "What stays in front, as `select` printed it. The one before, unless you say."),
+            opt("sharper", "<amount>", "Makes a blurred photo clearer, up to 100. 0 takes it off, and a clear photo is left as it is."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),

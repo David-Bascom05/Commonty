@@ -28,6 +28,7 @@ pub struct Ask {
 
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
+    Ask { name: "sharper", apply: crate::sharper::ask },
     Ask { name: "remove", apply: crate::remove::ask },
     Ask { name: "background", apply: crate::background::ask },
     Ask { name: "adjust", apply: adjust },

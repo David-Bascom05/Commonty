@@ -27,6 +27,7 @@ commonty photos trash <id>
 - `select <id> --words "the red car"` finds everything the words name, in English. `--ready` takes `subject`, `background`, `people`, `behind` (the people further off), `sky`, or `others --but 0.4,0.6` for everyone but the person there. Both need a model you download once: in Photos, edit a photo, open **Remove** and press **Find**.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` undoes the last thing taken out.
 - `edit --background-blur 60 --subject <selection>` blurs what is behind the thing you selected. `--background '#ffffff'` puts a colour there, `--background-photo <id>` another photo.
+- `edit --sharper 100` makes a blurred photo clearer. Details the photo does not hold stay lost: nothing is made up.
 - `select <id> --selection <selection> --cutout dog.png` saves the thing by itself, with nothing behind it.
 - `trash` asks you in the app first.
 

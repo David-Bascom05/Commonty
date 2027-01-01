@@ -14,6 +14,7 @@ mod edit;
 mod background;
 pub mod light;
 mod remove;
+mod sharper;
 pub mod stages;
 mod text;
 pub use deep::Deep;
