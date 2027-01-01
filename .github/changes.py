@@ -75,8 +75,8 @@ JOBS = {
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         # half an hour of its own, the app's device crate and a month on a made-up clock
         "friends": RUST + closure(["commonty-app-people", "commonty-accounts-worker"])
-                   + ["tests/friends-whole", "core/accounts/worker.nix", "core/rust.nix", "Cargo.nix", "flake.lock",
-                      ".github/actions/nix-crates", ".github/workflows/os.yml"],
+                   + ["tests/friends-whole", "core/accounts/worker.nix", "core/rust.nix", "Cargo.nix", "flake.nix", "flake.lock",
+                      "tests/default.nix", ".github/actions/nix-crates", ".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
     "storage": {"tests": RUST + closure(STORAGE + ["commonty-git", "commonty-git-testing"]) + SETUP
