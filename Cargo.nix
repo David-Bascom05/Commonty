@@ -643,6 +643,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-fonts" = rec {
+      packageId = "commonty-fonts";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-fonts";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-games-box" = rec {
       packageId = "commonty-games-box";
       build = internal.buildRustCrateWithFeatures {
@@ -6507,6 +6517,10 @@ rec {
             packageId = "commonty-feed";
           }
           {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
+          }
+          {
             name = "commonty-games-core";
             packageId = "commonty-games-core";
           }
@@ -7329,6 +7343,10 @@ rec {
           {
             name = "commonty-feed";
             packageId = "commonty-feed";
+          }
+          {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
           }
           {
             name = "commonty-held";
@@ -10360,6 +10378,34 @@ rec {
         ];
 
       };
+      "commonty-fonts" = rec {
+        crateName = "commonty-fonts";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/fonts; };
+        libName = "commonty_fonts";
+        dependencies = [
+          {
+            name = "ab_glyph_rasterizer";
+            packageId = "ab_glyph_rasterizer";
+          }
+          {
+            name = "rustybuzz";
+            packageId = "rustybuzz";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+
+      };
       "commonty-games-box" = rec {
         crateName = "commonty-games-box";
         version = "0.1.0";
@@ -12134,6 +12180,10 @@ rec {
         libName = "commonty_pdf";
         dependencies = [
           {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
+          }
+          {
             name = "flate2";
             packageId = "flate2";
           }
@@ -12401,6 +12451,10 @@ rec {
           {
             name = "ab_glyph";
             packageId = "ab_glyph";
+          }
+          {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
           }
           {
             name = "commonty-photos-core";

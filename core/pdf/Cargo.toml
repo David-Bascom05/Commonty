@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# the app's own font, and the ones every app shares
+commonty-fonts = { path = "../fonts" }
 # zlib/deflate and LZW, both already in the tree (git, photos-store; image)
 flate2 = "1"
 weezl = "0.1"

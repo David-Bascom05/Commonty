@@ -1394,6 +1394,12 @@ pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
     device.emoji(&action)
 })}
 
+/// The fonts every app shares and the person's own (docs/design/app.md, Fonts)
+#[tauri::command(async)]
+pub fn fonts(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.fonts(&action)
+})}
+
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]
