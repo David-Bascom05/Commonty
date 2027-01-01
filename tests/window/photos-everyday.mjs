@@ -241,7 +241,7 @@ parts.many = async () => {
     hold(gap >= 0 && gap <= 8, `the photos go down to the bar: ${gap}`);
     await n.press("More");
     await n.settles("window.__menu()[0]", "More opens");
-    hold(await n.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Hide,Collage,Archive", "with Hide and what others add");
+    hold(/^Hide,(.+,)?Collage,(.+,)?Archive$/.test(await n.run("window.__menu().map((b) => b.textContent.trim()).join()")), "with Hide and what others add, each part's own before the one added here");
     await n.picture(`many-more-${width}`);
     await n.run("window.__menu()[0].click()");
     await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
