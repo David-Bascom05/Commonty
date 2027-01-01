@@ -9191,6 +9191,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-agent";
+            packageId = "commonty-agent";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
