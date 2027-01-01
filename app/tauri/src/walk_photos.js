@@ -250,6 +250,62 @@ window.__hands = (() => {
       }
       return wrong;
     },
+    // An album as a person makes one: the plus, a name, photos picked and
+    // added, one taken out, named again, deleted and had back
+    async album() {
+      await place();
+      const wrong = [], see = (what, ok) => { if (!ok) wrong.push(what); };
+      const titled = () => $(".ph-album-page c-inline-field input"), shown = () => document.querySelectorAll(".ph-album-page .ph-sq-grid .ph-sq").length;
+      const called = (label, within = "") => [...document.querySelectorAll(`${within} button`)].find((b) => (b.ariaLabel || b.textContent.trim()) === label && b.getClientRects().length);
+      const press = async (label, within) => { if (!await until(() => called(label, within) && !called(label, within).disabled)) throw new Error(`no ${label} to press`); await click(called(label, within)); };
+      const type = (text) => hand("type", "--delay", 15, text);
+      const cards = () => [...document.querySelectorAll(".ph-album[data-own] .name")].map((n) => n.textContent);
+      (await import(new URL("./app.js", location.href).href)).go("photoAlbums");
+      await until(() => $(".ph-album[data-own]"));
+      const plus = called("New album", ".ph-main");
+      let ms = -1;
+      plus.addEventListener("click", () => { const t0 = performance.now(); until(titled).then(() => { ms = Math.round(performance.now() - t0); }); }, { once: true, capture: true });
+      await click(plus);
+      see("the plus opens the album's page", await until(titled) && titled().value === "New album");
+      await until(() => ms >= 0);
+      see(`the page opens at once (${ms} ms)`, ms >= 0 && ms < 100);
+      see("its name is ready to be typed", document.activeElement === titled());
+      await type("Maine"); await key("Return"); await wait(100);
+      await press("Add photos", ".ph-main");
+      if (!await until(() => document.querySelectorAll(".ph-pick").length > 5)) throw new Error("no photos to pick");
+      for (const i of [0, 1, 2]) await click(document.querySelectorAll(".ph-pick")[i]);
+      see("three are picked", $(".ph-pick-bar h2").textContent === "3 selected");
+      await press("Add", ".ph-pick-bar");
+      see("three are in it", await until(() => shown() === 3) && titled().value === "Maine");
+      await press("Select", ".ph-album-bar");
+      await until(() => $(".ph-pick"));
+      await click($(".ph-pick"));
+      await press("Remove", ".ph-pick-bar");
+      see("one is out", await until(() => titled() && shown() === 2));
+      // one of its photos, and Esc back to it
+      await click($(".ph-album-page .ph-sq"));
+      see("a photo of it opens", await until(viewer));
+      await wait(300); await key("Escape");
+      see("Esc goes back to the album", await until(() => titled()?.value === "Maine" && shown() === 2));
+      await click(titled()); await key("ctrl+a"); await type("Acadia"); await key("Return"); await wait(100);
+      await press("Albums", ".ph-album-bar");
+      see(`it is named again (${cards()})`, await until(() => cards().includes("Acadia") && !cards().includes("Maine")));
+      const drop = async () => {
+        await click([...document.querySelectorAll(".ph-album[data-own]")].find((c) => c.querySelector(".name").textContent === "Acadia"));
+        await until(titled);
+        await press("More", ".ph-album-bar");
+        const item = () => [...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent.trim() === "Delete album");
+        if (!await until(item)) throw new Error("no Delete album in the menu");
+        await click(item());
+        return until(() => $(".ph-albums") && !titled() && cards().length && !cards().includes("Acadia"));
+      };
+      see("deleted, it is gone", await drop());
+      await press("Undo");
+      see("Undo brings it back", await until(() => cards().includes("Acadia")));
+      see("and deleted again", await drop());
+      window.__note = `the album's page ${ms} ms after the plus`;
+      return wrong;
+    },
     // the library read again, at the size the walk's world gives it now
     async many() {
       const p = await import(new URL("./screens/photos/photos.js", location.href).href), app = await import(new URL("./app.js", location.href).href);

@@ -5,17 +5,18 @@ description: An album that others in your organisation can see, and add to if yo
 
 ![A shared album](shared.png)
 
-You need to belong to an organisation that has Photos. Without one there is no **Share an album** button.
+You need to belong to an organisation that has Photos. Without one there is no **Share** button.
 
-## Make one
+## Share one
 
-1. Open **Photos**, then **Albums**.
-2. Click **Share an album**.
-3. Type a name, pick the organisation and click **Share**.
+1. [Make an album](albums.md) and put photos in it.
+2. In the album, click **Share** and pick the organisation.
+
+The album moves to the organisation. Its description, cover and order stay behind.
 
 ## Put photos in and take them out
 
-1. Open the album under **Shared**.
+1. Open **Photos**, then **Albums**, and open the album. **Shared** shows only shared ones.
 2. Click **Add photos**, pick from your newest photos, then click the button that says how many to add.
 3. To remove, click **Select**, pick photos and click **Remove from album**.
 

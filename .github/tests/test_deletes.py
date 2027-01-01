@@ -77,7 +77,7 @@ MAY = {
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
+    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},

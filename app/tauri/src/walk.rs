@@ -2408,6 +2408,9 @@ fn desktop() -> Vec<Step> {
         s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('canvas, img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
         s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-tile.none')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
+        // the person's own album: its page, and back
+        s("PhotoAlbumPage", "__w.click('.ph-album[data-own]')", "=document.querySelector('.ph-album-page c-inline-field input')?.value === 'Grandma 90' && document.querySelectorAll('.ph-album-page .ph-sq img').length >= 12"),
+        s("PhotoAlbumBack", "__w.click('.ph-album-bar .ph-act')", "=document.querySelector('.ph-album[data-own]') && document.querySelector('.ph-album[data-album]')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
         s("SharedAlbums", "", "=(window.__note = `shared covers ${Math.round(window.__albums.first)} ms`) && document.querySelector('.ph-album[data-album] .ph-cover img') && window.__albums.first >= 0 && window.__albums.first < 100"),
@@ -3905,6 +3908,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoPercent", "window.__h = null; window.__hands.percent().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEditShown", "window.__h = null; __w.world({ photosEdited: true }).then(() => window.__hands.edited()).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEditShownDone", "window.__h = null; __w.world({ photosEdited: false }).then(async () => { (await import('./screens/photos/photos.js')).forgetMonths(); (await import('./app.js')).go('photos'); window.__h = []; })", HELD),
+    ("PhotoAlbumByHand", "window.__h = null; window.__hands.album().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
@@ -4517,8 +4521,13 @@ fn photos(action: &Value) -> Result<Value, String> {
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
-        "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
-            { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
+        "albums" => {
+            let made = WALK_ALBUMS.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(json!(made.0.iter().map(|a| json!({ "id": a.id, "name": a.name, "count": a.ids.len(), "cover": a.ids.first(), "from": 1_764_000_000, "to": 1_764_000_000, "items": a.ids }))
+                .chain([json!({ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] }),
+                    json!({ "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] })]).collect::<Vec<_>>()))
+        }
+        d @ ("album" | "albumNew" | "albumEdit" | "albumAdd" | "albumRemove" | "albumDelete" | "albumRestore" | "albumDiscard") => walk_album(d, action),
         d if d.starts_with("shared") => shared_album(action),
         // the map: five photos in Boston, close enough to cluster, and one in London
         "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),
@@ -4563,6 +4572,43 @@ static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
 // the newest month's first photos and videos with no grid picture (videos,
 // HEIC): what David's library opened on
 static PHOTOS_NO_TILES: AtomicBool = AtomicBool::new(false);
+// the albums a walk makes, and those it deleted
+struct WalkAlbum { id: String, name: String, about: String, ids: Vec<String> }
+static WALK_ALBUMS: Mutex<(Vec<WalkAlbum>, Vec<WalkAlbum>)> = Mutex::new((Vec::new(), Vec::new()));
+fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
+    let mut all = WALK_ALBUMS.lock().unwrap_or_else(|e| e.into_inner());
+    let (made, gone) = &mut *all;
+    let id = action["album"].as_str().unwrap_or("").to_string();
+    let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let done = Ok(json!({ "ok": true }));
+    if what == "albumNew" {
+        made.push(WalkAlbum { id, name: action["name"].as_str().unwrap_or("").into(), about: String::new(), ids });
+        return done;
+    }
+    if what == "albumRestore" {
+        let at = gone.iter().position(|a| a.id == id).ok_or("that album is gone")?;
+        made.push(gone.remove(at));
+        return done;
+    }
+    let Some(at) = made.iter().position(|a| a.id == id) else {
+        return if what == "album" { Ok(json!({ "id": id, "name": "Grandma 90", "about": "", "cover": photo_id(202512, 3), "manual": false, "entries": walk_month(walk_month_of(0)) })) } else { done };
+    };
+    let a = &mut made[at];
+    match what {
+        "album" => {
+            let entries: Vec<Value> = walk_month(walk_month_of(0)).as_array().into_iter().flatten().filter(|e| a.ids.iter().any(|i| e["id"] == i.as_str())).cloned().collect();
+            return Ok(json!({ "id": a.id, "name": a.name, "about": a.about, "cover": a.ids.first(), "manual": false, "entries": entries }));
+        }
+        "albumEdit" => {
+            if let Some(n) = action["name"].as_str() { a.name = n.into(); }
+            if let Some(t) = action["about"].as_str() { a.about = t.into(); }
+        }
+        "albumAdd" => for i in ids { if !a.ids.contains(&i) { a.ids.push(i); } },
+        "albumRemove" => a.ids.retain(|i| !ids.contains(i)),
+        _ => { let a = made.remove(at); if what == "albumDelete" { gone.push(a); } }
+    }
+    done
+}
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded
