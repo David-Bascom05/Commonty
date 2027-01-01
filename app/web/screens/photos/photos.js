@@ -126,7 +126,8 @@ function tileWorker() {
 }
 function canvasOf(bitmap, px) {
   const c = el("canvas", { width: px, height: px });
-  const flat = c.getContext("bitmaprenderer");
+  // Android's web view was seen to paint nothing of a canvas filled this way
+  const flat = /Android/.test(navigator.userAgent) ? null : c.getContext("bitmaprenderer");
   if (flat) flat.transferFromImageBitmap(bitmap);
   else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
   return c;
