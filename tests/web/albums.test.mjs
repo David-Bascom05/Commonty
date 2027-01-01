@@ -149,24 +149,19 @@ test("sharing tells the device what went, and says when the own album stays", as
   assert.deepEqual(page.went.at(-1), ["photoShared", { album: "theirs" }]);
 });
 
-test("a blur in one of them: nothing is shared, and nothing of one's own goes, before the person says so", async () => {
+test("sharing fails part way: the person's own album stays, and it is one shared album however often it is tried", async () => {
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
-  page.answers = { sharedAdd: () => (page.asked.at(-1).whole ? { ok: true } : { blurred: 1 }) };
-  const added = () => page.asked.filter((a) => a.do === "sharedAdd").map((a) => a.whole ?? false);
+  page.answers = { sharedAdd: () => { throw new Error("no box answers"); } };
   labelled(page, "Share").onclick();
   labelled(page, "Family").onclick();
   await settled();
-  assert.match(page.question.text, /blur/);
-  page.question.onclose();
-  await settled();
-  assert.deepEqual([added(), removed(page)], [[false], []]);
+  assert.deepEqual(removed(page), []);
+  page.answers = {};
   labelled(page, "Family").onclick();
   await settled();
-  page.question.onyes();
-  await settled();
-  assert.deepEqual(added(), [false, false, true]);
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
-  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1, "one shared album, however often it was tried");
+  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1);
+  assert.ok(page.asked.filter((a) => a.do === "sharedAdd").every((a) => !("whole" in a)), "no page asks for the photo without its edit");
 });
 
 test("a photo opened from an album stays in it: the arrows and Back", async () => {

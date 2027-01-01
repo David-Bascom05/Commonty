@@ -1,0 +1,173 @@
+//! An edited photo in a shared album (photos.md), on the test family: what its
+//! members get, what they never can, and a save that stops half way.
+use crate::e2e_family::Family;
+use crate::photos_albums::{parse, PhotosAlbumsExt};
+use crate::photos_copies::save;
+use crate::prelude::*;
+use commonty_app_device::device::Device;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+// white on its left, red on its right: what an edit takes away is the red
+fn original(n: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let img = image::RgbImage::from_fn(640, 480, |x, y| if x < 320 { image::Rgb([250, 250, 240]) } else { image::Rgb([220, n, (y / 2) as u8]) });
+    image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
+    out
+}
+fn adds(d: &Device, n: u8) -> String { d.photos_add(vec![(format!("secret-{n}.jpg"), original(n), 1_700_000_500)]).unwrap()[0]["id"].as_str().unwrap().to_string() }
+fn key(id: &str) -> [u8; 32] { commonty_photos_core::fingerprint::parse(id).unwrap() }
+fn entries(d: &Device, album: &str) -> Vec<String> {
+    d.photos(&json!({ "do": "sharedSync", "album": album })).unwrap()["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_string()).collect()
+}
+// whether anything red is in the picture
+fn red(jpeg: &[u8]) -> bool { image::load_from_memory(jpeg).unwrap().to_rgb8().pixels().any(|p| p[0] > 150 && p[1] < 120) }
+
+#[test]
+fn a_member_gets_the_drawn_picture_and_nothing_of_the_original() {
+    let (w, ann, ravi) = Family::new();
+    let ns = parse(&w.album).unwrap();
+    let id = adds(&ann, 10);
+    let covers = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.75, "h": 1.0 }, "markup": [{ "kind": "blur", "rect": { "x": 0.45, "y": 0.0, "w": 0.55, "h": 1.0 }, "size": 0.9 }] });
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": covers })).unwrap();
+
+    // saved to the library alone, no album hears of it
+    let before = entries(&ravi, &w.album);
+    ann.sync_now().unwrap().unwrap();
+    assert_eq!(entries(&ravi, &w.album), before);
+
+    // its original is refused by the one way into an album, whoever asks
+    assert!(ann.shared_change(&ns, true, &[key(&id)]).is_err());
+    let said = ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [id] })).unwrap();
+    let entry = said["copies"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!((&said["copies"][0]["copy"], &said["copies"][0]["before"]), (&json!(id), &json!([])));
+    assert_ne!(entry, id, "the library's own id is not told");
+
+    // what Ravi has: both entries, and the picture as Ann saw it
+    let there = entries(&ravi, &w.album);
+    assert_eq!(there.len(), 2);
+    assert!(there.contains(&w.photo) && there.contains(&entry), "nothing is replaced");
+    let (_, got) = ravi.shared_original(&w.album, &entry).unwrap();
+    assert_eq!(image::load_from_memory(&got).unwrap().to_rgb8().dimensions(), (480, 480), "whole size, cropped");
+    let (_, mine) = ann.photos_original(&json!({ "id": id })).unwrap();
+    assert!(red(&mine) && got != mine);
+    assert_eq!(commonty_photos_core::exif::read(&got).taken, Some(1_700_000_500), "beside its original");
+
+    // everything of the album that Ravi's device can open names nothing of the
+    // original, and with the original's own keys in hand no box gives it
+    let content = crate::photos::library_of(&ann).unwrap().read().get(&key(&id), false).unwrap().content.clone();
+    let files: Vec<_> = [format!("photos/o/{content}"), format!("photos/s/{id}"), format!("photos/h/{id}")].iter()
+        .map(|n| ann.with_client_mut(|c| c.shared_file(n).map_err(|e| e.to_string())).unwrap()).collect();
+    let (mut all, boxes) = ravi.with_shared_device(ns.clone(), false, |c, _| {
+        let names: Vec<String> = c.entries().into_iter().map(|e| e.name).collect();
+        Ok((names.iter().map(|n| [n.as_bytes(), &c.get(n).unwrap_or_default()].concat()).collect::<Vec<_>>().concat(), c.boxes().to_vec()))
+    }).unwrap();
+    all.extend(ravi.shared_cache_get(&format!("a/{}", w.album)).unwrap().to_string().into_bytes());
+    let has = |what: &str| all.windows(what.len()).any(|x| x == what.as_bytes());
+    assert!(has(&entry), "the test reads what it says");
+    for secret in [id.as_str(), content.as_str(), "secret-10", "markup", "blur"] { assert!(!has(secret), "{secret} is in the album"); }
+    let (e, _) = ravi.shared_entry(&ns, &key(&entry)).unwrap();
+    let reader = crate::photos_albums::reader_of(&boxes, &ns, &e.storage);
+    for f in &files {
+        for c in &f.chunks { assert!(!has(&hex::encode(c.key)), "a key of the original is in the album"); }
+        assert!(reader.read(f).is_err(), "a box gave a member the original");
+    }
+    // (the same reader does read what is the album's)
+    assert!(commonty_photos_store::album::read(&e, commonty_photos_store::album::Which::Screen, &reader).is_ok());
+
+    // the same picture again is the same entry; drawn with another edit it is
+    // one more, and the first is named, for the person to take out or not
+    let again = |picture: Vec<u8>| save(&ann, &ns, &[key(&id)], &|_| Ok(picture.clone())).unwrap().remove(0);
+    let drawn = ann.photos_download(&json!({ "id": id })).unwrap().1;
+    assert_eq!((hex::encode(again(drawn.clone()).entry), entries(&ann, &w.album).len()), (entry.clone(), 2));
+    let mut other = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut other).encode_image(&image::RgbImage::from_pixel(300, 200, image::Rgb([1, 200, 30]))).unwrap();
+    let second = again(other);
+    assert_eq!(second.before, [key(&entry)]);
+    assert_eq!(entries(&ravi, &w.album).len(), 3);
+    // (the original handed in by mistake is no picture drawn with the edit)
+    assert!(save(&ann, &ns, &[key(&id)], &|_| Ok(mine.clone())).is_err());
+
+    // adding anything more leaves each of them readable
+    let plain = ann.photos_add(vec![("plain.jpg".into(), original(60), 1_700_000_600)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [plain] })).unwrap()["copies"], json!([]));
+    entries(&ravi, &w.album);
+    for e in [&entry, &hex::encode(second.entry), &plain] { ravi.shared_original(&w.album, e).unwrap(); }
+
+    // taken out: gone for Ravi, what was drawn for it gone too, and the photo
+    // is in Ann's library as it was
+    let drawn_files = || ann.with_client(|c| Ok(["photos/drawn/", &format!("photos/o/{entry}"), &format!("photos/s/{entry}"), &format!("photos/h/{entry}")].iter().map(|p| c.list_under(p).len()).collect::<Vec<_>>())).unwrap();
+    assert_eq!(drawn_files()[0], 2);
+    ann.photos(&json!({ "do": "sharedRemove", "album": w.album, "ids": [entry] })).unwrap();
+    assert!(!entries(&ravi, &w.album).contains(&entry));
+    assert!(ravi.shared_original(&w.album, &entry).is_err());
+    assert_eq!(drawn_files(), [1, 0, 0, 0]);
+    assert_eq!(ann.photos_original(&json!({ "id": id })).unwrap().1, mine);
+}
+
+#[test]
+fn a_save_that_stops_leaves_the_album_with_all_of_it_or_none() {
+    let (w, ann, ravi) = Family::new();
+    let ns = parse(&w.album).unwrap();
+    let ids: Vec<[u8; 32]> = [20, 21].iter().map(|n| key(&adds(&ann, *n))).collect();
+    let picture = |id: &[u8; 32]| {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([id[0], 200, 30]))).unwrap();
+        Ok(out)
+    };
+    // one of them cannot be drawn: neither is there
+    assert!(save(&ann, &ns, &ids, &|id| if *id == ids[1] { Err("no".into()) } else { picture(id) }).is_err());
+    assert_eq!(entries(&ravi, &w.album).len(), 1);
+    // the disk gives out at each write in turn
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    let mut failed = 0;
+    for n in 0..200 {
+        ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+        full.crash_after(n);
+        let r = save(&ann, &ns, &ids, &picture);
+        full.disarm();
+        ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+        let there: Vec<String> = entries(&ravi, &w.album).into_iter().filter(|e| *e != w.photo).collect();
+        assert!(there.is_empty() || there.len() == 2, "write {n}: {there:?}");
+        for e in &there { ravi.shared_original(&w.album, e).unwrap(); }
+        for id in &ids { ann.photos_original(&json!({ "id": hex::encode(id) })).unwrap(); }
+        if let Ok(done) = r {
+            assert_eq!(there.len(), 2);
+            assert!(done.iter().all(|s| s.before.is_empty()), "a try that failed left an entry");
+            assert!(failed > 0, "no write was made to fail");
+            return;
+        }
+        failed += 1;
+    }
+    panic!("never saved");
+}
+
+// "Only to my library" holds with photos that go in by themselves: an edited
+// one has its original's date, and stays out until the person adds it. Hidden
+// later, what was drawn of it goes too
+#[test]
+fn an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is_hidden() {
+    let (w, ann, _ravi) = Family::new();
+    let album = ann.photos(&json!({ "do": "sharedFamily", "org": w.family })).unwrap()["album"].as_str().unwrap().to_string();
+    let does = |v: Value| { let mut a = v; a["album"] = json!(album); ann.photos(&a).unwrap() };
+    ann.sync_now().unwrap().unwrap();
+    let (edited, plain) = (adds(&ann, 30), adds(&ann, 31));
+    ann.photos(&json!({ "do": "edit", "id": edited, "recipe": { "turns": 1 } })).unwrap();
+    assert_eq!(does(json!({ "do": "sharedGivingWould", "since": 1_700_000_400 })), json!({ "count": 1, "edited": 1 }));
+    does(json!({ "do": "sharedGivingSet", "on": true, "since": 1_700_000_400 }));
+    let start = std::time::Instant::now();
+    while entries(&ann, &album) != [plain.clone()] {
+        assert!(start.elapsed().as_secs() < 40, "{:?}", entries(&ann, &album));
+        crate::photos_giving::round(&ann);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    does(json!({ "do": "sharedAdd", "ids": [edited] }));
+    assert_eq!(entries(&ann, &album).len(), 2);
+    ann.photos(&json!({ "do": "hide", "id": edited, "on": true })).unwrap();
+    let start = std::time::Instant::now();
+    while entries(&ann, &album) != [plain.clone()] {
+        assert!(start.elapsed().as_secs() < 40, "a hidden photo's picture stayed");
+        crate::photos_giving::round(&ann);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}

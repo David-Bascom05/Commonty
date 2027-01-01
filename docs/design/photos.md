@@ -637,10 +637,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     its turned corners, and is never moved.
   - Cropping it away loses it, and undoing the crop shows what it hid: it is
     kept whole beside the entry (above).
-  - A blurred photo is shared whole: an album refers to the original and
-    edits are not in it yet, so adding one is refused until the person says
-    to add it without the blur. A photo whose edits cannot be read counts as
-    blurred.
+  - A blurred photo is shared whole: an album takes it only as drawn with its
+    edit (An edited photo in an album). One whose edits cannot be read is not
+    added.
   - Someone takes the blur for being everywhere: until shared albums
     draw edits, saving one says where it is not.
   - Not covered: a photo blurred after it was shared stays whole in the album.
@@ -835,8 +834,8 @@ code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
   again before each fifty. One whose view of storage is over an hour old puts
   none in: another device may have hidden one.
 - Hidden photos and those in Trash never go in, and a photo hidden later is
-  taken out of the family library. One with something blurred does not go by
-  itself, since members see it as it was taken.
+  taken out of the family library. An edited one does not go by itself: it has
+  its original's date and may be for the person alone. They can add it.
 - A photo that was ever in the library does not go in by itself again, so what
   its adder or a manager took out stays out. Short marks of them are in
   `photos/given/<library>/<n>`, sixteen files for each library.
@@ -851,6 +850,39 @@ code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
 | Turned off on one device, on again by another | the later choice counts | `the_later_choice_counts_and_of_two_at_once_the_one_that_gives_nothing` |
 | A record that does not read lets photos in | nothing goes in then | `a_choice_that_does_not_come_lets_nothing_in` |
 | An older app drops what a newer one wrote | fields it does not know are kept | `what_a_later_version_keeps_in_a_choice_stays` |
+
+### An edited photo in an album
+
+A shared album takes an edited photo as a picture drawn with the edit, whole
+size: a file of its own, an entry of its own. Nothing of the original is in the
+album or within its members' reach. The code is core/photos/store/src/drawn.rs
+and app/photos/src/photos_copies.rs.
+
+- **One function puts it there**, whoever asks (Add photos, the editor's Save, a
+  program): `photos_copies::save(device, album, copies, picture)`. `picture` gives
+  each as a JPEG. All of them are in the album when it returns, or none. It says
+  each one's entry, and the entries of earlier pictures of the same photo there.
+- **Nothing is replaced.** The original, where it is in the album, stays, and so
+  does an earlier picture, until somebody takes it out. An entry never changes:
+  another edit is another entry. The same picture saved twice is one.
+- Only the picture, its colour profile and when it was taken are in the file. What
+  else an editor left in it (place, camera, a small picture, words, a second
+  picture) is taken out.
+- It is kept in its adder's storage like a photo's files, and
+  `photos/drawn/<album>/<id>` says which photo it was drawn from. That record is
+  the adder's alone. Taken out of the album by its adder, file and record go.
+  Taken out by someone who manages the album, nobody can read it any more, and
+  the file stays in the adder's storage.
+- The photo in the library can go: what was drawn of it stays in the album.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A member with all their device holds gets the original, or what a blur or a crop took away | the entry has the drawn file's keys alone, and the boxes grant that file's bundles alone; an edited photo's own files are refused at the one way in | `a_member_gets_the_drawn_picture_and_nothing_of_the_original` |
+| The file itself tells more than the picture | only what draws it is copied | `a_shared_picture_says_nothing_but_the_picture` |
+| A copy saved to the library alone is seen by others | no album is written; it does not go into the family library by itself | `a_member_gets_the_drawn_picture_and_nothing_of_the_original`, `an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is_hidden` |
+| A save stops half way | files first, then the record, then all entries in one change; tried again it uses what is there | `a_save_that_stops_leaves_the_album_with_all_of_it_or_none` |
+| An entry tells that two albums have one photo, or its id in the library | its id is made with a key only the account has | `the_same_picture_is_one_entry_and_two_albums_cannot_tell_it_is_one_photo` |
+| An older app drops what a newer one keeps with it | fields it does not know are kept | `what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error` |
 
 ### A large shared album
 
@@ -888,9 +920,9 @@ album", and a photo dragged with the mouse can be dropped on one. An album
 is ordered by date or by dragging. Delete can be undone. Sharing one from
 its page moves its photos into a new shared album of the family or
 organisation picked, and only then removes the person's own; its
-description, cover and order do not go with it. Photos with something
-blurred are shared whole, so the person is asked first; without a yes
-nothing more is shared and their own album stays (tests/web/albums.test.mjs).
+description, cover and order do not go with it. Edited photos go in as drawn
+with their edits. Where one cannot be added the person's own album stays
+(tests/web/albums.test.mjs).
 
 Download saves an album's photos, or those selected, into a folder the person
 picks: each as Download saves one alone, with its edits. One whose edits
@@ -1097,7 +1129,6 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Search by what is in a picture (Search) | Nothing. | With faces |
 | Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
 | Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
-| Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
 | iPhone | Nothing. | Later (Open) |
 
 ## Kept on this device

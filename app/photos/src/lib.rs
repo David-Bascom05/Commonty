@@ -31,6 +31,8 @@ mod e2e_shared_view;
 #[cfg(all(test, unix))]
 mod e2e_large;
 #[cfg(all(test, unix))]
+mod e2e_copies;
+#[cfg(all(test, unix))]
 mod e2e_talk;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -53,6 +55,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 mod photos_giving;
+mod photos_copies;
 mod photos_looked;
 mod photos_shared_view;
 pub mod photos_named;

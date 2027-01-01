@@ -409,8 +409,7 @@ export const photoAlbum = {
             theirs = made.album;
           }
           const ids = a.entries.map((e) => e.id);
-          // not all of them, for the blur in one: the own album stays
-          if (await addShared(theirs, ids) === false) return;
+          await addShared(theirs, ids);
           // hidden here, or added elsewhere meanwhile: the own one stays
           if ((await change({ do: "albumDelete", album: id, shared: ids }))?.kept) toast("Your album is kept too");
           a = null;

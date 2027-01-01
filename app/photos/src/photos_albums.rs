@@ -134,7 +134,7 @@ impl OfSitting for SharedTiles {
     const APP: &'static str = "photos";
 }
 
-fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
+pub(crate) fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
     let prefix = format!("s/{}/{}/{}/ref/{}/", ns.record, ns.service, ns.thing, hex::encode(storage));
     RefReader::new(*storage, boxes.iter().map(|b| (commonty_storage_net::config::place_id(&b.disk),
         Arc::new(Prefixed::new(b.store.clone(), prefix.clone())) as Arc<dyn PieceStore>)).collect())
@@ -203,6 +203,7 @@ pub trait PhotosAlbumsExt {
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
+    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<(Vec<Item>, HashMap<Key, Vec<u8>>)>) -> Result<(), String>;
     fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>;
     fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8]);
@@ -279,17 +280,17 @@ impl PhotosAlbumsExt for Device {
                 let ns = parse(&text("album"))?;
                 let ids: Vec<Key> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect()).unwrap_or_default();
                 if action["ids"].as_array().is_none_or(|a| a.is_empty() || a.len() != ids.len() || a.len() > 1000) { return Err("say which photos".into()); }
-                // members see the photo as it was taken, edits not in it yet:
-                // one with something blurred goes only once the person knows
-                if action["do"] == "sharedAdd" && action["whole"] != true {
-                    let blurred = crate::photos::blurred(self, &ids)?;
-                    if blurred > 0 { return Ok(json!({ "blurred": blurred })); }
-                }
                 let before = self.shared_unkept();
-                if action["do"] == "sharedRemove" { crate::photos_giving::out(self, &ns, &ids); }
-                self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
-                let removed: &[Key] = if action["do"] == "sharedRemove" { &ids } else { &[] };
-                Ok(self.after_change(&ns, before, removed))
+                // an edited one goes in drawn with its edit (photos_copies.rs)
+                if action["do"] == "sharedAdd" {
+                    let copies = crate::photos_copies::add(self, &ns, &ids)?;
+                    let mut v = self.after_change(&ns, before, &[]);
+                    v["copies"] = copies.iter().map(crate::photos_copies::Saved::json).collect();
+                    return Ok(v);
+                }
+                crate::photos_giving::out(self, &ns, &ids);
+                self.shared_change(&ns, false, &ids)?;
+                Ok(self.after_change(&ns, before, &ids))
             }
             "sharedMembers" => self.shared_members(&parse(&text("album"))?),
             "sharedInvite" | "sharedUninvite" => {
@@ -445,12 +446,21 @@ impl PhotosAlbumsExt for Device {
 
     // add or take out photos of this account's library
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String> {
+        // an edited one's original is not for the album (photos_copies.rs)
+        if adding && !crate::photos_copies::apart(self, ids)?.0.is_empty() { return Err("an edited photo goes into an album as it was drawn".into()); }
+        self.shared_put(ns, adding, ids, None)?;
+        if !adding { crate::photos_copies::let_go(self, ns, ids); }
+        Ok(())
+    }
+
+    // the same, or pictures `drawn` for the album put into it
+    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<(Vec<Item>, HashMap<Key, Vec<u8>>)>) -> Result<(), String> {
         let s = self.this_sitting().ok_or("locked")?;
         let lib = crate::photos::library_of(self)?;
         let account = self.account_key()?;
         let users = self.users()?;
         // what is added must be in the library and shown (never a hidden photo)
-        let (items, tiles): (Vec<Item>, HashMap<Key, Vec<u8>>) = {
+        let (items, tiles): (Vec<Item>, HashMap<Key, Vec<u8>>) = if let Some(d) = drawn { d } else {
             let l = lib.read();
             let items: Vec<Item> = if adding {
                 ids.iter().map(|i| l.get(i, false).cloned().ok_or("no such photo")).collect::<Result<_, _>>()?
@@ -458,10 +468,12 @@ impl PhotosAlbumsExt for Device {
             let tiles = items.iter().filter_map(|i| l.image(&crate::photos::Store(self), Size::Grid2x, &i.id, false).ok().map(|t| (i.id, t))).collect();
             (items, tiles)
         };
-        // this account's own photos, as the grant is worked out from them
+        // this account's own photos and what it drew for this album, as the
+        // grant is worked out from them
+        let drawn = crate::photos_copies::of_album(self, ns)?;
         let mine: HashMap<Key, Item> = {
             let l = lib.read();
-            l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
+            l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).chain(drawn).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
         // files from before chunk keys get them first, the client held only

@@ -1,0 +1,97 @@
+//! Edited photos in shared albums (docs/design/photos.md, An edited photo in
+//! an album): an album takes a picture drawn with the edit, a file of its own,
+//! and nothing of the original is in it or within its members' reach. The
+//! record is commonty_photos_store::drawn.
+use crate::photos::{library_of, whole_edit, PhotosExt, Sending, Store};
+use crate::photos_albums::{named, PhotosAlbumsExt};
+use commonty_accounts::access::{allows, Rung, Service, Where};
+use commonty_accounts_worker::content::Namespace;
+use commonty_app_device::device::Device;
+use commonty_photos_core::library::Item;
+use commonty_photos_store::drawn;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+type Key = [u8; 32];
+
+/// What became of one: the edited photo in the library, its entry in the
+/// album, and the album's entries of earlier pictures of the same photo, which
+/// stay until somebody takes them out
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Saved { pub copy: Key, pub entry: Key, pub before: Vec<Key> }
+impl Saved {
+    pub fn json(&self) -> Value { json!({ "copy": hex::encode(self.copy), "id": hex::encode(self.entry), "before": self.before.iter().map(hex::encode).collect::<Vec<_>>() }) }
+}
+
+/// Save these edited photos of the library to a shared album. `picture` gives
+/// each as its members get it: a JPEG drawn with the edit, whole size and
+/// upright, asked for one at a time. What else is in the file is left out.
+/// All of them are in the album when it returns, or none; the same picture
+/// saved again is the same entry. Refused for who may not add there.
+pub(crate) fn save(d: &Device, ns: &Namespace, copies: &[Key], picture: &dyn Fn(&Key) -> Result<Vec<u8>, String>) -> Result<Vec<Saved>, String> {
+    let (access, account, _) = d.shared_access(ns)?;
+    let thing = Where::Thing(Service::Photos, commonty_accounts::users::hex32(&ns.thing)?);
+    if !allows(&access, &account, &thing, Rung::Write) { return Err("you may not add to this album".into()); }
+    let album = named(ns);
+    let (b, lib) = (Store(d), library_of(d)?);
+    let (items, fp_key): (Vec<Item>, Key) = {
+        let l = lib.read();
+        (copies.iter().map(|i| l.get(i, false).filter(|i| i.trashed.is_none()).cloned().ok_or("no such photo")).collect::<Result<_, _>>()?, l.fp_key())
+    };
+    let earlier = drawn::all(&b, &album)?;
+    // as the album was last read: what `before` names may be gone by now
+    let there = d.shared_cache_get(&format!("a/{album}")).unwrap_or_default();
+    let in_it = |id: &Key| there["entries"].as_array().into_iter().flatten().any(|e| e["id"] == hex::encode(id).as_str());
+    let (mut new, mut tiles, mut out) = (Vec::new(), HashMap::new(), Vec::new());
+    for copy in &items {
+        d.photos_unlocked()?;
+        let (item, tile) = drawn::keep(&Sending::new(d), &fp_key, &album, copy, &picture(&copy.id)?, commonty_app_device::device::now() as i64)?;
+        let before = earlier.iter().filter(|e| e.copy == hex::encode(copy.id) && e.item.id != item.id && in_it(&e.item.id)).map(|e| e.item.id).collect();
+        out.push(Saved { copy: copy.id, entry: item.id, before });
+        tiles.insert(item.id, tile);
+        new.push(item);
+    }
+    d.shared_put(ns, true, &[], Some((new, tiles)))?;
+    Ok(out)
+}
+
+/// Which of these have an edit, and so go into an album only as `save` puts
+/// them there; the rest go as they are. One whose edit does not read is an
+/// error, never shared without it.
+pub(crate) fn apart(d: &Device, ids: &[Key]) -> Result<(Vec<Key>, Vec<Key>), String> {
+    let items: Vec<Item> = { let lib = library_of(d)?; let l = lib.read(); ids.iter().map(|i| l.get(i, false).cloned().ok_or("no such photo")).collect::<Result<_, _>>()? };
+    let (mut edited, mut plain) = (Vec::new(), Vec::new());
+    for i in &items { if whole_edit(d, i)?.is_some() { edited.push(i.id) } else { plain.push(i.id) } }
+    Ok((edited, plain))
+}
+
+/// "Add photos" and the like: each as the person sees it, so an edited one is
+/// drawn as a download of it is
+pub(crate) fn add(d: &Device, ns: &Namespace, ids: &[Key]) -> Result<Vec<Saved>, String> {
+    let (edited, plain) = apart(d, ids)?;
+    let out = if edited.is_empty() { Vec::new() } else { save(d, ns, &edited, &|id| Ok(d.photos_download(&json!({ "id": hex::encode(id) }))?.1))? };
+    if !plain.is_empty() { d.shared_change(ns, true, &plain)?; }
+    Ok(out)
+}
+
+/// The pictures drawn for this album as its entries are made from them, but
+/// for those of a photo the person has hidden
+pub(crate) fn of_album(d: &Device, ns: &Namespace) -> Result<Vec<(Key, Item)>, String> {
+    let hidden = hidden(d, &named(ns))?;
+    Ok(drawn::all(&Store(d), &named(ns))?.into_iter().filter(|p| !hidden.contains(&p.item.id)).map(|p| (p.item.id, p.item)).collect())
+}
+
+/// The album's entries whose photo the person has hidden since
+pub(crate) fn hidden(d: &Device, album: &str) -> Result<Vec<Key>, String> {
+    let all = drawn::all(&Store(d), album)?;
+    let lib = library_of(d)?;
+    let l = lib.read();
+    Ok(all.into_iter().filter(|p| commonty_photos_core::fingerprint::parse(&p.copy).and_then(|c| l.library().get(&c)).is_some_and(|i| i.hidden)).map(|p| p.item.id).collect())
+}
+
+/// Taken out of the album: what was drawn for it goes with them
+pub(crate) fn let_go(d: &Device, ns: &Namespace, ids: &[Key]) {
+    for id in ids {
+        if let Err(e) = drawn::let_go(&Store(d), &named(ns), id) { eprintln!("photos: a picture drawn for an album is still kept: {e}"); }
+    }
+}

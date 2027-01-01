@@ -46,7 +46,7 @@ fn only_what_a_person_chose_goes_into_the_family_library_and_what_comes_out_stay
     }
 
     // ann's, from a date: not the older, not the hidden, and none of ravi's
-    assert_eq!(does(&ann, json!({ "do": "sharedGivingWould", "since": 1_740_000_000 })), json!({ "count": 1, "blurred": 0 }));
+    assert_eq!(does(&ann, json!({ "do": "sharedGivingWould", "since": 1_740_000_000 })), json!({ "count": 1, "edited": 0 }));
     does(&ann, json!({ "do": "sharedGivingSet", "on": true, "since": 1_740_000_000 }));
     comes_to(&ann, &[&new]);
     round(&ravi);

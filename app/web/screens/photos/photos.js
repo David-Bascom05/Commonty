@@ -1168,7 +1168,7 @@ export const photoShared = {
       picker(body, new Set((v?.entries ?? []).map((e) => e.id)), {
         cancel: () => { mode = "grid"; draw(); },
         // not all of them, for the blur in one: still picking
-        add: async (ids) => { const said = await addShared(album, ids); if (said !== false) took(said); } }).catch(fail);
+        add: async (ids) => took(await addShared(album, ids)) }).catch(fail);
     }
 
     function draw() {

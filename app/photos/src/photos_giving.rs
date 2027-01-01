@@ -47,9 +47,11 @@ pub(crate) fn round(d: &Device) {
 
 fn hidden_out(d: &Device, album: &str) -> Result<(), String> {
     let hidden: Vec<Key> = {
+        // and what was drawn of a hidden one
+        let drawn = crate::photos_copies::hidden(d, album)?;
         let lib = library_of(d)?;
         let l = lib.read();
-        mine(&kept(d, album)).into_iter().filter(|i| l.library().get(i).is_some_and(|i| i.hidden)).collect()
+        mine(&kept(d, album)).into_iter().filter(|i| drawn.contains(i) || l.library().get(i).is_some_and(|i| i.hidden)).collect()
     };
     if hidden.is_empty() { return Ok(()); }
     let ns = parse(album)?;
@@ -77,14 +79,14 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
     let now = d.shared_family(&ns.record)?;
     if now["canAdd"] != true { return Err("its members may only look at it".into()); }
     note(mine(&now), &mut given)?;
-    // members see a photo as it was taken: one with something blurred goes
-    // only when the person adds it and was asked
-    let ids: Vec<Key> = goes(&given).into_iter().filter(|i| crate::photos::blurred(d, &[*i]).is_ok_and(|n| n == 0)).collect();
+    // an edited copy has its original's date and may be the person's alone:
+    // it goes only when they say so (photos.md, An edited photo in an album)
+    let ids: Vec<Key> = { let all = goes(&given); let l = lib.read(); all.into_iter().filter(|i| l.get(i, false).is_some_and(|i| i.edits.is_none())).collect() };
     for step in ids.chunks(STEP) {
         d.photos_unlocked()?;
         // the person may have thought better of it, or hidden one
         if giving::choice(&b, &c.album)?.as_ref() != Some(c) { break; }
-        let still: BTreeSet<Key> = giving::lets(lib.read().library(), c).into_iter().collect();
+        let still: BTreeSet<Key> = { let l = lib.read(); giving::lets(l.library(), c).into_iter().filter(|i| l.get(i, false).is_some_and(|i| i.edits.is_none())).collect() };
         let step: Vec<Key> = step.iter().filter(|i| still.contains(*i)).copied().collect();
         if step.is_empty() { continue; }
         d.shared_change(&ns, true, &step)?;
@@ -126,10 +128,11 @@ pub(crate) fn asked(d: &Device, action: &Value) -> Result<Value, String> {
         "sharedGivingWould" => {
             let c = chosen(d, &album, action)?;
             let (given, there) = (giving::given(&b, &album)?, mine(&kept(d, &album)));
-            let ids: Vec<Key> = { let lib = library_of(d)?; let l = lib.read(); giving::lets(l.library(), &c) }.into_iter()
-                .filter(|i| !there.contains(i) && !given.contains(&giving::marked(i))).collect();
-            let blurred = crate::photos::blurred(d, &ids)?;
-            Ok(json!({ "count": ids.len() - blurred, "blurred": blurred }))
+            let lib = library_of(d)?;
+            let l = lib.read();
+            let ids: Vec<Key> = giving::lets(l.library(), &c).into_iter().filter(|i| !there.contains(i) && !given.contains(&giving::marked(i))).collect();
+            let edited = ids.iter().filter(|i| l.get(i, false).is_none_or(|i| i.edits.is_some())).count();
+            Ok(json!({ "count": ids.len() - edited, "edited": edited }))
         }
         "sharedGivingSet" => {
             let c = if action["on"] == true { chosen(d, &album, action)? } else {
