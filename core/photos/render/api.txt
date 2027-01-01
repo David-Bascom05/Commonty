@@ -44,7 +44,7 @@ crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub tint: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub vibrance: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub whites: f32
-crate::adjust: #[derive(Default)] pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>)
+crate::adjust: #[derive(Default)] pub struct Kept(Mutex<Option<Measured>>)
 crate::adjust: impl Adjust
 crate::adjust: impl Adjust :: pub fn draw(&self, p: &mut Picture)
 crate::adjust: impl Adjust :: pub fn kept(s: &Set, small: &Picture, kept: &Kept) -> Self
@@ -156,9 +156,10 @@ crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
 crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: impl Screen
 crate::light: impl Screen :: pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut[[u8; 3]])
-crate::light: impl Screen :: pub fn show(&self, px: &[[f32; 3]], out: &mut[[u8; 3]])
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::masks: #[derive(Default)] pub struct Memo(Mutex<Vec<(Picture, Arc<Kept>)>>, Mutex<Vec<(Shape, Arc<Vec<u16>>)>>)
+crate::masks: impl Memo
 crate::masks: impl<'a> Cover<'a>
 crate::masks: impl<'a> Cover<'a> :: pub fn much(&self, from: usize, out: &mut[f32])
 crate::masks: impl<'a> Cover<'a> :: pub fn of(m: &Mask, taken: &'a Picture) -> Result<Self, String>
@@ -183,6 +184,7 @@ crate::stages: pub struct See<'a> :: pub recipe: &'a Recipe
 crate::stages: pub struct See<'a> :: pub scale: f32
 crate::stages: pub struct See<'a> :: pub small: &'a Picture
 crate::stages: pub struct See<'a> :: pub taken: &'a Picture
+crate::stages: pub struct See<'a> :: pub taken_small: &'a Picture
 crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>

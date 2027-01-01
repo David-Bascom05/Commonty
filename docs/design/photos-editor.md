@@ -79,6 +79,51 @@ last so that a photo in grey can be toned.
   levels high round what is near. A photo without haze changes less the darker a place is, and no
   shadow goes to black.
 
+## Adjust: measured
+
+On made-up pictures (`core/photos/render/tests/adjust.rs`), nothing from a camera.
+
+**How long a slider takes**: the whole picture of 2016 x 1512 drawn again, without a graphics
+card, on 4 cores of a 2.1 GHz Xeon, a release build. The middle of 25 steps, in two runs;
+the same runs differ by up to half, as the computer is shared. Taking the picture to the window is not in it.
+
+| Slider | ms | Slider | ms |
+|---|---|---|---|
+| Exposure | 5, 7 | Clarity | 9, 10 |
+| Contrast | 8, 9 | Dehaze | 7, 7 |
+| Highlights | 9, 13 | Curves | 19, 19 |
+| Shadows | 9, 14 | Colour mixer | 17, 17 |
+| Whites, blacks | 8, 14 | Sharpen | 22, 23 |
+| Temperature, tint | 5, 5 | Noise itself | 240, 250 |
+| Vibrance | 10, 11 | Any other, with noise set | 4, 5 |
+| Saturation | 9, 13 | In a mask: round, painted, by colour | 12 to 21 |
+| Auto, the photo read already | 30, 29 | Auto, from the start | 47, 44 |
+
+So 16 ms is not met by curves, the mixer, sharpen, masks that are painted or go by colour, and
+several tools at once (up to 56). **Noise misses it by far.** What it works out could be kept
+between two steps, at about 280 MB for one photo: too much for a phone. Auto's 100 ms is met.
+
+**How right**
+
+| Asked | Found |
+|---|---|
+| The fast sums against the exact ones, 1 in CIEDE2000 | for three edits up to the ends of the sliders, under 1 level of 255 at worst |
+| A light edge no higher than 2 levels | 1 at most, for 11 pairs of light and dark |
+| No steps in a grey ramp | none, each slider at both ends |
+| The preview is the export | 800 wide against 2400 made as small, five strong edits: 0.05 to 0.13 on average in CIEDE2000, 99 of 100 pixels within 0.6 to 2.3 |
+| The same with masks | 0.03 levels on average, 2 at worst |
+
+**Detail.** Noise of 4 levels, slider at 40: 0.2 are left, and 1.3 of the detail is lost. A blur
+that loses as much leaves 3.7. At 100 nothing is left, and 3.8 of the detail is lost. Of 8
+levels, 3.7 are left at 40. Sharpen at 60 takes the differences of neighbours from 4.1 to 6.5
+levels, and noise of 1 level to 1.4.
+
+**Not as the spec says, or not done**
+- Temperature goes from -100 to 100, not in kelvin: a JPEG no longer says what light it had.
+- Dehaze takes one amount for the whole photo, so haze that lies only far away goes less well.
+- Preview against export has single pixels past 1, where a fine thing is smaller than a pixel.
+- No blind comparison with Lightroom, no real photos, no phone, no graphics card.
+
 ## Saving an edit
 
 Save makes a copy: an entry of its own with the recipe and the photo it was made of. A copy in
