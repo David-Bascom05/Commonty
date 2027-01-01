@@ -65,6 +65,8 @@ crate::frame: impl Frame :: pub fn scale(&self, x: f64, y: f64) -> (f64, f64)
 crate::frame: impl Frame :: pub fn stretch(&self) -> f64
 crate::frame: impl Frame :: pub fn to_source(&self, x: f64, y: f64) -> (f64, f64)
 crate::frame: impl Frame :: pub fn turned(&self) -> (f64, f64)
+crate::frame: impl Geometry
+crate::frame: impl Geometry :: pub fn of(r: &Recipe) -> Self
 crate::frame: impl Perspective
 crate::frame: impl Perspective :: pub fn check(&self) -> Result<(), String>
 crate::frame: impl Perspective :: pub fn is_none(&self) -> bool
@@ -73,7 +75,16 @@ crate::frame: impl Perspective :: pub fn turned(self) -> Self
 crate::frame: pub const LENS: f64
 crate::frame: pub const LENSES: (f64, f64)
 crate::frame: pub const MOST_SKEW: f64
+crate::frame: pub const TOOL: &str
+crate::frame: pub fn about(x: f64, y: f64, w: f64, h: f64) -> Rect
 crate::frame: pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometry) -> Vec<Mark>
+crate::frame: pub fn corrected(r: &Recipe, size: (f64, f64), straighten: f64, numbers: Perspective, guides: &[Guide]) -> Recipe
+crate::frame: pub fn cropped(r: &Recipe, crop: Option<Rect>, size: (f64, f64)) -> Recipe
+crate::frame: pub fn lens_of(focal35: f64, w: f64, h: f64) -> Option<f64>
+crate::frame: pub fn mirrored(r: &Recipe, size: (f64, f64)) -> Recipe
+crate::frame: pub fn perspective(r: &Recipe) -> (Perspective, Vec<Guide>)
+crate::frame: pub fn set_perspective(r: &mut Recipe, numbers: Perspective, guides: &[Guide])
+crate::frame: pub fn turned(r: &Recipe, size: (f64, f64)) -> Recipe
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub perspective: Perspective
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub straighten: f64
@@ -90,6 +101,8 @@ crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] 
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub from: (f64, f64)
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub kind: Kind
 crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub to: (f64, f64)
+crate::guides: impl Kind
+crate::guides: impl Kind :: pub fn other(self) -> Self
 crate::guides: impl std::fmt::Display for Refused
 crate::guides: pub const MOST: usize
 crate::guides: pub const MOST_STRETCH: f64

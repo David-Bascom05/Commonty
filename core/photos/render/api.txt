@@ -15,6 +15,7 @@ crate: pub mod ask
 crate: pub mod light
 crate: pub mod lines
 crate: pub mod stages
+crate: pub mod warp
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -33,7 +34,9 @@ crate::ask: pub struct Ask
 crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> Result<Value, String>
 crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
+crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
+crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
@@ -71,6 +74,7 @@ crate::stages: impl Photo :: pub fn taken(taken: Picture, whole: (u32, u32)) -> 
 crate::stages: impl See<'_>
 crate::stages: impl See<'_> :: pub fn amount(&self, tool: &str) -> f32
 crate::stages: pub const MEASURED: u32
+crate::stages: pub const PLACED: &[&str]
 crate::stages: pub const STAGES: &[Stage]
 crate::stages: pub fn any(r: &Recipe) -> bool
 crate::stages: pub struct Photo
@@ -89,3 +93,4 @@ crate::text: pub struct Layer :: pub height: u32
 crate::text: pub struct Layer :: pub left: i64
 crate::text: pub struct Layer :: pub top: i64
 crate::text: pub struct Layer :: pub width: u32
+crate::warp: pub fn placed(mut img: RgbImage, r: &Recipe) -> RgbImage

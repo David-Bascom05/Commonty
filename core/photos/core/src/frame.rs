@@ -14,8 +14,11 @@
 //!   sliders and `m` comes from the lens;
 //! - straighten: a turn; then `skew`, [1 k; k 1];
 //! - then drawn larger, just enough that the frame is full.
-use crate::recipe::{Mark, Point, Rect};
+use crate::guides::Guide;
+use crate::recipe::{Mark, Point, Rect, Recipe};
+use crate::tools::Tool;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A projective map, row by row.
 type M = [[f64; 3]; 3];
@@ -81,6 +84,101 @@ pub struct Geometry {
     // degrees clockwise, -45 to 45
     pub straighten: f64,
     pub crop: Option<Rect>,
+}
+
+impl Geometry {
+    /// What an edit does to a photo's places.
+    pub fn of(r: &Recipe) -> Self {
+        Self { flip: r.flip, turns: r.turns, perspective: perspective(r).0, straighten: f64::from(r.straighten), crop: r.crop }
+    }
+}
+
+/// The tool an edit keeps it under: its numbers, and the guide lines they were
+/// worked out from, if they were.
+pub const TOOL: &str = "perspective";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    #[serde(flatten)]
+    numbers: Perspective,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    guides: Vec<Guide>,
+}
+
+fn kept(t: &Tool) -> Option<Kept> { serde_json::from_value(Value::Object(t.set.clone())).ok() }
+
+/// An edit's perspective and its guide lines; nothing where there is none.
+pub fn perspective(r: &Recipe) -> (Perspective, Vec<Guide>) {
+    r.tool(TOOL).and_then(kept).map_or_else(Default::default, |k| (k.numbers, k.guides))
+}
+
+/// Set, or taken out where it changes nothing and no line is kept.
+pub fn set_perspective(r: &mut Recipe, numbers: Perspective, guides: &[Guide]) {
+    let tool = serde_json::to_value(Kept { numbers, guides: guides.to_vec() }).map(|v| Tool::new(1, v)).ok();
+    r.set(TOOL, tool.filter(|_| !numbers.is_none() || !guides.is_empty()));
+}
+
+/// What `tools.rs` holds it to.
+pub(crate) fn check(t: &Tool) -> Result<(), String> {
+    const NAMES: [&str; 5] = ["vertical", "horizontal", "skew", "lens", "guides"];
+    let k = kept(t).filter(|_| t.set.keys().all(|n| NAMES.contains(&n.as_str()))).ok_or("numbers and guide lines")?;
+    k.numbers.check()?;
+    let on = |v: f64| (0.0..=1.0).contains(&v);
+    if k.guides.len() > crate::guides::MOST || !k.guides.iter().all(|g| on(g.from.0) && on(g.from.1) && on(g.to.0) && on(g.to.1)) { return Err("one to four guide lines on the photo".into()); }
+    Ok(())
+}
+
+/// An edit with another angle or perspective: its crop keeps its size, and its
+/// middle what it was on; its marks stay on what they mark. `size` is the
+/// upright photo's.
+pub fn corrected(r: &Recipe, size: (f64, f64), straighten: f64, numbers: Perspective, guides: &[Guide]) -> Recipe {
+    let mut to = Recipe { straighten: straighten as f32, ..r.clone() };
+    set_perspective(&mut to, numbers, guides);
+    if let Some(c) = r.crop {
+        let was = Frame::new(size.0, size.1, &Geometry::of(r)).to_source(0.5, 0.5);
+        let (x, y) = Frame::new(size.0, size.1, &Geometry { crop: None, ..Geometry::of(&to) }).from_source(was.0, was.1);
+        to.crop = Some(about(x, y, f64::from(c.w), f64::from(c.h)));
+    }
+    with_marks(r, to, size)
+}
+
+/// A quarter turn, clockwise, of all there is.
+pub fn turned(r: &Recipe, size: (f64, f64)) -> Recipe {
+    let mut to = Recipe { turns: (r.turns + 1) % 4, crop: r.crop.map(|c| Rect { x: (1.0 - c.y - c.h).max(0.0), y: c.x, w: c.h, h: c.w }), ..r.clone() };
+    let (p, lines) = perspective(r);
+    // what was upright is level now
+    let lines: Vec<Guide> = lines.into_iter().map(|g| Guide { kind: g.kind.other(), ..g }).collect();
+    set_perspective(&mut to, p.turned(), &lines);
+    with_marks(r, to, size)
+}
+
+/// Mirrored as it is seen, left to right.
+pub fn mirrored(r: &Recipe, size: (f64, f64)) -> Recipe {
+    let crop = r.crop.map(|c| Rect { x: (1.0 - c.x - c.w).max(0.0), ..c });
+    let mut to = Recipe { flip: !r.flip, turns: (4 - r.turns % 4) % 4, straighten: 0.0 - r.straighten, crop, ..r.clone() };
+    let (p, lines) = perspective(r);
+    set_perspective(&mut to, p.mirrored(), &lines);
+    with_marks(r, to, size)
+}
+
+/// The same photo cropped otherwise; None is all of it.
+pub fn cropped(r: &Recipe, crop: Option<Rect>, size: (f64, f64)) -> Recipe { with_marks(r, Recipe { crop, ..r.clone() }, size) }
+
+fn with_marks(r: &Recipe, mut to: Recipe, size: (f64, f64)) -> Recipe {
+    to.markup = carried(&r.markup, size, &Geometry::of(r), &Geometry::of(&to));
+    to
+}
+
+/// A part `w` by `h` about a place, kept on the photo.
+pub fn about(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x: (x - w / 2.0).min(1.0 - w).max(0.0) as f32, y: (y - h / 2.0).min(1.0 - h).max(0.0) as f32, w: w as f32, h: h as f32 }
+}
+
+/// The lens of a photo `w` by `h` whose file says its focal length as on a
+/// 35 mm camera, which is measured along the diagonal.
+pub fn lens_of(focal35: f64, w: f64, h: f64) -> Option<f64> {
+    let lens = focal35 / (43.266_6 / 2.0) * w.hypot(h) / w.max(h);
+    (lens.is_finite() && (LENSES.0..=LENSES.1).contains(&lens)).then_some(lens)
 }
 
 /// A photo of one size under one `Geometry`.
@@ -220,6 +318,9 @@ pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometr
     marks.iter().map(|m| {
         let mut m = m.clone();
         match &mut m {
+            // a later version's: its places are not known here, and it says so
+            // where that would uncover something (`Recipe::uncovers`)
+            Mark::Newer { .. } => {}
             Mark::Pen { points, width, .. } => {
                 let n = points.len().max(1) as f64;
                 let (x, y) = points.iter().fold((0.0, 0.0), |s, p| (s.0 + f64::from(p.x) / n, s.1 + f64::from(p.y) / n));
@@ -433,5 +534,18 @@ mod tests {
         assert!(Perspective::default().check().is_ok() && Perspective::default().is_none());
         // what an edit leaves out is what changes nothing
         assert_eq!(serde_json::from_str::<Perspective>("{}").unwrap(), Perspective::default());
+    }
+
+    // threat: a later version's perspective is not known here, so neither is
+    // where a blur has to lie
+    #[test]
+    fn a_blur_under_a_perspective_not_known_is_not_shown() {
+        let of = |v: u32, markup: &str| serde_json::from_str::<Recipe>(&format!(r#"{{"tools":{{"perspective":{{"v":{v},"vertical":30}}}},"markup":[{markup}]}}"#)).unwrap();
+        let blur = r#"{"kind":"blur","rect":{"x":0.1,"y":0.1,"w":0.3,"h":0.3},"size":0.02}"#;
+        assert!(of(2, blur).uncovers() && !of(1, blur).uncovers() && !of(2, "").uncovers());
+        assert_eq!((perspective(&of(1, "")).0.vertical, perspective(&of(2, "")).0.vertical), (30.0, 0.0));
+        for bad in [r#"{"v":1,"vertical":101}"#, r#"{"v":1,"vertical":"a"}"#, r#"{"v":1,"more":1}"#, r#"{"v":1,"guides":[{"kind":"level","from":[0,0],"to":[1,2]}]}"#] {
+            assert!(serde_json::from_str::<Recipe>(&format!(r#"{{"tools":{{"perspective":{bad}}}}}"#)).unwrap().check().is_err(), "{bad}");
+        }
     }
 }

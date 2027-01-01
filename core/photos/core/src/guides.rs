@@ -19,6 +19,10 @@ const HELD: f64 = 0.01;
 #[serde(rename_all = "lowercase")]
 pub enum Kind { Upright, Level }
 
+impl Kind {
+    pub fn other(self) -> Self { if self == Kind::Upright { Kind::Level } else { Kind::Upright } }
+}
+
 /// From and to are fractions of the photo as taken and upright; the kind is as
 /// the photo is turned.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -322,8 +322,11 @@ impl Recipe {
         tools.chain(marks).chain(filter).chain(self.other.iter().filter(|(_, v)| !v.is_null()).map(|(k, _)| k.clone())).collect()
     }
     /// What it hides and this version cannot draw, if anything: such a photo
-    /// is not shown, for what is hidden would be.
-    pub fn uncovers(&self) -> bool { self.tools.iter().any(|(n, t)| t.hides && self.tool(n).is_none()) || self.markup.iter().any(unknown_hides) }
+    /// is not shown, for what is hidden would be. A blur's place is unknown too
+    /// where the perspective is.
+    pub fn uncovers(&self) -> bool {
+        self.tools.iter().any(|(n, t)| (t.hides || (n == crate::frame::TOOL && self.blurs())) && self.tool(n).is_none()) || self.markup.iter().any(unknown_hides)
+    }
 
     /// A recipe from the window is checked before it is kept.
     pub fn check(&self) -> Result<(), String> {

@@ -24,6 +24,10 @@ pub const STAGES: &[Stage] = &[
     // 4 what lies over it all: vignette, grain
 ];
 
+/// The tools that move pixels and change none: drawn after every stage, by
+/// warp.rs alone.
+pub const PLACED: &[&str] = &[commonty_photos_core::frame::TOOL];
+
 /// What a stage may look at beside the picture it draws on.
 pub struct See<'a> {
     pub recipe: &'a Recipe,
@@ -94,8 +98,8 @@ mod tests {
     // a tool that can be saved is drawn, by one stage
     #[test]
     fn every_tool_has_its_stage() {
-        for t in TOOLS { assert_eq!(STAGES.iter().filter(|s| s.tools.contains(&t.name)).count(), 1, "{}", t.name); }
-        for n in STAGES.iter().flat_map(|s| s.tools) { assert!(TOOLS.iter().any(|t| t.name == *n), "{n}"); }
+        for t in TOOLS { assert_eq!(STAGES.iter().filter(|s| s.tools.contains(&t.name)).count() + PLACED.iter().filter(|n| **n == t.name).count(), 1, "{}", t.name); }
+        for n in STAGES.iter().flat_map(|s| s.tools).chain(PLACED) { assert!(TOOLS.iter().any(|t| t.name == *n), "{n}"); }
     }
 
     #[test]

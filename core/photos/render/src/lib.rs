@@ -9,12 +9,14 @@ use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
 
 pub mod ask;
+mod crop;
 mod deep;
 mod edit;
 pub mod light;
 pub mod lines;
 pub mod stages;
 mod text;
+pub mod warp;
 pub use deep::Deep;
 pub use edit::{edited, edited_of};
 pub use stages::Photo;
