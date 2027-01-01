@@ -64,6 +64,7 @@ impl DeadlineStream {
         Ok(Self{stream,deadline})
     }
 
+    pub(crate) fn deadline(&self)->std::time::Instant{self.deadline}
     fn remaining(&self)->io::Result<std::time::Duration>{self.deadline.checked_duration_since(std::time::Instant::now()).filter(|d|!d.is_zero()).ok_or_else(||io::Error::new(io::ErrorKind::TimedOut,"custody request deadline elapsed"))}
 }
 // macOS refuses to set a socket's timeout (EINVAL) once its peer has shut

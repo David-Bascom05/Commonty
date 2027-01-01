@@ -304,7 +304,10 @@ let
       environment.systemPackages = [
         pkgs.python3
         pkgs.tpm2-tools
+        pkgs.gdb
+        pkgs.procps
       ];
+      environment.etc."disk-writes.py".source = ./disk-writes.py;
       environment.variables.TPM2TOOLS_TCTI = "device:/dev/tpmrm0";
       systemd.services.test-pool = {
         wantedBy = [ "multi-user.target" ];
