@@ -38,8 +38,11 @@ export function addFact({ name, at = 80, shows, late = false, act = null }) {
 // `on(one)`: whether it is on, for one that is switched;
 // `key`: the key that does it, and the same press again is another;
 // `does({ ids, entries, view, at, one })`: `one` is the photo shown, with
-//   `one.away(what, on)`: done to it as many.js does, said with its Undo, and
-//   the next photo is shown, for what takes it out of this view.
+//   `one.away(what, on, ids)`: done to it, or to all of `ids` when it stands
+//   for more than itself, as many.js does, said with its Undo, and the next
+//   photo is shown, for what takes it out of this view;
+//   `one.swap(entry)`: another photo shown in its place, as the grid would
+//   have it. Previous and Next go on from there as before.
 export const addViewAct = (act) => addAct({ ...act, one: true, many: false });
 
 // The details' rows. `leave` ends the waiting for those that are late
