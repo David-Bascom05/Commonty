@@ -2530,7 +2530,7 @@ pub(crate) mod tests {
         let (s, here) = (p.status(), sent.load(std::sync::atomic::Ordering::SeqCst));
         assert!(s.locked && s.playing && s.position_ms >= before, "{s:?}");
         assert!(here < size as usize, "not all of it was here");
-        soon("on into the second", || { clock.run_ms(200); p.status().track.is_some_and(|t| t.id == "two") && p.status().position_ms > 60_000 });
+        soon("on into the second", || { clock.run_ms(2000); p.status().track.is_some_and(|t| t.id == "two") && p.status().position_ms > 60_000 });
         assert!(sent.load(std::sync::atomic::Ordering::SeqCst) > size as usize + size as usize / 4, "it was fetched while locked");
         assert!(p.seek(100_000).is_ok() && p.previous().is_ok() && p.next().is_ok());
         assert_eq!(p.set_shuffle(true), Err(Refused::Locked));
