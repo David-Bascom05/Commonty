@@ -1170,6 +1170,39 @@ stay two; a film that can't be read leaves the picture as it was.
 Done when a hundred real pairs from iPhones, Pixels and Samsungs come in as one each, and
 what is exported opens as a Live Photo or motion photo on the phone it came from.
 
+## Memories: the spec
+
+Decided with David 2027-01-01, not built.
+
+- A row at the top of Photos, there only on a day that has something worth seeing. **Only
+  inside Photos**: no notification, no badge, nothing on Home, and no setting for one.
+- Kinds: **on this day**; **trips** (days away from where the person mostly is); **events** (many
+  photos in few hours); **the best of** a month and a year; **then and now** (one place, years
+  apart). A trip shows its best twenty, not all four hundred.
+- Picked well: sharp, eyes open, different from each other; no screenshots, receipts or
+  documents; never Hidden or Trash, nor what others put in shared albums.
+- Opened, it is a quiet slideshow that stops at a touch. It can become an album, a collage
+  or a short video, with music of the person's own or from a small free set.
+- **Never again**: a day, a stretch of time or a place, in one press, for good and on all
+  devices; the list of these is in Settings, to take back. A person too, once there are people.
+- Made on the device and simply on; seen on one device is seen on all.
+- For agents and Monty: `photos.memories`, `commonty photos memories`; "make a video of our
+  summer".
+
+Threats, each with a test: a day or place put away comes back in no kind, on no device; a
+photo hidden or deleted leaves a memory at once, and a video is not made with it.
+
+## Settings of Photos: the spec
+
+Decided with David 2027-01-01, not built: whatever Photos does by itself has a switch.
+
+- In Photos' own settings, each a line with a switch and no explanation beyond its name:
+  each kind of memory and the row as a whole, search by what is in photos, Live Photos
+  playing by themselves, Check dates, similar photos as one. What is added later and works by
+  itself comes with its switch.
+- All are on at first. Off means it is gone from the pages and does no work, and what it had
+  worked out is deleted; on again makes it anew. They hold for all the person's devices.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
