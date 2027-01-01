@@ -31,6 +31,7 @@ import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
 import { peopleModel } from "./peoplemodel.js";
 import { photoEdit } from "./editor.js";
+import { elsewhere } from "../../one-search.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -879,7 +880,7 @@ export const photos = {
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
       sel.button.hidden = !total;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" }, elsewhere(typedIn(view), "photos"))); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);

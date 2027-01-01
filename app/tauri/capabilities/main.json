@@ -6,6 +6,8 @@
   "permissions": [
     "allow-status",
     "allow-list-things",
+    "allow-find",
+    "allow-findable",
     "allow-open-thing",
     "allow-open-pdf",
     "allow-open-mail-pdf",

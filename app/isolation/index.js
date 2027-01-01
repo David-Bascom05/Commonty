@@ -4,6 +4,8 @@
 const allowed = new Set([
   "status",
   "list_things",
+  "find",
+  "findable",
   "open_thing",
   "open_pdf",
   "open_mail_pdf",

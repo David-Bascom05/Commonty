@@ -22,6 +22,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
+crate: pub mod find
 crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
@@ -586,6 +587,68 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::find: #[cfg(any(test, feature = "testing"))] pub fn held_to(d: &Device, app: &str, words: &str, hidden: &[&str])
+crate::find: #[derive(Clone)] pub struct Until
+crate::find: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum How
+crate::find: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum How :: Looks
+crate::find: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum How :: Named
+crate::find: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum How :: Said
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Chip
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Chip :: pub kind: String
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Chip :: pub n: Option<usize>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Chip :: pub value: String
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub chips: Vec<Chip>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub ended: bool
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub hits: Vec<Hit>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub left: usize
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub more: bool
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub n: Option<usize>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub line: String
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub number: Option<u64>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub page: Option<u64>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub row: Option<u64>
+crate::find: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub sheet: Option<String>
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub app: String
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub by: String
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub chips: Vec<Chip>
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub most: Option<usize>
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub space: String
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub turn: u64
+crate::find: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Asked :: pub words: String
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub at: Option<i64>
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub how: How
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub id: String
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub line: Option<Line>
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub open: (String, serde_json::Value)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub picture: Option<String>
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub title: String
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Hit :: pub under: String
+crate::find: impl Ask
+crate::find: impl Ask :: pub fn device(&self) -> &Device
+crate::find: impl Ask :: pub fn ended(&self) -> bool
+crate::find: impl Ask :: pub fn is_empty(&self) -> bool
+crate::find: impl Ask :: pub fn of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a str>
+crate::find: impl Ask :: pub fn sitting(&self) -> &Sitting
+crate::find: impl Ask :: pub fn until(&self) -> &Until
+crate::find: impl Until
+crate::find: impl Until :: pub fn ended(&self) -> bool
+crate::find: pub const MOST: usize
+crate::find: pub fn apps(d: &Device) -> Vec<&'static str>
+crate::find: pub fn find(d: &Device, a: Asked) -> Result<Found, String>
+crate::find: pub fn find_with(d: &Device, a: Asked, finder: &dyn Finder) -> Result<Found, String>
+crate::find: pub fn for_program(d: &Device, req: commonty_agent::proto::Request, finder: Option<&dyn Finder>) -> Result<serde_json::Value, String>
+crate::find: pub fn narrowing(total: usize, all: impl Iterator<Item = (&'static str, String)>, kinds: &[&'static str], most: usize, chosen: &[Chip]) -> Vec<Chip>
+crate::find: pub struct Ask
+crate::find: pub struct Ask :: pub chips: Vec<Chip>
+crate::find: pub struct Ask :: pub most: usize
+crate::find: pub struct Ask :: pub space: String
+crate::find: pub struct Ask :: pub words: String
+crate::find: pub trait Finder: Sync + Send
+crate::find: pub trait Finder: Sync + Send :: fn find(&self, ask: &Ask) -> Result<Found, String>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>
@@ -677,6 +740,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])
 crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn closing(&self, _device: &Device)
+crate::hooks: pub trait Service: Sync + Send :: fn finder(&self) -> Option<&'static dyn crate::find::Finder>
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)

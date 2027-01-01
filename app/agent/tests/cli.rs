@@ -292,3 +292,33 @@ fn secrets_and_on_failure_print_the_name_and_the_choice() {
     assert_eq!(said(&["git", "on-failure", "tool"]), "default\n");
     assert_eq!(said(&["git", "on-failure", "tool", "stop"]), "stop\n");
 }
+
+// each app is asked by itself: one that says no, or has nothing to say, is
+// named and holds up no other
+#[test]
+fn a_search_asks_each_app_and_leaves_out_one_that_does_not_answer() {
+    let w = World::new(|req| match req {
+        Request::Find { app: Service::Files, words, limit, .. } => {
+            assert_eq!((words.as_str(), *limit), ("lake house", Some(5)));
+            Ok(json!({ "hits": [{ "id": "trip/lake.pdf", "title": "lake.pdf", "under": "trip", "at": 86_400, "how": "named" }, { "id": "a\u{1b}[2J", "title": "two\nlines", "under": "", "at": null, "how": "said" }], "more": true }))
+        }
+        Request::Find { .. } => Err("Mail is off in the Commonty app: Settings, Apps".into()),
+        _ => Err("another request".into()),
+    });
+    let o = w.run(&["find", "lake", "house", "--in", "mail,files", "--limit", "5"]);
+    let (out, err) = (text(&o.stdout), text(&o.stderr));
+    assert!(o.status.success(), "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines.len() == 2 && lines[0].starts_with("files   trip/lake.pdf  1970-01-02") && lines[0].ends_with("lake.pdf  trip"), "{out}");
+    assert!(lines[1].contains("two lines") && !out.contains('\u{1b}'), "{out:?}");
+    assert!(err.contains("Mail: Mail is off") && err.contains("(Files: more"), "{err}");
+    assert_eq!(w.asked(), ["find", "find"]);
+    // none answers: an error, and what was off has its own exit code
+    assert_eq!(w.run(&["find", "x", "--in", "mail"]).status.code(), Some(3));
+    w.asked();
+    // refused before anything is asked
+    for bad in [&["find"][..], &["find", "x", "--in", "passwords"], &["find", "x", "--limit", "many"], &["find", "x", "--limit", "500"]] {
+        assert_eq!(w.run(bad).status.code(), Some(1), "{bad:?}");
+    }
+    assert!(w.asked().is_empty());
+}

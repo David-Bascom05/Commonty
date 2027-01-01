@@ -7,6 +7,7 @@ Turn the command on as for [Files](../files/command-line.md), but in **Settings*
 
 ```
 commonty photos list --limit 20
+commonty photos find lake 2024
 commonty photos get <id> photo.jpg
 commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all

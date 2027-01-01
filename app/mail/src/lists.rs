@@ -12,6 +12,7 @@ use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
+use commonty_app_device::find::Until;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::client::Client;
 use commonty_storage::kept;
@@ -505,6 +506,9 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], at: &dyn Fn(&Entry) -> u6
     let mut ahead: VecDeque<&Entry> = VecDeque::new();
     let mut read = HashSet::new();
     while let Some(e) = ahead.pop_front().or_else(|| rest.next()) {
+        if search.until.as_ref().is_some_and(Until::ended) {
+            break;
+        }
         if limit.is_some_and(|l| out.entries.len() >= l) {
             out.next = last.map(|e| place(e, at(e)));
             break;
@@ -519,6 +523,7 @@ pub(crate) fn page<'a>(c: &Client, list: &[&'a Entry], at: &dyn Fn(&Entry) -> u6
             Some((a, Some(left))) => {
                 match search.says(&e.id, left) {
                     Some(says) => says,
+                    None if search.until.is_some() && !c.is_here(&message_file(e)) => false,
                     None => {
                         if !read.contains(&e.id) {
                             let left = if limit.is_some() { BODIES - out.bodies } else { TOGETHER };

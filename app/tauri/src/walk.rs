@@ -508,7 +508,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
         "translate" => true,
-        "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
+        "list_things" | "find" | "findable" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -544,6 +544,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
+        "find" => crate::walk_find::find(args),
+        "findable" => Ok(json!(crate::walk_find::APPS)),
         "open_thing" => open_thing(text("name")),
         "files" => crate::walk_files::files(&args["action"]),
         "here" => crate::walk_here::here(&args["action"]),
@@ -2144,6 +2146,18 @@ fn desktop() -> Vec<Step> {
         // opened again, the folders are as they were left
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
+        // one search (docs/design/search.md): inside an app it begins with that
+        // app's chip; taken off, the same words are looked for everywhere
+        s("SearchChipBegins", "import('./app.js').then((a) => a.go('photos'))", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos' && !!document.querySelector('.ph-row')"),
+        s("SearchChipOff", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').setSelectionRange(0, 0); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true }))", "=!document.querySelector('c-header .chip') && document.querySelector('c-header .search input').value === 'lake' && document.activeElement === document.querySelector('c-header .search input') && document.querySelectorAll('.results .shots img').length > 1 && document.querySelector('.results .sect h2').textContent === 'Files'"),
+        // as one types, and narrowed by a chip that is chosen
+        s("SearchTypes", "__w.type('c-header .search input', 'plan')", "=document.querySelector('.results h1').textContent === 'Results for “plan”' && !!document.querySelector('.results .hit') && document.activeElement === document.querySelector('c-header .search input')"),
+        s("SearchOneApp", "__w.type('c-header .search input', 'lake'); setTimeout(() => __w.click('.offers button', 'Photos'), 400)", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Photos' && document.querySelector('c-header .search input').value === 'lake'"),
+        // an app's name and a space is its chip, the words beside it kept
+        s("SearchNamed", "(() => { const f = document.querySelector('c-header .search input'); f.value = 'files plan'; f.dispatchEvent(new InputEvent('input', { data: ' ', bubbles: true })); })()", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos,Files' && document.querySelector('c-header .search input').value === 'plan' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files'"),
+        // nothing in this app: how many there are in the others
+        s("SearchElsewhere", "import('./app.js').then((a) => { a.go('photos'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'plan'); }, 500); })", "=document.querySelector('.ph-sizer .elsewhere:not([hidden])')?.textContent === '1 in other apps'"),
+        s("SearchLeft", "__w.click('c-header .home')", "=!!document.querySelector('.home-page .apps') && !document.querySelector('c-header .chip')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // all mail kept on this device, and let go of
         s("MailKeep", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep.kept')?.textContent.startsWith('Downloaded')"),
@@ -3685,7 +3699,7 @@ fn desktop() -> Vec<Step> {
         s("FriendsAway", "__w.menu('Settings')", "=document.querySelector('.settings c-sidenav') && !document.querySelector('.home-page')"),
         s("FriendsHomeTile", "__w.click('c-header .home')", "=document.querySelector('.home-page .app[data-key=friends] .count')?.textContent === '1'"),
         s("FriendsNotLive", "__w.world({ friendsLive: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=!document.querySelector('c-header .me .dot') && !document.querySelector('.home-page [data-key=friends]') && ![...document.querySelectorAll('c-header [role=menuitem]')].some((b) => b.textContent.startsWith('Friends'))"),
-        s("FriendsNotLiveSearch", "__w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.results .sect') && ![...document.querySelectorAll('.results h2')].some((h) => h.textContent === 'People') && !document.querySelector('.results').textContent.includes('Lindqvist')"),
+        s("FriendsNotLiveSearch", "__w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.results .empty') && ![...document.querySelectorAll('.results h2')].some((h) => h.textContent === 'People') && !document.querySelector('.results').textContent.includes('Lindqvist')"),
         s("FriendsNotLiveGames", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Games'), 300)", "=document.querySelector('.games-page .mine:not(.friends-servers) .server') && [...document.querySelectorAll('.friends-servers')].every((n) => n.hidden) && !document.querySelector('.games-page').innerText.includes('Friend')"),
         s("FriendsNotLiveServer", "__w.click('.games-page .server', 'midgard')", "=document.querySelector('.server-page .addmember') && document.querySelector('.show-friends').hidden && !document.querySelector('.server-page').innerText.includes('riend')"),
         s("FriendsNotLiveDocs", "__w.menu('Docs'); (() => { const go = () => (document.querySelector('.doc-page h1') ? __w.type('.doc-side input', 'add friends') : setTimeout(go, 50)); go(); })()", "=document.querySelector('.doc-results, .doc-list .empty') && !document.querySelector('.doc-found[data-page$=\"/friends\"]')"),
@@ -3696,8 +3710,8 @@ fn desktop() -> Vec<Step> {
         // from Home's tile, back where it was, and from Home's search: a friend by the name they
         // set, anybody else by their whole username and no part of it
         s("FriendsFromHome", "window.__tiles = [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join(); __w.click('.home-page .app', 'Friends')", "=window.__tiles === __w.homeWithout() && document.querySelector('.friends #friend-name') && document.querySelector('.friends .hint').textContent.startsWith('Your own username is ')"),
-        s("FriendsSearchPart", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'be'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const c = [...document.querySelectorAll('.results .sect')].find((x) => x.querySelector('h2').textContent === 'People'); const h = [...(c?.querySelectorAll('.hit') ?? [])]; return h.length === 1 && h[0].textContent.startsWith('Add a friend') && !c.querySelector('.empty'); })()"),
-        s("FriendsSearchAdd", "__w.click('.results .hit', 'Add a friend')", ".friends #friend-name"),
+        s("FriendsSearchPart", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'be'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const c = [...document.querySelectorAll('.results .sect')].find((x) => x.querySelector('h2').textContent === 'People'); return !c && document.querySelector('.results h1')?.textContent.includes('be'); })()"),
+        s("FriendsSearchAdd", "__w.type('c-header .search input', 'nobodyhere'); setTimeout(() => __w.click('.results .add-friend button', 'Add a friend'), 500)", ".friends #friend-name"),
         s("FriendsSearchName", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Ann Lindqvist') && h.textContent.includes('ann') && h.textContent.includes('Your friend'))"),
         s("FriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'ben'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Add as a friend'))"),
         s("FriendsSearchGo", "[...document.querySelectorAll('.results .hit')].find((h) => h.textContent.includes('Add as a friend')).click()", "=document.querySelector('.friends .looked-up .name')?.textContent === 'ben' && document.querySelector('#friend-name input').value === 'ben'"),
@@ -3854,7 +3868,7 @@ fn desktop() -> Vec<Step> {
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout('Git') ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         still("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'", "an app that is off has no screen: Home stays"),
         s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
-        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Games,People,Files,Photos' && document.querySelector('.results c-tabs [aria-selected=true]')?.textContent === 'david'"),
+        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Photos' && document.querySelector('.results c-tabs [aria-selected=true]')?.textContent === 'david'"),
         s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
         s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('.c-toast:last-child').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
         s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout() ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
@@ -5606,6 +5620,11 @@ fn phone() -> Vec<Step> {
     vec![
         // from wherever the section before it ended: inside a screen the arrow is the screen's own way back
         s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => import('./app.js')).then((m) => { m.go('home'); __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
+        // one search on a phone: the field fills the bar, its chip in it; taken
+        // off, the same words everywhere
+        s("PhoneSearchChip", "__w.home('Photos'); setTimeout(() => __w.click('c-header .search-open'), 500)", "=document.querySelector('c-header .chip')?.textContent === 'Photos' && document.querySelector('c-header .chip').checkVisibility() && document.activeElement === document.querySelector('c-header .search input')"),
+        s("PhoneSearchAll", "__w.type('c-header .search input', 'lake'); __w.click('c-header .chip')", "=document.querySelectorAll('.results .shots img').length > 1 && document.querySelector('c-header .search input').checkVisibility() && document.querySelector('c-header .search input').value === 'lake' && document.documentElement.scrollWidth <= innerWidth"),
+        s("PhoneSearchLeft", "__w.click('c-header .home')", ".home-page .apps"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),

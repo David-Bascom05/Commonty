@@ -1218,3 +1218,47 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
     }
     assert!(failed > 0);
 }
+
+// The one search finds photos by what Photos says of them, and never one in
+// Hidden or Trash, nor says how many of those there are
+#[test]
+fn photos_hidden_and_trash_are_never_found() {
+    use commonty_app_device::find::{find, held_to, Asked, Chip};
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+    let added = d.photos_add((0..5).map(|i| (format!("lake {i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000 + i * 40_000_000)).collect()).unwrap();
+    let ids: Vec<&str> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Summer" }));
+    ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [ids[0], ids[1], ids[3]] }));
+    ask(serde_json::json!({ "do": "hide", "id": ids[3], "on": true }));
+    ask(serde_json::json!({ "do": "trash", "id": ids[4], "on": true }));
+    held_to(&d, "photos", "lake", &[ids[3], ids[4]]);
+    let chip = |kind: &str, value: &str| Chip { kind: kind.into(), value: value.into(), n: None };
+    let found = |words: &str, chips: Vec<Chip>| find(&d, Asked { app: "photos".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+    let f = found("lake", vec![]);
+    assert_eq!((f.n, f.hits[0].id.as_str()), (Some(3), ids[2]), "the newest first");
+    let n = |kind: &str, value: &str| f.chips.iter().find(|c| c.kind == kind && c.value == value).and_then(|c| c.n);
+    assert_eq!((n("album", "Summer"), n("year", "2020")), (Some(2), Some(1)), "{:?}", f.chips);
+    assert_eq!(found("lake", vec![chip("album", "Summer"), chip("year", "2020")]).hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), [ids[0]]);
+    assert_eq!(found("summer", vec![]).n, Some(2));
+    // a program given one album finds its photos alone, and hears of no other
+    ask(serde_json::json!({ "do": "albumNew", "album": "b".repeat(32), "name": "Lake house" }));
+    ask(serde_json::json!({ "do": "albumAdd", "album": "b".repeat(32), "ids": [ids[1], ids[2]] }));
+    let program = |albums: Option<Vec<String>>, words: &str| {
+        let req = commonty_agent::proto::Request::Find { app: commonty_agent::proto::Service::Photos, words: words.into(), chips: vec![], limit: Some(50) };
+        match d.photos_agent(req, "p", &commonty_agent::proto::Grant { write: false, albums, people: false }, None, &mut |_| Ok(false)).unwrap() {
+            commonty_agent::server::Reply::Json(v) => v,
+            _ => panic!("an answer is JSON"),
+        }
+    };
+    let given = || Some(vec!["a".repeat(32)]);
+    assert_eq!(program(None, "lake")["n"], 3);
+    let some = program(given(), "lake");
+    assert_eq!(some["n"], 2, "{some}");
+    assert!(!some.to_string().contains("Lake house") && !some.to_string().contains(ids[2]) && some["hits"][0].get("open").is_none(), "{some}");
+    assert_eq!(program(given(), "house")["n"], 0, "nor by an album it was not given");
+    assert_eq!(program(Some(vec!["c".repeat(32)]), "lake")["n"], 0);
+}

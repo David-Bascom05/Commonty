@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 type Id = [u8; 32];
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(crate) const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// suggestions shown at once
 const MOST: usize = 8;
 const VIEW: &str = "search/";

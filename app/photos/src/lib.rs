@@ -47,6 +47,7 @@ pub mod photos_on_tv;
 mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
+mod photos_find;
 pub mod photos_people;
 pub mod photos_people_look;
 pub mod photos_people_model;
@@ -119,6 +120,9 @@ impl Service for Photos {
             photos_switches::tidy(device);
             photos_people::again(device);
         }
+    }
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&photos_find::ALL)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

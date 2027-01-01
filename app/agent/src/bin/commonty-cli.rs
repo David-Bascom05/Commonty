@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{Request, Service, FOUND_IN};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -806,6 +806,9 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    if what == "find" {
+        return find(&args[1..], row("photos", args)?, Some(Service::Photos));
+    }
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
     let opt_date = |k: &str| named.get(k).map(|d| date(d)).transpose();
     let to_end = |t: Option<i64>| t.map(|t| t + 86_399);
@@ -951,6 +954,44 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         _ => Err(commands::usage()),
     }
+}
+
+/// `commonty find`: each app asked by itself, as its own service, so that each
+/// is allowed or refused by itself. One that does not answer is named and left
+/// out; an error only where none answered
+fn find(args: &[String], row: &commands::Command, only: Option<Service>) -> Result<(), String> {
+    let (words, named) = flags(args, row)?;
+    let apps = match (only, named.get("in")) {
+        (Some(s), _) => vec![s],
+        (None, None) => FOUND_IN.to_vec(),
+        (None, Some(list)) => list.split(',').map(|n| {
+            FOUND_IN.into_iter().find(|s| s.name().eq_ignore_ascii_case(n.trim())).ok_or_else(|| format!("{}: nothing is found there; --in takes files, mail and photos", safe(n.trim())))
+        }).collect::<Result<Vec<_>, _>>()?,
+    };
+    let limit = named.get("limit").map_or(Ok(20), |l| l.parse().map_err(|_| "--limit is a number"))?;
+    let (mut answered, mut last) = (false, String::new());
+    for app in apps {
+        let req = Request::Find { app, words: words.join(" "), chips: Vec::new(), limit: Some(limit) };
+        req.check()?;
+        let v = match Client::connect(app).and_then(|mut c| c.call(&req)) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("commonty: {}: {}", app.name(), safe(&e));
+                last = e;
+                continue;
+            }
+        };
+        answered = true;
+        let one = |v: &Value| safe(v.as_str().unwrap_or("")).replace('\n', " ");
+        for h in v["hits"].as_array().into_iter().flatten() {
+            let at = h["at"].as_u64().map_or_else(|| "-".repeat(10), when);
+            say!("{:<6}  {}  {at}  {}  {}", app.name().to_lowercase(), one(&h["id"]), one(&h["title"]), one(&h["under"]));
+        }
+        if v["more"] == true {
+            eprintln!("({}: more; narrow it, or raise --limit)", app.name());
+        }
+    }
+    if answered { Ok(()) } else { Err(last) }
 }
 
 fn computer(args: &[String]) -> Result<(), String> {
@@ -1269,6 +1310,7 @@ fn main() -> ExitCode {
         Some(g @ ("git" | "files" | "mail" | "photos" | "computer")) if !known(g) => Err(commands::usage()),
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
+        Some("find") => commands::find("find", "").ok_or_else(commands::usage).and_then(|row| find(&args[1..], row, None)),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),

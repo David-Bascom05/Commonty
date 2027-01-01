@@ -281,6 +281,29 @@ fn photos_a_program_has_names_only_with_leave_and_never_numbers() {
     assert!(say(&with, names).is_err());
 }
 
+/// The same in the one search: the person finds by a name, and a program only with leave for names
+#[test]
+fn photos_a_search_finds_by_name_for_the_person_and_for_a_program_only_with_leave() {
+    use commonty_app_device::find::{find, Asked, Chip};
+    let dir = tempfile::tempdir().unwrap();
+    let (d, _) = with(dir.path(), ALL);
+    let ada = ask(&d, json!({ "do": "personName", "key": key(&d, 0), "name": "Ada" }))["key"].clone();
+    let own = |words: &str, chips: Vec<Chip>| find(&d, Asked { app: "photos".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+    let f = own("ada", vec![]);
+    let chip = || Chip { kind: "person".into(), value: "Ada".into(), n: None };
+    assert_eq!((f.n, own("", vec![chip()]).n, own("photos", vec![]).chips.iter().any(|c| c.kind == "person" && c.value == "Ada" && c.n == Some(4))), (Some(4), Some(4), true), "{:?}", f.chips);
+    let program = |grant: &Grant, v: Value| match d.photos_agent(serde_json::from_value::<Request>(v).unwrap(), "p", grant, None, &mut |_| Ok(true)).unwrap() { Reply::Json(v) => v, _ => panic!() };
+    let (words, by_chip) = (json!({ "do": "find", "app": "photos", "words": "ada" }), json!({ "do": "find", "app": "photos", "words": "photos", "chips": [{ "kind": "person", "value": "Ada" }] }));
+    for without in [Grant::all(), Grant::read_only()] {
+        assert!(program(&without, words.clone())["n"] == 0 && program(&without, by_chip.clone())["n"] == 0);
+        assert!(!program(&without, json!({ "do": "find", "app": "photos", "words": "photos" })).to_string().contains("Ada"));
+    }
+    let with = Grant { people: true, ..Grant::read_only() };
+    assert!(program(&with, words)["n"] == 4 && program(&with, by_chip)["n"] == 4);
+    ask(&d, json!({ "do": "personHide", "key": ada, "on": true }));
+    assert_eq!((own("ada", vec![]).n, own("", vec![chip()]).n), (Some(0), Some(0)), "one hidden is named nowhere");
+}
+
 /// One month of numbers that is broken stops nothing and is made again
 #[test]
 fn photos_numbers_that_do_not_read_are_made_again() {
