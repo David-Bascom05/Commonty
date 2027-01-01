@@ -43,16 +43,16 @@ async function stand(to, ids, said, then = () => {}) {
 // it shows for, and is on top
 const inOne = (e) => Boolean(e.group || e.of);
 const onTop = (e) => !e.group || e.group.top === e.id;
-// the group alone, at this shot: the way back is the grid
-const open = (group, id, { view, entry }) => {
-  const e = group.entries.find((x) => x.id === id);
-  go("photo", { view, id, month: entry.month, media: e.media, w: e.w, h: e.h, among: group.entries });
+// the one on top shows for all, as the grid has it (leaves.js, every)
+const top = (group, id) => {
+  group.top = id;
+  for (const e of group.entries) if (e.id === id) e.of = group.entries.map((x) => x.id); else delete e.of;
 };
 
 addAct({ title: "Show as one", icon: "copy", least: 2, views: ["timeline"],
   does: ({ ids }) => stand("together", ids, "Shown as one") });
 addViewAct({ title: "Put on top", icon: "up", bar: true, views: ["timeline"], fits: ({ entry }) => inOne(entry) && !onTop(entry),
-  does: ({ one }) => stand("top", [one.id], "Put on top", () => { one.entry.group.top = one.id; strip(one); }) });
+  does: ({ one }) => stand("top", [one.id], "Put on top", () => { top(one.entry.group, one.id); strip(one); }) });
 addViewAct({ title: "Show by itself", icon: "photos", views: ["timeline"], fits: ({ entry }) => inOne(entry),
   does: ({ one }) => stand("out", [one.id], "Shows by itself", () => { const { media, w, h, month } = one.entry; go("photo", { view: one.view, id: one.id, month, media, w, h }); }) });
 addViewAct({ title: "Compare", icon: "compare", bar: true, views: ["timeline"], fits: ({ entry }) => inOne(entry),
@@ -66,8 +66,9 @@ onShown((one) => {
   if (one.entry.group) { strip(one); return; }
   ask({ do: "series", id: one.id }).then((g) => {
     if (mine !== turn || !g) return;
-    for (const e of g.entries) Object.assign(e, { group: g, month: one.entry.month });
-    one.entry.group = g;
+    // the entry shown is the grid's own: that one stays in its place
+    g.entries = g.entries.map((e) => Object.assign(e.id === one.id ? one.entry : e, { group: g, month: one.entry.month }));
+    top(g, g.top);
     strip(one);
   }).catch(fail);
 });
@@ -78,7 +79,7 @@ function strip(one) {
   box?.remove();
   box = el("div", { className: "ph-shots", role: "group", ariaLabel: "Similar photos" }, ...group.entries.map((e, n) => {
     const b = el("button", { type: "button", // a whole picture is the button: the kit has no tile
-      ariaLabel: `${n + 1} of ${group.entries.length}${e.id === group.top ? ", on top" : ""}`, onclick: () => { if (e.id !== one.id) open(group, e.id, one); } });
+      ariaLabel: `${n + 1} of ${group.entries.length}${e.id === group.top ? ", on top" : ""}`, onclick: () => { if (e.id !== one.id) one.swap(e); } });
     if (e.id === one.id) b.setAttribute("aria-current", "true");
     squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.cloneNode()));
     if (e.id === group.top) b.append(icon("star", 14));

@@ -70,12 +70,27 @@ parts.series = async () => {
     await p.run("document.querySelectorAll('.ph-shots button')[1].click()");
     await p.settles("document.querySelector('.ph-shots [aria-current]')?.ariaLabel === '2 of 5' && document.querySelector('.ph-viewer .ph-pic')", "another is shown by a press");
     await p.picture("series-other");
+    // Next goes on through the timeline from there, and Back comes to it again
+    await p.key("ArrowRight");
+    await p.settles(`${AT} === 7`, "Next goes on to the photo after the series");
+    await p.key("ArrowLeft");
+    await p.settles(`${AT} === 5 && document.querySelector('.ph-shots [aria-current]')`, "and back to the shot picked");
     const act = async (t) => { if (await p.run(`Boolean([...document.querySelectorAll('.ph-bar button')].find((b) => b.ariaLabel === ${JSON.stringify(t)} && b.offsetParent))`)) return p.press(t); await p.press("More"); await p.until(`[...document.querySelectorAll('[role^=menuitem]')].some((b) => b.textContent.trim() === ${JSON.stringify(t)})`, `${t} in More`); await p.run(`[...document.querySelectorAll('[role^=menuitem]')].find((b) => b.textContent.trim() === ${JSON.stringify(t)}).click()`); };
     await act("Put on top");
     await p.settles(toast("Put on top"), "it is said");
     await p.settles("document.querySelector('.ph-shots [aria-current]')?.ariaLabel === '2 of 5, on top'", "and seen");
     await p.key("Escape");
     await p.settles(count(ids[3], 5), "the grid has the other one on top");
+    // the open one on top is archived with all it shows for, and Undo brings them back
+    await p.run(`${tile(ids[3])}.click()`);
+    await p.until("document.querySelectorAll('.ph-shots button').length === 5", "opened");
+    await act("Archive");
+    await p.settles(toast("5 photos archived"), "Archive on the one on top takes the whole series");
+    hold(await p.run(`${JSON.stringify(ids)}.every((i) => window.__dev.byId.get(i).archived) && window.__dev.all.filter((e) => e.archived).length === 5`), "those five and no other are archived");
+    await undo();
+    await p.settles("window.__dev.all.every((e) => !e.archived)", "and back");
+    await p.key("Escape");
+    await p.settles(count(ids[3], 5), "in the grid again");
     // one taken out stands by itself, and Undo puts it back
     await p.run(`${tile(ids[3])}.click()`);
     await p.until("document.querySelectorAll('.ph-shots button').length === 5", "opened again");

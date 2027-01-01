@@ -73,7 +73,9 @@ The rules are `core/photos/core/src/closed.rs`, the device's part `app/photos/sr
   `under`, so that the title still says how many photos there are.
 - Selected, a closed series is all its photos, in the number too. So is what Compare is given:
   several closed series are gone through one after another, each by itself.
-- Opened, its shots are in a strip under the photo. **Put on top**, **Show by itself** and, for photos
+- Opened, its shots are in a strip under the photo. One picked there takes the place of the one shown,
+  and Next goes on through the timeline. Archive on the one on top takes the whole group out of the
+  timeline; Trash takes the one shown, as the group is open. **Put on top**, **Show by itself** and, for photos
   selected, **Show as one**, each with Undo. Taking out the one that others were put beside leaves
   those with the rest.
 - The switch is Similar photos as one. Off, the timeline shows every photo and all that was worked out
@@ -83,7 +85,4 @@ The rules are `core/photos/core/src/closed.rs`, the device's part `app/photos/sr
 each look at the timeline takes 29 ms more.
 
 **Open**
-- A shot picked in the strip opens the viewer on that group alone: Next and Back stay in it, and Back to
-  the grid leaves it.
-- In the viewer, Archive and Trash take the one shown; from the grid they take the whole group.
 - One press on Put on top works out all groups again: about 4 seconds of 100,000 photos in a test build.
