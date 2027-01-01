@@ -6,6 +6,7 @@ crate: pub mod library
 crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod switches
 crate: pub mod tv
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
@@ -76,10 +77,14 @@ crate::joined: pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Ve
 crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub facts: Facts
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub hidden: bool
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub id: Option<[u8; 32]>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub offset: Option<i16>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub place: Option<(f64, f64)>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub taken: Option<i64>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub trashed: Option<i64>
 crate::library: #[derive(Debug, Default)] pub struct Aborts
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub left_trash: usize
@@ -119,13 +124,17 @@ crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name
 crate::library: impl Photos :: pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String>
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn already(&self, p: &Placed) -> Option<[u8; 32]>
+crate::library: impl Photos :: pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String>
 crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn draw_again(&mut self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
+crate::library: impl Photos :: pub fn film_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
 crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
@@ -152,6 +161,7 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String>
 crate::library: impl Photos :: pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn pack_kept(&self, name: &str) -> bool
@@ -281,6 +291,7 @@ crate::pmtiles: impl<S: Source> PmTiles<S> :: pub fn tile(&self, z: u8, x: u32, 
 crate::pmtiles: pub const HEADER: u64
 crate::pmtiles: pub const MOST_ENTRIES: u64
 crate::pmtiles: pub fn find(entries: &[Entry], id: u64) -> Option<Entry>
+crate::pmtiles: pub fn gunzip(b: &[u8], most: u64) -> Result<Vec<u8>, String>
 crate::pmtiles: pub fn parse_directory(b: &[u8]) -> Result<Vec<Entry>, String>
 crate::pmtiles: pub fn tile_id(z: u8, x: u32, y: u32) -> Option<u64>
 crate::pmtiles: pub struct PmTiles<S: Source>
@@ -306,6 +317,18 @@ crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> R
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::switches: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Switches(BTreeMap<String, Set>)
+crate::switches: impl Switches
+crate::switches: impl Switches :: pub fn on(&self, key: &str) -> bool
+crate::switches: impl Switches :: pub fn own(&self, key: &str) -> bool
+crate::switches: pub const SWITCHES: &[Switch]
+crate::switches: pub fn read(b: &dyn Blobs) -> Result<Switches, String>
+crate::switches: pub fn set(b: &dyn Blobs, key: &str, on: bool, now: i64) -> Result<Switches, String>
+crate::switches: pub struct Switch
+crate::switches: pub struct Switch :: pub built: bool
+crate::switches: pub struct Switch :: pub key: &'static str
+crate::switches: pub struct Switch :: pub name: &'static str
+crate::switches: pub struct Switch :: pub of: Option<&'static str>
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)

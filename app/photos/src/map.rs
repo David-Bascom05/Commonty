@@ -356,7 +356,7 @@ fn town_at(x: u32, y: u32, px: f64, py: f64) -> (f64, f64) {
 }
 
 // kilometres between two places
-fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     let half = |x: f64, y: f64| ((y - x).to_radians() / 2.0).sin().powi(2);
     let h = half(a.0, b.0) + a.0.to_radians().cos() * b.0.to_radians().cos() * half(a.1, b.1);
     2.0 * 6371.0 * h.sqrt().min(1.0).asin()

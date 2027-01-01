@@ -3,13 +3,13 @@
 //! favourite its source kept for it. Nothing found is left out: a file the
 //! source has no record of still comes, with its own file's date.
 use crate::ente::{Opened, Record};
-use commonty_photos_core::takeout;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Found {
     pub path: PathBuf,
     pub name: String,
@@ -21,6 +21,37 @@ pub struct Found {
     pub albums: Vec<String>,
     pub favourite: bool,
     pub from: String,
+    /// where it is in `path`, when that is an archive
+    pub inside: Option<crate::packed::Inside>,
+    pub size: u64,
+    /// its bytes' (blake3), where they were read already
+    #[serde(with = "as_hex")]
+    pub hash: Option<[u8; 32]>,
+    /// minutes from UTC where it was taken
+    pub offset: Option<i16>,
+    pub people: Vec<String>,
+    pub hidden: bool,
+    pub archived: bool,
+    pub trashed: bool,
+    /// the export it is of, where its parts' names say it
+    pub export: String,
+    /// the picture this is the moving half of
+    pub still: Option<Box<Found>>,
+    /// the photo this is an edited copy of
+    pub original: Option<Box<Found>>,
+    /// its bytes are one photo however often they come: in the library
+    /// already, they get no second entry
+    pub once: bool,
+    /// nothing its source kept of it was found
+    pub bare: bool,
+}
+
+mod as_hex {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(h: &Option<[u8; 32]>, s: S) -> Result<S::Ok, S::Error> { h.map(hex::encode).serialize(s) }
+    pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<[u8; 32]>, D::Error> {
+        Option::<String>::deserialize(d)?.map(|h| hex::decode(h).ok().and_then(|h| h.try_into().ok()).ok_or_else(|| serde::de::Error::custom("no hash"))).transpose()
+    }
 }
 
 /// Every file under these folders, in a steady order (hidden files and
@@ -96,41 +127,11 @@ pub fn ente(dirs: &[PathBuf], records: &BTreeMap<String, Record>, opened: Option
     Ok(out)
 }
 
-/// A Google Takeout folder: each photo with its sidecar's date, place,
-/// description and favourite; an album folder (its metadata.json names it)
-/// adds the album. Takeout's year folders are not albums.
+/// A Google Takeout folder, unpacked, or the folder its parts are in
+/// (export.rs): all of it, Google's trash too.
 pub fn takeout(dir: &Path) -> Result<Vec<Found>, String> {
-    let all = files(&[dir.to_path_buf()])?;
-    let rel: Vec<String> = all.iter().map(|p| p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect();
-    let pairs = takeout::pair(&rel);
-    let mut album_names: BTreeMap<String, String> = BTreeMap::new();
-    for (r, p) in rel.iter().zip(&all) {
-        if let Some(folder) = r.strip_suffix("/metadata.json") {
-            #[derive(serde::Deserialize)]
-            struct Album { title: Option<String> }
-            if let Some(t) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Album>(&b).ok()).and_then(|a| a.title).filter(|t| !t.trim().is_empty()) {
-                album_names.insert(folder.to_string(), t);
-            }
-        }
-    }
-    let year = |folder: &str| folder.rsplit('/').next().is_some_and(|n| n.starts_with("Photos from ") && n[12..].chars().all(|c| c.is_ascii_digit()));
-    let mut out = Vec::new();
-    for (r, p) in rel.iter().zip(&all) {
-        if r.ends_with(".json") || r.ends_with(".html") { continue; }
-        let folder = r.rsplit_once('/').map_or("", |(d, _)| d);
-        let mut f = Found { path: p.clone(), name: name_of(p), modified: mtime(p), from: "Imported from Google Takeout".into(), ..Found::default() };
-        if let Some(s) = pairs.get(r.as_str()).and_then(|j| std::fs::read(dir.join(j)).ok()).and_then(|b| takeout::parse(&b)) {
-            f.taken = s.taken;
-            f.place = s.lat.zip(s.lon);
-            f.caption = s.description;
-            f.favourite = s.favourite;
-        }
-        if !folder.is_empty() && !year(folder) {
-            f.albums.push(album_names.get(folder).cloned().unwrap_or_else(|| folder.rsplit('/').next().unwrap_or(folder).to_string()));
-        }
-        out.push(f);
-    }
-    Ok(out)
+    let all = crate::export::Choose { trash: true, partner: true };
+    Ok(crate::export::read(&[dir.to_path_buf()], all, &crate::packed::Parts::default(), &|_| 0, &|_| true)?.found)
 }
 
 #[cfg(test)]
@@ -176,11 +177,11 @@ mod tests {
         write(&t.join("Untitled(2)/IMG_9.PNG"), b"nine");
         write(&t.join("print-subscriptions.json"), b"{}");
         let f = takeout(&t).unwrap();
-        assert_eq!(f.len(), 3);
+        // the same bytes in a year's folder and an album: one photo, in it
+        assert_eq!(f.len(), 2);
         let year = f.iter().find(|x| x.path.ends_with("Photos from 2023/IMG_1.JPG")).unwrap();
-        assert_eq!((year.taken, year.place, year.caption.as_deref(), year.favourite, year.albums.len()), (Some(1_688_501_712), Some((1.5, 2.5)), Some("a day"), true, 0));
-        let trip = f.iter().find(|x| x.path.ends_with("Trip/IMG_1.JPG")).unwrap();
-        assert_eq!(trip.albums, vec!["Summer trip".to_string()]);
+        assert_eq!((year.taken, year.place, year.caption.as_deref(), year.favourite), (Some(1_688_501_712), Some((1.5, 2.5)), Some("a day"), true));
+        assert_eq!(year.albums, vec!["Summer trip".to_string()]);
         let nine = f.iter().find(|x| x.path.ends_with("IMG_9.PNG")).unwrap();
         assert_eq!((nine.taken, nine.albums.clone()), (None, vec!["Untitled(2)".to_string()]));
     }
