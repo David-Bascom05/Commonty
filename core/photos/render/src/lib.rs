@@ -3,7 +3,7 @@
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
 //! use their camera's embedded preview. Decoding (commonty-photos-types) and
 //! resizing use SIMD (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
-use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
+use commonty_photos_core::{kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
 use image::DynamicImage;
 
@@ -83,9 +83,13 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
-        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => renditions(taken::opened(original)?),
+        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif | Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
+            let photo = commonty_photos_types::open(original)?;
+            let (made, gain) = (renditions(taken::screens(&photo)?)?, hdr::of(original, &photo));
+            // only what an open photo shows: the grid stays as bright as the page
+            Ok(Renditions { screen: hdr::beside(gain.as_ref(), made.screen), half: hdr::beside(gain.as_ref(), made.half), ..made })
+        }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
@@ -141,7 +145,7 @@ pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     let scale = (f64::from(box_w) / f64::from(w)).min(f64::from(box_h) / f64::from(h)).min(1.0);
     let (fw, fh) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
     let fitted = if (fw, fh) == (w, h) { img } else { resize(&img, fw, fh, None)? };
-    jpeg(&fitted, 92)
+    Ok(commonty_photos_types::carried(picture, jpeg(&fitted, 92)?))
 }
 
 /// A side of one picture on a `sheet`, in pixels.

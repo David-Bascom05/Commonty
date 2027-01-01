@@ -16,6 +16,28 @@ use image::{imageops, Rgb, RgbImage};
 // a phone's is 1,008 wide; a larger one shows no more on a screen
 const SIDE: u32 = 2048;
 
+// of a screen's picture: a quarter of it on each side, as phones make them
+const SHOWN: u32 = 640;
+
+/// A picture to be shown with the photo's brighter part beside it, which a
+/// window draws where it and its screen can (photos-types.md, HDR on a screen)
+pub(crate) fn beside(gain: Option<&Gain>, picture: Vec<u8>) -> Vec<u8> {
+    let Some(g) = gain else { return picture };
+    g.small(SHOWN).beside(&picture).unwrap_or(picture)
+}
+
+/// The brighter part of a photo's file: what is beside it, or in it
+pub(crate) fn of(original: &[u8], opened: &commonty_photos_types::Photo) -> Option<Gain> {
+    use commonty_photos_core::kept::{sniff, Kind};
+    if sniff(original) == Kind::Jpeg { return commonty_photos_types::gain(original); }
+    if opened.is_screens() { None } else { Gain::of(&opened.fitted(SHOWN)) }
+}
+
+/// The same as it is once the photo is edited, as its export has it
+pub(crate) fn edited(original: &[u8], recipe: &Recipe) -> Option<Gain> {
+    through(original, recipe, &commonty_photos_types::gain(original)?, Space::Srgb).ok()
+}
+
 /// The edited photo's file, whose colours are `space`'s, with its brighter part, where the original has one.
 /// One that cannot be read or drawn is left out: the photo is the same
 /// photo without.

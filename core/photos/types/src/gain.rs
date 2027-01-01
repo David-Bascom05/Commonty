@@ -119,6 +119,38 @@ impl Gain {
     /// the photo's were
     pub fn with(&self, width: u32, height: u32, stops: Vec<[f32; 3]>) -> Gain { Gain { width, height, stops, ..self.clone() } }
 
+    /// Of light brighter than white, for a picture that is cut at white: a
+    /// photo in a format that holds such light itself. None where it has none.
+    pub fn of(light: &Light) -> Option<Gain> {
+        // (a hair past white is how a format rounds)
+        let own = Space::Srgb.light_to_own();
+        let stops: Vec<[f32; 3]> = light.pixels.chunks_exact(3).map(|p| {
+            let bright = (0..3).map(|i| p[i] * crate::LUMINANCE[i]).sum::<f32>();
+            let cut = apply(&back(&own), apply(&own, [p[0], p[1], p[2]]).map(|v| v.clamp(0.0, 1.0)));
+            let cut = (0..3).map(|i| cut[i] * crate::LUMINANCE[i]).sum::<f32>();
+            let s = ((bright.max(0.0) + LEAST) / (cut + LEAST)).log2();
+            [if s.is_finite() { s.clamp(0.0, STOPS) } else { 0.0 }; 3]
+        }).collect();
+        let most = stops.iter().map(|s| s[0]).fold(0.0, f32::max);
+        (most > 0.1).then_some(Gain { width: light.width, height: light.height, stops, room: (0.0, most), add: [LEAST; 3], take: [LEAST; 3], space: Space::Srgb })
+    }
+
+    /// A part of it, in fractions of the photo, `width` by `height` large
+    pub fn part(&self, (x, y, w, h): (f32, f32, f32, f32), width: u32, height: u32) -> Gain {
+        let (width, height) = (width.max(1), height.max(1));
+        let place = |n: u32, of: u32, from: f32, part: f32, all: u32| (from + (n as f32 + 0.5) / of as f32 * part) * all as f32 - 0.5;
+        let stops = (0..height).flat_map(|r| (0..width).map(move |c| (c, r))).map(|(c, r)| self.at(place(c, width, x, w, self.width), place(r, height, y, h, self.height))).collect();
+        self.with(width, height, stops)
+    }
+
+    /// The whole of it, no larger than `side` either way
+    pub fn small(&self, side: u32) -> Gain {
+        let most = self.width.max(self.height);
+        if most <= side { return self.clone(); }
+        let to = |n: u32| (u64::from(n) * u64::from(side) / u64::from(most)).max(1) as u32;
+        self.part((0.0, 0.0, 1.0, 1.0), to(self.width), to(self.height))
+    }
+
     /// The JPEG with this beside it. One that says nothing is left out.
     pub fn beside(&self, jpeg: &[u8]) -> Result<Vec<u8>, String> {
         let bad = || String::from("no such picture");
@@ -138,22 +170,33 @@ impl Gain {
         e.add_app_segment(1, [XMP, how.as_xmp().as_bytes()].concat()).map_err(|e| e.to_string())?;
         e.add_app_segment(2, [ISO, &how.as_iso()].concat()).map_err(|e| e.to_string())?;
         e.encode(&numbers, w, h, colours).map_err(|e| e.to_string())?;
-
-        let first = parts(jpeg).ok_or_else(bad)?.0;
-        let jpeg = first.bytes;
-        // after JFIF's own part, which comes first
-        let at = first.says(b"JFIF\0").next().map_or(2, |s| s.as_ptr() as usize - jpeg.as_ptr() as usize + s.len());
-        let segment = |app: u8, name: &[u8], rest: &[u8]| [&[0xff, 0xe0 + app][..], &((name.len() + rest.len() + 2) as u16).to_be_bytes(), name, rest].concat();
-        let before = [segment(1, XMP, directory(small.len()).as_bytes()), segment(2, ISO, &[0; 4])].concat();
-        // where the second begins is counted from the list's own first byte,
-        // four after its name begins
-        const LIST: usize = 82;
-        let total = jpeg.len() + before.len() + 4 + 4 + LIST;
-        let begins = at + before.len() + 4 + 4;
-        let list = segment(2, b"MPF\0", &pictures(total as u32, small.len() as u32, (total - begins) as u32));
-        debug_assert_eq!(list.len(), 8 + LIST);
-        Ok([&jpeg[..at], &before, &list, &jpeg[at..], &small].concat())
+        joined(jpeg, &small).ok_or_else(bad)
     }
+}
+
+/// A picture made smaller, `whole` of it, with the second picture of the one
+/// it was made from, as that is: no place of it is read
+pub fn carried(from: &[u8], whole: Vec<u8>) -> Vec<u8> {
+    let second = parts(from).and_then(|(_, rest)| rest.iter().find(|p| p.says(XMP).find_map(xmp).or_else(|| p.says(ISO).find_map(iso)).and_then(How::checked).is_some()).map(|p| p.bytes));
+    second.and_then(|s| joined(&whole, s)).unwrap_or(whole)
+}
+
+// a JPEG, and a second after it that the first says of
+fn joined(jpeg: &[u8], small: &[u8]) -> Option<Vec<u8>> {
+    let first = parts(jpeg)?.0;
+    let jpeg = first.bytes;
+    // after JFIF's own part, which comes first
+    let at = first.says(b"JFIF\0").next().map_or(2, |s| s.as_ptr() as usize - jpeg.as_ptr() as usize + s.len());
+    let segment = |app: u8, name: &[u8], rest: &[u8]| [&[0xff, 0xe0 + app][..], &((name.len() + rest.len() + 2) as u16).to_be_bytes(), name, rest].concat();
+    let before = [segment(1, XMP, directory(small.len()).as_bytes()), segment(2, ISO, &[0; 4])].concat();
+    // where the second begins is counted from the list's own first byte,
+    // four after its name begins
+    const LIST: usize = 82;
+    let total = jpeg.len() + before.len() + 4 + 4 + LIST;
+    let begins = at + before.len() + 4 + 4;
+    let list = segment(2, b"MPF\0", &pictures(total as u32, small.len() as u32, (total - begins) as u32));
+    debug_assert_eq!(list.len(), 8 + LIST);
+    Some([&jpeg[..at], &before, &list, &jpeg[at..], small].concat())
 }
 
 /// How a second picture is read: its levels as stops, and what is added

@@ -1,6 +1,6 @@
 //! A photo's brighter part (Ultra HDR) goes through an edit with it.
 use commonty_photos_core::recipe::{Mark, Point, Recipe, Rect};
-use commonty_photos_render::edited;
+use commonty_photos_render::{edited, edited_of, fit, make, Deep};
 use commonty_photos_types::{gain, open, Light};
 
 // a grey wall, a lamp four times as bright as white in the left upper quarter
@@ -68,4 +68,43 @@ fn what_is_hidden_is_hidden_in_it_too() {
     let covered = gain(&edited(LAMP, &Recipe { markup: vec![pen], ..Default::default() }).unwrap()).unwrap();
     for x in [0.35, 0.45, 0.55, 0.65] { assert!(row(&covered, x).abs() < 0.05, "a pen's black shines at {x}: {}", row(&covered, x)); }
     assert!((row(&covered, 0.1) - row(&before, 0.1)).abs() < 0.1);
+}
+
+// what an open photo is shown by has it, whole and zoomed in; the grid never
+#[test]
+fn an_open_photo_is_shown_with_it_and_the_grid_without() {
+    // one that says it beside, and one whose own light goes past white
+    for file in [LAMP, &include_bytes!("../../types/tests/files/pq.jxl")[..]] {
+        let r = make(file).unwrap();
+        let most = |f: &[u8]| gain(f).map_or(0.0, |g| g.stops.iter().map(|s| s[1]).fold(0.0, f32::max));
+        let all = most(&r.screen);
+        assert!(all > 1.9 && (most(&r.half) - all).abs() < 0.1 && (most(&fit(&r.screen, 40, 40).unwrap()) - all).abs() < 0.1);
+        assert!(gain(&r.grid).is_none() && gain(&r.grid2x).is_none());
+        assert!((most(&Deep::open(file).unwrap().piece(0, 0, 0).unwrap()) - all).abs() < 0.2);
+    }
+    // the part of each piece is the photo's there
+    let wall = Light { width: 1100, height: 600, pixels: vec![0.3; 1100 * 600 * 3] };
+    let jpeg = commonty_photos_types::write(&wall, commonty_photos_types::Space::Srgb, commonty_photos_types::Format::Jpeg(95)).unwrap();
+    let stops = (0..275 * 150).map(|i| [if i % 275 >= 200 { 2.0 } else { 0.0 }; 3]).collect();
+    let file = gain(LAMP).unwrap().with(275, 150, stops).beside(&jpeg).unwrap();
+    for deep in [Deep::open(&file).unwrap(), Deep::edited(&file, &Recipe { turns: 2, ..Default::default() }).unwrap()] {
+        let turned = gain(&deep.piece(0, 0, 0).unwrap()).is_some();
+        let right = deep.piece(0, 1, 0).unwrap();
+        if turned { assert!(gain(&right).is_none()); continue; }
+        // from 800 of the photo on, 288 of the second piece
+        let l = bright(&right);
+        assert!(near(at(&l, 280.0 / 513.0, 0.5), 0.3) && near(at(&l, 300.0 / 513.0, 0.5), 1.2), "{} {}", at(&l, 280.0 / 513.0, 0.5), at(&l, 300.0 / 513.0, 0.5));
+    }
+}
+
+// Threat: a screen's picture of a photo that hides something, its HDR part uncovered
+#[test]
+fn a_screens_picture_hides_the_same() {
+    let screen = make(LAMP).unwrap().screen;
+    let r = Recipe { markup: vec![Mark::Blur { rect: Rect { x: 0.3, y: 0.1, w: 0.4, h: 0.3 }, size: 0.2 }], ..Default::default() };
+    for f in [edited_of(&screen, &r, (96, 64)).unwrap(), Deep::edited(LAMP, &r).unwrap().piece(0, 0, 0).unwrap()] {
+        let g = gain(&f).unwrap();
+        let at = |x: f32| g.stops[(g.height / 4 * g.width + (x * g.width as f32) as u32) as usize][0];
+        assert!((at(0.45) - at(0.55)).abs() < 0.5, "{} {}", at(0.45), at(0.55));
+    }
 }
