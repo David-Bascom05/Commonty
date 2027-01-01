@@ -199,6 +199,7 @@ crate::adding: pub fn look(code: &str, mailbox: &dyn PieceStore) -> Result<Optio
 crate::adding: pub fn new_short_code() -> Result<String, Error>
 crate::adding: pub fn post_offer(code: &str, offer: &Offer, mailbox: &dyn PieceStore) -> Result<(), Error>
 crate::adding: pub fn read_offer(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Offer>, Error>
+crate::adding: pub fn take_back(code: &str, mailbox: &dyn PieceStore)
 crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
 crate::adding: pub mod tv
 crate::adding::tv: pub const LETTER_MOST: usize
@@ -465,6 +466,9 @@ crate::client: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct 
 crate::client: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct HistoryUse :: pub current_bytes: u64
 crate::client: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct HistoryUse :: pub history_bytes: u64
 crate::client: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct HistoryUse :: pub old_versions: u64
+crate::client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinWaits
+crate::client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinWaits :: Away
+crate::client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinWaits :: Unheard
 crate::client: #[derive(Clone, Debug)] pub struct Approved
 crate::client: #[derive(Clone, Debug)] pub struct Approved :: pub device: u64
 crate::client: #[derive(Clone, Debug)] pub struct Approved :: pub fingerprint: String
@@ -707,6 +711,8 @@ crate::client: impl FleetConfig :: pub fn app(worker_key: Option<[u8; 32]>) -> F
 crate::client: impl JoinRequest
 crate::client: impl KeySigner for RevokedKey
 crate::client: impl Ranker for Flat
+crate::client: impl Spent
+crate::client: impl Spent :: pub fn clear(&self, mailbox: &dyn PieceStore)
 crate::client: impl Steps
 crate::client: impl SyncReport
 crate::client: impl SyncReport :: pub fn took_in(&self) -> bool
@@ -721,6 +727,7 @@ crate::client: pub const PIN_FOR: u64
 crate::client: pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error>
 crate::client: pub fn finish_join_as(dir: &Path, key: Arc<dyn DeviceKey>, mailbox: &dyn PieceStore, connect: &Connect<'_>, expect: Option<Key>) -> Result<(Client, String), Error>
 crate::client: pub fn finish_join_in(dir: &Path, key: Arc<dyn DeviceKey>, mailbox: &dyn PieceStore, connect: &Connect<'_>) -> Result<(Client, String), Error>
+crate::client: pub fn finish_join_seen(dir: &Path, key: Arc<dyn DeviceKey>, mailbox: &dyn PieceStore, connect: &Connect<'_>, expect: Option<Key>, seen: &mut Option<JoinWaits>) -> Result<(Client, String, Spent), Error>
 crate::client: pub fn finish_join_with(dir: &Path, store: Arc<dyn PieceStore>, reopen: &dyn Fn(Access) -> Option<Arc<dyn PieceStore>>) -> Result<(Client, String), Error>
 crate::client: pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Option<Key>) -> bool
 crate::client: pub fn join_code(secret: &[u8; 16]) -> String
@@ -767,6 +774,7 @@ crate::client: pub struct JoinRequest :: pub name: String
 crate::client: pub struct JoinRequest :: pub public: [u8; 32]
 crate::client: pub struct JoinRequest :: pub sign: [u8; 32]
 crate::client: pub struct JoinRequest :: pub tag: [u8; 16]
+crate::client: pub struct Spent
 crate::client: pub trait AccountService: Send + Sync
 crate::client: pub trait AccountService: Send + Sync :: fn newest(&self) -> Vec<Vec<u8>>
 crate::client: pub trait AccountService: Send + Sync :: fn tell(&self, account: &[u8])

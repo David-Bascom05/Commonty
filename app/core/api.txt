@@ -342,10 +342,13 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holdin
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub until: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub approved: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub check: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub code: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub kept: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub qr: Vec<String>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub waits: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub attachments: u32
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub back: Option<u64>

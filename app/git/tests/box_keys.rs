@@ -117,6 +117,7 @@ fn add(from: &Device, w: &World, name: &str) -> Device {
     let code = d.status().joining.unwrap().code;
     from.manage(&Manage::Approve { code }).unwrap();
     assert!(d.sign_in(&SignIn::Poll { pin: None }).unwrap().done);
+    d.sync_now().unwrap().unwrap();
     d
 }
 

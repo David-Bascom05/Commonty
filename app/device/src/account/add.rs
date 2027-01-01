@@ -5,7 +5,7 @@
 use super::*;
 use commonty_app_core::commands::{Adding, ADD_LINK};
 use commonty_storage::adding::{self, tv, Ask, Asking, Offer};
-use commonty_storage::client::{finish_join_as, join_mailbox_name, join_mailbox_name_for};
+use commonty_storage::client::{finish_join_seen, join_mailbox_name, join_mailbox_name_for, JoinWaits};
 
 /// How long a code shown on a signed-in device is good for
 pub(super) const CODE_SECS: u64 = 5 * 60;
@@ -24,7 +24,9 @@ pub struct Waiting {
     code: String,
     /// this device shows the code, rather than having taken another's
     mine: bool,
-    ask: Ask,
+    /// none: asked before the app was last closed, and only the approval is
+    /// left to take
+    ask: Option<Ask>,
     /// this device's key, opened once when it asked (its PIN typed then), and
     /// dropped with the wait
     device: Arc<HeldKey>,
@@ -32,6 +34,8 @@ pub struct Waiting {
     offer: Option<Offer>,
     check: Option<String>,
     until: u64,
+    /// approved, and what it still waits for at the boxes
+    waits: Option<JoinWaits>,
 }
 
 impl Waiting {
@@ -40,7 +44,15 @@ impl Waiting {
             true => (self.code.clone(), signin::qr(&self.code)),
             false => (String::new(), Vec::new()),
         };
-        Joining { name: self.name.clone(), code, qr, check: self.check.clone() }
+        Joining {
+            name: self.name.clone(),
+            code,
+            qr,
+            check: self.check.clone(),
+            approved: self.waits.is_some(),
+            waits: self.waits.map(|w| why(w).to_string()),
+            kept: false,
+        }
     }
 }
 
@@ -76,6 +88,16 @@ impl Offering {
     }
 }
 
+// what an approved device waits for, for the window to say (Joining::waits)
+fn why(w: JoinWaits) -> &'static str {
+    match w {
+        _ if commonty_storage_net::remote::clock_off().is_some() => "clock",
+        JoinWaits::Unheard => "unheard",
+        JoinWaits::Away if crate::net::network_now().is_none() => "offline",
+        JoinWaits::Away => "away",
+    }
+}
+
 // the join's refusals in words a person can act on
 fn plain(e: commonty_storage::Error) -> String {
     let s = e.to_string();
@@ -99,6 +121,40 @@ impl Device {
         Step { joining: self.pending_view().1, ..Step::default() }
     }
 
+    /// A join asked before the app was last closed, until this device's key is
+    /// opened to go on with it
+    pub(super) fn kept_join(&self) -> Option<Joining> {
+        let b = self.bound().filter(|b| b.joining && !b.username.is_empty())?;
+        (!self.set_up() && self.signin_dir().join("joining").exists()).then(|| Joining {
+            name: b.username,
+            code: String::new(),
+            qr: Vec::new(),
+            check: None,
+            approved: false,
+            waits: None,
+            kept: true,
+        })
+    }
+
+    // when a join asked before the app was last closed is given up
+    fn kept_until(&self) -> u64 {
+        let asked = std::fs::metadata(self.signin_dir().join("joining")).and_then(|m| m.modified()).ok();
+        let asked = asked.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        asked.saturating_add(WAIT_SECS)
+    }
+
+    // the key a new device asks with: another than one a join ended with
+    fn joining_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
+        let over = self.dir.join(signin::JOIN_OVER);
+        if self.again.load(std::sync::atomic::Ordering::SeqCst) || !over.exists() {
+            return self.device_key(p);
+        }
+        self.store.presence("Commonty: confirm it is you").map_err(|e| format!("not confirmed: {e}"))?;
+        let key = HeldKey::make(self.store.as_ref(), crate::devkey::DEVICE_KEY, pin(p))?;
+        std::fs::remove_file(over).map_err(|e| e.to_string())?;
+        Ok(key)
+    }
+
     // the account a name is, and the storage owner its files are under
     fn whose(st: &State, name: &str) -> Result<(Key, Key), String> {
         let account = st.member_named(name).ok_or("there is no account by that name")?;
@@ -118,7 +174,7 @@ impl Device {
         }
     }
 
-    fn keep_joining(&self, name: &str, account: Option<&Key>) -> Result<(), String> {
+    pub(super) fn keep_joining(&self, name: &str, account: Option<&Key>) -> Result<(), String> {
         self.keep_bound(&Bound {
             username: name.to_string(),
             account: account.map(hex::encode).unwrap_or_default(),
@@ -139,7 +195,7 @@ impl Device {
             }
         }
         let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
+        let device = Arc::new(self.joining_key(p)?);
         let st = self.state_for_sign_in(device.clone())?;
         let mailbox = self.mailbox(users, device.clone());
         let offer = match &code {
@@ -181,12 +237,13 @@ impl Device {
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining(Box::new(Waiting {
             code: shown,
             mine: code.is_none(),
-            ask,
+            ask: Some(ask),
             device,
             name,
             offer,
             check: None,
             until: now() + WAIT_SECS,
+            waits: None,
         }));
         Ok(self.pending_now())
     }
@@ -198,12 +255,18 @@ impl Device {
     pub(super) fn stop_joining(&self) -> Result<Step, String> {
         let had = std::mem::replace(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()), Pending::None);
         if let Pending::Joining(w) = had {
-            if let (Ok(users), true) = (self.users(), w.mine) {
+            if let Ok(users) = self.users() {
                 // out of reach, the mailbox forgets it on its own
-                adding::withdraw(&w.code, &Mailbox(users));
+                if w.mine {
+                    adding::withdraw(&w.code, &Mailbox(users));
+                } else {
+                    adding::take_back(&w.code, &self.mailbox(users, w.device.clone()));
+                }
             }
         }
-        if !self.again.load(std::sync::atomic::Ordering::SeqCst) && self.bound().is_some_and(|b| b.joining) {
+        let _ = std::fs::remove_file(self.signin_dir().join("joining"));
+        if !self.again.load(std::sync::atomic::Ordering::SeqCst) && !self.set_up() && self.bound().is_some_and(|b| b.joining) {
+            std::fs::write(self.dir.join(signin::JOIN_OVER), b"").map_err(|e| e.to_string())?;
             std::fs::remove_file(self.dir.join(signin::BOUND)).map_err(|e| e.to_string())?;
             *self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -218,19 +281,28 @@ impl Device {
         let users = self.users()?;
         let device = match self.waiting(|w| w.device.clone()) {
             Ok(held) => held,
-            // the app was closed meanwhile
-            Err(_) => Arc::new(self.device_key(p)?),
+            // the app was closed meanwhile: its key opened once more, and held
+            Err(_) => {
+                let held = Arc::new(self.device_key(p)?);
+                *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining(Box::new(Waiting {
+                    code: String::new(),
+                    mine: false,
+                    ask: None,
+                    device: held.clone(),
+                    name: b.username.clone(),
+                    offer: None,
+                    check: None,
+                    until: self.kept_until(),
+                    waits: None,
+                }));
+                held
+            }
         };
         let transport = device.transport_secret();
         let mailbox = self.mailbox(users, device.clone());
         // nothing kept from before the app restarted: the answer alone is looked for
         let (code, mut offer, had_check, until) = self
-            .waiting(|w| (Some(w.code.clone()), w.offer.clone(), w.check.is_some(), w.until))
-            .unwrap_or((None, None, false, u64::MAX));
-        if now() > until {
-            self.stop_joining()?;
-            return Err(RAN_OUT.into());
-        }
+            .waiting(|w| (w.ask.is_some().then(|| w.code.clone()), w.offer.clone(), w.check.is_some(), w.until))?;
         let mut name = b.username.clone();
         let mut account = b.key();
         let mut storage = None;
@@ -253,7 +325,7 @@ impl Device {
                 }
             }
             if let (Some(o), false) = (&offer, had_check) {
-                let check = self.waiting(|w| adding::answer(&w.ask, o, &mailbox))?.map_err(plain)?;
+                let check = self.waiting(|w| w.ask.as_ref().map_or(Ok(None), |a| adding::answer(a, o, &mailbox)))?.map_err(plain)?;
                 self.waiting(|w| w.check = check)?;
             }
             storage = offer.as_ref().map(|o| o.owner);
@@ -263,17 +335,33 @@ impl Device {
             (account, storage) = Self::whose(&st, &name).map(|(a, s)| (Some(a), Some(s)))?;
         }
         let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_as(&self.signin_dir(), device, &mailbox, &connect, storage) {
+        let mut seen = None;
+        let done = finish_join_seen(&self.signin_dir(), device, &mailbox, &connect, storage, &mut seen);
+        self.waiting(|w| w.waits = seen)?;
+        match done {
             // an approval is only taken once we know whose it must be
-            Ok((client, fingerprint)) => {
+            Ok((client, fingerprint, spent)) => {
                 let account = account.ok_or("the approval came without its account: start again")?;
-                self.signed_in(
-                    client,
-                    Bound { username: name, account: hex::encode(account), joining: false, guest: false },
-                    transport,
-                )?;
+                let bound = Bound { username: name, account: hex::encode(account), joining: false, guest: false };
+                checkpoint("joined")?;
+                // in from here on, whenever the app is closed: nothing asks
+                // the network before it
+                if !again {
+                    self.keep_bound(&bound)?;
+                }
+                checkpoint("bound")?;
+                std::thread::spawn(move || spent.clear(&mailbox));
+                self.signed_in(client, bound, transport)?;
                 *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
+                // what the others wrote comes behind the page, however long it takes
+                self.sync_soon();
                 Ok(Step { done: true, fingerprint: Some(fingerprint), ..Step::default() })
+            }
+            // let in already: it has all the time the boxes take
+            Err(commonty_storage::Error::Refused(_)) if seen.is_some() => Ok(self.pending_now()),
+            Err(commonty_storage::Error::Refused(_)) if now() > until => {
+                self.stop_joining()?;
+                Err(RAN_OUT.into())
             }
             Err(commonty_storage::Error::Refused(_)) if gone => {
                 self.stop_joining()?;
@@ -457,6 +545,7 @@ impl Device {
         let approved = self.with_client_mut(|c| {
             c.approve_only(code, Some(mailbox.clone()), only).map_err(|e| e.to_string())
         })?;
+        self.devices_changed();
         // the users Worker's step: sent now, or with it out of reach kept
         // here and sent once it is back
         let w = Way { key: approved.sign, kind: DEVICE };

@@ -7837,6 +7837,74 @@ pub fn finish_join_as(
     connect: &Connect<'_>,
     expect: Option<Key>,
 ) -> Result<(Client, String), Error> {
+    let (mut c, fp, spent) = finish_join_seen(dir, key, mailbox, connect, expect, &mut None)?;
+    spent.clear(mailbox);
+    if let Err(e) = c.sync() {
+        eprintln!("first sync: {e}");
+    }
+    Ok((c, fp))
+}
+
+/// The one-time request and answer of a join that is done
+pub struct Spent {
+    secret: [u8; 16],
+    jname: String,
+}
+
+impl Spent {
+    /// Taken out of the mailbox, which forgets them by itself too: nothing
+    /// waits for it
+    pub fn clear(&self, mailbox: &dyn PieceStore) {
+        let n = &self.jname;
+        for n in [format!("{n}.answer"), format!("{n}.boxes"), format!("{n}.way"), n.clone()] {
+            let _ = mailbox.delete(&n);
+        }
+        crate::adding::clear(&self.secret, mailbox);
+    }
+}
+
+// An approval that came, kept until the join is done: the mailbox forgets it
+// after a while, and the boxes may take longer than that to be reached
+const APPROVAL: &str = "joining-approval";
+
+fn keep_approval(dir: &Path, jname: &str, answer: &[u8], boxes: &[u8]) -> Result<(), Error> {
+    let mut w = Writer::default();
+    w.str(jname);
+    w.bytes(answer);
+    w.bytes(boxes);
+    Ok(crate::boxes::atomic_write(dir, APPROVAL, &w.buf, None)?)
+}
+
+fn kept_approval(dir: &Path, jname: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let kept = fs::read(dir.join(APPROVAL)).ok()?;
+    let mut r = crate::codec::Reader::new(&kept);
+    if r.string().ok()? != jname {
+        return None;
+    }
+    Some((r.bytes().ok()?.to_vec(), r.bytes().ok()?.to_vec()))
+}
+
+/// What an approved device still waits for at the boxes
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinWaits {
+    /// a box or the relay answered, and has not heard of this device yet
+    Unheard,
+    /// no box answered
+    Away,
+}
+
+/// The same, done on this device's disk alone: the caller notes that it is in,
+/// and only then syncs and clears what is spent, over a network that may take
+/// its time. `seen` says, once the approval is there and checks out, what the
+/// join still waits for
+pub fn finish_join_seen(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+    expect: Option<Key>,
+    seen: &mut Option<JoinWaits>,
+) -> Result<(Client, String, Spent), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
     let device = r.u64()?;
@@ -7846,12 +7914,19 @@ pub fn finish_join_as(
         .try_into()
         .map_err(|_| Error::Corrupt("join secret"))?;
     let jname = join_name(&join_key(&secret, JOIN_TAG));
-    let answer = mailbox.get(&format!("{jname}.answer")).map_err(|_| {
-        Error::Refused("not approved yet: approve the code on a device that is set up".into())
-    })?;
-    let boxes = mailbox
-        .get(&format!("{jname}.boxes"))
-        .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?;
+    let kept = kept_approval(dir, &jname);
+    let fresh = kept.is_none();
+    let (answer, boxes) = match kept {
+        Some(both) => both,
+        None => (
+            mailbox.get(&format!("{jname}.answer")).map_err(|_| {
+                Error::Refused("not approved yet: approve the code on a device that is set up".into())
+            })?,
+            mailbox
+                .get(&format!("{jname}.boxes"))
+                .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?,
+        ),
+    };
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
@@ -7910,6 +7985,10 @@ pub fn finish_join_as(
             name: r.string()?,
         });
     }
+    if fresh {
+        keep_approval(dir, &jname, &answer, &boxes)?;
+    }
+    *seen = Some(JoinWaits::Away);
     let access = Access {
         signer: key.clone(),
         owner: Some(owner),
@@ -7926,7 +8005,18 @@ pub fn finish_join_as(
     let account = reached
         .iter()
         .filter_map(|(_, s)| {
-            let bytes = s.get(ACCOUNT).ok()?;
+            let bytes = match s.get(ACCOUNT) {
+                Ok(b) => b,
+                // refused, by the box or by the relay in front of it
+                Err(e) => {
+                    let refused = e.kind() == std::io::ErrorKind::PermissionDenied || e.to_string().contains("HTTP 403");
+                    if refused || crate::boxes::says_absent(&e) {
+                        *seen = Some(JoinWaits::Unheard);
+                    }
+                    return None;
+                }
+            };
+            *seen = Some(JoinWaits::Unheard);
             let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == owner && a.valid()) else {
                 wrong = true;
                 return None;
@@ -7974,27 +8064,21 @@ pub fn finish_join_as(
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+    for (b, _) in &reached {
+        if !c.cat.boxes.iter().any(|have| have.place == b.place) {
+            c.cat.boxes.push(b.clone());
+        }
+    }
+    // the account last: with it the device is set up, and knows its boxes
+    c.save()?;
     c.save_keys()?;
     for (b, s) in reached {
-        c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
+        c.stores.insert(b.place, s);
     }
-    c.save()?;
-    // the one-time request and answer are spent: cleared from the mailbox
-    for n in [
-        format!("{jname}.answer"),
-        format!("{jname}.boxes"),
-        format!("{jname}.way"),
-        jname.clone(),
-    ] {
-        let _ = mailbox.delete(&n);
-    }
-    crate::adding::clear(&secret, mailbox);
     let _ = fs::remove_file(dir.join("joining"));
-    if let Err(e) = c.sync() {
-        eprintln!("first sync: {e}");
-    }
+    let _ = fs::remove_file(dir.join(APPROVAL));
     let fp = c.fingerprint();
-    Ok((c, fp))
+    Ok((c, fp, Spent { secret, jname }))
 }
 
 // where in the mailbox the request for this code is

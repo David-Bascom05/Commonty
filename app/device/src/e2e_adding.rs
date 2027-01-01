@@ -133,6 +133,7 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     let allowed = laptop.manage(&Manage::Allow).unwrap();
     assert_eq!(adding(allowed).state, "added");
     assert!(poll(&phone).unwrap().done);
+    phone.sync_now().unwrap().unwrap();
     assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("david's notes"));
     assert_eq!(phone.status().account.unwrap().username, "david");
 
@@ -180,6 +181,7 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     assert_eq!((asking.state.as_str(), asking.check), ("ready", j.check));
     phone.manage(&Manage::Allow).unwrap();
     assert!(poll(&computer).unwrap().done);
+    computer.sync_now().unwrap().unwrap();
     assert_eq!(computer.view("notes.txt").unwrap().text.as_deref(), Some("david's notes"));
 
     // an older app on the new device types the username and shows a code:
@@ -195,4 +197,30 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     let david = st.account_named("david").unwrap();
     let i = commonty_accounts_core::signin::find(&st.signin, &david).unwrap();
     assert_eq!(st.signin.accounts[i].ways.len(), 4);
+
+    // the app closed between an approval's storage and keeping whose device
+    // it is: the next unlock finishes that, or a later answer of the log does
+    let dir = w.tmp.path().join("computer");
+    let whole = computer.bound().unwrap();
+    drop(computer);
+    let cut_off = |account: &str| {
+        let b = crate::signin::Bound { joining: true, account: account.into(), ..whole.clone() };
+        crate::signin::write_bound(&dir, &b).unwrap();
+    };
+    // another account's, by what was kept: never taken
+    cut_off(&"5a".repeat(32));
+    let d = w.device("computer");
+    assert!(d.unlock(Some(PIN)).unwrap_err().contains("sign in again"));
+    assert!(d.bound().unwrap().joining);
+    drop(d);
+    // the log out of reach at the unlock
+    cut_off(&whole.account);
+    let (d, down) = cuttable(&w, "computer");
+    down.store(true, Ordering::SeqCst);
+    d.unlock(Some(PIN)).unwrap();
+    assert!(d.status().account.is_none() && d.bound().unwrap().joining);
+    assert!(d.confirm_standing(d.users_answered(), &|_| down.store(false, Ordering::SeqCst), &|_| {}));
+    assert_eq!(d.status().account.unwrap().username, "david");
+    drop(d);
+    assert!(!crate::signin::read_bound(&dir).unwrap().joining, "kept for the next start");
 }

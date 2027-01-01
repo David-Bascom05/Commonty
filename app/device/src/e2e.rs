@@ -153,6 +153,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let done = tablet.sign_in(&SignIn::Poll { pin: pin() }).unwrap();
     assert!(done.done);
     assert_eq!(done.fingerprint, approved.fingerprint, "both screens show the same");
+    tablet.sync_now().unwrap().unwrap();
     assert_eq!(tablet.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     let a = phone.status().account.unwrap();
     assert!(!a.reminder, "two devices");

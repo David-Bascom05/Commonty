@@ -1,8 +1,9 @@
 //! Keep records signed beside the client (keeps.rs)
 use commonty_storage::boxes::{giving_way, MemStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
-use commonty_storage::client::{finish_join, request_join, Client};
+use commonty_storage::client::{finish_join, finish_join_seen, request_join, request_join_in, Client};
 use commonty_storage::keeps::Keeps;
+use commonty_storage::keys::{DeviceKey, FileDeviceKey};
 use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
 use std::io;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
@@ -174,6 +175,41 @@ fn a_sync_leaves_them_and_a_pass_ends_soon() {
     run(&due, 8);
     assert_eq!((due.done(), due.signed()), (300, 300));
     assert_eq!(w.c.read_copy().keeps_due().due(), 0);
+}
+
+/// What a new device asks of its boxes before it has the list of files on its
+/// disk, joining as the app does
+fn asked_before_the_list(stripes: usize) -> usize {
+    let mut w = world(3, stripes);
+    let there = w._tmp.path().join("phone");
+    let mailbox: Arc<dyn PieceStore> = Arc::new(MemStore::new(1 << 20));
+    let key: Arc<dyn DeviceKey> = Arc::new(FileDeviceKey::from_secret([9; 32]));
+    let code = request_join_in(&there, "phone", key.as_ref(), mailbox.as_ref()).unwrap();
+    w.c.approve_in(&code, Some(mailbox.clone())).unwrap();
+    let whole = std::fs::metadata(w.c.dir().join("catalog")).unwrap().len();
+    let asked = Arc::new(AtomicUsize::new(0));
+    for b in &w.boxes {
+        let (asked, list) = (asked.clone(), there.join("catalog"));
+        b.hook(move |_| {
+            if std::fs::metadata(&list).map_or(0, |m| m.len()) < whole / 2 {
+                asked.fetch_add(1, SeqCst);
+            }
+            Ok(())
+        });
+    }
+    let boxes = w.boxes.clone();
+    let connect = move |b: &BoxRec, _| boxes.get(b.place as usize - 1).map(|b| b.clone() as Arc<dyn PieceStore>);
+    let (mut phone, _, _) = finish_join_seen(&there, key, mailbox.as_ref(), &connect, None, &mut None).unwrap();
+    phone.keeps_elsewhere = true;
+    phone.sync().unwrap();
+    assert_eq!(phone.list().len(), stripes);
+    asked.load(SeqCst)
+}
+
+#[test]
+fn a_new_device_has_its_list_after_as_few_questions_however_much_there_is() {
+    let (few, many) = (asked_before_the_list(30), asked_before_the_list(300));
+    assert!((1..60).contains(&few) && few == many, "{few} questions with 30, {many} with 300");
 }
 
 #[test]

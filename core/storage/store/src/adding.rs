@@ -413,6 +413,16 @@ pub(crate) fn clear(secret: &[u8; 16], mailbox: &dyn PieceStore) {
     }
 }
 
+/// A new device no longer asks under a code it was given: its request is
+/// taken back, so nobody lets in a device that is not waiting
+pub fn take_back(code: &str, mailbox: &dyn PieceStore) {
+    let Ok(secret) = parse_join_code(code) else { return };
+    let request = slot(&secret, JOIN_TAG);
+    for n in [format!("{request}.way"), slot(&secret, COMMIT_TAG), slot(&secret, REVEAL_TAG), request] {
+        let _ = mailbox.delete(&n);
+    }
+}
+
 /// A code given up (cancelled, expired or refused): all it posted is taken
 /// away, so nothing is left to approve and the new device learns it is over
 pub fn withdraw(code: &str, mailbox: &dyn PieceStore) {

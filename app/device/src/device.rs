@@ -843,7 +843,8 @@ impl Device {
             account: if unlocked { self.account_view() } else { None },
             holding,
             joining,
-            username: self.bound().filter(|b| !b.joining).map(|b| b.username),
+            // one half signed in says whose it is as well: it signs in again
+            username: self.bound().filter(|b| !b.joining || self.set_up()).map(|b| b.username),
             mail_domain: self.cfg.domain.clone(),
             update_ready: update_ready(),
             offline: unlocked && self.online.offline(),

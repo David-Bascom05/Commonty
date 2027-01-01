@@ -308,8 +308,19 @@ join's sealing.
 The short code is a 72-bit secret with a check letter. A code is good for 5
 minutes and one device; the signed-in device refuses it after that and takes
 its messages away, as it does on No or when the screen is left. A new device
-waits at most 10 minutes. 72 bits are far more than can be searched in that
-time, by the users Worker or anyone else.
+waits at most 10 minutes for the press. 72 bits are far more than can be
+searched in that time, by the users Worker or anyone else.
+
+Once let in, the new device waits for its first box without an end and says
+what it waits for: boxes that haven't heard of it, boxes out of reach, its own
+network, its own clock. The approving device tells the storage Workers of the
+account at once (`devices_changed`), as they pass on requests of its devices
+only. What the new device was given is kept until it is in, so it goes on
+after a restart; after Cancel the next try has a new key. Its join is written
+down whole before the mailbox is cleared, so one cut off in between is
+finished at the next start from the users log. The page goes on then, and the
+first sync runs behind it
+(`app/device/src/e2e_joined.rs`, `tests/window/states/adding.mjs`).
 
 Threats, each with its test (`core/storage/store/tests/adding.rs`,
 `app/device/src/e2e_adding.rs`; the order of the messages is modelled in

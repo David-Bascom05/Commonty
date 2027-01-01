@@ -418,8 +418,9 @@ function renderOffline() {
 }
 // The live change feed (docs/design/feed.md): the app synced what another
 // device or a box changed and names the services. A screen of one of them
-// reads it again, where it was, unless the person is typing in it; a screen
-// with its own `changed` decides for itself
+// reads it again, where it was, unless the person is typing in it or it
+// `stays` (a code on it is in use); a screen with its own `changed` decides
+// for itself
 window.addEventListener("commonty-changed", (e) => {
   const services = e.detail?.services ?? [];
   if (services.includes("bell")) window.dispatchEvent(new CustomEvent("commonty-bell"));
@@ -428,7 +429,7 @@ window.addEventListener("commonty-changed", (e) => {
   if (current.screen.changed) return current.screen.changed(services);
   const mine = String(current.screen.service ?? "").toLowerCase();
   const name = mine === "commonty" ? "home" : mine;
-  if (!services.includes(name)) return;
+  if (!services.includes(name) || current.screen.stays) return;
   const typing = document.activeElement?.matches?.("input, textarea, [contenteditable]");
   if (typing) return;
   const view = $("view");

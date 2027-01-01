@@ -90,6 +90,7 @@ fn signed_in() -> (World, Arc<Device>, Arc<Device>, impl Sized) {
     let code = b.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap().code;
     a.manage(&Manage::Approve { code }).unwrap();
     assert!(b.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
+    b.sync_now().unwrap().unwrap();
 
     (w, a, b, served)
 }
