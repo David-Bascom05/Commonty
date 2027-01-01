@@ -132,6 +132,20 @@ mod tests {
         assert!(super::looks_sheet(&photo, (300, 200), &r, &[], 40).is_err() && super::looks_sheet(&photo, (300, 200), &r, &looks, 4000).is_err());
     }
 
+    // no look for every photo takes what stands in shadow away (Noir may), nor
+    // turns what is grey into bands; Sepia is brown, whatever it is a photo of
+    #[test]
+    fn a_look_keeps_the_shadows_and_sepia_is_brown() {
+        // a ramp of greys with colours under it, from a deep shadow to white
+        let of = RgbImage::from_fn(240, 60, |x, y| { let v = 24 + x * 231 / 239; Rgb(if y < 30 { [v as u8; 3] } else { match x % 3 { 0 => [v as u8, 40, 30], 1 => [40, v as u8, 50], _ => [40, 60, v as u8] } }) });
+        for l in looks::LOOKS {
+            let out = crate::stages::Photo::of(&of, (240, 60)).draw(&l.look().edit()).unwrap();
+            let row: Vec<i32> = (0..240).map(|x| out.get_pixel(x, 10).0.iter().map(|v| i32::from(*v)).sum()).collect();
+            if l.name != "Noir" { assert!(row[0] > 21, "{} {}", l.name, row[0]); }
+            if l.name == "Sepia" { for x in (20..230).step_by(10) { let p = out.get_pixel(x, 10); assert!(p[0] > p[1] && p[1] > p[2] && p[0] - p[2] > 12, "{x} {p:?}"); } }
+        }
+    }
+
     #[test]
     fn a_match_asks_for_the_other_photo_first() {
         let seen = One(RgbImage::from_pixel(20, 10, Rgb([90, 90, 90])));
