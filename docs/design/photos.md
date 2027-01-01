@@ -1238,7 +1238,7 @@ photo hidden or deleted leaves a memory at once, and a video is not made with it
 
 ## Settings of Photos: the spec
 
-Decided with David 2027-01-01, not built: whatever Photos does by itself has a switch.
+Decided with David 2027-01-01: whatever Photos does by itself has a switch.
 
 - In Photos' own settings, each a line with a switch and no explanation beyond its name:
   each kind of memory and the row as a whole, search by what is in photos, Live Photos
@@ -1246,6 +1246,19 @@ Decided with David 2027-01-01, not built: whatever Photos does by itself has a s
   itself comes with its switch.
 - All are on at first. Off means it is gone from the pages and does no work, and what it had
   worked out is deleted; on again makes it anew. They hold for all the person's devices.
+
+Built: the page (Photos, Settings) and what every switch stands on. The lines are one list
+(`SWITCHES`, core/photos/store/src/switches.rs), and the page shows those whose work is
+`built`. Whatever works by itself asks `photos_switches::on` first, and names there what
+deletes its work (`WORK`). What the person set is one small record of the account's,
+`photos/switches`.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Turned off on one device, another goes on or keeps what it worked out | each sync looks at the switches and deletes the work of those that are off | `photos_a_switch_turned_off_holds_on_the_other_device_and_its_work_is_deleted_there` |
+| A record that cannot be read turns everything on again | nothing works until it reads, and it is not written over | `a_record_that_does_not_read_turns_nothing_on_and_is_left_as_it_is` |
+| Two devices set switches apart, or one's clock is wrong | joined line by line from what both began with; the later holds, off where that does not tell | `what_two_devices_set_apart_is_joined`, `a_device_whose_clock_is_behind_still_turns_it_off` |
+| An older version drops a later one's switch | lines and fields it does not know are kept | `a_later_versions_switch_and_fields_are_kept` |
 
 ## Similar photos and comparing: the spec
 
@@ -1315,6 +1328,36 @@ by hand the best is one the person would have kept in nine of ten.
   group between them, the kept ones come back once a device has read both, and until then none
   of them leaves Trash for good.
 - Not there yet: the row of faces, which needs the parts of a face.
+## Exporting the library: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Everything, as a zip**: the whole library, or an album, a year, or what is selected. Ordinary
+  files any program opens, in folders by year and month. The originals are as they came, byte
+  for byte; edited copies lie beside them as files with the edit drawn in.
+- **What is known of each photo is in standard forms**, so that another program can take it up:
+  - an XMP file beside each photo (date and its time zone, place, caption, favourite, people,
+    albums and the edit's settings), as Lightroom, digiKam, darktable and Immich read them;
+  - `library.json`, all of it in one file whose form is written down in the zip;
+  - `photos.csv` and `albums.csv`, for a table.
+- **Albums** are a folder each with a list of their photos in order (a plain text file, and in the
+  JSON), not the photos a second time; a choice puts the photos into the album folders instead.
+- **Large libraries** come as several zips of a size the person picks, each of which opens by
+  itself; no photo is cut in two. zip64, names in UTF-8 that Windows, macOS and Linux accept, photos
+  stored and not pressed again, as it gains nothing.
+- It goes on where it stopped. At the end: how many of how many, each read back and compared with its
+  hash; what could not be read is listed by name, in the app and in the zip.
+- **No encryption**: what becomes of the files is the person's. Hidden photos are in it only when
+  ticked, after the device's own check; Trash never is. Others' photos in shared albums are in it
+  only where they may be downloaded.
+- Importing such a zip into Commonty gives back the same library: dates, places, albums, captions,
+  edits. That is the test of it.
+- For agents: `commonty photos export --all --to <folder> [--album|--year|--zip-size]`; a program needs the
+  permission to read all of Photos for it.
+
+Threats, each with a test: a name made to leave the folder when unpacked (`../`), or one Windows can't
+write; a caption that begins a formula in the CSV; a cover or a place that the person took away is in no
+side file of a shared photo.
 
 ## Search by what is in a photo: the spec
 
