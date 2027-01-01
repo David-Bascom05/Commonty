@@ -183,6 +183,15 @@ Version one imports:
   changed (the import screen lists it); nothing is stored half. An account
   with no boxes yet keeps files in the device's cache, as every save does.
 
+### Facts
+
+What a photo has beyond its first fields (who is on it, archived, what it goes
+with, that its source's details are missing) is read and written in one place
+(`core/photos/core` `facts.rs`), so that where it is kept can change. One file
+is always one entry with its own original: a group of files is a link from
+each part to the photo it shows as, so nothing that frees originals knows of
+groups, and a part whose photo is gone shows by itself.
+
 ## Browsing
 
 David's requirement (2026-12-08): photos and videos load instantly, with no
@@ -1181,7 +1190,7 @@ How it is kept (core/photos/core/src/dates.rs, the one place that reads and writ
 
 - An entry's `taken`, `offset_minutes` and `place` are the ones shown, so the timeline, the
   map, search, Files and albums need not know of corrections. What was said is beside them
-  in one field, `dates`: the date and the place said, when, and how sure; what the file
+  in one of the photo's facts (facts.rs), `dates`: the date and the place said, when, and how sure; what the file
   says; and every earlier correction. The three shown are worked out from it.
 - Two devices that correct one photo apart: the later correction is shown on both, the other
   is kept among the earlier ones. A date corrected on one and a place on the other both hold.
