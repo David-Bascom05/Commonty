@@ -1,10 +1,10 @@
-use commonty_photos_portrait::net::Net;
+use commonty_photos_portrait::run::open;
 fn main() {
     let f = |p: String| -> Vec<f32> { std::fs::read(p).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() };
     let a: Vec<String> = std::env::args().skip(1).collect();
     for m in &a[1..] {
         let n = std::path::Path::new(m).file_stem().unwrap().to_str().unwrap();
-        let net = match Net::read(&std::fs::read(m).unwrap()) { Ok(n) => n, Err(e) => { println!("{n}: {e}"); continue } };
+        let net = match open(&std::fs::read(m).unwrap()) { Ok(n) => n, Err(e) => { println!("{n}: {e}"); continue } };
         let x = f(format!("{}/{n}.in", a[0]));
         net.run(&x).unwrap();
         let t = std::time::Instant::now();
