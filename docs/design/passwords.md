@@ -911,6 +911,53 @@ endpoints a new feature calls, a minimum server version.
 - Supported: client versions from the last six months. Older ones are told
   to update.
 
+## What 1Password, Bitwarden and Vaultwarden have and Commonty has not yet
+
+Compared in December 2026. The browser extension's own gaps are in
+[extension-parity.md](extension-parity.md). In the order they are built; each
+is a small change of its own.
+
+| | What it does for a person | Stands on | State |
+|---|---|---|---|
+| 1 | **Weak and reused passwords**, shown on the login and as one list | The app, on this device alone; the strength rule the account's password has (`core/accounts/client`, `strength.rs`) | Not built. Next |
+| 1b | **Leaked passwords**: whether a password is in a known leak | An outside service, asked with the first five characters of the password's SHA-1 only, so that neither a password nor a whole hash leaves the device | Not built. A setting, off until a person turns it on: it says which service is asked and what it learns |
+| 2 | **Filling on Android by Commonty itself**, passkeys too | Android's autofill and credential provider interfaces, no new library | Not built; today through Bitwarden's Android app and the in-app server |
+| 3 | **Sharing with a family or a team** | Organisations, as Movies' family library and shared Files; the folders' rules and screens (`core/passwords`, `sharing.rs`) | Rules and screens built and tested against a stand-in; not connected. Not switched on before shared storage's open work is done |
+| 4 | **One login sent by a link** | The shared part for links to people outside (`docs/design/links.md`, being built) | Screen and formats built (Sends); waits for that part. None of Passwords' own |
+| 5 | **Emergency access**: someone named sees the passwords after a wait, unless refused | `core/passwords`, `emergency.rs`; the boxes and the users Worker each hold one share | Rules built and tested; not connected. Off until it has been read a second time |
+| 6 | **The browser extension on Windows** | Its programs' way to the app there: a named pipe only this user opens, and the browser found through the registry | Not built |
+| 6b | **The browser extension in Firefox** | The same extension with a page in place of the worker | Not built. It can be built and tested without anyone, but Firefox installs only what Mozilla signed, which needs an account with Mozilla; nobody makes one for now |
+| 7 | **A family member who lost every way in** | Organisations' admins | A proposal, below; nothing built |
+
+What each keeps to:
+
+- **Android** has the extension's rules (extension.md): a login goes only to the
+  site or the app it was saved for, the PIN or the fingerprint where an entry
+  asks for it, nothing while locked. An app is known by its package and the
+  certificate it is signed with, a site only where the browser that names it is
+  one Android's own list trusts.
+- **Sharing** adds no kind of its own. A shared thing says what it is, and a
+  version of the app that does not know the kind refuses it; it never shows it
+  as something else and never writes to it.
+- **Leaks**: the answer holds hundreds of hashes that begin alike and the device
+  looks for its own among them. The service still learns that somebody at this
+  address looked, and when.
+
+### A family member who lost every way in (proposal)
+
+- An organisation's admin **may** say "this is Ben" for a member who lost every
+  device and the recovery key: a new device then becomes a way into Ben's
+  account after a week's wait. Every way in that Ben still has, and Ben's email
+  address, are told at once, and any of them calls it off.
+- An admin **may not** read Ben's passwords or files, now or after the wait; nor
+  set Ben's password, use the new device in Ben's place, or shorten the wait. One
+  admin alone is not enough where the organisation has two.
+- It works only for a member who agreed to it beforehand, on their own device,
+  and can take that back at any time: that device leaves the organisation a
+  sealed share that opens only for the new device, never for an admin.
+- Without that agreement nothing can be got back, and the app says so to
+  whoever joins. What the family shares with Ben is there again once Ben is back in.
+
 ## Threats
 
 Each with the test that holds it. Tests live in `core/passwords` (unit),
