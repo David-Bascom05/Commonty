@@ -24,6 +24,7 @@ import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
 import { saver } from "./many.js";
 import { photo, playIn } from "./viewer.js";
+import "./shots.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";

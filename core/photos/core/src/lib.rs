@@ -2,11 +2,13 @@
 //! A device makes everything here; boxes only ever hold it sealed.
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
+pub mod facts;
 pub mod index;
 pub mod kept;
 pub mod library;
 pub mod mp4;
 pub mod pack;
+pub mod pixel;
 pub mod raw;
 pub mod recipe;
 pub mod takeout;

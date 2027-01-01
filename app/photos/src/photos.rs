@@ -51,6 +51,8 @@ struct Opened {
     deleted: Arc<Mutex<Deleted>>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
+    // the film of the one motion photo played (photos_shots.rs)
+    film: Arc<Zoomed<Vec<u8>>>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
 }
@@ -459,7 +461,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), film: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -526,7 +528,7 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
+pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
@@ -673,7 +675,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { o.deep.clear(); }
+            if let Some(o) = open(&s) { o.deep.clear(); o.film.clear(); }
         }
         Ok(json!({ "ok": true }))
     }
@@ -765,6 +767,7 @@ impl PhotosExt for Device {
             }
         }
         finish(&mut ready, &mut out)?;
+        if !b.boxes_failed.load(std::sync::atomic::Ordering::SeqCst) { crate::photos_shots::together(self); }
         Ok((out, b.boxes_failed.load(std::sync::atomic::Ordering::SeqCst)))
     }
 
@@ -1014,6 +1017,7 @@ impl PhotosExt for Device {
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
+            opened(self)?.film.leave(&i);
             opened(self)?.deep.leave(&action["edit"].as_i64().map_or(i, |e| with_edits_id(&i, e)));
             return Ok(json!({ "ok": true }));
         }
@@ -1065,6 +1069,7 @@ impl PhotosExt for Device {
                 "details" => {
                     let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
                     let mut d = json!(i);
+                    d["shots"] = crate::photos_shots::others(lib.library(), i);
                     d["near"] = json!(i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)));
                     Ok(d)
                 }
@@ -1103,22 +1108,24 @@ impl PhotosExt for Device {
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
-            "favourite" | "hide" | "trash" | "restore" | "caption" => {
+            "hide" | "trash" | "restore" => {
+                let (i, on, now) = (id(action)?, action["on"].as_bool().unwrap_or(true), commonty_app_device::device::now() as i64);
+                lib.change_all(&b, &i, now, |l, i| match what { "hide" => l.hide(i, on), "trash" => l.trash(i, now), _ => l.restore(i) })?;
+                // in place first, so that a pass making glances meanwhile keeps none of it
+                drop(lib);
+                // (it is hidden all the same: the next pass drops it)
+                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
+                Ok(json!({ "ok": true }))
+            }
+            "favourite" | "caption" => {
                 let i = id(action)?;
                 let on = action["on"].as_bool().unwrap_or(true);
                 let now = commonty_app_device::device::now() as i64;
                 let caption = action["text"].as_str().map(str::to_string);
                 lib.change(&b, &i, now, |l| match what {
                     "favourite" => l.favourite(&i, on),
-                    "hide" => l.hide(&i, on),
-                    "trash" => l.trash(&i, now),
-                    "restore" => l.restore(&i),
                     _ => l.caption(&i, caption),
                 })?;
-                // in place first, so that a pass making glances meanwhile keeps none of it
-                drop(lib);
-                // (it is hidden all the same: the next pass drops it)
-                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {
@@ -1308,6 +1315,14 @@ impl PhotosExt for Device {
         }
         let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such video")?;
         let shown = self.hidden_open();
+        if o.lib.read().get(&i, shown).is_some_and(|x| x.media == 4) {
+            let at = o.lib.read().original_at(&i, shown)?;
+            let film = o.film.of(&i, || crate::photos_shots::film(&store::read_original(&Store(self), &at)?), || o.lib.read().check(&[i], self.hidden_open()).is_ok())?;
+            let n = |at: u64| usize::try_from(at).unwrap_or(usize::MAX).min(film.len());
+            let bytes = film[n(start)..n(start.saturating_add(len))].to_vec();
+            if bytes.is_empty() { return Err("nothing there".into()); }
+            return Ok(Played { bytes, start, total: film.len() as u64 });
+        }
         let lib = o.lib.read();
         let (bytes, total) = lib.video_range(&Store(self), &i, shown, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }

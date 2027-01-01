@@ -44,6 +44,7 @@
 .ph-fact { display: flex; align-items: baseline; gap: 12px; font-size: 14px; }
 .ph-fact c-button { margin: -7px 0; }
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
+.ph-fact span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 .ph-caption { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .ph-caption textarea { font: 15px var(--sans); padding: 10px; border: 1px solid var(--edge); border-radius: var(--r); resize: none; }
 /* the editor: the photo over the window, one strip of controls under it */
