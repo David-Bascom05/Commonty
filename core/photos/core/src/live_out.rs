@@ -7,7 +7,7 @@ use std::ops::Range;
 
 /// The picture alone. None where its file may still hold a film.
 pub fn still(file: &[u8]) -> Option<Vec<u8>> {
-    let Some(film) = live::film_in(file) else { return (!live::says_film(file)).then(|| file.to_vec()) };
+    let Some(film) = live::film_in(file) else { return (!film_like(file)).then(|| file.to_vec()) };
     let out = if file.get(4..8) == Some(b"ftyp") {
         // HEIC: its box is made an empty one of the same size, as the places
         // of all else count from the file's beginning
@@ -17,15 +17,20 @@ pub fn still(file: &[u8]) -> Option<Vec<u8>> {
         out[film].fill(0);
         out
     } else {
-        // JPEG: what is behind the picture's end goes, and the words that say a film is there
-        let mut out = file[..jpeg_end(file)?].to_vec();
-        if film.start < out.len() { return None; }
+        // JPEG: what is behind the picture goes, and the words that say a film
+        // is there. Google keeps the picture's brighter parts before the film
+        let end = jpeg_end(file)?;
+        if film.start < end { return None; }
+        let mut out = file[..if live::samsung(file).is_some() { end } else { film.start }].to_vec();
         for word in ["MotionPhoto", "MicroVideo", "MotionPhoto_Data"] { blank(&mut out, word.as_bytes()); }
         out
     };
     // looked at again as anyone else would
-    (live::film_in(&out).is_none() && !out.windows(8).any(|w| w[4..] == *b"moov" && u32::from_be_bytes([w[0], w[1], w[2], w[3]]) >= 108)).then_some(out)
+    (live::film_in(&out).is_none() && !film_like(&out)).then_some(out)
 }
+
+// what every film has, wherever in the file it may lie: 108 bytes are the least of it
+fn film_like(b: &[u8]) -> bool { b.windows(8).any(|w| w[4..] == *b"moov" && u32::from_be_bytes([w[0], w[1], w[2], w[3]]) >= 108) }
 
 // in XMP alone, which is words: the same length, and no name anyone knows
 fn blank(b: &mut [u8], word: &[u8]) {
@@ -159,6 +164,10 @@ mod tests {
             assert!(!has(&out) && live::film_in(&out).is_none() && out.len() == len, "{who}");
         }
         assert!(!still(&google).unwrap().windows(10).any(|w| w == b"MicroVideo"));
+        // what lies between the picture and its film stays
+        let hdr = format!("<x GCamera:MicroVideoOffset=\"{}\"/>", f.len());
+        let out = still(&[&jpeg(&hdr)[..], b"brighter", &f].concat()).unwrap();
+        assert!(out.ends_with(b"brighter"));
         // a picture with none is itself; one that says it has a film that is not found does not go
         assert_eq!(still(&jpeg("")), Some(jpeg("")));
         assert_eq!(still(&[&jpeg(&said)[..], &f[..f.len() - 5]].concat()), None);

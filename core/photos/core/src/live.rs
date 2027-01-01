@@ -67,11 +67,6 @@ pub fn film_in(file: &[u8]) -> Option<Range<usize>> {
     samsung(file).or_else(|| google(file)).and_then(film)
 }
 
-/// Whether the file's words say it has a film, whether or not one is found.
-pub(crate) fn says_film(file: &[u8]) -> bool {
-    samsung(file).is_some() || google(file).is_some() || file.get(4..8) == Some(b"ftyp") && bmff(file).iter().any(|(k, _)| k == b"mpvd")
-}
-
 // a film begins with its kind and has what its player needs
 fn is_film(b: &[u8]) -> bool { b.get(4..8) == Some(b"ftyp") && bmff(b).iter().any(|(k, _)| k == b"moov") }
 
@@ -104,7 +99,7 @@ fn google(file: &[u8]) -> Option<Range<usize>> {
 }
 
 // Samsung's: parts behind the picture, listed at the file's end
-fn samsung(file: &[u8]) -> Option<Range<usize>> {
+pub(crate) fn samsung(file: &[u8]) -> Option<Range<usize>> {
     let end = file.len().checked_sub(8).filter(|e| file[e + 4..] == *b"SEFT")?;
     let word = |at: usize| file.get(at..at.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
     let list = end.checked_sub(word(end)?)?;
