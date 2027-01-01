@@ -183,6 +183,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         assert_eq!(&laptop.photos_download_name(&serde_json::json!({ "id": id, "what": what })).unwrap(), name);
     }
     assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
+    // and its caption, place and camera, as the original has them
+    let library = crate::photos::library_of(&laptop).unwrap();
+    let mut item = library.read().get(&commonty_photos_core::fingerprint::parse(&id).unwrap(), false).unwrap().clone();
+    (item.caption, item.camera) = (Some("Low tide".into()), Some("Nikon Z 50".into()));
+    item.place = Some(commonty_photos_core::library::Place { lat: 42.36, lon: -71.06 });
+    let own = crate::photos::edited_file(&item, &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().1, item.edits.as_ref().unwrap()).unwrap();
+    let said = commonty_photos_core::exif::read(&own);
+    assert!(said.camera == item.camera && (said.lat.unwrap() - 42.36).abs() < 1e-6 && (said.lon.unwrap() + 71.06).abs() < 1e-6, "{said:?}");
+    assert!(own.windows(8).any(|w| w == b"Low tide"));
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
     // edits that cannot be read now: said, never the original in their place
