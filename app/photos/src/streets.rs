@@ -34,7 +34,8 @@ pub fn asked<'a>(towns: &'a Towns, typed: &str) -> Option<Asked<'a>> {
             // the longest name a town has at the end: "Main Street New York"
             (1..=3.min(words.len().saturating_sub(1))).rev().find_map(|n| {
                 let (s, t) = words.split_at(words.len() - n);
-                let t = named(&t.join(" "));
+                // ("Main Street" is no Main in the town of Street)
+                let t = if KINDS.contains(&same(&t.join(" ")).as_str()) { Vec::new() } else { named(&t.join(" ")) };
                 (!t.is_empty()).then(|| (s.join(" "), t))
             })?
         }
@@ -42,6 +43,7 @@ pub fn asked<'a>(towns: &'a Towns, typed: &str) -> Option<Asked<'a>> {
     let (numbers, name): (Vec<&str>, Vec<&str>) = street.split_whitespace().partition(|w| w.starts_with(|c: char| c.is_ascii_digit()) && w.len() <= 6 && !ordinal(w));
     (!of.is_empty() && !name.is_empty()).then(|| Asked { street: same(&name.join(" ")), number: numbers.first().map(|n| n.to_lowercase()), towns: of })
 }
+const KINDS: [&str; 9] = ["street", "road", "avenue", "boulevard", "drive", "lane", "square", "place", "court"];
 // 5th Avenue's 5th is no house number
 fn ordinal(w: &str) -> bool { ["st", "nd", "rd", "th"].iter().any(|e| w.to_lowercase().ends_with(e)) }
 
@@ -198,7 +200,8 @@ mod tests {
         // in another street of the same tile
         let main: Thing = (&[("kind", "minor_road"), ("name", "Hauptstraße")], &[(0, 1000), (4096, 1000)]);
         let other: Thing = (&[("name", "Seestraße")], &[(0, 4000), (4096, 4000)]);
-        let house = |n: &'static str, x: i64, y: i64| -> (Vec<(&'static str, &'static str)>, Vec<(i64, i64)>) { (vec![("kind", "address"), ("addr_housenumber", n)], vec![(x, y)]) };
+        type House = (Vec<(&'static str, &'static str)>, Vec<(i64, i64)>);
+        let house = |n: &'static str, x: i64, y: i64| -> House { (vec![("kind", "address"), ("addr_housenumber", n)], vec![(x, y)]) };
         let (right, wrong, seven) = (house("12", 2500, 1100), house("12", 500, 3900), house("7", 1000, 1100));
         let b = tile(&[("roads", &[main, other]), ("buildings", &[(&wrong.0, &wrong.1), (&seven.0, &seven.1), (&right.0, &right.1)])]);
         let one = |x: u32, y: u32| ((x, y) == all[0]).then(|| b.clone());
