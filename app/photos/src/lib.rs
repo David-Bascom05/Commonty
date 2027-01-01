@@ -108,7 +108,7 @@ impl Service for Photos {
         }
     }
     fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
-        Some(&photos_find::Photos)
+        Some(&photos_find::ALL)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

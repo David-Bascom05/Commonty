@@ -176,7 +176,16 @@ mail list | read <id> | send (asks)
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+photos list | find | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+```
+
+Across apps (as built, search.md): each app is asked by itself, and needs its
+own permission. One that is off or refused is named on standard error; the others
+answer. In Photos, a program given some albums finds their photos alone, and
+hears the name of no other album.
+
+```
+find <words>... [--in files,mail,photos] [--limit <n>]
 ```
 
 Movies (all new; the same rules as the Movies screen: Write to add, rename

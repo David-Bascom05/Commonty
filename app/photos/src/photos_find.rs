@@ -11,7 +11,13 @@ use serde_json::json;
 /// chips of one kind
 const CHIPS: usize = 3;
 
-pub(crate) struct Photos;
+/// The person's whole library, or, for a program, only these albums of it (by
+/// their ids): the name of no other is said, and nothing counted
+pub(crate) struct Photos {
+    pub(crate) albums: Option<Vec<String>>,
+}
+
+pub(crate) static ALL: Photos = Photos { albums: None };
 
 fn day(i: &Item) -> (i64, i64, i64) { civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400)) }
 
@@ -34,13 +40,15 @@ impl Finder for Photos {
         if !ask.space.is_empty() || !used_here(ask.device()) { return Ok(Found::default()); }
         let p = library_of(ask.device())?;
         let lib = p.read();
-        let (albums, query) = (lib.albums_shown(false), Query::of(&ask.words));
+        let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words));
+        if let Some(given) = &self.albums { albums.retain(|(id, _, _)| given.contains(id)); }
         let of = photos_search::albums_of(&albums);
         let mut found = Vec::new();
         for (n, i) in lib.timeline().into_iter().filter(|i| !i.hidden).enumerate() {
             if n % 4096 == 0 && ask.ended() { return Ok(Found::default()); }
             let town = i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon));
             let albums = of.get(&i.id).map_or(&[][..], Vec::as_slice);
+            if self.albums.is_some() && albums.is_empty() { continue; }
             if !ask.words.is_empty() && !query.finds(i, town, albums) { continue; }
             let is = chips_of(i, town, albums);
             if ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) { found.push((i, town, is)); }
