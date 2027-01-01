@@ -19,7 +19,7 @@ use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::facts::Facts;
-use commonty_photos_core::{exif, fingerprint, mp4, raw, takeout};
+use commonty_photos_core::{exif, fingerprint, live, mp4, raw, takeout};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -379,6 +379,8 @@ pub struct Made<'a> {
     duration_ms: u32,
     // a video's own record of when it was made (its mvhd)
     created: Option<i64>,
+    // what a picture and the film of its moment have in common
+    moment: live::Moment,
 }
 
 enum Body<'a> {
@@ -457,6 +459,7 @@ pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static> {
     let duration_ms = if kind == Kind::Video { mp4::duration_ms(&bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 };
     let created = if kind == Kind::Video { mp4::created(&bytes) } else { None };
     Made {
+        moment: live::moment(&bytes, kind == Kind::Video),
         fp: fingerprint::of(fp_key, &bytes), renditions: commonty_photos_render::make(&bytes).ok(), details: exif::read(&bytes),
         len: bytes.len() as u64, kind, body: Body::Kept(kept), duration_ms, created, original: Some(bytes), up,
     }
@@ -546,6 +549,8 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     // its index moved (the plan's), or at its start already (the first bytes)
     let created = if kind == Kind::Video { plan.as_ref().and_then(|p| mp4::moov_created(&p.moov)).or_else(|| mp4::created_head(&first)) } else { None };
     Ok(Made {
+        // no moving half is this large
+        moment: if kind == Kind::Video { Default::default() } else { live::moment(&first, false) },
         fp: fp.finish(), renditions, details, len, kind, duration_ms, created, original: None,
         body: Body::Streamed { open, head, plan, rest: *rest.finalize().as_bytes() }, up,
     })
@@ -606,6 +611,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     item.set_facts(&Facts { with, dates: Default::default(), ..given.facts.clone() });
     // after the facts, which the source gave; of its date, the source's word or the file's
     item.set_dates(&commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() });
+    item.set_moment(&m.moment);
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -1109,7 +1115,12 @@ impl Photos {
         // what is stored stays stored: this device's own note of it is read
         // again from storage if it is not kept
         if let Err(e) = self.save() { eprintln!("photos: added, this device's note of it not kept: {e}"); }
-        Ok(out.into_iter().flatten().collect())
+        let out: Vec<Added> = out.into_iter().flatten().collect();
+        // a picture and the film of its moment are one photo from here on: this is
+        // where every way in ends. One that is not joined stays two, and nothing is lost
+        let new: Vec<[u8; 32]> = out.iter().filter_map(|a| match a { Added::Entry { id, .. } => Some(*id), Added::Failed(_) => None }).collect();
+        self.join_moments(b, &new, now);
+        Ok(out)
     }
 
     fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
@@ -1228,6 +1239,28 @@ impl Photos {
         }
         let d = exif::read(&self.original(b, id, true)?);
         Ok(d.taken.map(|t| (t, d.offset_minutes)))
+    }
+
+    fn join_moments(&mut self, b: &dyn Blobs, of: &[[u8; 32]], now: i64) {
+        for (film, picture) in self.lib.moments(of) {
+            if let Err(e) = self.change_own(b, &film, now, |l| l.join(&film, &picture)) { eprintln!("photos: a Live Photo's two files not joined: {e}"); }
+        }
+    }
+
+    /// What the file of one of `Library::unasked` says of its moment.
+    pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String> {
+        let film = self.get(id, true).ok_or("no such photo")?.media == 1;
+        if film {
+            let of = live::moment(&self.video_range(b, id, true, 0, OWN_DATE_HEAD)?.0, true);
+            if of.mark.is_some() { return Ok(of); }
+        }
+        Ok(live::moment(&self.original(b, id, true)?, film))
+    }
+    /// It is noted, and the two are joined where this was the last thing missing.
+    pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String> {
+        self.change_own(b, id, now, |l| { l.items.get_mut(&hex::encode(id)).ok_or("no such photo")?.set_moment(m); Ok(()) })?;
+        self.join_moments(b, &[*id], now);
+        Ok(())
     }
 
     /// The entry dated from its own file (`own_date`), once: moved to that
