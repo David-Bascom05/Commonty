@@ -107,7 +107,9 @@ surely hard pictures of the right person, so the shares are a little too good fo
 needs an account and an agreement, so it was not used.
 
 **Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
-four pictures at a time.
+four pictures at a time. As the app does it, one picture after another with four threads: 0.06 s without a face, with one
+0.27 s (AuraFace) or 0.09 s (SFace), and 0.2 s or 0.03 s for each face more. So 20,000 photos with one face each take an hour and a half, or half an
+hour, on a rented 4-core computer without a graphics card.
 
 ## Groups, and what the person says
 
