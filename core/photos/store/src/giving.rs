@@ -161,4 +161,20 @@ mod tests {
         assert_eq!(lets(&lib, &of(&["x", "gone"])), [[1; 32]]);
         assert!(lets(&lib, &of(&[])).is_empty(), "nothing chosen");
     }
+
+    // a box that has the records and does not give them
+    struct Away;
+    impl Blobs for Away {
+        fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("no box answers".into()) }
+        fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { panic!("written over") }
+        fn delete(&self, _: &str) -> Result<(), String> { panic!("deleted") }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Ok(vec![(if prefix.ends_with('/') { format!("{prefix}0") } else { prefix.into() }, "1".into())]) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    #[test]
+    fn a_choice_that_does_not_come_lets_nothing_in() {
+        assert!(choices(&Away).is_err() && super::choice(&Away, "a").is_err() && given(&Away, "a").is_err());
+        assert!(choose(&Away, choice(1, true)).is_err() && gave(&Away, "a", &[[0; 32]]).is_err());
+    }
 }

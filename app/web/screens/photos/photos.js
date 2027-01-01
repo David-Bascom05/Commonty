@@ -23,6 +23,7 @@ import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { librarySelect, addShared } from "./pick.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
+import { giving, words } from "./giving.js";
 import { watched } from "../../shared/take/watched.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
 import { bell, visit } from "./news.js";
@@ -1006,6 +1007,10 @@ export const photoShared = {
     let v = sharedViews.get(album) ?? null;
     let mode = "grid";
     let picked = new Set();
+    // the family library: only the person's own photos shown, and what goes in by itself
+    let own = false, gives = null;
+    const given = el("p", { className: "ph-status", hidden: true });
+    const shown = () => (v?.entries ?? []).filter((e) => !own || e.by === "You");
     // the photo the person comes back from, and whether they go to one
     let back = p.at, inPhoto = false;
     // likes and comments: how many each photo has, and the album's own
@@ -1032,6 +1037,7 @@ export const photoShared = {
       return likes + lines ? el("span", { className: "ph-said", ariaLabel: `${likes} likes, ${lines} comments` },
         likes ? el("span", {}, icon("heart", 14), String(likes)) : null, lines ? el("span", {}, icon("comment", 14), String(lines)) : null) : null;
     };
+    const tookGiving = (g) => { given.textContent = words(g); given.hidden = false; };
     const count = async () => {
       if (!album) return;
       try { said = await talkCounts(album); } catch (e) { fail(e); return; }
@@ -1066,7 +1072,7 @@ export const photoShared = {
 
     const removeText = () => (picked.size ? `Remove ${picked.size}${space ? "" : " from album"}` : space ? "Remove" : "Remove from album");
     function drawGrid() {
-      const entries = v?.entries ?? [];
+      const entries = shown();
       const selecting = mode === "select";
       tools.replaceChildren(...[
         v?.canAdd && !selecting ? act("Add photos", () => { mode = "add"; draw(); }, true) : null,
@@ -1075,9 +1081,11 @@ export const photoShared = {
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
         selecting || !v ? null : wrote,
         selecting || !v ? null : ring,
+        space && v?.entries.length && !selecting ? act(own ? "Everyone's" : "Yours", () => { own = !own; draw(); }) : null,
+        space && v?.canAdd && !selecting ? act("Add automatically", () => giving(album, tookGiving)) : null,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
-      if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
+      if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : own ? "None of your photos are here" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
       // the first photos' screen pictures readied now, any other's on hover
       // or press; the first videos' opening read and held ready to play
       for (const e of entries.slice(0, 4)) decoded(sharedUrl(album, "s", e.id));
@@ -1162,8 +1170,9 @@ export const photoShared = {
         seen ??= visit(album, showNew);
         if (seen.draw !== showNew || !read) { read = true; seen.draw = showNew; seen.read(); }
         if (!space) title.textContent = v.name;
-        const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`;
-        meta.textContent = space ? n : `${n} · ${v.orgName}`;
+        if (space && !gives) { gives = true; invoke("photos", { action: { do: "sharedGiving", album } }).then(tookGiving, fail); }
+        const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`, yours = v.entries.filter((e) => e.by === "You").length;
+        meta.textContent = space ? `${n} · ${yours.toLocaleString()} yours` : `${n} · ${v.orgName}`;
       }
       ({ grid: drawGrid, select: drawGrid, people: drawPeople, add: drawAdd })[mode]();
     }
@@ -1201,7 +1210,7 @@ export const photoShared = {
       el("div", { className: "ph-head" },
         space ? null : el("button", { type: "button", className: "ph-act", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20)),
         title, meta, fresh, el("span", { className: "grow" }), tools),
-      body));
+      space ? given : null, body));
   },
 };
 
