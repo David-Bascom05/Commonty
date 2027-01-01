@@ -125,3 +125,8 @@ pub fn text_finder() -> PathBuf {
 pub fn text_reader() -> PathBuf {
     pinned("COMMONTY_TEST_TEXT_READS", "text-reads.onnx", "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx", "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")
 }
+/// Those two and the characters they know
+pub fn reading_model() -> [PathBuf; 3] {
+    let letters = pinned("COMMONTY_TEST_TEXT_LETTERS", "text-letters.yml", "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml", "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1");
+    [text_finder(), text_reader(), letters]
+}

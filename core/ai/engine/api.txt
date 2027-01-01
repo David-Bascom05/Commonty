@@ -86,6 +86,7 @@ crate: pub mod backend
 crate: pub mod graph
 crate: pub mod net
 crate: pub mod onnx
+crate: pub mod reading
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -143,3 +144,9 @@ crate::net: unsafe impl Send for Net
 crate::onnx: impl<'a> Fields<'a>
 crate::onnx: pub const MOST_BYTES: usize
 crate::onnx: pub fn read(bytes: &[u8]) -> Result<Graph, String>
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: u32, stop: &Arc<AtomicBool>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub letters: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub reads: &'a[u8]
