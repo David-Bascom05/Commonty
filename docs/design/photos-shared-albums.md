@@ -203,6 +203,11 @@ and app/photos/src/photos_copies.rs.
   `photos/drawn/<album>/<id>` says which photo it was drawn from. That record is
   the adder's alone. Taken out of the album by its adder, file and record go.
 - The photo in the library can go: what was drawn of it stays in the album.
+- **An older app on another device of the same person** works out what members may
+  open without the drawn pictures, as it does not know `photos/drawn/`. When a
+  newer app next reads the album it asks the users service about one of them, and
+  if that is missing names them all again, behind the window
+  (`photos_copies::open_again`).
 
 | Threat | Met by | Tested |
 | --- | --- | --- |
@@ -212,7 +217,15 @@ and app/photos/src/photos_copies.rs.
 | A copy for the library alone goes into the family library once its original is gone | its mark, made with the copy | `from_save_to_what_the_other_member_gets` |
 | A save stops half way | files first, then the record, then all entries in one change; tried again it uses what is there | `a_save_that_stops_leaves_the_album_with_all_of_it_or_none` |
 | An entry tells that two albums have one photo, or its id in the library | its id is made with a key only the account has | `the_same_picture_is_one_entry_and_two_albums_cannot_tell_it_is_one_photo` |
+| After an older app changes the album members cannot open its edited photos, for good | a newer app that reads it names them again, once, and never one that is hidden | `edited_photos_an_older_app_shut_out_open_again_by_themselves` |
 | An older app drops what a newer one keeps with it | fields it does not know are kept | `what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error` |
+
+The limit that stays: from a change by an older app until a newer app of the same
+person reads that album, having synced within the hour, members see the edited
+photos' small pictures and cannot open them. With no newer app in use, or its
+person no longer allowed to add to the album, they stay so. Nobody else's app can
+put it right, and each change by the older app shuts them again. Nothing is lost,
+and nobody sees more than before.
 
 Open:
 

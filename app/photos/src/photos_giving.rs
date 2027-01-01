@@ -16,7 +16,7 @@ type Key = [u8; 32];
 // how many go in at once: between two such steps a change of mind is heard
 const STEP: usize = 50;
 // what another device hid or took out must be known here before one goes in
-const FRESH: u64 = 3600;
+pub(crate) const FRESH: u64 = 3600;
 
 fn id(v: &Value) -> Option<Key> { v.as_str().and_then(commonty_photos_core::fingerprint::parse) }
 // the person's own photos in a library, as it was last read or is now
