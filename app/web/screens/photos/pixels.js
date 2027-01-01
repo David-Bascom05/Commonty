@@ -10,8 +10,8 @@ export const hex = (c) => `#${[c.r, c.g, c.b].map((n) => n.toString(16).padStart
 
 // the pixels of the photo being edited, as it is seen now
 export function seenPixels(ed, invoke) {
-  const { brightness, contrast, warmth, saturation, filter } = ed.recipe;
-  return pixelsOf((x, y) => invoke("photos", { action: { do: "pixels", id: ed.id, x, y, look: { brightness, contrast, warmth, saturation, filter } } }));
+  const { brightness, contrast, warmth, saturation, filter, tools } = ed.recipe;
+  return pixelsOf((x, y) => invoke("photos", { action: { do: "pixels", id: ed.id, x, y, look: { brightness, contrast, warmth, saturation, filter, tools } } }));
 }
 // squares of one photo's pixels, asked for once each
 export function pixelsOf(ask) {
