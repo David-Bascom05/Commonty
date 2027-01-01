@@ -20,3 +20,10 @@ export function said(has) {
   const all = new Map(has.map((c) => [c.id, c.title]));
   return all.size > 1 ? `Still in ${all.size} collages` : all.size ? `Still in the collage ${[...all.values()][0]}` : "";
 }
+
+// the templates for a page of `n` photos, those made for so many first. One
+// made for far fewer is left out, unless the page has it (`on`)
+export function offered(templates, n, on) {
+  const fits = (t) => (n >= t.least && n <= t.most ? 0 : 1);
+  return templates.filter((t) => n <= 4 * t.most || t.id === on).sort((a, b) => fits(a) - fits(b));
+}

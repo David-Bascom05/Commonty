@@ -7,6 +7,7 @@ import { iconButton } from "../../../shared/photo/parts.js";
 import { colourChip, popover } from "../pieces.js";
 import { FILTERS } from "../filters.js";
 import { leastZoom } from "./cells.js";
+import { offered } from "./good.js";
 import { ask } from "./ask.js";
 
 const act = (label, name, onclick, key) => iconButton(label, name, onclick, { key });
@@ -29,9 +30,7 @@ function small(img, action, alive) {
 export function layout({ it, page, turn, change, wrong }) {
   const p = page(), list = el("div", { className: "co-list", role: "group", ariaLabel: "Templates" });
   collageParts().then(({ templates }) => {
-    const n = p.tiles.length;
-    const fits = (t) => (n >= t.least && n <= t.most ? 0 : 1);
-    const all = [{ id: null, name: "Grid", group: "" }, ...[...templates].sort((a, b) => fits(a) - fits(b))];
+    const all = [{ id: null, name: "Grid", group: "" }, ...offered(templates, p.tiles.length, p.template)];
     list.replaceChildren(...all.map((t) => {
       const on = !p.free && (p.template ?? null) === t.id, img = el("img", { alt: "" });
       const b = el("button", { type: "button", className: "co-card", ariaPressed: String(on), onclick: () => change({ do: "template", page: p.id, template: t.id }) }, el("span", {}, img), el("b", { text: t.name })); // a picture of the page with its name: the kit has no such tile
