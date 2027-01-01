@@ -3151,6 +3151,7 @@ dependencies = [
 name = "commonty-photos-portrait"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-engine",
  "commonty-photos-core",
  "commonty-photos-testing",
  "image",

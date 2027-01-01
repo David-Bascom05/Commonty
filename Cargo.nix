@@ -12433,6 +12433,10 @@ rec {
         libName = "commonty_photos_portrait";
         dependencies = [
           {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
