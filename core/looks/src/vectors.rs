@@ -136,4 +136,23 @@ mod tests {
         assert!(many.push(&small(&[1.0, 2.0, 3.0]).unwrap()));
         assert!(many.near(&small(&[1.0, 2.0]).unwrap(), 1).is_empty(), "numbers of another model are never compared");
     }
+
+    #[test]
+    #[ignore = "prints how long comparing takes: cargo test --release -p commonty-looks -- --ignored --nocapture how_long"]
+    fn how_long_many_vectors_take() {
+        let v = small(&some(768, 7)).unwrap();
+        for n in [20_000, 100_000] {
+            let mut many = Many::new(768);
+            (0..n).for_each(|_| assert!(many.push(&v)));
+            for threads in [1, 2, 4] {
+                let mut took: Vec<_> = (0..40).map(|_| {
+                    let t = std::time::Instant::now();
+                    assert_eq!(many.near(&v, threads).len(), n);
+                    t.elapsed()
+                }).collect();
+                took.sort();
+                println!("{n} vectors, {threads} threads: {:.1} ms, the slowest of 40 {:.1} ms", took[20].as_secs_f64() * 1e3, took[39].as_secs_f64() * 1e3);
+            }
+        }
+    }
 }
