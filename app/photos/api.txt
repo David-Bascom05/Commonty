@@ -167,7 +167,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) 
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
-crate::photos_dates: pub fn named<'a>(towns: &'a Towns, lat: f64, lon: f64) -> Option<&'a str>
+crate::photos_dates: pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str>
 crate::photos_dates: pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
 crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
 crate::photos_dates: pub fn shown(d: &Date) -> Value

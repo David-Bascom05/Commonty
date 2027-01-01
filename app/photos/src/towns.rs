@@ -83,7 +83,8 @@ pub fn towns(device: &Device) -> Arc<Towns> {
 }
 fn built_in() -> Towns { commonty_photos_store::pmtiles::gunzip(FILE, MOST).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| read(&t)).unwrap_or_default() }
 fn read(text: &str) -> Towns {
-    let (mut countries, mut regions): (HashMap<&str, Arc<str>>, HashMap<(&str, &str), Arc<str>>) = Default::default();
+    let mut countries: HashMap<&str, Arc<str>> = HashMap::new();
+    let mut regions: HashMap<(&str, &str), Arc<str>> = HashMap::new();
     let (mut t, none) = (Towns::default(), Arc::<str>::from(""));
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();

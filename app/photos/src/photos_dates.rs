@@ -121,7 +121,7 @@ fn near(towns: &Towns, p: &Option<Place>) -> Value {
 
 /// What a place is called: the town it is in or beside, however small, else
 /// the nearest large one.
-pub fn named<'a>(towns: &'a Towns, lat: f64, lon: f64) -> Option<&'a str> { towns.nearest(lat, lon).map(|t| &*t.name).or_else(|| crate::map::near(lat, lon)) }
+pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str> { towns.nearest(lat, lon).map(|t| &*t.name).or_else(|| crate::map::near(lat, lon)) }
 
 /// The towns that begin with what was typed, for choosing one.
 pub fn towns(device: &Device, typed: &str) -> Value {
