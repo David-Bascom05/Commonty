@@ -806,6 +806,18 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 
 // `photos edit`: each option that is a number, and the tool of photos.edit it
 // belongs to, where it has the same name
+// how a Live Photo's film plays; none of it where nothing is said
+fn motion(effect: Option<&str>, trim: Option<&str>, sound: Option<&str>) -> Result<Option<Value>, String> {
+    let mut m = serde_json::Map::new();
+    if let Some(e) = effect { m.insert("effect".into(), match e { "none" => Value::Null, e => json!(e) }); }
+    if let Some(t) = trim {
+        let ms = |s: &str| s.trim().parse::<f64>().ok().filter(|s| (0.0..=60.0).contains(s)).map(|s| (s * 1000.0).round() as u64);
+        m.insert("trim".into(), if t == "none" { Value::Null } else { json!(t.split_once('-').and_then(|(a, b)| Some([ms(a)?, ms(b)?])).ok_or("a trim is its first and last second, as 0.5-2")?) });
+    }
+    if let Some(s) = sound { m.insert("sound".into(), json!(match s { "on" => true, "off" => false, _ => return Err("sound is on or off".into()) })); }
+    Ok((!m.is_empty()).then_some(Value::Object(m)))
+}
+
 const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
 
 fn photos(args: &[String]) -> Result<(), String> {
@@ -941,6 +953,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
             }
+            if let Some(m) = motion(named.get("effect").map(AsRef::as_ref), named.get("trim").map(AsRef::as_ref), named.get("sound").map(AsRef::as_ref))? { tools.insert("motion".into(), m); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
             let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });

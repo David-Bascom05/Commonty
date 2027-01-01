@@ -60,5 +60,23 @@ picture's file, its index moved first so that it plays from its first bytes.
 `photos.get` with `still`, `film` or `quiet`. Several photos downloaded at once take both files of
 an iPhone's, but never the film of one shown with edits.
 
-**Open:** a GIF, another moment as the photo, effects, edits that hold for the film, the choice where photos are shared,
+## How it plays
+
+`core/photos/core/src/motion.rs`, the tool `motion` of the photo's edit: `effect` (`loop` or
+`bounce`), `trim` (its first and last moment in milliseconds) and `sound`. They are settings:
+the picture and the film stay as they were taken, and a photo with nothing else in its edit is
+still saved as its original.
+
+- Set in **Film** (`app/web/screens/photos/film.js`), by `photos.edit { motion }`, and by
+  `commonty photos edit <id> --effect bounce --trim 0.5-2 --sound off`.
+- The way back is drawn from pictures kept while it played forwards, for no window plays a film
+  backwards: at most 90, and 960 points wide.
+- **A GIF** is drawn by the page, which has the decoder, 12 pictures a second and 480 points
+  wide, and made by `core/photos/render/src/gif.rs`. So a program can't ask for one.
+- A trimmed film is not saved as a film: what was cut off would still be in the file. As a GIF
+  it is.
+- `motion::shows` says whether a film may be seen with an edit: only where the edit changes
+  nothing of the picture, and holds nothing this version doesn't know.
+
+**Open:** another moment as the photo, long exposure, saving a trimmed film, edits that hold for the film, the choice where photos are shared,
 shared albums, collages and the TV.

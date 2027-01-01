@@ -373,9 +373,12 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--effect loop|bounce|none] [--trim <from>-<to>] [--sound on|off] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
+            opt("effect", "loop|bounce|none", "How a Live Photo's film plays: over and over, back and forth, or once."),
+            opt("trim", "<from>-<to>", "The part of its film that plays, in seconds: 0.5-2. none is all of it."),
+            opt("sound", "on|off", "Whether its film has its sound when it is played or saved."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),

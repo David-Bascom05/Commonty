@@ -31,7 +31,9 @@ A Live Photo or motion photo is one photo with a ring on its corner. Rest the mo
 
 Turn off **Live Photos play by themselves** in Photos' **Settings** to have them play only with **Play**. One you have edited stays still.
 
-To save only a part of it, click **More** and **Save as**: the **Picture** with no film in it, the **Film**, or the **Film without sound**. **Download** gives the picture as your phone took it. Select photos and click **Download** to get both files of an iPhone's.
+To have it play in a **Loop** or **Back and forth**, or only a part of it, click **More** and **Film**. The film itself stays as it was taken.
+
+To save only a part of it, click **More** and **Save as**: the **Picture** with no film in it, the **Film**, or the **Film without sound**, or a **GIF**. **Download** gives the picture as your phone took it. Select photos and click **Download** to get both files of an iPhone's.
 
 ## Correct a date
 

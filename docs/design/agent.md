@@ -97,6 +97,7 @@ photos.restore { ids }                       only what this program itself moved
 photos.favourite { ids, on }
 photos.hide   { ids }                        asks every time
 photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
+                                             motion: { effect: loop|bounce|null, trim: [ms, ms]|null, sound } is a Live Photo's film
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

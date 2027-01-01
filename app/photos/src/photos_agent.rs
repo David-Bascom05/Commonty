@@ -420,6 +420,7 @@ impl PhotosAgentExt for Device {
                     let lib = p.read();
                     let item = reached(&lib, grant, &i).ok_or("no such photo")?;
                     if item.media == 1 { return Err("a video has no edits here".into()); }
+                    if e.tools.contains_key("motion") && !crate::photos_live::has_film(&lib, &item) { return Err("this photo has no film".into()); }
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = commonty_photos_store::marks::read(&b, &item)?;
                     let mut to = was.edits.clone().unwrap_or_default();
@@ -478,7 +479,7 @@ mod tests {
         // another program, one the person trashed, and a grant of other albums
         assert!(ask("b", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..3].to_vec() }).is_err());
-        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]), ..Grant::default() }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]), edit: false }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &Grant::read_only(), Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert_eq!(trashed(), 3, "nothing was restored");
         assert_eq!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).unwrap()["changed"], 1);
