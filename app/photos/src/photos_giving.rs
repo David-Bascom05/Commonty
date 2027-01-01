@@ -1,0 +1,144 @@
+//! Photos that go into the family library by themselves (docs/design/photos.md;
+//! the record is commonty_photos_store::giving). Only the person's own choice
+//! puts one in, a hidden one never goes, and one taken out stays out.
+use crate::photos::{library_of, PhotosExt, Store};
+use crate::photos_albums::{is_family, named, parse, PhotosAlbumsExt};
+use crate::photos_talk::millis;
+use commonty_accounts_worker::content::Namespace;
+use commonty_app_device::device::Device;
+use commonty_photos_store::giving::{self, Choice};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, TryLockError};
+
+type Key = [u8; 32];
+
+// how many go in at once: between two such steps a change of mind is heard
+const STEP: usize = 50;
+// what another device hid or took out must be known here before one goes in
+const FRESH: u64 = 3600;
+
+fn id(v: &Value) -> Option<Key> { v.as_str().and_then(commonty_photos_core::fingerprint::parse) }
+// the person's own photos in a library, as it was last read or is now
+fn mine(view: &Value) -> BTreeSet<Key> {
+    view["entries"].as_array().into_iter().flatten().filter(|e| e["by"] == "You").filter_map(|e| id(&e["id"])).collect()
+}
+fn kept(d: &Device, album: &str) -> Value { d.shared_cache_get(&format!("a/{album}")).unwrap_or(Value::Null) }
+
+/// After a sync, after a choice, and after a photo was hidden: each family
+/// library gets what its person's choice lets in, and gives up what they hid
+pub(crate) fn round(d: &Device) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = match ONE.try_lock() { Ok(g) => g, Err(TryLockError::Poisoned(e)) => e.into_inner(), Err(TryLockError::WouldBlock) => return };
+    if d.photos_unlocked().is_err() || !crate::photos::used_here(d) { return; }
+    let chosen = match giving::choices(&Store(d)) { Ok(c) => c, Err(e) => return eprintln!("photos: {e}") };
+    let mut families: BTreeSet<String> = chosen.iter().map(|c| c.album.clone()).collect();
+    families.extend(d.shared_cache_get("albums").unwrap_or_default().as_array().into_iter().flatten().filter(|a| a["family"] == true).filter_map(|a| a["album"].as_str().map(String::from)));
+    for album in &families {
+        if let Err(e) = hidden_out(d, album) { eprintln!("photos: a hidden photo is still in the family library: {e}"); }
+    }
+    if chosen.iter().any(|c| c.on) && d.view_age().is_some_and(|a| a <= FRESH) {
+        crate::photos::read_again(d);
+        for c in chosen.iter().filter(|c| c.on) {
+            if let Err(e) = give(d, c) { eprintln!("photos: nothing more goes into the family library now: {e}"); }
+        }
+    }
+}
+
+fn hidden_out(d: &Device, album: &str) -> Result<(), String> {
+    let hidden: Vec<Key> = {
+        let lib = library_of(d)?;
+        let l = lib.read();
+        mine(&kept(d, album)).into_iter().filter(|i| l.library().get(i).is_some_and(|i| i.hidden)).collect()
+    };
+    if hidden.is_empty() { return Ok(()); }
+    let ns = parse(album)?;
+    out(d, &ns, &hidden);
+    for ids in hidden.chunks(STEP) { d.shared_change(&ns, false, ids)?; }
+    d.shared_sync(&ns).map(|_| ())
+}
+
+fn give(d: &Device, c: &Choice) -> Result<(), String> {
+    let ns = parse(&c.album)?;
+    if !is_family(&ns) || named(&ns) != c.album { return Err("not a family library".into()); }
+    let b = Store(d);
+    let lib = library_of(d)?;
+    let mut given = giving::given(&b, &c.album)?;
+    // what is in it, however it came there, is not put in again once it is out
+    let note = |there: BTreeSet<Key>, given: &mut BTreeSet<String>| -> Result<(), String> {
+        let new: Vec<Key> = there.into_iter().filter(|i| !given.contains(&giving::marked(i))).collect();
+        giving::gave(&b, &c.album, &new)?;
+        given.extend(new.iter().map(giving::marked));
+        Ok(())
+    };
+    note(mine(&kept(d, &c.album)), &mut given)?;
+    let goes = |given: &BTreeSet<String>| -> Vec<Key> { giving::lets(lib.read().library(), c).into_iter().filter(|i| !given.contains(&giving::marked(i))).collect() };
+    if goes(&given).is_empty() { return Ok(()); }
+    let now = d.shared_family(&ns.record)?;
+    if now["canAdd"] != true { return Err("its members may only look at it".into()); }
+    note(mine(&now), &mut given)?;
+    // members see a photo as it was taken: one with something blurred goes
+    // only when the person adds it and was asked
+    let ids: Vec<Key> = goes(&given).into_iter().filter(|i| crate::photos::blurred(d, &[*i]).is_ok_and(|n| n == 0)).collect();
+    for step in ids.chunks(STEP) {
+        d.photos_unlocked()?;
+        // the person may have thought better of it, or hidden one
+        if giving::choice(&b, &c.album)?.as_ref() != Some(c) { break; }
+        let still: BTreeSet<Key> = giving::lets(lib.read().library(), c).into_iter().collect();
+        let step: Vec<Key> = step.iter().filter(|i| still.contains(*i)).copied().collect();
+        if step.is_empty() { continue; }
+        d.shared_change(&ns, true, &step)?;
+        giving::gave(&b, &c.album, &step)?;
+    }
+    if !ids.is_empty() { d.shared_sync(&ns)?; }
+    Ok(())
+}
+
+/// The person takes these out of a family library: none goes in by itself again
+pub(crate) fn out(d: &Device, ns: &Namespace, ids: &[Key]) {
+    if !is_family(ns) { return; }
+    // (where the record does not read nothing goes in by itself either)
+    if let Err(e) = giving::gave(&Store(d), &named(ns), ids) { eprintln!("photos: what was taken out not noted: {e}"); }
+}
+
+// what the window chose: `since`, or the person's own albums
+fn chosen(d: &Device, album: &str, action: &Value) -> Result<Choice, String> {
+    let albums: Vec<String> = action["albums"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+    let since = action["since"].as_i64();
+    let there = { let lib = library_of(d)?; let l = lib.read(); albums.iter().all(|a| l.library().albums.contains_key(a)) };
+    if !there || (since.is_none() && albums.is_empty()) || (since.is_some() && !albums.is_empty()) { return Err("say which photos".into()); }
+    Ok(Choice { album: album.to_string(), on: true, since, albums, at: millis(), more: Default::default() })
+}
+
+/// The window's requests (giving.js)
+pub(crate) fn asked(d: &Device, action: &Value) -> Result<Value, String> {
+    let ns = parse(action["album"].as_str().unwrap_or_default())?;
+    if !is_family(&ns) { return Err("not a family library".into()); }
+    let album = named(&ns);
+    let b = Store(d);
+    let now = || -> Result<Value, String> {
+        let c = giving::choice(&b, &album)?.unwrap_or_default();
+        Ok(json!({ "on": c.on, "since": c.since, "albums": c.albums }))
+    };
+    match action["do"].as_str().unwrap_or_default() {
+        "sharedGiving" => now(),
+        // how many would go in now, before the person says yes
+        "sharedGivingWould" => {
+            let c = chosen(d, &album, action)?;
+            let (given, there) = (giving::given(&b, &album)?, mine(&kept(d, &album)));
+            let ids: Vec<Key> = { let lib = library_of(d)?; let l = lib.read(); giving::lets(l.library(), &c) }.into_iter()
+                .filter(|i| !there.contains(i) && !given.contains(&giving::marked(i))).collect();
+            let blurred = crate::photos::blurred(d, &ids)?;
+            Ok(json!({ "count": ids.len() - blurred, "blurred": blurred }))
+        }
+        "sharedGivingSet" => {
+            let c = if action["on"] == true { chosen(d, &album, action)? } else {
+                Choice { album: album.clone(), on: false, at: millis(), ..giving::choice(&b, &album)?.unwrap_or_default() }
+            };
+            giving::choose(&b, c)?;
+            d.behind("photos", |s| round(s.device()));
+            now()
+        }
+        _ => Err("not a Photos request".into()),
+    }
+}

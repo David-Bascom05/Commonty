@@ -13,10 +13,10 @@ const MARK: usize = 12;
 const MOST_GONE: usize = 10_000;
 
 #[derive(Default, Serialize, Deserialize)]
-struct Looked {
+pub(crate) struct Looked {
     // the marks one after the other, in order
     #[serde(default)]
-    seen: String,
+    pub seen: String,
     // what a later version keeps here
     #[serde(flatten)]
     more: Map<String, Value>,
@@ -24,7 +24,7 @@ struct Looked {
 
 fn name(album: &str) -> String { format!("photos/looked/{}", &blake3::hash(album.as_bytes()).to_hex()[..32]) }
 fn good(m: &str) -> bool { m.len() == MARK && m.bytes().all(|c| c.is_ascii_hexdigit()) }
-fn marks(l: &Looked) -> BTreeSet<String> {
+pub(crate) fn marks(l: &Looked) -> BTreeSet<String> {
     l.seen.as_bytes().chunks(MARK).filter_map(|m| std::str::from_utf8(m).ok()).filter(|m| good(m)).map(String::from).collect()
 }
 
@@ -60,7 +60,7 @@ pub fn add(b: &dyn Blobs, album: &str, new: &BTreeSet<String>, there: &BTreeSet<
     }).map(|_| ())
 }
 
-fn join(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn join(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let read = |x: &[u8]| serde_json::from_slice::<Looked>(x).ok();
     let (a, b) = (read(a)?, read(b)?);
     let seen = marks(&a).union(&marks(&b)).cloned().collect();

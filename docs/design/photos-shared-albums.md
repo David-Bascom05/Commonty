@@ -123,3 +123,35 @@ screens/photos/sharedphoto.js and app/photos/src/photos_shared_view.rs.
 | A member is shown where a photo was taken | the device's answer has no place in it | `a_shared_photo_is_zoomed_and_saved_once_as_it_was_taken_and_says_nothing_of_where` |
 | A box links a saved copy to the album | its id is made with a key no box has | the same test |
 | Saved twice, two photos | the same id each time | the same test |
+
+## Photos that go in by themselves
+
+A member may let new photos of theirs go into the family library by
+themselves: all taken from a day on, or those in albums of their own they pick.
+It is off until they turn it on, and how many go in now is said before. The
+code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
+
+- The choice is the member's: a record in their own storage,
+  `photos/giving/<library>`, which nobody else in the family can write. It
+  counts on all their devices; of two devices' choices the later counts, and
+  of two at once the one that gives less.
+- A device puts them in after a sync, fifty at a time, and asks for the choice
+  again before each fifty. One whose view of storage is over an hour old puts
+  none in: another device may have hidden one.
+- Hidden photos and those in Trash never go in, and a photo hidden later is
+  taken out of the family library. One with something blurred does not go by
+  itself, since members see it as it was taken.
+- A photo that was ever in the library does not go in by itself again, so what
+  its adder or a manager took out stays out. Short marks of them are in
+  `photos/given/<library>/<n>`, sixteen files for each library.
+- The library's page says what goes in by itself and how many of the photos
+  are the member's own, and shows those alone, to take out.
+- Turned off, nothing more goes in, and what is there stays.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A photo goes in that its member did not choose, or a hidden one | the choice is their own; each photo is looked at again just before | `only_what_a_person_chose_goes_into_the_family_library_and_what_comes_out_stays_out`, `a_choice_lets_in_what_it_names_and_never_a_hidden_photo_or_one_in_trash` |
+| One taken out comes back | marked once it was in | the first of them |
+| Turned off on one device, on again by another | the later choice counts | `the_later_choice_counts_and_of_two_at_once_the_one_that_gives_nothing` |
+| A record that does not read lets photos in | nothing goes in then | `a_choice_that_does_not_come_lets_nothing_in` |
+| An older app drops what a newer one wrote | fields it does not know are kept | `what_a_later_version_keeps_in_a_choice_stays` |

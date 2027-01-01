@@ -267,6 +267,9 @@
 .ph-talk-write c-field { flex: 1; min-width: 0; }
 .ph-said { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--navy-deep); color: #fff; font: 600 13px var(--sans); }
 .ph-said span { display: flex; align-items: center; gap: 4px; }
+/* what goes into the family library by itself (giving.js) */
+.ph-giving { display: flex; flex-direction: column; gap: 16px; }
+.ph-giving [hidden] { display: none; }
 /* what is new since the person last looked (news.js) */
 .ph-said.new { background: var(--green); }
 .ph-new { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--green); color: #fff; font: 600 13px var(--sans); }

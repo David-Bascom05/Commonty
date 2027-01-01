@@ -84,7 +84,7 @@ pub(crate) fn change<T: Default + Serialize + for<'a> Deserialize<'a>, R>(d: &De
 
 // a comment's time: in milliseconds, so that two written in one second keep
 // their order
-fn millis() -> i64 {
+pub(crate) fn millis() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
 }
 

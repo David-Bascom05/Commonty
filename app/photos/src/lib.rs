@@ -23,6 +23,8 @@ mod e2e_used;
 #[cfg(all(test, unix))]
 mod e2e_family;
 #[cfg(all(test, unix))]
+mod e2e_giving;
+#[cfg(all(test, unix))]
 mod e2e_news;
 #[cfg(all(test, unix))]
 mod e2e_shared_view;
@@ -48,6 +50,7 @@ pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_giving;
 mod photos_looked;
 mod photos_shared_view;
 pub mod photos_named;
@@ -125,7 +128,7 @@ impl Service for Photos {
     }
     fn after_sync(&self, device: &Device) {
         // what waited for a box (photos_talk.rs)
-        device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); });
+        device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); photos_giving::round(s.device()); });
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

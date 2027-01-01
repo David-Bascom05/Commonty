@@ -95,7 +95,7 @@ pub fn family(record: &str) -> Result<Namespace, String> {
     let r = key_of(record)?;
     Ok(Namespace { record: hex::encode(r), service: "photos".into(), thing: hex::encode(blake3::derive_key("commonty photos family library v1", &r)) })
 }
-fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
+pub(crate) fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
 pub(crate) fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
 fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
@@ -286,6 +286,7 @@ impl PhotosAlbumsExt for Device {
                     if blurred > 0 { return Ok(json!({ "blurred": blurred })); }
                 }
                 let before = self.shared_unkept();
+                if action["do"] == "sharedRemove" { crate::photos_giving::out(self, &ns, &ids); }
                 self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
                 let removed: &[Key] = if action["do"] == "sharedRemove" { &ids } else { &[] };
                 Ok(self.after_change(&ns, before, removed))
@@ -299,6 +300,7 @@ impl PhotosAlbumsExt for Device {
             }
             w if w.starts_with("sharedTalk") => self.photos_talk(action),
             "sharedLooked" | "sharedFresh" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
+            "sharedGiving" | "sharedGivingWould" | "sharedGivingSet" => crate::photos_giving::asked(self, action),
             "sharedDetails" | "sharedDeep" | "sharedDeepDone" | "sharedSave" => crate::photos_shared_view::asked(self, action),
             _ => Err("not a Photos request".into()),
         }
@@ -490,7 +492,8 @@ impl PhotosAlbumsExt for Device {
             // the readers' phones told how many were added, signed by this
             // device's note key; the reader key the users Worker names now,
             // as opening the album gave it the feed
-            if let (true, Some(seed)) = (adding && !items.is_empty(), self.feed.reader(&commonty_app_device::feed::shared_prefix(ns))) {
+            // (once an hour at most: a backup adds them one by one)
+            if let (true, Some(seed)) = (adding && !items.is_empty() && crate::photos_news::tell(self, &format!("{}/photos", named(ns))), self.feed.reader(&commonty_app_device::feed::shared_prefix(ns))) {
                 note_readers(c, ns, &seed, device.as_ref(), &commonty_feed::notify::Note::photos_added(u32::try_from(items.len()).unwrap_or(u32::MAX)));
             }
             let mut space = Space { c, users: &users, account, way: &way, kept: &kept };

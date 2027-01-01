@@ -22,7 +22,7 @@ fn a_shared_photo_is_zoomed_and_saved_once_as_it_was_taken_and_says_nothing_of_w
 
     // its details: the camera's, and nothing of where
     let d = ask(&ravi, "sharedDetails", &id).unwrap();
-    assert_eq!((&d["width"], &d["bytes"], &d["camera"]), (&json!(64), &json!(located.len()), &json!("iPhone 15")));
+    assert_eq!((&d["width"], &d["bytes"], &d["camera"]), (&json!(64), &json!(located.len()), &json!("Apple iPhone 15")));
     let keys: Vec<&String> = d.as_object().unwrap().keys().collect();
     assert!(!keys.iter().any(|k| ["lat", "lon", "place", "near", "name"].contains(&k.as_str())), "{keys:?}");
 
