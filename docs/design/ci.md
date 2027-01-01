@@ -863,9 +863,9 @@ Threats, and the test for each:
   2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
   (`lic-headers`: docker run), google/gson (setup-java, Maven, JDK 11 to 25)
   and rack/rack (setup-ruby, every Ruby from 2.7 to head, JRuby, TruffleRuby)
-  pass; pallets/markupsafe fails on the engine, not the image: wrkflw's
-  emulation runs no `setup-*` action it does not know (astral-sh/setup-uv),
-  so `uv` is not there. Where it differs from GitHub's:
+  pass; pallets/markupsafe failed on the engine, not the image: wrkflw put
+  its own stand-in in place of astral-sh/setup-uv, so `uv` was not there
+  (Actions, below, on how such an action runs now). Where it differs from GitHub's:
   - the recipe is runner-images' `main` at a pinned commit, not a release
     tag: GitHub's scripts take the newest Swift, Kotlin and the rest when
     they run, so an older tag no longer builds (Kotlin's latest release
@@ -923,6 +923,13 @@ Threats, and the test for each:
   itself; git's `url.<copy>.insteadOf` sends each pinned action to its
   Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
   unmodified engine runs exactly the locked code.
+- The engine has stand-ins for the JavaScript actions that set up a tool
+  (`setup-node`, `setup-python`, `setup-go`, `setup-java`, `setup-dotnet`,
+  `setup-uv`, `setup-php`, `actions-rs/*`), which in a job's VM do nothing.
+  It knows them by their exact spelling, and GitHub's names are not case
+  sensitive, so the rewritten `uses:` has a capital (`Actions/setup-node`):
+  the real action runs, installs the version asked for and writes the
+  registry login (`spelled` in `core/ci/workflow/src/actions.rs`).
 - GitHub's own actions that talk to github.com are answered by Commonty's
   core actions (`core/ci/actions`): `actions/checkout` is `commonty/checkout`,
   which leaves the job's own commit as the guest checked it out and fetches
