@@ -159,6 +159,6 @@ photo's own pixels, and nothing is made up.
 ## Left
 
 Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
-sharpening by a model; another photo behind from the tab; a depth model; a model for large places, here and on the person's
+sharpening by a model; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.

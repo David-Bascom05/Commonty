@@ -9,13 +9,15 @@ import { el } from "../../kit/dom.js";
 import { invoke, toast } from "../../app.js";
 import { colourMenu, swatch } from "../../kit/colour.js";
 import { iconButton } from "../../shared/photo/parts.js";
+import { others } from "./behind.js";
 import { lend } from "./lent.js";
-import { notMontys } from "./photos.js";
+import { month, noted, notMontys } from "./photos.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
 
-const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
+const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["outline", "Outline", "pen"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
 const READY = [["subject", "Subject"], ["background", "Background"], ["people", "People"], ["behind", "People behind"], ["sky", "Sky"]];
 const RESULTS = 3;
+const EDGE = 0.004; // how far an edge goes at a press, of the photo's width
 
 export function remove(ed) {
   let tool = "tap", taking = false, size = 0.04;
@@ -66,6 +68,18 @@ export function remove(ed) {
     now = { id: got.selection, mask: await canvas(got.mask), shadow: got.shadow && await canvas(got.shadow, false), many };
     last = null;
   });
+  // the selection itself: its edge, all but it, a step back
+  const change = (what) => now && work("Selecting", async () => {
+    const got = await ask({ do: "select", ask: what, selection: now.id });
+    if (over) return;
+    now = got.box ? { ...now, mask: await canvas(got.mask), shadow: got.shadow && await canvas(got.shadow, false), many: 0 } : null;
+    last = null;
+  });
+  function edge() {
+    if (shut()) return;
+    open(el("div", { className: "ph-find" }, ...[["Grow", { grow: EDGE }], ["Shrink", { grow: -EDGE }], ["Soften", { soften: EDGE * 2 }], ["Invert", { invert: true }], ["Step back", { undo: true }]]
+      .map(([label, what]) => el("c-button", { label, size: "small", variant: "secondary", onclick: async () => { await change(what); if (!now) shut(); } }))));
+  }
   // the edit as the device leaves it, one step
   async function asked(how, from) {
     const { recipe, said } = await ask({ ...act, recipe: from, tools: { remove: how } });
@@ -127,6 +141,12 @@ export function remove(ed) {
       onsave: (s) => keep({ do: "colourSave", ...s }), onforget: (color) => keep({ do: "colourForget", color }) }).el;
     open(all);
   }
+  // one of the person's own photos, which the edit then keeps a small copy of
+  async function another() {
+    if (shut()) return;
+    const all = await others(ed.id, (photo) => { shut(); backed({ photo }); }, () => ask({ do: "open", view: "timeline", dpr: devicePixelRatio }).then((o) => { noted(o.first?.entries ?? []); return o; }), month).catch(ed.wrong);
+    if (all && shown() && behind && !menu) open(all);
+  }
   // by name, or one of the ready ones; what is found is shown and counted, and nothing more
   function find() {
     if (shut()) return;
@@ -172,7 +192,7 @@ export function remove(ed) {
     const plain = (color, label) => swatch(color, 1, { ariaLabel: label, title: label, ariaPressed: String(t?.colour === color), onclick: () => backed({ colour: color }) });
     return [iconButton("Back", "back", () => { shut(); behind = false; now = null; again(); }), rule(),
       el("c-slider", { className: "ph-brush", label: "Blur", min: 0, max: 100, value: Math.round(t?.blur ?? 0), oninput: (e) => { if (e.detail) blurred(e.detail); }, onchange: () => ed.done() }),
-      rule(), plain("#ffffff", "White"), plain("#000000", "Black"), iconButton("Colour", "dropper", colours), rule(),
+      rule(), plain("#ffffff", "White"), plain("#000000", "Black"), iconButton("Colour", "dropper", colours), iconButton("Another photo", "photos", another), rule(),
       iconButton("Save cut-out", "download", cut),
       iconButton("Own background", "x", () => { shut(); ed.use("background", null); ed.done(); behind = false; now = null; again(); })];
   }
@@ -196,7 +216,7 @@ export function remove(ed) {
     if (now) {
       if (now.many) out.push(rule(), el("span", { className: "ph-getting", role: "status", text: `${now.many} found` }));
       if (now.shadow) out.push(rule(), Object.assign(iconButton("Shadow", "shadow", () => { shade = !shade; again(); }), { ariaPressed: String(shade) }));
-      out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
+      out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }), iconButton("Edge", "sliders", edge),
         iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
     } else if (last) {
       // a number where the strip's other buttons have a symbol, which iconButton (shared/photo/parts.js) cannot show
@@ -239,7 +259,7 @@ export function remove(ed) {
     if (tool === "brush") select({ brush: { line: round, size } });
     // a press that drew nothing is a tap, whatever is in hand
     else if (tool === "tap" || went < 8) { if (went < 8) select({ point: place(first) }); }
-    else if (tool === "circle") { if (round.length > 2) select({ circle: round }); }
+    else if (tool === "circle" || tool === "outline") { if (round.length > 2) select({ [tool]: round }); }
     else {
       // straight on the page; in the photo what its corners reach, if it is turned
       const b = boxOf(first, end), at = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => place({ x, y }));

@@ -190,6 +190,14 @@ pub(crate) fn ask_window(device: &Device, id: &Key, hidden: bool, r: &mut common
     impl commonty_photos_render::ask::Seen for Window<'_> {
         fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { Ok(&self.picture) }
         fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.device, &By::Window, &self.id, id) }
+        // never one in Hidden or Trash: the edit keeps it, and is seen where they are not
+        fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
+            let (p, id, b) = (library_of(self.device)?, id_of(id)?, Store(self.device));
+            let lib = p.read();
+            let item = lib.get(&id, false).filter(|i| i.media != 1 && i.trashed.is_none()).ok_or("no such photo")?;
+            let edit = commonty_photos_store::marks::read(&b, item)?.edits.unwrap_or_default();
+            commonty_photos_render::drawn(&lib.image(&b, Size::Screen, &id, false)?, &edit, Some((item.width, item.height)))
+        }
     }
     let bytes = library_of(device)?.read().image(&Store(device), Size::Screen, id, hidden)?;
     let w = Window { device, id: *id, picture: commonty_photos_render::source(&bytes)? };
