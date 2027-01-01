@@ -10,6 +10,7 @@ crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
 crate: pub mod photos_collage
+crate: pub mod photos_clean
 crate: pub mod photos_compare
 crate: pub mod photos_crop
 crate: pub mod photos_dates
@@ -217,6 +218,7 @@ crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, ki
 crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
 crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
 crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
+crate::photos_clean: pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &Value) -> Result<Value, String>
 crate::photos_compare: impl Default for Several<Deep>
 crate::photos_compare: impl<T> Several<T>
 crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)

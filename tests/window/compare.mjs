@@ -2,7 +2,8 @@
 // comparing): photos picked in the timeline beside each other, zoomed and moved
 // together, kept or not by a key, by a press and by a swipe, taken back step by
 // step; what goes to Trash is what the last page showed and nothing else; and
-// how soon the next photo is there at 100 %.
+// how soon the next photo is there at 100 %. And Clean up (docs/design/
+// photos-similar.md): many groups approved at once.
 //   node compare.mjs <app/web> <chromium> [folder for pictures]
 // The app's own page with made-up answers and drawn pictures (corner.mjs);
 // nothing is asked of any network.
@@ -16,12 +17,25 @@ const APP = `(() => {
   const num = (x) => parseInt(x.slice(-8), 16);
   // shots of one place, five to a moment, each a little further on
   const fact = (i) => ({ id: id(i), stamp: "s" + i + (window.__moved?.has(i) ? "x" : ""), taken: 1764000000 - Math.floor(i / 5) * 7200 + (i % 5) * 2, offset: 0, w: W, h: H, bytes: 2400000 + (i * 7919) % 900000, media: 0, duration: 0,
-    name: i + ".jpg", kind: "jpeg", camera: "Made Up 1", caption: null, favourite: i % 11 === 4, edit: null, albums: i % 13 === 6 ? ["Trip"] : [] });
+    name: i + ".jpg", kind: "jpeg", camera: "Made Up 1", caption: null, favourite: i % 11 === 4, edit: null, albums: i % 13 === 6 ? ["Trip"] : [], place: i % 5 === 1 });
   const entry = (i) => ({ id: id(i), taken: fact(i).taken, offset: 0, w: W, h: H, media: 0, flags: 0, duration: 0, tile: true });
   const summary = [{ month: 202511, count: N }], entries = Array.from({ length: N }, (_, i) => entry(i));
   const trash = new Set(), log = (window.__asked = []);
   let held = [];
   window.__trash = trash;
+  const away = (window.__away = new Set());
+  // what Clean up finds: series of five of which the last two are less sure, and the rest by months
+  const there = (s) => ({ ...s, ids: s.ids.filter((x) => !trash.has(x) && !away.has(x)), go: s.go.filter((x) => !trash.has(x) && !away.has(x)) });
+  const through = new Set(), key = (ids) => [...ids].sort().join();
+  const offered = (s) => s.ids.length > 1 && !through.has(key(s.ids));
+  const spared = (i) => i % 11 === 4 || i % 13 === 6;
+  const some = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+  const kinds = {
+    copies: () => [], videos: () => [], edited: () => [{ ids: [0, 1].map(id), best: null, go: [], sure: true }].map(there).filter(offered),
+    series: () => some(0, 48).map((g) => ({ ids: some(g * 5, 5).map(id), best: id(g * 5), go: some(g * 5 + 1, 4).filter((i) => !spared(i)).map(id), sure: g !== 3 && g !== 7 })).map(there).filter(offered),
+    blurred: () => [{ ids: some(300, 7).map(id), best: null, go: [], sure: true }].map(there).filter((s) => s.ids.length),
+    clutter: () => [some(0, 130), some(200, 9)].map((l) => ({ ids: l.map(id), best: null, go: l.filter((i) => !spared(i)).map(id), sure: true })).map(there).filter((s) => s.ids.length),
+  };
   const does = {
     session: () => ({ token: "t" }), summary: () => summary, open: () => ({ token: "t", summary, first: { month: 202511, entries } }), month: () => entries,
     albums: () => [], sharedList: () => [], importState: () => ({ running: false, folders: [], failures: [] }),
@@ -36,6 +50,12 @@ const APP = `(() => {
       return { at: 5, went, changed: a.groups.map((g, n) => [g, n]).filter(([g]) => !g.go.some((x) => went.includes(x))).map(([, n]) => n), stopped: null };
     },
     compareUndo: (a) => { a.ids.forEach((x) => trash.delete(x)); return { back: a.ids.length }; },
+    clean: () => ({ left: 120, kinds: ["copies", "series", "edited", "blurred", "clutter", "videos"].map((key) => { const s = kinds[key](), go = s.flatMap((x) => x.go), ids = s.flatMap((x) => x.ids); return { key, sets: s.length, photos: ids.length, go: go.length, space: (go.length || ids.length) * 2700000 }; }) }),
+    cleanSets: (a) => ({ sets: kinds[a.kind](), more: 0 }),
+    many: (a) => { a.ids.forEach((x) => away.add(x)); return { changed: a.ids, undo: "w" }; },
+    undo: () => { const changed = [...away]; away.clear(); return { changed }; },
+    cleanSeen: (a) => { a.groups.forEach((g) => (a.on ? through.add(key(g)) : through.delete(key(g)))); return { ok: true }; },
+    album: () => ({ id: "a", name: "Trip", manual: true, entries: [0, 1, 2].map(entry) }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
@@ -204,6 +224,7 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   hold(s.button.startsWith("Move 4 to Trash") && !s.trash.length, `nothing before the approval: ${JSON.stringify(s)}`);
   await p.run(`document.querySelectorAll(".ph-cmp-thumb")[4].click()`);
   await shot(p, "approve");
+  hold(await p.run(`document.querySelector(".ph-cmp-list .ph-clean-give").hidden`), "nothing is given where photos were only compared");
   await p.run(`document.querySelector(".ph-cmp-list .ph-cmp-bar c-button button").click()`);
   await p.until("document.querySelector('.ph-timeline')", "back in the timeline");
   hold(String((await p.run(STATE)).trash) === "1,2,3", "what the page showed, and nothing else");
@@ -261,6 +282,106 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   await p.close();
 }
 
+// Clean up: many groups approved at once, and only those
+{
+  const p = await page(b, { width: 1280, height: 800, scale: pictures ? 2 : 1, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  const main = (label) => `[...document.querySelectorAll(".ph-clean-head c-button")].find((x) => x.label.startsWith(${JSON.stringify(label)}))`;
+  // to the end of the list, as soon as there is one
+  const LOW = `(() => { const s = document.querySelector(".ph-cmp-scroll"); if (s) s.scrollTop = 1e6; return Boolean(document.querySelector(".ph-cmp-over")); })()`;
+  const sized = () => p.run("window.__trash.size");
+  const says = (label) => p.until(`${main(label)} && !${main(label)}.disabled && Boolean(document.querySelector(".ph-cmp-thumb"))`, label);
+  await go(p, "photoClean", "{}");
+  await p.until("document.querySelectorAll('.ph-kind').length === 6", "the kinds");
+  hold(await p.run(`document.querySelector('[data-kind="series"]').textContent.includes("48 groups · 240 photos")`), "a kind says how much there is of it");
+  await shot(p, "clean");
+  await p.run(`document.querySelector('[data-kind="series"]').click()`);
+  await says("Approve 46 groups");
+  const line = () => p.run(`document.querySelector(".ph-clean-head .ph-note").textContent`);
+  const before = await line();
+  hold(/^\d+ photos · .+B$/.test(before) && (await sized()) === 0, `how many and how much space: ${before}`);
+  await shot(p, "clean-series");
+  // never in it beforehand: a favourite, one in an album; and a group that was not looked at
+  const marked = (i) => p.run(`[...document.querySelectorAll(".ph-cmp-thumbs")][${i}].querySelectorAll(".go").length`);
+  hold((await marked(0)) === 3, "the favourite of the first group is kept");
+  await p.run(`document.querySelector(".ph-cmp-thumb").click()`);
+  hold((await marked(0)) === 4, "a press turns any");
+  await p.key("u", 85, "u");
+  hold((await line()) === before, "and a step back");
+  await p.until(LOW, "the less sure ones, apart");
+  await p.rest();
+  await shot(p, "clean-unsure");
+  await p.run(`[...document.querySelectorAll(".ph-cmp-group")].at(-1).querySelector("input").click()`);
+  await says("Approve 47 groups");
+  await p.run(`[...document.querySelectorAll(".ph-cmp-group")].at(-1).querySelector("input").click()`);
+  await says("Approve 46 groups");
+  const wanted = Number(before.match(/^\d+/)[0]);
+  // one changed on another device meanwhile
+  await p.run("window.__moved = new Set([12])");
+  await p.run(`${main("Approve")}.querySelector("button").click()`);
+  await p.until("window.__trash.size > 100", "approved");
+  await says("Approve 1 group");
+  const went = await p.run("[...window.__trash].map(window.__num)");
+  hold(went.length === wanted - 4 && !went.some((i) => [0, 4].includes(i) || (i >= 10 && i < 20) || (i >= 35 && i < 40)), `what was shown and approved, and nothing else: ${went.length} of ${wanted}`);
+  await shot(p, "clean-after");
+  const requests = await p.run(`window.__asked.filter((a) => a.do === "compareApprove").map((a) => a.groups.reduce((n, g) => n + g.go.length, 0))`);
+  hold(requests.length > 1 && Math.max(...requests) <= 60, `some at a time: ${requests}`);
+  await p.run(`[...document.querySelectorAll("button")].find((x) => x.textContent === "Undo" && !x.closest(".ph-head")).click()`);
+  await p.until("!window.__trash.size", "one Undo for all of them");
+  await says("Approve 46 groups");
+
+  // from a group to Compare and back: it was looked at
+  await p.until(LOW, "the less sure ones, again");
+  await p.run(`[...document.querySelectorAll(".ph-cmp-group")].at(-1).querySelector("c-button button").click()`);
+  await p.until(SHOWN, "that group beside each other");
+  await p.key("Escape", 27);
+  await says("Approve 47 groups");
+  // all kept there is gone through as well
+  await p.until(LOW, "the less sure ones, once more");
+  await p.run(`[...document.querySelectorAll(".ph-cmp-group")].at(-1).querySelector("c-button button").click()`);
+  await p.until(SHOWN, "that group again");
+  await p.key("a", 65, "a");
+  await p.until(`window.__asked.some((a) => a.do === "cleanSeen" && a.groups.length === 1 && a.groups[0].length === 5)`, "said to the device");
+
+  // clutter to the archive, in one press and back
+  await go(p, "photoClean", `{ kind: "clutter" }`);
+  await says("Archive");
+  await p.rest();
+  await shot(p, "clean-clutter");
+  const many = Number((await p.run(`${main("Archive")}.label`)).split(" ")[1]);
+  await p.run(`${main("Archive")}.querySelector("button").click()`);
+  await p.until(`window.__away.size === ${many}`, "archived");
+  hold((await sized()) === 0 && (await p.run("[...window.__away].every((x) => { const i = window.__num(x); return i % 11 !== 4 && i % 13 !== 6; })")), "never a favourite or one in an album by itself, and none in Trash");
+  await p.run(`[...document.querySelectorAll("button")].find((x) => x.textContent === "Undo" && !x.closest(".ph-head")).click()`);
+  await p.until("!window.__away.size", "and back");
+  await says(`Archive ${many}`);
+
+  // blurred: nothing is marked, each goes for itself
+  await go(p, "photoClean", `{ kind: "blurred" }`);
+  await p.until("document.querySelectorAll('.ph-cmp-thumb').length === 7", "blurred ones");
+  await p.rest();
+  hold(await p.run(`${main("Move to Trash")}.disabled && !document.querySelector(".ph-cmp-thumb.go")`), "none of them marked");
+  await p.run(`[...document.querySelectorAll(".ph-cmp-thumb")].slice(0, 2).forEach((t) => t.click())`);
+  await shot(p, "clean-blurred");
+  await p.run(`${main("Move to Trash")}.querySelector("button").click()`);
+  await p.until("window.__trash.size === 2 && document.querySelectorAll('.ph-cmp-thumb').length === 5", "two gone");
+  hold(await p.run(`window.__asked.filter((a) => a.do === "compareApprove").at(-1).groups.every((g) => g.all.length === 1 && g.none)`), "each for itself");
+
+  // edited copies of an album: taken out of it, never to Trash
+  await p.run("window.__trash.clear()");
+  await go(p, "photoClean", `{ kind: "edited", album: "a" }`);
+  await p.until("document.querySelectorAll('.ph-cmp-thumb').length === 2", "a copy and its original");
+  await p.rest();
+  hold(await p.run(`!document.querySelector(".ph-cmp-thumb.go")`), "neither is marked");
+  await p.run(`document.querySelector(".ph-cmp-thumb").click()`);
+  await shot(p, "clean-album");
+  await p.run(`${main("Take 1")}.querySelector("button").click()`);
+  await p.until(`window.__asked.some((a) => a.do === "albumRemove")`, "out of the album");
+  hold((await sized()) === 0, "and not in Trash");
+  await p.close();
+}
+
 // by thumb
 {
   const p = await page(b, { width: 390, height: 844, scale: pictures ? 2 : 1, coarse: true, script: APP });
@@ -298,6 +419,13 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   await p.rest();
   await shot(p, "phone-approve");
   hold(!(await p.run(STATE)).trash.length, "nothing before the approval");
+  for (const [name, params] of [["clean", "{}"], ["clean-series", `{ kind: "series" }`], ["clean-clutter", `{ kind: "clutter" }`]]) {
+    await go(p, "photoClean", params);
+    await p.until(name === "clean" ? "document.querySelectorAll('.ph-kind').length === 6" : "document.querySelector('.ph-cmp-thumb img') && [...document.querySelectorAll('.ph-clean-head c-button')].some((x) => /^(Approve|Archive) [0-9]/.test(x.label))", name);
+    await p.rest();
+    await shot(p, `phone-${name}`);
+    hold(await p.run(`document.querySelector(".ph-main").scrollWidth <= innerWidth && [...document.querySelectorAll(".ph-clean-head c-button:not([hidden])")].every((x) => x.getBoundingClientRect().right <= innerWidth)`), `${name} fits a phone`);
+  }
   await p.close();
 }
 await b.close();

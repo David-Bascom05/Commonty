@@ -61,6 +61,7 @@ pub mod photos_collage;
 mod photos_collage_agent;
 mod photos_markup;
 pub mod photos_phone;
+pub mod photos_clean;
 pub mod photos_compare;
 pub mod photos_crop;
 pub mod photos_dates;

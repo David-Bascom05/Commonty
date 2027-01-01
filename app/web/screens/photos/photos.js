@@ -46,6 +46,7 @@ import { photoEdit } from "./editor.js";
 import { photoCompare, forgetChoices } from "./compare.js";
 import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
+import { photoClean, forgetClean } from "./clean.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName } from "./said.js";
 import "./manylooks.js";
@@ -63,7 +64,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { forgetChoices(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { forgetChoices(); forgetClean(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -416,6 +417,7 @@ const VIEWS = [
   { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "collages", label: "Collages", icon: "grid" },
   { key: "archive", label: "Archive", icon: "archive" },
+  { key: "clean", label: "Clean up", icon: "spark" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock", apart: true },
   { key: "trash", label: "Trash", icon: "trash" },
@@ -493,6 +495,7 @@ export function side(at) {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
     if (v === "collages") return go("photoCollages");
+    if (v === "clean") return go("photoClean", {});
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
@@ -1503,4 +1506,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };

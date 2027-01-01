@@ -12,6 +12,7 @@ use commonty_photos_core::pack::Size;
 use commonty_photos_render::Deep;
 use commonty_photos_store::Shared;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 // memory the decoded originals may take together: some sixteen of 12
@@ -88,7 +89,7 @@ fn ids(action: &Value) -> Result<Vec<Id>, String> { list(action, "ids")?.iter().
 /// The window's requests for the comparing page.
 pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &Value) -> Result<Value, String> {
     match what {
-        "compare" => facts(p, &ids(action)?),
+        "compare" => facts(p, &ids(action)?, &crate::photos_clean::shared(device).unwrap_or_default()),
         "compareWant" => {
             let all = list(action, "ids")?.iter().map(|v| v.as_str().and_then(named).map(|(i, e)| e.map_or(i, |e| with_edits_id(&i, e)))).collect::<Option<Vec<_>>>();
             let all = all.ok_or("not a photo's id")?;
@@ -98,16 +99,19 @@ pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &
         "compareDeep" => deep(device, p, held, action),
         "compareMeasure" => measure(device, p, &ids(action)?),
         "compareApprove" => approve(device, p, action),
-        "compareUndo" => undo(device, p, action["at"].as_i64().ok_or("say which approval")?, &ids(action)?),
+        "compareUndo" => undo(device, p, action["at"].as_i64().ok_or("say which approval")?, &ids(action)?, &action["gave"]),
         _ => Err("no such request".into()),
     }
 }
 
 // What is said of each, and what it was when it was said (`stamp`); one that
 // is hidden, in Trash or gone is not among them
-fn facts(p: &Shared, ids: &[Id]) -> Result<Value, String> {
+fn facts(p: &Shared, ids: &[Id], shared: &HashSet<Id>) -> Result<Value, String> {
     let lib = p.read();
     let lib = lib.library();
+    // one stored original that several photos show: its space comes free with the last of them
+    let mut over: HashMap<&str, usize> = ids.iter().filter_map(|i| Some((lib.get(i)?.content.as_str(), 0))).collect();
+    for i in lib.items.values() { if let Some(n) = over.get_mut(i.content.as_str()) { *n += 1; } }
     Ok(ids.iter().filter_map(|id| {
         let (i, stamp) = (lib.get(id)?, approval::stamp(lib, id)?);
         let edit = shown_as(i);
@@ -115,7 +119,8 @@ fn facts(p: &Shared, ids: &[Id]) -> Result<Value, String> {
         let albums: Vec<&str> = lib.albums.values().filter(|a| a.items.contains(id)).map(|a| a.name.as_str()).collect();
         Some(json!({ "id": hex::encode(id), "stamp": stamp, "taken": i.taken, "offset": i.offset_minutes, "w": w, "h": h, "bytes": i.bytes,
             "media": i.media, "duration": i.duration_ms, "name": i.name, "kind": i.kind, "camera": i.camera, "caption": i.caption,
-            "favourite": i.favourite, "edit": edit, "albums": albums }))
+            "favourite": i.favourite, "edit": edit, "albums": albums, "shared": shared.contains(id), "place": i.place.is_some(),
+            "over": over.get(i.content.as_str()).filter(|n| **n > 1).map(|n| json!([i.content, n])) }))
     }).collect())
 }
 
@@ -160,15 +165,21 @@ fn groups(action: &Value) -> Result<Vec<Group>, String> {
 
 // Of each group as the person was shown it, those not kept to Trash, in one
 // change; a group that is another by now is left as it is and named
-// (`changed`). `went` with `at` takes it back.
+// (`changed`). With `give`, the one of those kept that first gets what it
+// lacks and they have. `went` and `gave` with `at` take it back.
 fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String> {
     let groups = groups(action)?;
+    let give = list(action, "groups")?.iter().map(|g| if g["give"].is_null() { Ok(None) } else { id(&g["give"]).map(Some) }).collect::<Result<Vec<_>, _>>()?;
+    if groups.iter().zip(&give).any(|(g, to)| to.is_some_and(|to| !g.kept().contains(&to))) { return Err("one that is not kept is given nothing".into()); }
     let b = Store(device);
     let mut lib = p.write();
     let as_shown = approval::check(lib.library(), &groups)?;
     let at = now() as i64;
-    let (mut went, mut gone, mut stopped) = (Vec::new(), Vec::new(), None);
-    'all: for (g, _) in groups.iter().zip(&as_shown).filter(|(_, ok)| **ok) {
+    let (mut went, mut gone, mut gave, mut stopped) = (Vec::new(), Vec::new(), Vec::new(), None);
+    'all: for ((g, to), _) in groups.iter().zip(&give).zip(&as_shown).filter(|(_, ok)| **ok) {
+        if let Some(to) = to {
+            if let Err(e) = crate::photos_clean::give(&mut lib, &b, to, &g.go, at, &mut gave) { stopped = Some(e); break 'all; }
+        }
         let kept = g.kept();
         let on = approval::handed_on(lib.library(), &g.go, &kept);
         for id in &g.go {
@@ -194,11 +205,12 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
     drop(lib);
     told(device, p, Now::Trashed, &gone);
     let changed: Vec<usize> = as_shown.iter().enumerate().filter(|(_, ok)| !**ok).map(|(n, _)| n).collect();
-    Ok(json!({ "at": at, "went": went, "changed": changed, "stopped": stopped }))
+    Ok(json!({ "at": at, "went": went, "gave": gave, "changed": changed, "stopped": stopped }))
 }
 
-// Out of Trash, those that approval put there and that are still there for it
-fn undo(device: &Device, p: &Shared, at: i64, ids: &[Id]) -> Result<Value, String> {
+// Out of Trash, those that approval put there and that are still there for it;
+// and what was given for them is taken back
+fn undo(device: &Device, p: &Shared, at: i64, ids: &[Id], gave: &Value) -> Result<Value, String> {
     let b = Store(device);
     let mut lib = p.write();
     let (mut back, mut done) = (Vec::new(), Ok(()));
@@ -208,6 +220,7 @@ fn undo(device: &Device, p: &Shared, at: i64, ids: &[Id]) -> Result<Value, Strin
         if done.is_err() { break; }
         back.push(*id);
     }
+    done = done.and_then(|()| crate::photos_clean::ungive(&mut lib, &b, gave, now() as i64));
     drop(lib);
     told(device, p, Now::Restored, &back);
     done.map(|()| json!({ "back": back.len() }))

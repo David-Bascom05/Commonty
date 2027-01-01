@@ -4,6 +4,7 @@ pub mod adjust;
 pub mod alike;
 pub mod approval;
 pub mod auto;
+pub mod clean;
 pub mod closed;
 pub mod copies;
 pub mod dates;
