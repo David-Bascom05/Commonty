@@ -16,6 +16,7 @@ let
       "commonty-photos-render"
       "commonty-photos-look"
       "commonty-photos-select"
+      "commonty-photos-remove"
       "commonty-photos-store"
       "commonty-photos-import"
     ]

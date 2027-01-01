@@ -79,6 +79,7 @@ members = [
     "core/photos/render",
     "core/photos/select",
     "core/photos/look",
+    "core/photos/remove",
     "core/photos/store",
     "core/photos/import",
     "core/movies/core",
@@ -382,6 +383,8 @@ opt-level = 3
 [profile.dev.package.commonty-photos-look]
 opt-level = 3
 [profile.dev.package.commonty-photos-select]
+opt-level = 3
+[profile.dev.package.commonty-photos-remove]
 opt-level = 3
 
 [profile.dev.package.commonty-photos-types]

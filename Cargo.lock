@@ -3158,6 +3158,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-remove"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
