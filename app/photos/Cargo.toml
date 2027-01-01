@@ -18,6 +18,8 @@ commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-feed = { path = "../../core/feed" }
 commonty-photos-core = { path = "../../core/photos/core" }
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
+commonty-photos-portrait = { path = "../../core/photos/portrait" }
 commonty-photos-import = { path = "../../core/photos/import" }
 commonty-photos-render = { path = "../../core/photos/render" }
 commonty-photos-store = { path = "../../core/photos/store" }
@@ -39,4 +41,5 @@ commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 tempfile = "3"
+commonty-photos-testing = { path = "../../core/photos/testing" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
