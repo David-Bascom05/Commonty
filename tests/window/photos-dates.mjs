@@ -143,9 +143,14 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Select");
   await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
   await picture("dates-selected");
-  await press("Details");
-  await press("Date");
+  await press("More");
+  await press("Change date");
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "the first and the last");
+  await press("Cancel");
+  await settles(`!${SAY} && document.querySelectorAll('.ph-tile.picked').length === 3`, "given up, they stay selected");
+  await press("More");
+  await press("Change date");
+  await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "and asked for again");
   await types("2019-07-01 10:00");
   await settles(change("Change 3 photos"), "how many change is on the button");
   await picture("dates-many");
@@ -160,6 +165,18 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await settles(`!document.querySelector('.ph-selecting') && ${HEADS}.some((t) => /July 2019/.test(t))`, "the grid shows them there, and nothing is selected");
   await press("Undo");
   await settles("!window.__dev.all.some((e) => new Date(e.taken * 1000).getUTCFullYear() === 2019)", "one step has all three back");
+  // and their place
+  await p.run("document.querySelector('.ph-scroll').scrollTop = 0");
+  await settles("document.querySelectorAll('.ph-tile').length > 3", "the grid once more");
+  await press("Select");
+  await p.run("[...document.querySelectorAll('.ph-tile')].slice(1, 4).forEach((t) => t.click())");
+  await press("More");
+  await press("Change place");
+  await p.until(PLACE, "the place of three");
+  await town("hal");
+  await press("Halle (Saale), Saxony-Anhalt, Germany");
+  await press("Set on 3 photos");
+  await settles(`!${PLACE} && !document.querySelector('.ph-selecting') && window.__dev.all.filter((e) => e.place?.lat === 51.48).length === 3`, "three are there");
   await p.close();
 }
 await b.close();
