@@ -562,7 +562,7 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Crop has handles at the frame's corners and sides; the photo is dragged and
   zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
   frame. Let go, the frame grows to fill the room in a fifth of a second. A
-  shape (original, square, 4:5, 4:3, 3:2, 16:9, each on its side too) is held by
+  shape (original, square, 4:3, 3:2, 16:9, each on its side too) is held by
   every handle; it is a way of moving the frame and is not kept in the edit.
   The size in pixels is the one the export makes. The frame cannot leave the
   photo, at any angle, so an edit never has empty corners. Turning and
@@ -692,8 +692,8 @@ saving leaves the original and either a whole copy or none.
 
 ### Crop: the spec
 
-Decided with David 2027-01-01, built, but for what stands at its end. What Crop
-did before (above) stays; this came to it. The other tabs get a spec of their own as they are decided.
+Decided with David 2027-01-01, not built. What Crop does today (above) stays;
+this comes to it. The other tabs get a spec of their own as they are decided.
 
 **Auto straighten.** One press levels the photo by its horizon or its upright
 lines. It is worked out on the device from the lines in the picture, with no
@@ -780,19 +780,6 @@ together; made-up buildings of a known lean are corrected to within 0.2
 degrees by guide lines and 0.5 by Auto; a photo with no clear lines is left
 alone; and an agent straightens a photo from the CLI alone, by looking at it,
 drawing guides, looking at the preview and saving.
-
-**As built.** Perspective is a tool of the edit (`perspective`, version 1): the two
-sliders, the lines, and two numbers that only lines set, the lens and a skew. All of
-Crop is one 3 by 3 map between places in what is left and places in the original
-(photos-core, frame.rs), so the photo is drawn once, whatever is set. The page has
-the same sums (frame.js), and a file of made-up edits that the Rust writes holds the
-two together (`core/photos/core/tests/frame.json`).
-guides.rs works the numbers out from lines, by the least movement that makes them
-straight; lines.rs in photos-render finds lines in the screen's picture, auto.rs asks
-which numbers most of them agree on. The page asks the device for both
-(`do: "crop"`, photos_crop.rs), by the words a program uses. Not there yet: the lens
-is not read from the file, so a photo is taken to be from a 26 mm one until its lines
-say otherwise; and the comparison on real photos is not done.
 
 ### Photo types: the spec
 
@@ -1637,12 +1624,10 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
-photos.edit    { id, was?, preview?, <tool>: {...} }                       its tools by name; preview gives the picture and saves nothing
 photos.exportAll                                                           asks every time
 ```
 
-- Scope, chosen in the question: "Read" or "Read and add", with "Edit photos"
-  or without, over "Whole
+- Scope, chosen in the question: "Read" or "Read and add", over "Whole
   library" or "These albums" (picked in the question). A program given
   albums sees only those albums' photos, in list, get and export; one given
   Read never imports, adds or removes. Hidden is never reachable by a
@@ -1786,8 +1771,9 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
 | Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
 | Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
+| Auto straighten, perspective and guide lines (Editing, Crop) | Crop, quarter turns, mirror and straightening by hand. | Spec agreed, not built |
 | Light, colour and detail as good as Lightroom (Editing, Adjust) | Brightness, contrast, warmth and saturation. | Spec agreed, not built |
-| Agents edit photos (the Photos API) | A program can crop and set exposure (`photos.edit`), nothing else of the editor. | Spec agreed, the rest not built |
+| Agents edit photos (the Photos API) | A program can list, get, import and export, not edit. | Spec agreed for Crop and Adjust, not built |
 | iPhone | Nothing. | Later (Open) |
 
 ## Kept on this device
