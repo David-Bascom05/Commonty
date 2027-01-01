@@ -57,6 +57,9 @@
 /* an open photo on its way back into its tile (grow.js) */
 .ph-fly { position: fixed; z-index: 30; pointer-events: none; will-change: transform; }
 .ph-fly > img { width: 100%; height: 100%; display: block; }
+.ph-share-box { display: flex; flex-direction: column; gap: 16px; }
+.ph-share-box p { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
+.ph-share-do { display: flex; justify-content: flex-end; }
 /* the details: three columns over the whole width, one on a phone */
 .ph-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding: 24px 32px 32px; }
 .ph-facts-part { display: flex; flex-direction: column; gap: 14px; min-width: 0; }

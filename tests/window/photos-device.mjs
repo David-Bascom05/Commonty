@@ -79,7 +79,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     trashDays: (a) => { dev.keeps = a.days; return { ok: true }; },
     add: () => [],
     albums: () => albums.map((a) => ({ id: a.id, name: a.name, count: a.items.length, cover: a.items[0] ?? null, items: a.items, from: byId.get(a.items.at(-1))?.taken, to: byId.get(a.items[0])?.taken })),
-    album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },
+    album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], chosen: true, manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },
     albumNew: (a) => { albums.unshift({ id: a.album, name: a.name, items: [] }); return { ok: true }; },
     albumAdd: (a) => { const x = albums.find((y) => y.id === a.album); for (const i of a.ids) if (!x.items.includes(i)) x.items.push(i); return { ok: true }; },
     albumRemove: (a) => { const x = albums.find((y) => y.id === a.album); x.items = x.items.filter((i) => !a.ids.includes(i)); return { ok: true }; },
@@ -108,7 +108,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
     if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {}, canScan: phone, organisations: org };
     if (name === "org" && args.action?.do === "spaces") return { current: "", spaces: [{ id: "", title: "ann", sections: ["photos"] }, ...(org ? [{ id: "o1", title: "Our family", sections: ["photos"] }] : [])] };
-    if (name === "org") return org ? [{ org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
+    if (name === "org") return org ? [{ id: "o1", org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
     if (name !== "photos") return new Promise(() => {});
     const a = args.action;
     dev.asked.push(a);

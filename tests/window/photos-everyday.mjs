@@ -740,6 +740,22 @@ parts.film = async () => {
   }
 };
 
+// Sharing one's own album: with whom, and what stays behind
+parts.sharebox = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 300, years: 1, org: true });
+    await p.run("import('./app.js').then((m) => m.go('photoAlbum', { album: window.__dev.albums[0].id }))");
+    await p.settles("[...document.querySelectorAll('button')].some((b) => b.ariaLabel === 'Share' && b.checkVisibility())", "an album of one's own");
+    await p.run("[...document.querySelectorAll('button')].find((b) => b.ariaLabel === 'Share' && b.checkVisibility()).click()");
+    await p.settles("document.querySelector('.ph-share-box')?.textContent.includes('The album moves there. Its cover stays behind.') && document.querySelector('.ph-share-box').textContent.includes('Our family')", "said before anything happens");
+    hold(await p.run("!window.__dev.asked.some((a) => a.do === 'sharedNew')"), "nothing yet");
+    await p.picture("sharebox");
+    await p.run("[...document.querySelectorAll('.ph-share-do button')][0].click()");
+    await p.settles("window.__dev.asked.some((a) => a.do === 'sharedNew' && a.org === 'o1')", "shared");
+    await p.close();
+  }
+};
+
 // The map: photos on it, a group's under it, and all of them again in a window
 // made narrow
 parts.map = async () => {

@@ -5,9 +5,9 @@
 import "../../kit/button.js";
 import "../../kit/tabs.js";
 import "./parts.js";
+import { shareBox } from "./sharebox.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
-import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { SURE, day as said } from "./said.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
@@ -369,7 +369,6 @@ export const photoAlbum = {
     let theirs = null;
     function shareAlbum(orgs) {
       const to = async (org) => {
-        p2.close();
         try {
           if (!theirs) {
             const made = await change({ do: "sharedNew", org: org.id, name: a.name });
@@ -385,8 +384,7 @@ export const photoAlbum = {
           go("photoShared", { album: theirs });
         } catch (e) { fail(e); }
       };
-      const p2 = popup({ title: "Share with", className: "small",
-        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) }))) });
+      shareBox(a, orgs, to);
     }
 
     // By hand: a photo is dragged where it goes (a held finger on a phone)

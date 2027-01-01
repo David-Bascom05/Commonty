@@ -1498,7 +1498,7 @@ fn album_view(lib: &Photos, id: &str, shown: bool) -> Result<Value, String> {
         v["month"] = json!(e.month());
         v
     }).collect();
-    Ok(json!({ "id": id, "name": a.name, "about": d.about, "cover": cover_of(lib, id, &items), "manual": d.by_hand, "entries": entries }))
+    Ok(json!({ "id": id, "name": a.name, "about": d.about, "cover": cover_of(lib, id, &items), "chosen": d.cover.is_some(), "manual": d.by_hand, "entries": entries }))
 }
 
 /// Part of a video for the `photo:` scheme: "/<token>/m/<id>" (or a shared

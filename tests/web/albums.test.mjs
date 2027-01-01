@@ -25,6 +25,7 @@ const stands = {
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/sharebox.js": `export const shareBox = (album, orgs, share) => { globalThis.page.shareBox = { album, orgs, share }; };`,
   "photos/smallmap.js": `export const smallMap = () => null, letSmallGo = () => {};`,
   "photos/trouble.js": `export const trouble = (node, words) => { node.textContent = words; return node; };`,
   "photo/film.js": `export const filmBar = () => ({ el: globalThis.page.el("div"), leave() {} });`,
@@ -147,7 +148,7 @@ test("sharing tells the device what went, and says when the own album stays", as
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
   page.deletes = { kept: 1 };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.said.length, 1);
@@ -159,13 +160,13 @@ test("a blur in one of them: nothing is shared, and nothing of one's own goes, b
   page.answers = { sharedAdd: () => (page.asked.at(-1).whole ? { ok: true } : { blurred: 1 }) };
   const added = () => page.asked.filter((a) => a.do === "sharedAdd").map((a) => a.whole ?? false);
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.match(page.question.text, /blur/);
   page.question.onclose();
   await settled();
   assert.deepEqual([added(), removed(page)], [[false], []]);
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   page.question.onyes();
   await settled();
