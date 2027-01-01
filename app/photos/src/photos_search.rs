@@ -4,6 +4,7 @@
 //! written, nothing asked of a box. What is found is a view of the timeline,
 //! "search/<what was typed>"; Hidden and Trash are never in one.
 use commonty_app_device::sitting::OfSitting;
+use commonty_photos_core::dates::Sure;
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use std::collections::{BTreeMap, HashMap};
@@ -78,6 +79,9 @@ impl Query {
     /// `town`: the one it was taken near; `albums`: those it is in
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
         let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
+        // "1974" is no January, and "June 1974" not its first day
+        let sure = commonty_photos_core::dates::date(i).sure;
+        let (m, d) = (if sure <= Sure::Month { m } else { 0 }, if sure <= Sure::Day { d } else { 0 });
         !self.words.is_empty() && self.words.iter().all(|w| {
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
             if let Some(n) = number {
@@ -120,9 +124,8 @@ pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&
         for p in i.people() { add("person", p); }
         for k in kinds(i) { add("kind", k); }
         let (y, m, _) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
-        let month = format!("{} {y}", MONTHS[(m - 1) as usize]);
         // a year is typed as fast as it is chosen; its months are not
-        add("month", &month);
+        if commonty_photos_core::dates::date(i).sure <= Sure::Month { add("month", &format!("{} {y}", MONTHS[(m - 1) as usize])); }
     }
     let mut all: Vec<_> = all.into_iter().map(|((what, name), n)| {
         let search = if before.is_empty() { name.clone() } else { format!("{before} {name}") };
@@ -158,6 +161,14 @@ mod tests {
         for q in ["", "  ", "2024", "november", "23 december", "2025-12-25", "24", "boston", "video", "screenshot", "raw", "ork", "grandma boston", "41"] {
             assert!(!is(q), "{q}");
         }
+    }
+
+    #[test]
+    fn a_date_known_by_its_year_is_no_january() {
+        let of = |t: &str| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); i };
+        let finds = |t: &str, q: &str| Query::of(q).finds(&of(t), None, &[]);
+        assert!(finds("about 1974", "1974") && !finds("about 1974", "january") && !finds("about 1974", "1974-01"));
+        assert!(finds("June 1974", "june 1974") && !finds("June 1974", "1 june"));
     }
 
     #[test]

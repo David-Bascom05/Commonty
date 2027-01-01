@@ -598,11 +598,13 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: given.favourite, hidden: given.hidden, trashed: given.trashed, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
-        dated: true, other: Default::default(),
+        dated: true,
+        other: Default::default(),
     };
     // a video longer than any moving half is one of its own
     let with = given.facts.with.filter(|_| m.kind == Kind::Video && (1..=facts::MOST_MOTION_MS).contains(&m.duration_ms));
-    item.set_facts(&Facts { with, ..given.facts.clone() });
+    let dates = commonty_photos_core::dates::Dates { file_only: given.taken.or(d.taken).or(m.created).is_none(), ..given.facts.dates.clone() };
+    item.set_facts(&Facts { with, dates, ..given.facts.clone() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -1551,7 +1553,7 @@ impl Photos {
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
         let mut all = self.visible(view, open);
-        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.sort_by(index::newest);
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
 

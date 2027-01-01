@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Cursor, Error, ErrorKind, Read, Result as Io};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 const KEPT: &str = "export";
@@ -603,9 +603,6 @@ fn their(e: &Their) -> Photo {
         width: e.width, height: e.height, duration_ms: e.duration, shared_by: Some(e.by.clone()), ..Photo::default()
     }
 }
-
-/// Whether a folder can take an export, asked before one begins.
-pub fn a_folder(to: &Path) -> Result<(), String> { if to.is_absolute() && to.is_dir() { Ok(()) } else { Err("choose a folder".into()) } }
 
 #[cfg(all(test, unix))]
 pub(crate) mod tests;

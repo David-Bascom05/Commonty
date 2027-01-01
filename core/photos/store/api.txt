@@ -288,6 +288,7 @@ crate::pmtiles: impl<S: Source> PmTiles<S> :: pub fn tile(&self, z: u8, x: u32, 
 crate::pmtiles: pub const HEADER: u64
 crate::pmtiles: pub const MOST_ENTRIES: u64
 crate::pmtiles: pub fn find(entries: &[Entry], id: u64) -> Option<Entry>
+crate::pmtiles: pub fn gunzip(b: &[u8], most: u64) -> Result<Vec<u8>, String>
 crate::pmtiles: pub fn parse_directory(b: &[u8]) -> Result<Vec<Entry>, String>
 crate::pmtiles: pub fn tile_id(z: u8, x: u32, y: u32) -> Option<u64>
 crate::pmtiles: pub struct PmTiles<S: Source>

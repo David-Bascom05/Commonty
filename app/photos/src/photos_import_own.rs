@@ -171,7 +171,7 @@ fn one(device: &Device, o: &Own, ids: &BTreeMap<Id, Id>) -> Result<Ready, String
 fn bring(o: &Own, id: Id, ids: &BTreeMap<Id, Id>) -> Result<Bring, String> {
     let p = &o.photo;
     let with = p.motion_of.as_deref().and_then(fingerprint::parse).and_then(|m| ids.get(&m)).map(|of| With { of: *of, part: As::Motion });
-    let facts = Facts { people: p.people.clone(), archived: p.archived, with, bare: false, import: Some(Import { export: "Commonty".into(), at: 0 }) };
+    let facts = Facts { dates: Default::default(), people: p.people.clone(), archived: p.archived, with, bare: false, import: Some(Import { export: "Commonty".into(), at: 0 }) };
     let given = Given {
         taken: Some(p.taken_seconds), offset: Some(p.offset_minutes), place: p.place.as_ref().map(|x| (x.lat, x.lon)),
         caption: p.caption.clone(), favourite: p.favourite, hidden: p.hidden, trashed: None, id: Some(id), facts,
@@ -192,6 +192,8 @@ fn settle(device: &Device, o: &Own, id: &Id) -> Result<(), String> {
     let Some(was) = p.read().library().get(id).cloned().filter(|i| i.untouched()) else { return Ok(()) };
     let mut is = was.clone();
     (is.taken, is.offset_minutes, is.place, is.caption, is.favourite) = (x.taken_seconds, x.offset_minutes, x.place.clone(), x.caption.clone(), x.favourite);
+    let read = was.dates().own.map_or(was.place.clone(), |o| o.place);
+    is.set_dates(&x.dates(read));
     if is != was { p.write().change_own(&b, id, now() as i64, |l| l.set_details(id, &is))?; }
     let Some(r) = x.edits.clone().filter(|_| was.edits.is_none()) else { return Ok(()) };
     let put = p.write().edit(&b, id, now() as i64, Some(r));

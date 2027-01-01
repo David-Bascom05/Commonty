@@ -4,12 +4,13 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
+import { invoke, go, fail, toast, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
+import { day, full } from "./said.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
@@ -129,7 +130,7 @@ export const photo = {
     };
     // kept on this device, by its own id: what it is said to be there has
     // nothing of the photo but its day
-    const keeps = () => [{ app: "photos", id: `p/${list[at].id}`, title: `${list[at].media === 1 ? "Video" : "Photo"}, ${when(list[at].taken, false)}` }];
+    const keeps = () => [{ app: "photos", id: `p/${list[at].id}`, title: `${list[at].media === 1 ? "Video" : "Photo"}, ${day(list[at])}` }];
     const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
     const drawKept = () => {
       if (!list[at]?.taken) return;
@@ -202,8 +203,17 @@ export const photo = {
       if (list[at] !== e) return;
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      const taken = row("Taken", when(d.taken)), camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
+      const taken = row("Taken", full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }));
+      // when and where, corrected (dates.js, places.js)
+      const where = row("Place", place(d) || (p.readOnly ? "" : "Not known"));
+      const again = { done: () => { if (root.isConnected && list[at] === e) details(e); } };
+      const mend = (to, label, onclick) => to?.append(el("c-button", { label: "Change", size: "small", variant: "quiet", title: label, onclick }));
+      if (!p.readOnly) {
+        mend(taken, "Change the date", () => import("./dates.js").then((m) => m.correctDates([e.id], again), fail));
+        mend(where, "Change the place", () => import("./places.js").then((m) => m.correctPlaces([e.id], again), fail));
+      }
+      const camera = row("Camera", d.camera), file = row("File", d.name);
+      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), where, d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
       // read from the original, so only once the details are looked at
       looked?.disconnect();
       looked = null;

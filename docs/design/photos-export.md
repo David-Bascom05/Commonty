@@ -14,6 +14,10 @@ built of it, and how.
   cut off. Nothing is kept of it but the zip itself.
 - Each zip's `library.json` has its own photos and every album whole, so each opens by itself. Its
   form is in `READ ME.txt`, and a test holds every field to it.
+- A corrected date is the one shown, with how sure it is and the file's own beside it (`sure`,
+  `file_taken`; in the XMP `commonty:DateSure`, `commonty:FileDate`, as its standard fields have no
+  word for "summer 1974"). Read back, both are there again. A place taken away is said nowhere, only
+  that it was; corrections before the last one are not in the zip.
 - A favourite is five stars in the XMP, which other programs show, and a field of ours.
 
 ## Read back

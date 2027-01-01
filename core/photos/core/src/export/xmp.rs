@@ -34,6 +34,9 @@ pub fn of(p: &Photo) -> Vec<u8> {
     let mut one = String::new();
     let mut set = |k: &str, v: &str| one.push_str(&format!("\n    {k}=\"{}\"", text(v)));
     for k in ["xmp:CreateDate", "photoshop:DateCreated", "exif:DateTimeOriginal"] { set(k, &p.taken); }
+    // the standard fields have no word for a date known by its year
+    if !matches!(p.sure.as_str(), "" | "minute") { set("commonty:DateSure", &p.sure); }
+    if let Some(f) = &p.file_taken { set("commonty:FileDate", f); }
     if let Some(at) = p.place.as_ref().filter(|x| x.lat.abs() <= 90.0 && x.lon.abs() <= 180.0) {
         set("exif:GPSVersionID", "2.3.0.0");
         set("exif:GPSMapDatum", "WGS-84");

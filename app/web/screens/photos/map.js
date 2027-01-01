@@ -397,3 +397,32 @@ export const photoMap = {
     letGoLater();
   },
 };
+
+// A small map to press a place on, in `box`: { show(place, fly), leave() }.
+// `onpick`: where it was pressed
+export async function pinMap(box, { at = null, onpick }) {
+  const [m, s] = await load(), has = await status().then((st) => Boolean(st.planet), () => false);
+  warming?.remove();
+  styles(true);
+  // the world built in has nothing to see closer by
+  const near = has ? 11 : 5, look = (p) => ({ center: p ? [p.lon, p.lat] : [10, 25], zoom: p ? near : 1 });
+  const map = new m.Map({ container: box, style: land(s), maxZoom: 18, attributionControl: false, localIdeographFontFamily: false, fadeDuration: 0, ...look(at) });
+  const pin = (p) => ({ type: "FeatureCollection", features: p ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p.lon, p.lat] } }] : [] });
+  let now = at;
+  map.once("style.load", () => {
+    const { over, words } = layers(s);
+    if (has) map.addSource("protomaps", s.sources.protomaps);
+    for (const l of has ? over : words) map.addLayer(l);
+    map.addSource("pin", { type: "geojson", data: pin(now) });
+    map.addLayer({ id: "pin", type: "circle", source: "pin", paint: { "circle-color": GREEN, "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#FFFFFF" } });
+    map.once("idle", () => { box.dataset.drawn = "1"; });
+  });
+  const show = (p, fly = true) => {
+    now = p;
+    map.getSource("pin")?.setData(pin(p));
+    if (p && fly) map.jumpTo({ ...look(p), zoom: Math.max(map.getZoom(), near - 2) });
+  };
+  map.getCanvas().style.cursor = "crosshair";
+  map.on("click", (e) => { const { lat, lng } = e.lngLat.wrap(); show({ lat, lon: lng }, false); onpick({ lat, lon: lng }); });
+  return { show, zoom: (by) => (by > 0 ? map.zoomIn() : map.zoomOut()), leave: () => { map.remove(); if (!open) styles(false); } };
+}
