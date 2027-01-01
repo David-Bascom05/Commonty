@@ -107,7 +107,9 @@ surely hard pictures of the right person, so the shares are a little too good fo
 needs an account and an agreement, so it was not used.
 
 **Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
-four pictures at a time.
+four pictures at a time. As the app does it, one picture after another with four threads: 0.06 s without a face, with one
+0.27 s (AuraFace) or 0.09 s (SFace), and 0.2 s or 0.03 s for each face more. So 20,000 photos with one face each take an hour and a half, or half an
+hour, on a rented 4-core computer without a graphics card.
 
 ## Groups, and what the person says
 
@@ -173,6 +175,7 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
 | A name lost by two devices at once | `photos_what_two_devices_say_of_people_at_once_is_all_kept` |
 | A program reads names without leave | `photos_a_program_has_names_only_with_leave_and_never_numbers` |
 | A hidden person is named somewhere | `photos_a_hidden_person_is_named_nowhere_and_their_photos_stay` |
+| A face that was blurred or drawn over is seen in a circle | `photos_a_face_that_was_covered_is_in_no_circle` |
 | A file of one's own that is broken or no model | `a_file_that_is_no_model_is_said_and_changes_nothing` |
 | A lock leaves a picture with the model | `a_file_of_ones_own_looks_and_a_lock_ends_it_with_the_picture` |
 | Another file comes from the address of a listed one | `photos_peoples_model_waits_for_wifi_and_is_only_the_file_the_list_names` |

@@ -12,7 +12,7 @@ use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::testing::{alone, PIN};
 use commonty_app_photos::photos::PhotosExt;
-use commonty_app_photos::photos_people_look::Blind;
+use commonty_app_photos::photos_people_look::{Blind, Step};
 use commonty_app_photos::photos_people_model::{eyes, give};
 use commonty_shared_take::picked::Picked;
 use common::engine::{as_engine, engine_out};
@@ -130,4 +130,85 @@ fn another_choice_and_the_switch_leave_no_file_that_is_not_used() {
     assert!(own.join(&sface.sha256).exists());
     h.d.photos(&json!({ "do": "switch", "key": "people", "on": false })).unwrap();
     assert!(!own.join(&sface.sha256).exists(), "off, it takes no room");
+}
+
+/// The one drawn head, much narrower and dark: somebody else
+fn other() -> common::Rgb {
+    let p = common::dark();
+    let i = image::RgbImage::from_raw(p.w as u32, p.h as u32, p.bytes).unwrap();
+    let i = image::imageops::thumbnail(&i, p.w as u32 * 6 / 10, p.h as u32);
+    common::Rgb { w: i.width() as usize, h: i.height() as usize, bytes: i.into_raw() }
+}
+
+/// Two made-up heads on made-up photos, each a little other: one, the other, in turn, and both
+fn photos() -> Vec<Vec<u8>> {
+    let of = |all: &[common::Rgb], n: u32| {
+        let p = common::beside(all);
+        let i = image::RgbImage::from_raw(p.w as u32, p.h as u32, p.bytes).unwrap();
+        let (w, h) = (i.width() * (20 - n) / 20, i.height() * (20 - n) / 20);
+        let i = image::imageops::brighten(&image::imageops::thumbnail(&i, w, h), n as i32 * 6 - 9);
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&i).unwrap();
+        out
+    };
+    let mut all = Vec::new();
+    for n in 0..3 {
+        all.push(of(&[common::light()], n));
+        all.push(of(&[other()], n));
+    }
+    all.push(of(&[common::light(), other()], 1));
+    all
+}
+
+/// The whole way: photos added, looked at by the model in its process, grouped, named and found. SFace takes the two
+/// drawn heads for one (drawn ones are more alike than people are), so it is given one of them alone
+fn named_and_found(h: &Here, model: &str, two: bool) {
+    let all: Vec<_> = photos().into_iter().enumerate().filter(|(n, _)| two || [0, 2, 4].contains(n)).map(|(_, p)| p).collect();
+    let files = all.iter().enumerate().map(|(n, b)| (format!("{n}.jpg"), b.clone(), 1_798_135_325 + n as i64 * 86_400)).collect();
+    let ids: Vec<Value> = h.d.photos_add(files).unwrap().as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
+    let mut step = Step::begin(&h.d).unwrap().unwrap();
+    assert_eq!(step.model, model);
+    let mut on = eyes(&h.d, &step.model).unwrap().expect("its files are here");
+    for id in step.wants(&h.d).unwrap() {
+        let n = ids.iter().position(|i| *i == json!(hex::encode(id))).unwrap();
+        let p = image::load_from_memory(&all[n]).unwrap().to_rgb8();
+        step.look(&h.d, &id, p.width() as usize, p.height() as usize, &p, &mut *on).unwrap();
+    }
+    step.keep(&h.d).unwrap();
+    let ask = |v: Value| h.d.photos(&v).unwrap();
+    let people = ask(json!({ "do": "people" }))["people"].as_array().unwrap().clone();
+    assert_eq!(people.iter().map(|p| p["count"].as_u64().unwrap()).collect::<Vec<_>>(), if two { vec![4, 4] } else { vec![3] });
+    for (photo, name) in [(0, "Ada"), (1, "Bo")].into_iter().take(people.len()) {
+        let who = ask(json!({ "do": "peopleIn", "id": ids[photo] }));
+        ask(json!({ "do": "personName", "key": who[0]["key"], "name": name }));
+    }
+    let found = |q: &str| {
+        let s = ask(json!({ "do": "open", "view": format!("search/{q}") }));
+        s["summary"].as_array().unwrap().iter().map(|m| m["n"].as_u64().or(m["count"].as_u64()).unwrap()).sum::<u64>()
+    };
+    assert_eq!((found("ada"), found("bo"), found("ada bo")), if two { (4, 4, 1) } else { (3, 0, 0) });
+    assert_eq!(h.state()["seen"], all.len());
+}
+
+#[test]
+fn a_drawn_person_is_grouped_named_and_found_by_the_real_model() {
+    let h = here();
+    let sface = models::by_id("sface").unwrap().file;
+    put(&h.dir.path().join("models/people"), &sface, &common::sface());
+    h.d.photos(&json!({ "do": "peopleModelChoose", "model": sface.sha256 })).unwrap();
+    named_and_found(&h, &sface.sha256, false);
+}
+
+#[test]
+#[ignore = "fetches 261 MB from the address of the default model"]
+fn the_default_model_comes_from_its_address_and_does_the_same() {
+    let h = here();
+    let id = h.state()["chosen"].as_str().unwrap().to_string();
+    let began = std::time::Instant::now();
+    while eyes(&h.d, &id).unwrap().is_none() {
+        let s = h.state();
+        assert!(s["failed"].is_null() && began.elapsed().as_secs() < 400, "{s}");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    named_and_found(&h, &id, true);
 }

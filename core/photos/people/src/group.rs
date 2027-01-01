@@ -316,7 +316,10 @@ pub fn group(ones: &[One], limits: Limits, apart: &BTreeSet<(usize, usize)>, go:
         }
         let mut one = Part::default();
         one.take(i, &ones[i], true);
-        let best = parts.iter().enumerate().map(|(k, p)| (p.like(&one), k)).filter(|(l, k)| *l >= limits.surely && parts[*k].may(&one, apart) && parts[*k].gap(&one) < GAP).max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+        let best = parts.iter().enumerate().map(|(k, p)| (p.like(&one), k)).filter(|(l, k)| *l >= limits.surely && parts[*k].may(&one, apart) && parts[*k].gap(&one) < GAP).max_by(|a, b| {
+            // as like the one as the other: to whom there is more of, never by whose photo comes first
+            a.0.total_cmp(&b.0).then_with(|| parts[a.1].faces.len().cmp(&parts[b.1].faces.len())).then(b.1.cmp(&a.1))
+        });
         match best {
             Some((_, k)) => parts[k].take(i, &ones[i], true),
             None => parts.push(one),
