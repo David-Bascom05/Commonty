@@ -34,6 +34,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(not(target_os = "android"))]
+mod places;
 #[cfg(desktop)]
 mod print;
 mod smoke;

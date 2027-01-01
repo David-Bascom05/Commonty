@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod host;
 mod mic;
 #[cfg(target_os = "macos")]
@@ -64,7 +64,7 @@ struct Live {
     /// the person asked to pause the download: it stops at the next bytes, and what came is kept
     pause: Arc<std::sync::atomic::AtomicBool>,
     /// the shortcut's thread runs
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     hotkey: bool,
     /// open portal connections: dropped with the sitting, which ends what waits on them
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -83,7 +83,7 @@ struct Live {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     asked: u64,
     /// how often the app was turned on or off in this sitting (`shortcut`)
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     turns: u64,
     /// the last thing that went wrong with a recording started by the shortcut, with how long it is shown
     notice: Option<(u64, String)>,
@@ -357,7 +357,7 @@ fn notice_until(device: &Device, until: u64, message: String) {
 }
 
 /// Says what the shortcut is doing (`Live::hotkey_state`); a phone has none
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
 }
@@ -373,7 +373,7 @@ fn working(sitting: &Sitting) -> bool {
 }
 
 /// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn shortcut(device: &Device, run: fn(&Sitting)) {
     let Ok(s) = sitting(device) else { return };
     if s.memory(|l: &mut Live| on(device) && !std::mem::replace(&mut l.hotkey, true)) != Some(true) {
@@ -443,7 +443,7 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
 
 fn model_state(device: &Device) -> Result<Value, String> {
     // a phone has no engine to load one (core/ai/engine, `cpu_supported`): none is offered to download
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return Ok(json!({ "models": [] }));
     }
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
@@ -1042,7 +1042,7 @@ impl hooks::Service for Dictation {
     }
 
     fn switched(&self, device: &Device) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.turns += 1));
         if on(device) { begin(device) } else { end(device) }
     }
@@ -1062,7 +1062,7 @@ fn begin(device: &Device) {
     #[cfg(windows)]
     shortcut(device, windows::run);
     // a phone has no shortcut
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     let _ = device;
 }
 

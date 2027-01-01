@@ -194,6 +194,7 @@ crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
 crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
 crate::headless: pub fn on_hosted_runner(test: &str, runner: Option<OsString>) -> bool
+crate::headless: pub fn on_simulator(test: &str) -> bool
 crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
@@ -237,7 +238,8 @@ crate::monty: pub trait Answers: Generate
 crate::monty: pub trait Answers: Generate :: fn small(&self) -> bool
 crate::monty: pub trait Answers: Generate :: fn who(&self) -> By
 crate::monty: pub trait Answers: Generate :: fn why(&self) -> Option<String>
-crate::notes: pub fn begin(app: &tauri::AppHandle)
+crate::notes: #[cfg(not(target_os = "ios"))] pub fn begin(app: &tauri::AppHandle)
+crate::notes: #[cfg(target_os = "ios")] pub fn begin(_: &tauri::AppHandle)
 crate::opened: impl OfSitting for Read
 crate::opened: impl Write for UpTo
 crate::opened: pub fn git_part(ask: Ask, name: &str, shapes: bool, start: u64, len: u64) -> Result<Played, String>
@@ -281,6 +283,12 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::places: #[cfg(desktop)] impl Places for FileDialogBuilder<tauri::Wry>
+crate::places: #[cfg(not(desktop))] impl Places for FileDialogBuilder<tauri::Wry>
+crate::places: pub trait Places: Sized
+crate::places: pub trait Places: Sized :: fn folder(self) -> Result<Option<PathBuf>, String>
+crate::places: pub trait Places: Sized :: fn folders(self) -> Result<Vec<PathBuf>, String>
+crate::places: pub trait Places: Sized :: fn over(self, app: &tauri::AppHandle) -> Self
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits
@@ -393,7 +401,7 @@ crate::walk_movies: pub fn set(v: &Value)
 crate::walk_music: pub fn music(action: &Value) -> Result<Value, String>
 crate::walk_music: pub fn set(value: &Value)
 crate::walk_org: impl Records for Mem
-crate::walk_pages: #[cfg(not(target_os = "android"))] pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::walk_pages: #[cfg(desktop)] pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
 crate::walk_pages: pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn set(world: &Value)

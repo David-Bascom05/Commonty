@@ -19,6 +19,12 @@ pub fn on_hosted_runner(test: &str, runner: Option<OsString>) -> bool {
     test == "--door-test" && runner.is_some_and(|r| r == "github-hosted")
 }
 
+/// Whether this is an iPhone's simulator, which holds nobody's data: the walk
+/// runs there, and never in a build for an iPhone itself
+pub fn on_simulator(test: &str) -> bool {
+    test == "--walk" && cfg!(all(target_os = "ios", target_abi = "sim"))
+}
+
 /// The test asked for, if any
 pub fn wanted(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a.starts_with("--live-check")) {
@@ -134,11 +140,11 @@ pub fn isolate() -> Option<PathBuf> {
         std::process::exit(2);
     };
     if !cfg!(target_os = "linux") {
-        if !on_hosted_runner(test, std::env::var_os("RUNNER_ENVIRONMENT")) {
-            refuse("only on Linux, under Xvfb (--door-test also on a GitHub-hosted runner)".into());
+        if !on_simulator(test) && !on_hosted_runner(test, std::env::var_os("RUNNER_ENVIRONMENT")) {
+            refuse("only on Linux, under Xvfb, or in an iPhone simulator (--door-test also on a GitHub-hosted runner)".into());
         }
         let root = fresh_root().unwrap_or_else(|e| refuse(e));
-        eprintln!("{test}: on a hosted runner, data in {}", root.display());
+        eprintln!("{test}: on a runner or a simulator, data in {}", root.display());
         return Some(root);
     }
     let display = std::env::var("DISPLAY").unwrap_or_default();

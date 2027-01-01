@@ -1,0 +1,106 @@
+# The iPhone app (docs/design/app.md, "iPhone: the spec"): its crates looked at
+# on Linux for an iPhone and for the simulator, then the app built, opened and
+# walked in Apple's simulator, its pictures kept. No Apple account, no signing
+# identity. Started by a change to the app on the iPhone branches and by hand;
+# no required check, and no part of the merge queue
+name: iphone
+
+on:
+  push:
+    branches: ["claude/iphone-*"]
+    paths:
+      - "app/**"
+      - "core/**"
+      - "tests/iphone/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/iphone.yml"
+      - ".github/iphone-check.py"
+  workflow_dispatch:
+    inputs:
+      until:
+        description: "a step of the walk to stop after, for a look at one screen"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  crates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Each crate for an iPhone and for the simulator
+        run: python3 .github/iphone-check.py
+
+  simulator:
+    needs: [crates]
+    runs-on: macos-26
+    timeout-minutes: 90
+    # one Mac at a time for all the iPhone branches: others need them too
+    concurrency:
+      group: iphone-mac
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-ios-sim
+      - id: key
+        run: echo "key=iphone-${ImageOS}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'app/ios/build.py') }}" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: iphone-
+      - name: The app for the simulator
+        timeout-minutes: 60
+        run: python3 app/ios/build.py "$RUNNER_TEMP/app"
+      # the outside crates, once for each Cargo.lock: this branch's alone, as
+      # GitHub gives no other branch a branch's cache
+      - if: steps.kept.outputs.cache-hit != 'true' && startsWith(github.ref, 'refs/heads/claude/iphone-')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.key.outputs.key }}
+      - name: Opened and walked
+        timeout-minutes: 50
+        env:
+          UNTIL: ${{ inputs.until }}
+        run: |
+          [ -z "$UNTIL" ] || export WALK_UNTIL="$UNTIL"
+          python3 tests/iphone/simulator.py "$RUNNER_TEMP/app/Commonty.app" "$RUNNER_TEMP/pictures"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: iphone-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7

@@ -116,6 +116,12 @@ mod unix {
         Ok((cred.uid, cred.pid as u32))
     }
 
+    // no program but this app runs on an iPhone: whoever asks is refused
+    #[cfg(target_os = "ios")]
+    fn peer_of(_: &UnixStream) -> io::Result<(u32, u32)> {
+        Err(refused("an iPhone has no other programs"))
+    }
+
     #[cfg(target_os = "macos")]
     fn peer_of(s: &UnixStream) -> io::Result<(u32, u32)> {
         const SOL_LOCAL: libc::c_int = 0;

@@ -149,7 +149,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     needs_pin: true,
     needs_lock: false,
     joining: false,
-    camera: cfg!(target_os = "android"),
+    camera: cfg!(mobile),
     took: false,
     compared: false,
     tv: false,
@@ -251,7 +251,7 @@ fn status_now() -> Value {
         "filesAlone": if w.unlocked { 0 } else { w.files_alone },
         "appsAlone": if w.unlocked { 0 } else { w.apps_alone },
         "canScan": w.camera,
-        "gitReadOnly": cfg!(target_os = "android"),
+        "gitReadOnly": cfg!(mobile),
         "filesFolder": { "path": "/home/you/Commonty", "mounted": false, "problem": "no-fuse" },
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
@@ -637,7 +637,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
                 (Some("export_place" | "export"), Some(app)) => crate::walk_pages::export(app, &args["action"], spaces),
-                #[cfg(not(target_os = "android"))]
+                #[cfg(desktop)]
                 (Some("file_add"), Some(app)) => crate::walk_pages::add(app, &args["action"]),
                 _ => crate::walk_pages::pages(&args["action"], spaces),
             }
@@ -1211,7 +1211,9 @@ fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
     }
     #[cfg(target_os = "android")]
     let home = commonty_app_device::android::files_dir().ok_or("no folder of the app's")?.join("walk-home");
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    let home = std::env::temp_dir();
+    #[cfg(desktop)]
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let w = commonty_app_git::gitworld::World::at(&home.join("gitworld"), "david")?;
     Ok(WORLD_GIT.get_or_init(|| w))
@@ -5698,7 +5700,7 @@ fn phone() -> Vec<Step> {
 /// screens, and reading a new device's code with the camera. Every way in the
 /// computer's walk takes is taken here through the buttons a phone shows: it
 /// starts at scanning, and "Back to sign in" comes back there
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 fn android() -> Vec<Step> {
     let mut steps = vec![
         // a phone without a screen lock says so before any way in, and goes on by itself once it has one
@@ -5743,7 +5745,7 @@ fn android() -> Vec<Step> {
 }
 
 // the organisation steps (walk_org.rs), before the step named `at`
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str, &'static str)]) -> Vec<Step> {
     let i = steps.iter().position(|st| st.name == at).unwrap_or(steps.len());
     steps.splice(i..i, more.iter().map(|(n, a, e)| s(n, a, e)));
@@ -5751,7 +5753,7 @@ fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str
 }
 
 // where there is an X server to play them, the steps by hand
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn with_hands(steps: Vec<Step>) -> Vec<Step> {
     #[cfg(target_os = "linux")]
     return with_orgs(steps, "VideoOpen", HANDS_ON);
@@ -5759,12 +5761,12 @@ fn with_hands(steps: Vec<Step>) -> Vec<Step> {
     steps
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn desktop_all() -> Vec<Step> {
     player_part(in_sections(with_orgs(with_hands(desktop()), "OfflineLast", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP), &walk_player())
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn phone_all() -> Vec<Step> {
     player_part(in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE), &walk_player())
 }
@@ -5858,7 +5860,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// unset, the whole walk
 pub const SECTIONS: &[&str] = &["shell", "home", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "backups", "translate", "org"];
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Login", "shell"),
     ("Docs", "home"),
@@ -5887,7 +5889,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("TranslateHome", "translate"),
 ];
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneHome", "shell"),
     ("PhoneMail", "mail"),
@@ -5927,7 +5929,7 @@ fn chosen() -> Option<Vec<&'static str>> {
     Some(out)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &str)]) -> Vec<Step> {
     let chosen = chosen();
     let mut section = "shell";
@@ -5948,12 +5950,12 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
 /// film hangs the window"): `WALK_PLAYER=apart` leaves them out, `only` walks
 /// them, with the shell and Movies opened before them. Both together are the
 /// whole walk; unset, one window walks it.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn walk_player() -> String {
     std::env::var("WALK_PLAYER").unwrap_or_default()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn player_part(steps: Vec<Step>, part: &str) -> Vec<Step> {
     let players = |st: &Step| st.name.starts_with("Player");
     match part {
@@ -5972,24 +5974,24 @@ fn player_part(steps: Vec<Step>, part: &str) -> Vec<Step> {
 
 /// How many steps a whole walk reports
 fn total() -> usize {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     return android().len();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     return desktop_all().len() + phone_all().len();
 }
 
 // the window sizes every desktop screen is looked at in, beside the walk's
 // own: a big screen, smaller laptops, a window made narrow, a phone
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 // and three more for every step that ends with a Projects popup open: a
 // field ran past its popup's side at widths between the ones above
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const POPUP_SIZES: [(u32, u32); 3] = [(1600, 900), (900, 700), (411, 823)];
 // and three for Music's pages, which fill a big screen
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const WIDE_SIZES: [(u32, u32); 3] = [(1600, 900), (1920, 1080), (2560, 1440)];
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn projects_popup(st: &Step) -> bool {
     st.name.starts_with("Projects") && (st.expect.contains("=__w.popped(") || st.expect.contains(".c-veil .c-popup"))
 }
@@ -6049,7 +6051,7 @@ const CROP_MARKS: &str = r#"(async () => {
 })()"#;
 
 // the steps that show the photo editor's controls
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 const EDITOR: [&str; 14] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDial", "PhotoAdjust", "PhotoEditorBar", "PhotoFilters", "PhotoDropper", "PhotoMarkup", "PhotoMarkupMore", "PhotoMarkupTools", "PhotoColour", "PhotoTyping", "PhotoPicked"];
 
 // the window at `w`×`h`, then, once the page has that width and has laid
@@ -6078,7 +6080,22 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
     }
 }
 
+#[cfg_attr(all(target_os = "ios", not(target_abi = "sim")), allow(unused_variables))]
 pub(crate) fn shot(name: &str) {
+    // no program can be started on an iPhone: the picture is asked for by a
+    // file, which whoever drives the simulator takes away once it has it
+    // (tests/iphone/simulator.py)
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    if std::env::var_os("WALK_SHOT").is_some() {
+        let wanted = std::env::temp_dir().join("walk-shot");
+        if std::fs::write(wanted.with_extension("part"), name).and_then(|()| std::fs::rename(wanted.with_extension("part"), &wanted)).is_ok() {
+            let start = std::time::Instant::now();
+            while wanted.exists() && start.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
     }
@@ -6088,7 +6105,7 @@ pub(crate) fn shot(name: &str) {
 // (a relative import there resolves against about:blank): a step's imports
 // go through __w.import, which makes the address whole from the page's
 fn on_page(act: &str) -> std::borrow::Cow<'_, str> {
-    rewritten(act, cfg!(target_os = "android"))
+    rewritten(act, cfg!(mobile))
 }
 
 fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
@@ -6215,7 +6232,7 @@ pub fn run(app: tauri::AppHandle) {
                 shot(st.name);
                 // three more for a Projects popup, and a small laptop's window
                 // for the photo editor
-                #[cfg(not(target_os = "android"))]
+                #[cfg(desktop)]
                 let more: &[(u32, u32)] = if projects_popup(&st) {
                     &POPUP_SIZES
                 } else if matches!(st.name, "MusicWideHome" | "MusicWideRow" | "MusicWideRecord") {
@@ -6228,7 +6245,7 @@ pub fn run(app: tauri::AppHandle) {
                 } else {
                     &[]
                 };
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let more: &[(u32, u32)] = &[];
                 for &(sw, sh) in more.iter().chain(sizes) {
                     layout_at(&w, st.name, sw, sh, true);
@@ -6254,14 +6271,14 @@ pub fn run(app: tauri::AppHandle) {
                 }
             }
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(desktop)]
         {
             walk(desktop_all(), &SIZES, (1280, 800));
             let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
             std::thread::sleep(Duration::from_millis(800));
             walk(phone_all(), &[(390, 844)], (390, 844));
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         walk(android(), &[], (0, 0));
         // the fonts: each one loads, asked for by name. Not whether its face
         // happens to be loaded now: a style rebuild (a stylesheet change, or
@@ -6945,7 +6962,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     }
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, desktop))]
 mod sections {
     /// A way in that the computer's walk takes and the phone's does not would
     /// go unseen on the phone

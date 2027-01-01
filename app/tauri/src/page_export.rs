@@ -81,7 +81,7 @@ pub fn begins(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// It begins in `folder`, or in the person's documents, or at home
 #[cfg(not(target_os = "android"))]
 pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
-    use tauri::Manager;
+    use crate::places::Places;
     use tauri_plugin_dialog::DialogExt;
     let ending = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let kind = match ending.as_str() { "pdf" => "PDF", "html" => "Web page", _ => "Markdown" };
@@ -89,8 +89,7 @@ pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Resul
     if let Some(dir) = folder.filter(|d| d.is_dir()).or_else(|| begins(app)) {
         dialog = dialog.set_directory(dir);
     }
-    if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }
-    let Some(place) = dialog.blocking_save_file() else { return Ok(None) };
+    let Some(place) = dialog.over(app).blocking_save_file() else { return Ok(None) };
     let place = place.into_path().map_err(|e| format!("Nothing can be saved in that place: {e}"))?;
     Ok(Some(whole(place, &ending)))
 }

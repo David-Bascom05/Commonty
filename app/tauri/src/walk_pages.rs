@@ -117,7 +117,7 @@ static FILES: Mutex<Option<std::collections::HashMap<String, Vec<u8>>>> = Mutex:
 
 /// Files from this device in the walk, as commands.rs has it: the same dialog, the same reading.
 /// The one that is chosen (`pick`) is made here first
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
     use base64::Engine as _;
     let page = action["page"].as_str().unwrap_or_default();

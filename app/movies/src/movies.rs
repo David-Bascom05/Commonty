@@ -1243,7 +1243,7 @@ fn id_of<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
 
 /// The device's own name, for "stopped on the app on Linux".
 fn this_device() -> String {
-    let os = if cfg!(target_os = "android") { "Android" } else if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "a Mac" } else { "Linux" };
+    let os = if cfg!(target_os = "android") { "Android" } else if cfg!(target_os = "ios") { "an iPhone" } else if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "a Mac" } else { "Linux" };
     format!("the app on {os}")
 }
 
