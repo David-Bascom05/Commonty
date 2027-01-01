@@ -183,6 +183,16 @@ and app/photos/src/photos_copies.rs.
   program): `photos_copies::save(device, album, copies, picture)`. `picture` gives
   each as a JPEG. All of them are in the album when it returns, or none. It says
   each one's entry, and the entries of earlier pictures of the same photo there.
+- **It is drawn in one way**: `copies::drawn` (core/photos/store/src/copies.rs),
+  whatever brought the photo here.
+- **Save asks where** (photos.md, Saving an edit). Beside the library's own albums
+  the editor's menu names the shared ones the photo is in, where the person may
+  add, as they were last read: "In Lake, with family". Where one does not take the
+  copy, the copy is in the library all the same and the person is told why.
+- **Only in my library** holds for good. Each copy's short mark is kept as a family
+  library's are (`photos/given/`, under a name no library has), so that it goes
+  into none by itself, also once its original is deleted and it is a file of its
+  own that no edit shows to be a copy.
 - **Nothing is replaced.** The original, where it is in the album, stays, and so
   does an earlier picture, until somebody takes it out. An entry never changes:
   another edit is another entry. The same picture saved twice is one.
@@ -199,6 +209,15 @@ and app/photos/src/photos_copies.rs.
 | A member with all their device holds gets the original, or what a blur or a crop took away | the entry has the drawn file's keys alone, and the boxes grant that file's bundles alone; an edited photo's own files are refused at the one way in | `a_member_gets_the_drawn_picture_and_nothing_of_the_original` |
 | The file itself tells more than the picture | only what draws it is copied | `a_shared_picture_says_nothing_but_the_picture` |
 | A copy saved to the library alone is seen by others | no album is written; it does not go into the family library by itself | `a_member_gets_the_drawn_picture_and_nothing_of_the_original`, `an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is_hidden` |
+| A copy for the library alone goes into the family library once its original is gone | its mark, made with the copy | `from_save_to_what_the_other_member_gets` |
 | A save stops half way | files first, then the record, then all entries in one change; tried again it uses what is there | `a_save_that_stops_leaves_the_album_with_all_of_it_or_none` |
 | An entry tells that two albums have one photo, or its id in the library | its id is made with a key only the account has | `the_same_picture_is_one_entry_and_two_albums_cannot_tell_it_is_one_photo` |
 | An older app drops what a newer one keeps with it | fields it does not know are kept | `what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error` |
+
+Open:
+
+- A program (`photos.edit`, `to: album:<id>`) saves into the library's own albums
+  only. What lets one add to an album other people see is to be decided first.
+- A copy that is opened again is changed itself, and Save does not ask. Its earlier
+  picture stays in a shared album, and the new one goes there by Add photos.
+- Save names the organisation, not each person who sees the album.
