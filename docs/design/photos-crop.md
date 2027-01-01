@@ -25,7 +25,9 @@ degrees, Auto to within 0.5, and a photo without clear lines is left alone.
 
 - The lens is not read from the file: a photo is taken to be from a 26 mm one until
   its lines say otherwise.
-- The comparison on real photos is not done.
+- On real photos only seven of scikit-image's sample pictures were tried. Turned by 3 and
+  5 degrees, the three with clear lines come back by just that; a brick wall, two towers
+  and a page come out straight; the other four are left alone. More are wanted.
 
 ## Filters
 
@@ -82,5 +84,9 @@ colours.
 
 **Open**
 
-- The comparison on 50 real photos.
+- The comparison on 50 real photos. Four of scikit-image's sample pictures were looked at
+  with every look: skin, fur and an evening sky stay whole.
+- Curves of red, green and blue are drawn before Saturation, so a black and white photo
+  cannot be toned by them. Sepia keeps a little colour for that, and a preset's toned
+  black and white comes in grey.
 - Today's nine filters are still drawn for an edit that has one, and are not offered.
