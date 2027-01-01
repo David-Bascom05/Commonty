@@ -90,7 +90,7 @@ fn text(s: &str) -> Value {
 }
 /// 26 December 2026, noon
 pub(crate) const NOW: f64 = 46_382.5;
-fn file(b: &[u8], name: &str) -> String {
+pub(crate) fn file(b: &[u8], name: &str) -> String {
     Package::open(b.to_vec()).unwrap().text(name).unwrap()
 }
 const SHEET: &str = "xl/worksheets/sheet1.xml";
@@ -193,7 +193,7 @@ fn what_is_typed_is_what_excel_makes_of_it() {
         ("2026-12-24 18:30", number(day + 18.5 / 24.0), Some(22)), ("1.5.", text("1.5."), None), ("inf", text("inf"), None), ("nan", text("nan"), None), ("1-2-3-4", text("1-2-3-4"), None), ("may", text("may"), None),
     ] {
         let c = set(&mut b, 0, &[("G7", s)]).unwrap();
-        assert_eq!((value(&b, 0, "G7"), c.styles.first().map(|s| s.2)), (v, format), "{s}");
+        assert_eq!((value(&b, 0, "G7"), c.styles.first().and_then(|s| s.look.format)), (v, format), "{s}");
         b.undo();
     }
     // a cell of shares, of days, of words
@@ -213,7 +213,7 @@ fn what_is_typed_is_what_excel_makes_of_it() {
 fn a_day_in_a_plain_cell_gets_the_look_of_one() {
     let mut b = Book::open(budget()).unwrap();
     let c = set(&mut b, 0, &[("A3", "12/24/2026"), ("D1", "12/25/2026"), ("D2", "3%")]).unwrap();
-    assert_eq!(c.styles, [(5, 0, 14), (6, 0, 9)]);
+    assert_eq!(c.styles.iter().map(|s| (s.style, s.like, s.look.format)).collect::<Vec<_>>(), [(5, 0, Some(14)), (6, 0, Some(9))]);
     let new = b.save().unwrap();
     let styles = file(&new, "xl/styles.xml");
     assert!(styles.contains(r#"<cellXfs count="7">"#) && styles.contains(r#"<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>"#), "{styles}");
@@ -257,7 +257,7 @@ fn a_cell_that_can_t_be_changed_says_why_and_nothing_else_is() {
     let rels = r#"<Relationships xmlns="x"><Relationship Id="rId1" Type="http://x/table" Target="../tables/table1.xml"/></Relationships>"#;
     let one = BUDGET.replace("<f>SUM(B1:B3)</f>", r#"<f t="array" ref="B4:B4">SUM(B1:B3)</f>"#);
     let mut b = Book::open(book(&[("S", &one)], &[("xl/tables/table1.xml", table), ("xl/worksheets/_rels/sheet1.xml.rels", rels)], "")).unwrap();
-    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "joined")] {
+    for (at, why) in [("B4", "formula over several cells"), ("E1", "headings of a table"), ("B5", "merged")] {
         let no = set(&mut b, 0, &[("A9", "x"), (at, "1")]).unwrap_err();
         assert!(no.0.contains(why), "{at}: {no}");
     }
@@ -359,20 +359,155 @@ fn a_damaged_or_hostile_file_is_refused() {
     assert!(crate::formula::read(&"(".repeat(30_000), 0, 0).is_none() && crate::formula::read(&"-".repeat(30_000), 0, 0).is_none());
 }
 
+use crate::{Across, Area, Look, Numbers};
+fn dress(b: &mut Book, at: &str, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused> {
+    b.dress(0, Area::read(at).unwrap(), look, numbers, None, NOW)
+}
+const STYLES: &str = "xl/styles.xml";
+
+#[test]
+fn a_look_changes_only_the_look() {
+    let old = budget();
+    let mut b = Book::open(old.clone()).unwrap();
+    let bold = Look { bold: Some(true), ..Look::default() };
+    // words of which some look otherwise, a formula with its result, and a cell that isn't there
+    let c = dress(&mut b, "A2:C2", bold, None).unwrap();
+    assert_eq!((c.cells.len(), c.stale, c.unsaved), (3, 0, true));
+    dress(&mut b, "D9", Look { ground: Some(Some([255, 192, 0])), ..Look::default() }, None).unwrap();
+    let new = b.save().unwrap();
+    let (was, is) = (file(&old, SHEET), file(&new, SHEET));
+    assert_eq!(is, was.replace(r#"<c r="A2" t="s">"#, r#"<c r="A2" t="s" s="5">"#).replace(r#"<c r="B2">"#, r#"<c r="B2" s="5">"#).replace(r#"<c r="C2" s="1">"#, r#"<c r="C2" s="6">"#)
+        .replace("</sheetData>", r#"<row r="9"><c r="D9" s="7"/></row></sheetData>"#).replace("A1:C5", "A1:D9"));
+    let styles = file(&new, STYLES);
+    for part in [
+        r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+        r#"<fills count="3">"#, r#"<fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/><bgColor indexed="64"/></patternFill></fill></fills>"#,
+        r#"<cellXfs count="8">"#, r#"<xf numFmtId="9" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>"#, r#"fillId="2""#,
+    ] {
+        assert!(styles.contains(part), "{part} in {styles}");
+    }
+    let (was, is) = (Package::open(old.clone()).unwrap().packed(), Package::open(new).unwrap().packed());
+    assert!(was.iter().all(|(n, x)| n == SHEET || n == STYLES || is[n] == *x) && was.len() == is.len());
+    // taken back, the file is the one it was
+    b.undo();
+    b.undo();
+    assert!(!b.unsaved());
+    let back = Package::open(b.save().unwrap()).unwrap().packed();
+    assert_eq!(back, was);
+}
+
+#[test]
+fn a_look_on_a_look_is_one_and_can_be_taken_off() {
+    let mut b = Book::open(budget()).unwrap();
+    let look = |f: &dyn Fn(&mut Look)| { let mut l = Look::default(); f(&mut l); l };
+    dress(&mut b, "C4", look(&|l| l.bold = Some(true)), None).unwrap();
+    dress(&mut b, "C4", look(&|l| { l.italic = Some(true); l.under = Some(true); l.colour = Some(Some([192, 0, 0])) }), None).unwrap();
+    let c = dress(&mut b, "C4", look(&|l| { l.across = Some(Some(Across::Right)); l.bold = Some(false) }), None).unwrap();
+    assert_eq!((c.styles[0].like, c.styles[0].look.italic), (2, Some(true)));
+    let new = b.save().unwrap();
+    let styles = file(&new, STYLES);
+    // its parts in the order Excel wants, and the day it was stays one
+    assert!(styles.contains(r#"<font><i/><u/><sz val="11"/><color rgb="FFC00000"/><name val="Calibri"/></font>"#) && styles.contains(r#"<alignment horizontal="right"/></xf></cellXfs>"#), "{styles}");
+    // opened again and all taken off: no side, no colour
+    let mut b = Book::open(new).unwrap();
+    dress(&mut b, "C4", look(&|l| { l.italic = Some(false); l.under = Some(false); l.colour = Some(None); l.across = Some(None) }), None).unwrap();
+    let styles = file(&b.save().unwrap(), STYLES);
+    assert!(styles.contains(r#"<font><sz val="11"/><name val="Calibri"/></font></fonts>"#) && styles.contains("<alignment/></xf></cellXfs>"), "{styles}");
+    // a look it has already changes nothing
+    let had = b.unsaved();
+    assert!(dress(&mut b, "A1", Look::default(), Some(Numbers::General)).unwrap().cells.is_empty() && b.unsaved() == had);
+}
+
+#[test]
+fn numbers_are_written_as_picked_and_with_a_digit_more_or_fewer() {
+    let mut b = Book::open(budget()).unwrap();
+    let mut code = |at: &str, to: Numbers| dress(&mut b, at, Look::default(), Some(to)).unwrap().styles.first().map(|s| (s.look.format, s.code.clone()));
+    assert_eq!(code("B1", Numbers::Number), Some((Some(4), None)));
+    assert_eq!(code("B1", Numbers::More), Some((Some(165), Some("#,##0.000".into()))));
+    assert_eq!(code("B1", Numbers::Fewer), Some((Some(4), None)));
+    assert_eq!(code("B1", Numbers::Fewer), Some((Some(165 + 1), Some("#,##0.0".into()))));
+    assert_eq!(code("B1", Numbers::Fewer), Some((Some(3), None)));
+    assert_eq!(code("B1", Numbers::Fewer), None);
+    assert_eq!(code("B1", Numbers::Euros), Some((Some(167), Some(r##""€"#,##0.00"##.into()))));
+    assert_eq!(code("C1", Numbers::More), Some((Some(168), Some("0.0%".into()))));
+    // a day has no digits after a point
+    assert_eq!(code("C4", Numbers::More), None);
+    // one that is worked out keeps its result, and a formula reads the same number
+    assert_eq!((value(&b, 0, "B1"), value(&b, 0, "B4")), (number(1200.0), number(2000.0)));
+    let new = b.save().unwrap();
+    let styles = file(&new, STYLES);
+    assert!(styles.contains(r#"<numFmts count="5">"#) && styles.contains(r#"formatCode="&quot;€&quot;#,##0.00"/>"#), "{styles}");
+    // General goes on from what is seen
+    set(&mut b, 0, &[("E1", "3.14159")]).unwrap();
+    assert_eq!(dress(&mut b, "E1", Look::default(), Some(Numbers::Fewer)).unwrap().styles[0].code.as_deref(), Some("0.0000"));
+    for (from, more, to) in [(r"#,##0_);[Red]\(#,##0\)", true, r"#,##0.0_);[Red]\(#,##0.0\)"), (r#"0.0" a.0";-0.0"#, false, r#"0" a.0";-0"#), ("0.00E+00", true, "0.000E+00"), (r#"_-* #,##0.00\ "x"_-;_-* "-"??\ "x"_-"#, false, r#"_-* #,##0.0\ "x"_-;_-* "-"??\ "x"_-"#)] {
+        assert_eq!(crate::styles::decimals(from, more, 0).as_deref(), Some(to));
+    }
+    for none in ["# ?/?", "@", "h:mm", "0", "\"", "\\", "[", ";;;"] {
+        assert_eq!(crate::styles::decimals(none, false, 0), None, "{none}");
+    }
+}
+
+#[test]
+fn a_look_that_can_t_be_given_changes_nothing() {
+    let bold = Look { bold: Some(true), ..Look::default() };
+    let mut b = Book::open(book(&[("S", r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/>"#)], &[], "")).unwrap();
+    assert!(dress(&mut b, "A1", bold, None).unwrap_err().0.contains("protected") && !b.unsaved());
+    let mut b = Book::open(budget()).unwrap();
+    assert!(dress(&mut b, "A1:XFD1048576", bold, None).is_err() && b.dress(9, Area::read("A1").unwrap(), bold, None, None, NOW).is_err() && !b.unsaved());
+    // styles that miss what they name, are empty, or have a prefix
+    let main = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
+    for styles in [
+        format!(r#"<styleSheet {main}><fonts/><fills/><cellXfs><xf fontId="77" fillId="x"/></cellXfs></styleSheet>"#),
+        format!(r#"<styleSheet {main}><cellXfs><xf/></cellXfs></styleSheet>"#),
+        r#"<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:numFmts/><x:fonts><x:font/></x:fonts><x:fills/><x:cellXfs><x:xf/></x:cellXfs></x:styleSheet>"#.to_string(),
+        "<styleSheet/>".to_string(),
+    ] {
+        let mut b = Book::open(book(&[("S", "<sheetData/>")], &[(STYLES, &styles)], "")).unwrap();
+        if dress(&mut b, "A1", Look { ground: Some(Some([1, 2, 3])), ..bold }, Some(Numbers::Euros)).is_ok() {
+            // saved whole, or not at all
+            if let Ok(new) = b.save() {
+                assert!(file(&new, STYLES).contains("FF010203") && Book::open(new).is_ok());
+            }
+        }
+    }
+}
+
+#[test]
+fn libreoffice_shows_the_looks_that_were_saved() {
+    let mut b = Book::open(budget()).unwrap();
+    set(&mut b, 0, &[("E1", "7.5"), ("E2", "8")]).unwrap();
+    dress(&mut b, "E1", Look { bold: Some(true), italic: Some(true), under: Some(true), colour: Some(Some([192, 0, 0])), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), ..Look::default() }, Some(Numbers::Euros)).unwrap();
+    dress(&mut b, "E2", Look::default(), Some(Numbers::Percent)).unwrap();
+    let Some(html) = converted(&b.save().unwrap(), "html", "html") else { eprintln!("LibreOffice is not installed: not looked at"); return };
+    let html = html[0].to_lowercase();
+    let cell = html.split("<td").find(|c| c.contains("€7.50")).unwrap_or_else(|| panic!("{html}"));
+    for part in ["<b>", "<i>", "<u>", "#c00000", "#fff2b3", "center"] {
+        assert!(cell.contains(part), "{part} in {cell}");
+    }
+    assert!(html.contains("800.00%"), "{html}");
+}
+
 /// Each sheet as LibreOffice reads it, in lines of cells: the file opened in
 /// it, worked out anew and written as text. None where it is not installed
-fn libreoffice(file: &[u8], sheets: usize) -> Option<Vec<String>> {
+pub(crate) fn libreoffice(file: &[u8], sheets: usize) -> Option<Vec<String>> {
+    let all = converted(file, "csv:Text - txt - csv (StarCalc):124,34,76,1,,0,false,false,false,false,false,-1", "csv")?;
+    assert_eq!(all.len(), sheets);
+    Some(all)
+}
+// the file opened in LibreOffice and written as another kind
+pub(crate) fn converted(file: &[u8], to: &str, end: &str) -> Option<Vec<String>> {
     let program = std::env::var("PATH").ok()?.split(':').map(|d| std::path::Path::new(d).join("soffice")).find(|p| p.exists())?;
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().join("book.xlsx");
     std::fs::write(&at, file).unwrap();
     let out = std::process::Command::new(program)
         .arg(format!("-env:UserInstallation=file://{}/profile", dir.path().display()))
-        .args(["--headless", "--convert-to", "csv:Text - txt - csv (StarCalc):124,34,76,1,,0,false,false,false,false,false,-1", "--outdir"])
+        .args(["--headless", "--convert-to", to, "--outdir"])
         .arg(dir.path()).arg(&at).output().unwrap();
-    let mut all: Vec<_> = std::fs::read_dir(dir.path()).unwrap().filter_map(|f| f.ok().map(|f| f.path())).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect();
+    let mut all: Vec<_> = std::fs::read_dir(dir.path()).unwrap().filter_map(|f| f.ok().map(|f| f.path())).filter(|p| p.extension().is_some_and(|e| e == end)).collect();
     all.sort();
-    assert_eq!(all.len(), sheets, "LibreOffice did not open it: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!all.is_empty(), "LibreOffice did not open it: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     Some(all.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect())
 }
 
@@ -497,7 +632,7 @@ fn a_formula_is_typed_and_goes_on_being_worked_out() {
     assert_eq!((c.stale, value(&b, 0, "D1"), value(&b, 0, "D2"), value(&b, 0, "D5")), (0, number(8_000_000.0), text("Food & drink"), number(46_382.0)));
     assert_eq!((said(&b, "D1"), said(&b, "D2")), ("=SUM(B1:B2)*Next!A1".into(), "=XLOOKUP(800, B1:B2 ,A1:A2)".into()));
     // a day's look, and a percent's, from the cells it is made of
-    assert_eq!(c.styles.iter().map(|s| s.2).collect::<BTreeSet<_>>(), BTreeSet::from([9, 14, 164]));
+    assert_eq!(c.styles.iter().filter_map(|s| s.look.format).collect::<BTreeSet<_>>(), BTreeSet::from([9, 14, 164]));
     let day = b.sheets[0].style(3, 3);
     assert_eq!(b.styles.get(day).shape, crate::styles::Shape::Date);
     // typed again as it stands: nothing changes
@@ -800,4 +935,27 @@ fn a_hostile_formula_ends_and_takes_no_room() {
     assert_eq!((value(&b, 0, "C4"), value(&b, 0, "C17")), (number(1.0), Value::Error("#NUM!".into())));
     b.save().unwrap();
     assert!(t.elapsed() < std::time::Duration::from_secs(20), "{:?}", t.elapsed());
+}
+
+/// Looks given in real workbooks, saved, and opened again:
+/// SHEETS_REAL=<folder> cargo test --release -p commonty-sheets real_ -- --nocapture
+#[test]
+fn real_workbooks_take_looks_and_keep_the_rest() {
+    let Ok(dir) = std::env::var("SHEETS_REAL") else { return };
+    let (mut done, mut refused, mut odd) = (0, 0, 0);
+    for f in std::fs::read_dir(dir).unwrap().flatten() {
+        let Ok(mut b) = Book::open(std::fs::read(f.path()).unwrap_or_default()) else { continue };
+        // SHEETS_SIZE: with letters of another size too, for which the file is made anew
+        let look = Look { bold: Some(true), ground: Some(Some([255, 242, 179])), across: Some(Some(Across::Center)), size: std::env::var("SHEETS_SIZE").ok().map(|_| 36), ..Look::default() };
+        match b.dress(0, Area::read("A1:J20").unwrap(), look, Some(Numbers::Euros), Some(crate::Borders::All), NOW) {
+            Ok(c) => assert!(look.size.is_some() || (c.stale == 0 && !c.cells.is_empty())),
+            Err(e) => { println!("{}: {}", f.file_name().to_string_lossy(), e.0); refused += 1; continue }
+        }
+        match b.save() {
+            Ok(new) => { done += 1; if let Ok(to) = std::env::var("SHEETS_OUT") { std::fs::write(std::path::Path::new(&to).join(format!("{done}.xlsx")), new).unwrap() } }
+            Err(e) => { println!("ODD {}: {}", f.file_name().to_string_lossy(), e.0); odd += 1 }
+        }
+    }
+    println!("saved {done}, refused {refused}, not saved {odd}");
+    assert_eq!(odd, 0);
 }

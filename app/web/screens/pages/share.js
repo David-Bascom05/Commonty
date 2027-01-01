@@ -12,21 +12,21 @@ import { named } from "./people.js";
 const MAY = [{ value: "write", label: "Can edit" }, { value: "read", label: "Can view" }];
 
 // `has`: what `people` answered. ask(action), known(): the people of one's spaces,
-// needsPin(), copy(), done(answer, words): something changed, fail(e)
-export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, note }) {
+// needsPin(), copy(), done(answer, words): something changed, fail(e), later: waiting.js
+export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, note, later }) {
   const box = el("div", { className: "pshare" });
   const list = el("div", { className: "pwho" }), say = el("p", { className: "pshare-say", role: "alert", hidden: true });
   const pin = has.manage && needsPin() ? el("c-pin", { label: "Device PIN" }) : null;
   // the PIN stands here only while a change waits for it, which goes on as its last digit is typed
   const slot = el("div", { hidden: true }, pin);
-  let busy = false, waits = null;
+  let busy = false, held = null;
   pin?.addEventListener("input", () => {
-    if (!waits || !pin.complete) return;
-    const [action, words, button, then] = waits;
+    if (!held || !pin.complete) return;
+    const [action, words, button, then] = held;
     change(action, words, button, then);
   });
   const settled = () => {
-    waits = null;
+    held = null;
     slot.hidden = true;
     if (pin) pin.value = "";
   };
@@ -35,7 +35,7 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     if (busy) return;
     say.hidden = true;
     if (pin && !pin.complete) {
-      waits = [action, words, button, then];
+      held = [action, words, button, then];
       slot.hidden = false;
       pin.focus();
       return;
@@ -43,7 +43,12 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     busy = true;
     if (button) button.busy = true;
     try {
-      const now = await ask({ ...action, page, pin: pin?.value ?? null });
+      const all = { ...action, page, pin: pin?.value ?? null }, now = await ask(all);
+      if (now.waits) {
+        later.begin(page, action.name, all, words, now.waits);
+        then?.();
+        return;
+      }
       has = now;
       draw();
       then?.();
@@ -69,8 +74,11 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     });
     return el("div", { className: "pone", dataset: { key: p.key } }, icon("person", 16), el("span", { className: "pname", text: p.me ? `${p.name} (you)` : p.name }), may);
   };
-  const draw = () => list.replaceChildren(...has.people.map(row));
+  const waits = ({ who, said }) => el("div", { className: "pone pwaits" }, icon("person", 16), el("span", { className: "pname", text: who }, el("small", { role: "status", text: said })),
+    el("c-iconbutton", { icon: "x", size: "small", label: `Do not share with ${who}`, onclick: () => later.stop(page, who) }));
+  const draw = () => list.replaceChildren(...has.people.map(row), ...later.of(page).map(waits));
   draw();
+  later.watch(() => (box.isConnected ? draw() : false));
   if (has.manage) {
     const offers = el("div", { className: "poffers", hidden: true });
     const name = el("c-field", { label: "Username", placeholder: "Username", autocomplete: "off" });
@@ -84,7 +92,7 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
       offers.hidden = !l.length;
     };
     known().then((l) => { all = l; offer(); }, () => {}); // only the offers are missing then: any name can be typed
-    name.addEventListener("input", () => { say.hidden = true; if (waits) { settled(); draw(); } offer(); });
+    name.addEventListener("input", () => { say.hidden = true; if (held) { settled(); draw(); } offer(); });
     // Enter takes the first name offered, and the next one asks them in
     name.addEventListener("keydown", (e) => {
       const first = offers.hidden || !name.value.trim() ? null : offers.firstChild;

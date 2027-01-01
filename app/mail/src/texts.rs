@@ -7,6 +7,8 @@ use crate::asked::Asked;
 use commonty_app_device::device::Device;
 use commonty_app_device::shelf::{self, Kept, Shelf, Shelved};
 use commonty_app_device::sitting::OfSitting;
+use commonty_app_core::message::FILES;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -31,6 +33,8 @@ pub(crate) fn unknown<'a>(d: &Device, ids: impl Iterator<Item = &'a str>) -> Has
 pub(crate) fn add(d: &Device, read: &BTreeMap<String, String>) {
     let Some(s) = shelf::of::<Mail>(d) else { return };
     shelf::add::<Mail>(d, read.iter().filter(|(id, _)| !s.has(id)).map(|(id, text)| {
+        // the files' names first: a long text does not cut them off
+        let text = text.split_once(FILES).map_or(Cow::from(text), |(text, files)| format!("{files}\n{text}").into());
         let mut cut = text.len().min(LONGEST);
         while !text.is_char_boundary(cut) {
             cut -= 1;
@@ -42,6 +46,21 @@ pub(crate) fn add(d: &Device, read: &BTreeMap<String, String>) {
 /// Behind the window: the deleted messages' texts go
 pub(crate) fn tidy(d: &Device, deleted: &BTreeSet<String>) {
     shelf::tidy::<Mail>(d, &|id| deleted.contains(id));
+}
+
+/// Each text of those `wanted`, the last read first, until `take` says no
+pub(crate) fn each(d: &Device, wanted: &dyn Fn(&str) -> bool, take: &mut dyn FnMut(&str, &str) -> bool) {
+    let Some(shelf) = shelf::of::<Mail>(d) else { return };
+    let mut on = true;
+    for part in (0..shelf.parts()).rev() {
+        if on && shelf.ids_in(part).any(|id| wanted(id)) {
+            shelf.each(part, &mut |id, text| {
+                if on && wanted(id) {
+                    on = take(id, text);
+                }
+            });
+        }
+    }
 }
 
 /// This device is no longer the account's: the texts go, and their key

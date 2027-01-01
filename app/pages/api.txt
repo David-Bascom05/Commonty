@@ -61,6 +61,7 @@ crate::pages: pub use sync_::
 crate::pages::both: impl Pages
 crate::pages::both: impl There
 crate::pages::comments: impl Pages
+crate::pages::comments: impl Pages :: pub fn commented_elsewhere(&mut self, page: &str, device: DeviceKey, text: &str) -> Result<(), String>
 crate::pages::comments: impl Pages :: pub fn owned_by(&mut self, devices: Vec<DeviceKey>)
 crate::pages::comments: pub const MAX_COMMENT: usize
 crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
@@ -87,6 +88,7 @@ crate::pages::lines: impl Pages
 crate::pages::links: impl Pages
 crate::pages::moving: impl Pages
 crate::pages::rows: impl Pages
+crate::pages::stamps: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
@@ -100,11 +102,11 @@ crate::pages::sync_: impl Chain :: pub fn revoked_at(&self, d: &DeviceKey) -> Op
 crate::pages::sync_: impl Covered
 crate::pages::sync_: impl Covered :: pub fn proves(&self, me: &DeviceKey, read: &[Vec<u8>]) -> bool
 crate::pages::sync_: impl Pages
-crate::pages::sync_: impl Pages :: pub fn after_edit(&mut self, o: &mut dyn Objects, now_ms: u64) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn after_edit(&mut self, o: &mut dyn Objects) -> Result<(), String>
 crate::pages::sync_: impl Pages :: pub fn behind(&self) -> bool
 crate::pages::sync_: impl Pages :: pub fn caught_up(&mut self, o: &dyn Objects) -> bool
 crate::pages::sync_: impl Pages :: pub fn covered(&self, there: &BTreeSet<String>) -> Vec<Covered>
-crate::pages::sync_: impl Pages :: pub fn flush_if_due(&mut self, o: &mut dyn Objects, now_ms: u64, force: bool) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn keep_here(&mut self, o: &mut dyn Objects) -> Result<(), String>
 crate::pages::sync_: impl Pages :: pub fn let_go(&mut self, there: &BTreeSet<String>)
 crate::pages::sync_: impl Pages :: pub fn problems(&self) -> Vec<String>
 crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
@@ -121,6 +123,7 @@ crate::pages::sync_: impl Pages :: pub fn with_unsent(&self, waiting: &BTreeSet<
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
 crate::pages::sync_: pub fn parse_object(path: &str) -> Option<DeviceKey>
+crate::pages::sync_: pub fn signed_now(bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub struct Covered
 crate::pages::sync_: pub struct Covered :: pub gone: Vec<String>
 crate::pages::sync_: pub struct Covered :: pub proof: Vec<String>
@@ -132,6 +135,7 @@ crate::pages::sync_: pub trait Objects :: fn crowd(&self) -> Option<usize>
 crate::pages::sync_: pub trait Objects :: fn delete(&mut self, _path: &str) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn device(&self) -> DeviceKey
 crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
+crate::pages::sync_: pub trait Objects :: fn grow(&mut self, path: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::pages::sync_: pub trait Objects :: fn lines(&self) -> u64
@@ -140,6 +144,7 @@ crate::pages::sync_: pub trait Objects :: fn own(&self) -> Vec<DeviceKey>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
+crate::pages::sync_: pub trait Objects :: fn waiting(&mut self, paths: Vec<String>) -> HashSet<String>
 crate::pages::synced: impl Pages
 crate::pages::table: pub const MAX_CELLS: usize
 crate::pages::table: pub const NOTE: &str
@@ -151,6 +156,7 @@ crate::pages::whole: impl Pages :: pub fn versions(&self) -> Vec<(DocId, Vec<u8>
 crate::pages::whole: impl Pages :: pub fn whole(&self, page: &str) -> Result<Whole, String>
 crate::pages::whole: pub struct Late
 crate::pages::whole: pub struct Whole
+crate::pages::whose: impl Pages
 crate::pages::written: impl Pages
 crate::pages::written: impl Pages :: pub fn written_at_once(&mut self, db: &str, row: &str, column: &str, here: &Value, device: DeviceKey, there: &Value) -> Result<(), String>
 crate::pages_boxes: impl Objects for Boxes<'_>
@@ -161,8 +167,9 @@ crate::pages_boxes: pub fn own_devices(client: &Client) -> Vec<[u8; 32]>
 crate::pages_boxes: pub fn restored(b: &Boxes) -> Result<Pages, String>
 crate::pages_boxes: pub fn restored_in(dir: &Path, key: &dyn DeviceKey) -> Result<Pages, String>
 crate::pages_boxes: pub struct Boxes<'a>
-crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
+crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path
+crate::pages_boxes: pub struct Boxes<'a> :: pub saves: Arc<Folder>
 crate::pages_boxes: pub struct Boxes<'a> :: pub seal: Key
 crate::pages_boxes: pub struct Disk<'a>
 crate::pages_boxes: pub struct Disk<'a> :: pub device: [u8; 32]
@@ -219,3 +226,4 @@ crate::shared: impl Places
 crate::shared: impl Shelf for Content<'_>
 crate::shared: impl Stuck
 crate::shared::shared_files: impl Place
+crate::tell: impl Told

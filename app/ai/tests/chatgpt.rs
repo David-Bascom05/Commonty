@@ -398,7 +398,7 @@ fn unreadable(d: &Device) -> impl FnOnce() + Send + 'static {
         let me = d.with_client(|c| Ok(c.devices().into_iter().find(|x| x.3).unwrap().0)).unwrap();
         let name = format!("ai/chatgpt/{me:016x}");
         let on = d.saves("ai").read(&name).unwrap().map(|t| t.stamp);
-        d.saves("ai").save_now(&name, b"no json", on).unwrap();
+        d.saves("ai").save(&name, b"no json", on).unwrap();
     }
 }
 
@@ -513,7 +513,7 @@ fn two(tmp: &Path) -> (Device, String) {
     let its = format!("ai/chatgpt/{id:016x}");
     typed_elsewhere(&d, &its, &kept.bytes);
     // and this one has another
-    d.saves("ai").save_now(&mine, b"{}", Some(kept.stamp)).unwrap();
+    d.saves("ai").save(&mine, b"{}", Some(kept.stamp)).unwrap();
     signed_in(&d);
     assert_eq!(paths("/revoke"), 0);
     (d, its)
@@ -619,7 +619,7 @@ fn who_answers_as_monty_outlives_an_older_apps_settings_and_is_asked_for_when_un
     let r = ok(&d, json!({ "do": "set", "monty": { "routes": ["device"] } }));
     assert_eq!((&r["monty"]["pin"]["routes"], &r["monty"]["known"]), (&json!(["device"]), &json!(true)));
     let on = d.saves("ai").read("ai/settings").unwrap().map(|t| t.stamp);
-    d.saves("ai").save_now("ai/settings", br#"{"on":true,"where":"anywhere","services":{},"at":4000000000}"#, on).unwrap();
+    d.saves("ai").save("ai/settings", br#"{"on":true,"where":"anywhere","services":{},"at":4000000000}"#, on).unwrap();
     assert_eq!(by(&d), By::Device(None));
     // turned off and on again it is still his
     ok(&d, json!({ "do": "set", "on": false }));
@@ -627,7 +627,7 @@ fn who_answers_as_monty_outlives_an_older_apps_settings_and_is_asked_for_when_un
     assert_eq!(by(&d), By::Device(None));
     for bad in [&b"{"[..], b"{}", br#"{"pin":{"provider":"chatgpt"}}"#, br#"{"pin":{"routes":["later"]}}"#] {
         let on = d.saves("ai").read(CHOICE).unwrap().map(|t| t.stamp);
-        d.saves("ai").save_now(CHOICE, bad, on).unwrap();
+        d.saves("ai").save(CHOICE, bad, on).unwrap();
         assert_eq!(by(&d), By::Unread, "{}", String::from_utf8_lossy(bad));
         assert_eq!(ok(&d, json!({ "do": "state" }))["monty"], json!({ "pin": null, "known": false }));
     }

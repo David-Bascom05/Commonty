@@ -4,7 +4,7 @@ use crate::movies::{opened, Store, ME};
 use crate::prelude::*;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
-use commonty_app_device::testing::{again, until_whole, with_slow_box, Slow, PIN};
+use commonty_app_device::testing::{again, hold_client, second, until_whole, with_slow_box, Slow, PIN};
 use commonty_movies_store::{Adding, Movies};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -106,6 +106,23 @@ fn a_kept_film_plays_with_no_box_and_after_a_restart() {
     assert!(plays(&d, &video, 1), "after a restart");
 }
 
+// what the player waits out (video.js) and what it does not: a part no box
+// answered for, and a film that is not there
+#[test]
+fn a_part_no_box_answered_for_is_told_from_one_that_is_not_there() {
+    let (_tmp, d, slow) = home();
+    let (_, video) = add(&d, "Heat (1995).mp4", 2);
+    until_whole(&d);
+    let token = d.movies(&json!({ "do": "open" })).unwrap()["token"].as_str().unwrap().to_string();
+    let part = |v: &str| d.movie_bytes(&format!("/{token}/mv/{v}"), 0, 1 << 20).map(|_| ());
+    assert_eq!(part(&video), Ok(()));
+    let is = |e: Result<(), String>| commonty_app_device::away::is(&e.unwrap_err());
+    assert!(!is(part("0123456789abcdef0123456789abcdef")));
+    away(&d, &slow);
+    // when the call fails, and when the device then leaves the box alone
+    for _ in 0..3 { let e = part(&video); assert!(is(e.clone()), "{e:?}"); }
+}
+
 #[test]
 fn a_kept_season_takes_in_an_episode_added_later() {
     let (_tmp, d, slow) = home();
@@ -141,7 +158,7 @@ fn a_download_of_before_is_taken_over_and_plays_all_the_while() {
     crate::movies_here::take_over(&d).unwrap();
     assert!(old(&d) && plays(&d, &video, 1), "its old parts stay until all of it is kept");
     // the box is back
-    slow.off(false);
+    slow.back();
     d.here_soon();
     until("all of it here", || { d.here_soon(); whole(&d, &id, 1) });
     crate::movies_here::take_over(&d).unwrap();
@@ -185,4 +202,75 @@ fn a_library_not_read_yet_lets_go_of_nothing() {
     commonty_movies_store::Blobs::put(&Store(&d), "movies/v/0123456789abcdef0123456789abcdef", b"{}").unwrap();
     assert!(crate::movies_here::kept_files(&d, "f/0123456789abcdef0123456789abcdef").is_err());
     assert_eq!(crate::movies_here::kept_files(&d, "nothing").unwrap(), None);
+}
+
+// what waits here is in storage, and storage is what the box has; a box that was
+// away is asked again only after a moment
+fn synced(d: &Device) {
+    until("a whole sync with nothing waiting", || d.send_now(Duration::from_secs(1)).is_ok() && d.saves_waiting().is_empty() && d.sync_whole() == Ok(true));
+}
+
+// Deleted for good on another device while a person renames it here: the change
+// still waits on this device or is in its storage, and the film comes back on
+// both; what the app writes itself brings nothing back; with the file gone the
+// entry goes, and that is said until the page showed it
+#[test]
+fn a_film_deleted_elsewhere_and_changed_here() {
+    // each waits for its own box now and then: side by side
+    std::thread::scope(|s| {
+        for waits in [true, false] {
+            for (person, file) in [(true, true), (true, false), (false, true)] { s.spawn(move || deleted_elsewhere(waits, person, file)); }
+        }
+    });
+}
+
+fn deleted_elsewhere(waits: bool, person: bool, file: bool) {
+    let case = format!("still waiting {waits}, a person's {person}, its file there {file}");
+    let (tmp, d, slow) = home();
+    let (title, video) = add(&d, "Alien (1979).mp4", 1);
+    until_whole(&d);
+    let (t, v) = (format!("movies/t/{title}"), format!("movies/v/{video}"));
+    let mut other = second(&d, &tmp.path().join("other"), &slow);
+    other.sync().unwrap();
+    let change = || with(&d, |m, b| if person { m.change_title(b, &title, |t| t.name = "Another".into()).unwrap() } else { m.set_still(b, &title, "still").unwrap() });
+    slow.off(true);
+    let held = waits.then(|| hold_client(&d));
+    change();
+    assert_eq!(!d.saves_waiting().is_empty(), waits, "{case}");
+    slow.back();
+    // Trash emptied there, as Movies does it
+    for name in [&v, &t] {
+        let mut r: Value = serde_json::from_slice(&other.get(name).unwrap()).unwrap();
+        r["trashed"] = json!(200);
+        other.put(name, &serde_json::to_vec(&r).unwrap()).unwrap();
+        other.delete(name).unwrap();
+    }
+    if !file { for l in other.list().into_iter().filter(|l| l.path.starts_with("movies/o/")) { other.delete(&l.path).unwrap(); } }
+    other.sync().unwrap();
+    drop(held);
+    // the deletion comes first, and only then is what waits given to storage
+    until("the deletion is here", || d.sync_whole() == Ok(true) && !d.with_client(|c| Ok(c.list().iter().any(|l| l.path == v))).unwrap());
+    assert_eq!(!d.saves_waiting().is_empty(), waits, "{case}");
+    let sends = std::thread::spawn({ let d = d.clone(); move || d.upload_loop() });
+    synced(&d);
+    let mut said = 0;
+    let mut shown = Value::Null;
+    for _ in 0..3 {
+        shown = d.movies(&json!({ "do": "refresh" })).unwrap();
+        if shown["gone"] == json!(["Another"]) {
+            said += 1;
+            d.movies(&json!({ "do": "goneSaid" })).unwrap();
+        }
+        synced(&d);
+        other.sync().unwrap();
+    }
+    let back = person && file;
+    assert_eq!(shown["titles"][&title]["name"].as_str(), back.then_some("Another"), "{case}");
+    assert_eq!(said, usize::from(person && !file), "{case}: said once");
+    for name in [&t, &v] {
+        assert_eq!(other.list().iter().any(|l| l.path == *name), back, "{case}: {name} on the other device");
+    }
+    if back { assert!(plays(&d, &video, 1), "{case}"); }
+    d.lock(Why::Asked);
+    sends.join().unwrap();
 }

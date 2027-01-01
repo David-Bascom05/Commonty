@@ -20,6 +20,7 @@ struct World {
     folders: Vec<String>,
     schedule: Value,
     job: Option<Value>,
+    off: bool,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -56,6 +57,7 @@ fn seeded() -> std::sync::MutexGuard<'static, Option<World>> {
             folders: vec!["C:\\Users\\David\\Documents".into(), "C:\\Users\\David\\Pictures".into(), "D:\\Projects".into()],
             schedule: json!({ "on": false, "freq": "weekly", "day": 6, "hour": 2, "tzMinutes": 0 }),
             job: None,
+            off: false,
         });
     }
     w
@@ -86,6 +88,7 @@ fn view(w: &World) -> Value {
         "deleted": w.deleted,
         "job": w.job,
         "reading": false,
+        "off": w.off && w.folders.is_empty(),
     })
 }
 
@@ -105,8 +108,12 @@ fn names(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-/// `walk-world`'s `backupsFolders`: the folders chosen on this computer
+/// `walk-world`'s `backupsFolders`: the folders chosen on this computer;
+/// `backupsOff`: it backed up before it was set up again, and nothing went along
 pub(crate) fn world(v: &Value) {
+    if let (Some(off), Some(w)) = (v["backupsOff"].as_bool(), seeded().as_mut()) {
+        w.off = off;
+    }
     if let Some(list) = v["backupsFolders"].as_array() {
         if let Some(w) = seeded().as_mut() {
             w.folders = list.iter().filter_map(|x| x.as_str().map(String::from)).collect();

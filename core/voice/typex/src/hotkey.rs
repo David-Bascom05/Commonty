@@ -166,6 +166,22 @@ impl Hotkey {
     }
 }
 
+/// The next press or release of any of these, by its place among them, or None after `wait`.
+pub fn next_of(keys: &mut [&mut Hotkey], wait: Duration) -> Option<(usize, Edge)> {
+    let end = Instant::now() + wait;
+    loop {
+        for (i, k) in keys.iter_mut().enumerate() {
+            if let Some(e) = k.next(Duration::ZERO) {
+                return Some((i, e));
+            }
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 impl Drop for Hotkey {
     fn drop(&mut self) {
         let _x = crate::xlock();

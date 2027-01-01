@@ -5,7 +5,7 @@ pub use upload::{Prepared, Upload};
 mod memo;
 #[path = "take.rs"]
 mod take;
-pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
+pub use take::{take_reader, take_reader_on, take_reader_so_far, Held, SoFar, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -34,7 +34,7 @@ mod based;
 mod listed;
 #[path = "last_word.rs"]
 mod last_word;
-pub use based::safe_name;
+pub use based::{safe_name, Saved};
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
@@ -64,6 +64,7 @@ use crate::erasure;
 use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::sent;
 use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
@@ -4404,7 +4405,7 @@ impl Client {
             parent,
             content,
             size,
-            time: if let Base::Late(made) = base { made } else { self.now() },
+            time: self.time_for(path, parent, base, &[]),
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -4426,16 +4427,22 @@ impl Client {
         }
     }
 
+    // whether `id` is a deletion of `path` that nothing replaced
+    fn is_deletion(&self, path: &str, id: VersionId) -> bool {
+        !self.cat.index.versions.is_replaced(&id) && self.cat.index.versions.iter().any(|v| v.id == id && v.deleted && v.path == path.as_bytes())
+    }
+
     /// `data` saved at `path` on `base` (the version it was made from, none
     /// for a new file), taking the place of the conflict copies in `over`,
     /// all in one commit: a crash leaves all of it or none. Refused if `base`
     /// is no longer the path's version or one of `over` is no longer live.
     /// The deletes of `over` follow the save's id one by one, which is how
-    /// `merged` knows later what the save was made from
+    /// `merged` knows later what the save was made from. One of `over` may be
+    /// a deletion of the path that nothing replaced yet: known of from here on
     pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
         let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
-        if live.first().copied() != base || over.iter().any(|o| !live.contains(o) || Some(*o) == base) {
+        if live.first().copied() != base || over.iter().any(|o| !(live.contains(o) || self.is_deletion(&path, *o)) || Some(*o) == base) {
             return Err(Error::Refused(format!("{path} changed while it was being merged")));
         }
         let cuts = pipeline::cut(data);
@@ -4447,6 +4454,14 @@ impl Client {
         };
         let refs = self.append_chunks(prepared)?;
         let time = self.now();
+        let done = self.commit_over(&path, refs, data.len() as u64, base, time, over);
+        self.unpin(&ids);
+        done
+    }
+
+    // a version and the deletes of what it took the place of, in one commit
+    // and at one time, one by one after it (merged.rs, `History`)
+    pub(super) fn commit_over(&mut self, path: &str, refs: Vec<ChunkRef>, size: u64, parent: Option<VersionId>, time: u64, over: &[VersionId]) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs.into());
@@ -4454,9 +4469,9 @@ impl Client {
         let mut new = vec![Version {
             id,
             path: path.as_bytes().to_vec(),
-            parent: base,
+            parent,
             content,
-            size: data.len() as u64,
+            size,
             time,
             deleted: false,
         }];
@@ -4482,9 +4497,7 @@ impl Client {
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_new(&ids_new);
-        self.unpin(&ids);
-        done.map(|()| id)
+        self.commit_new(&ids_new).map(|()| id)
     }
 
     /// The live versions at exactly `path`: the one that holds the name
@@ -4529,6 +4542,18 @@ impl Client {
             }
         }
         deleted.difference(&live).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
+    }
+
+    // the paths under `prefix` with both a version that stands and a deletion
+    // nothing replaced (merged.rs, `outlived`)
+    pub(crate) fn outlived_under(&self, prefix: &str) -> BTreeSet<String> {
+        let (mut deleted, mut live) = (BTreeSet::new(), BTreeSet::new());
+        for v in &self.cat.index.versions {
+            if v.path.starts_with(prefix.as_bytes()) && !self.cat.index.versions.is_replaced(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id) {
+                if v.deleted { &mut deleted } else { &mut live }.insert(v.path.as_slice());
+            }
+        }
+        deleted.intersection(&live).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
     }
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {

@@ -29,6 +29,9 @@ export function dayFrom(days, now = new Date()) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
+// the Monday of this week: a first cycle that starts there is under way at once
+export const thisMonday = (now = new Date()) => dayFrom(-((now.getDay() + 6) % 7), now);
+
 // ---- the marks ----
 
 // `later`: a second or third status of work under way is further round
@@ -64,7 +67,7 @@ function days(now) {
 
 // ---- the properties ----
 // `key`: its field; `hot`: the key that opens it; `mark(m, v)`, `word(m, v)`:
-// how a value looks and what it says ("" for none; `short`: beside the mark); `items(m, r)`: its list
+// how a value looks and what it says ("" for none; `short`: beside the mark; `few`: in a row); `items(m, r)`: its list
 export const SYMBOLS = {
   Status: { key: "status", hot: "S", mark: (m, v) => markOfStatus(m, statusOf(m, v)), word: (m, v) => statusOf(m, v)?.name ?? "",
     items: (m) => m.statuses.map((s) => ({ value: s.id, label: s.name, mark: () => markOfStatus(m, s) })) },
@@ -78,7 +81,7 @@ export const SYMBOLS = {
     items: (m) => [{ value: null, label: "No project", icon: "minus" }, ...m.projects.map((p) => ({ value: p.id, label: p.name, icon: projectIcon(p) }))] },
   Milestone: { key: "milestone", mark: () => icon("milestone", 16), word: (m, v) => nameIn(m?.milestones, v),
     items: (m, r) => [{ value: null, label: "No milestone", icon: "minus" }, ...m.milestones.filter((x) => x.project === r?.project).map((x) => ({ value: x.id, label: x.name, icon: "milestone", hint: x.date ? shortDate(x.date) : undefined }))] },
-  Cycle: { key: "cycle", mark: () => icon("cycle", 16), word: (m, v) => { const c = m?.cycles.find((x) => x.id === v); return c ? `Cycle ${c.number}` : ""; },
+  Cycle: { key: "cycle", mark: () => icon("cycle", 16), word: (m, v) => { const c = m?.cycles.find((x) => x.id === v); return c ? `Cycle ${c.number}` : ""; }, few: (m, v) => String(m.cycles.find((x) => x.id === v).number),
     items: (m) => [{ value: null, label: "No cycle", icon: "minus" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number}`, icon: "cycle", hint: c.start && c.end ? `${shortDate(c.start)} to ${shortDate(c.end)}` : undefined }))] },
   Estimate: { key: "estimate", hot: "E", mark: () => icon("estimate", 16), word: (m, v) => (v === null || v === undefined ? "" : m?.scale.find((s) => s.value === v)?.word ?? String(v)),
     items: (m) => [{ value: null, label: "No estimate", icon: "minus" }, ...m.scale.map((s) => ({ value: s.value, label: s.word, icon: "estimate" }))] },
@@ -109,7 +112,8 @@ export const PROJECT_SYMBOLS = {
 export const itemsOf = (p, m, r) => digits(p.items(m, r));
 
 // The symbol of one property. `words`: "set" says a value beside the mark,
-// "always" the property's name where there is none, "" nothing. `still`: shown,
+// "few" the least that says it, "always" the property's name where there is
+// none, "" nothing. `still`: shown,
 // not pressed. `of`: what several issues have ({ value }, or { values } where
 // they differ, or labels some have). Its name and its tooltip say all of it,
 // whatever is seen
@@ -129,7 +133,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.ariaLabel = `${name}: ${word || "none"}`;
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
-  else b.replaceChildren(p.mark(m, value), ...(words && word ? [p.short?.(m, value) ?? word].filter(Boolean).map((text) => el("span", { className: "w", text })) : words === "always" ? [el("span", { className: "w", text: name })] : []));
+  else b.replaceChildren(p.mark(m, value), ...(words && word ? [(words === "few" ? p.few : p.short)?.(m, value) ?? word].filter(Boolean).map((text) => el("span", { className: "w", text })) : words === "always" ? [el("span", { className: "w", text: name })] : []));
 }
 
 // up to three that look different: a day's is a calendar, whichever day

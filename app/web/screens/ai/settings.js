@@ -8,7 +8,8 @@
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { fail, size, toast, when } from "../../app.js";
-import { ai, answerers, ask, loadChats, loadState, boxes, localModels, montyPin, montyValue, readyBox, readyModel, setMonty } from "./state.js";
+import { memoryRows } from "./memory.js";
+import { APPS, ai, answerers, ask, loadChats, loadState, boxes, localModels, montyPin, montyValue, mayGo, readyBox, readyModel, setMonty, setThings } from "./state.js";
 
 const reload = () => loadState().then(() => ai.draw?.()).catch(fail);
 const act = (p) => p.then(reload).catch(fail);
@@ -195,6 +196,14 @@ function montyRow() {
   return el("c-row", { icon: "spark", title: "Monty answers with", meta: "A provider or ChatGPT gets your question, the conversation and the app's name", end: sel });
 }
 
+// Which of the person's own things a chat may look in, and who may be given what it finds
+function thingsRow([app, { name, icon }]) {
+  const sel = el("c-select", { className: "ai-monty", label: `${name} in a chat`, bare: true, size: "small", value: mayGo(app),
+    options: [{ value: "off", label: "Off" }, { value: "own", label: "Your devices and boxes" }, { value: "all", label: "Providers and ChatGPT too" }] });
+  sel.onchange = () => act(setThings(app, sel.value));
+  return el("c-row", { icon, title: name, end: sel });
+}
+
 const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close });
 
 // what a subscription is called, for who would expect it to answer here
@@ -267,12 +276,14 @@ function toggle(label, on, change) {
 function sections() {
   const s = ai.state;
   const ask1 = (title, text, yes, onyes) => confirmPopup({ title, text, yes, onyes: () => onyes().then(reload) });
-  const keys = s.keys.map((k) => rowOf({ icon: "key", title: k.name, meta: `${k.providerName} · …${k.last4}`,
+  const keys = s.keys.map((k) => rowOf({ icon: "recovery", title: k.name, meta: `${k.providerName} · …${k.last4}`,
     action: "Remove", onaction: () => ask1(`Remove ${k.name}?`, "Chats that use it wait until another model is picked.", "Remove", () => ask({ do: "removeKey", id: k.id })) }));
   const programs = s.apps.map((a) => rowOf({ icon: "code", title: a.name, meta: a.lastUsed ? `Used ${when(a.lastUsed)}` : "Not used yet",
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) }), ai.state.settings.on ? montyRow() : null),
+    s.settings.on ? section("Your own things in a chat", ...Object.entries(APPS).map(thingsRow)) : null,
+    s.settings.on ? section("Memory", ...memoryRows()) : null,
     boxes().length ? section("Models on your boxes", ...boxes().flatMap(boxRows).filter(Boolean)) : null,
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
     section("ChatGPT plan", chatgptRow(), ...chatgptLeft()),
@@ -297,7 +308,7 @@ export const aiSettings = (sidebar) => ({
       if (what === "download") { for (const r of rows) r.progress(); return; }
       const all = sections();
       const at = page.querySelector(".ai-scroll")?.scrollTop ?? 0;
-      page.replaceChildren(sidebar("settings", null), el("main", { className: "ai-main" }, el("div", { className: "ai-scroll" }, el("div", { className: "ai-column" }, ...all))));
+      page.replaceChildren(sidebar("settings", null), el("main", { className: "ai-main ai-set" }, el("div", { className: "ai-scroll" }, el("c-sections", {}, ...all))));
       page.querySelector(".ai-scroll").scrollTop = at;
       rows = [...page.querySelectorAll(".ai-model")];
     };

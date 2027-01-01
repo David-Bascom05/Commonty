@@ -11,8 +11,9 @@ const COLOURS = { red: ["Red", "#C0392B"], amber: ["Amber", "#A86A10"], green: [
 
 // `view.labels`: those there are, in order; `view.colours`: by label; `at()`:
 // the one shown; `show(label)`; `opens(button, items, more)`: a menu; `drawn()`:
-// everything that shows a colour or the order, drawn again; `load()`
-export function labels({ view, at, show, opens, drawn, load }) {
+// everything that shows a colour or the order, drawn again; `load()`;
+// `folded(part)`: whether that part of the column is folded away
+export function labels({ view, at, show, opens, drawn, load, folded }) {
   const tint = (label) => COLOURS[view.colours[label]]?.[1];
   // saved one after another behind the window; what the list says of them
   // meanwhile is from before
@@ -50,9 +51,9 @@ export function labels({ view, at, show, opens, drawn, load }) {
       { label: "Move down", disabled: i === view.labels.size - 1, onpick: () => step(label, 1) }];
   };
 
-  const column = (item) => {
+  const column = (item, head) => {
     if (!view.labels.size) return [];
-    const lines = el("div", { className: "label-lines" }, ...[...view.labels].map((label) => {
+    const lines = el("div", { className: "label-lines" }, ...[...view.labels].filter((label) => !folded("Labels") || at() === label).map((label) => {
       const row = item(label, "label", at() === label, () => show(label), 0, "small");
       row.querySelector(".icon").style.color = tint(label) ?? "";
       const more = el("c-iconbutton", { icon: "more", label: `${label}: colour and place`, size: "small", onclick: () => opens(more, manage(label), { label, align: "end" }) });
@@ -61,8 +62,8 @@ export function labels({ view, at, show, opens, drawn, load }) {
       line.addEventListener("contextmenu", (e) => { e.preventDefault(); opens(more, manage(label), { label, at: { x: e.clientX, y: e.clientY } }); });
       return line;
     }));
-    arrange(lines, placed);
-    return [el("div", { className: "rule" }), el("span", { className: "head", text: "Labels" }), lines];
+    if (!folded("Labels")) arrange(lines, placed);
+    return [el("div", { className: "rule" }), head("Labels"), lines];
   };
 
   // on a phone, in the menu over the list; `button`: what that menu opens from

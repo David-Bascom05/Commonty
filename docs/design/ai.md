@@ -538,12 +538,59 @@ clear(slot)         drop a slot's cache before another session uses it
   to one before Send.
 - Each answer streams in and ends with its provenance line. Tapping it
   shows the full record.
-- Attach pictures and files from the device or from Files. Pictures go to
-  a vision model; PDFs and text files are read on the device (text
-  extracted there) and sent as text. A file over the route's context limit
-  is cut to its most relevant parts by the same picker as Your data.
+- Pictures are attached for a provider's model, and files for any (Files in a
+  chat).
 - Regenerate, edit a message and branch, copy, stop.
 - A chat can be pinned to a model, a route or a provider.
+
+### Projects
+
+Built (`core/ai/core/src/project.rs`, `app/ai/src/projects.rs`): chats with the
+same instructions and files.
+
+- A project is `ai/projects/<id>/about` (its name and the instructions, 8,000
+  characters at most) and a record for each of up to ten files, their words
+  only, read on this device as a chat's files are. Two devices adding files at
+  once lose none.
+- A chat keeps its project's id. The instructions go first, as the system
+  message, and the files with the chat's first question, to whoever answers;
+  the page says so. A model on the person's own hardware is given the parts
+  that fit the question, as with a chat's own files. A change counts from the
+  next question, in chats already begun too, and so does putting a chat into a
+  project or taking it out.
+- Deleting one takes its records from storage as a chat's are, and leaves its
+  chats, which go on without it. One that cannot be read refuses the question
+  before it is kept; one not here yet, its chat being quicker, is passed over.
+- An answer keeps which project it was given and whether its instructions, its
+  files or both, by the name it had then (`projects` of its record). Under the
+  answer stands "Used the instructions of Shelf", its name opening the project while
+  it is there, and the share window says it too. It is not among the apps that
+  decide where an answer may go: a project is for whoever answers its chats.
+- Monty is given none of it.
+
+### Memory
+
+Built (`core/ai/core/src/memory.rs`, `app/ai/src/memory.rs`): what the person
+asked to have remembered, for every chat.
+
+- **Nothing is added by itself.** A line is written in the settings, or taken
+  from a question of the person's own with "Remember this", where its words can
+  be changed first. 300 characters, 40 lines.
+- **Off until turned on**, for the person's own devices and boxes, or for
+  providers and ChatGPT too (`memory` among the services in `ai/settings`).
+- **Shown before it is sent.** Beside a question stand the lines that would go
+  with it, whole, until each has gone once; then how many, and all of them at
+  a press. The app holds to it: a line goes only if the page named it in the
+  very words it has here, which another device may have just changed. New words of a line are shown anew. A chat can leave them out.
+- They go after a project's instructions, in the system message, told as what
+  the person asked to have remembered. A model on the person's own hardware is
+  given the newest 2,000 characters.
+- An answer made with them can say them again, so it goes only where they may,
+  as one made from the person's things does. A web search leaves both in: they
+  are the person's own words, as the chat is.
+- Each line is a record, `ai/memory/<id>`: deleted, it goes from storage with
+  every version of it, as a chat does.
+- Monty has a memory of his own (monty.md) and is given none of this.
 
 ### History
 
@@ -559,7 +606,77 @@ clear(slot)         drop a slot's cache before another session uses it
   as with anything deleted, and the page says so.
 - Nothing about a chat is kept on any box or helper that ran it.
 
+### Files in a chat
+
+The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
+code of any kind, up to 32 MB each and ten a message; and pictures, below. Files
+dropped on the window go the same way. Built
+(`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
+
+- **Read on this device.** Only the words of a file go on, never the file:
+  a PDF's by the shared PDF reader, page by page; a Word file's with its
+  headings, lists and tables; an Excel file's cells sheet by sheet, dates as
+  dates. The first 400,000 characters are kept, and the chip says so. A PDF
+  with a password and Office's old formats are said, and not read.
+- **Pictures** (PNG, JPEG, WebP, GIF, also pasted) go themselves, and only to
+  a provider asked with a key. The page draws each anew first, at most 2048
+  dots long: where and with what it was taken stays on the device. Of a PDF
+  that is only pictures of pages the first ten go, drawn here. At most twenty
+  pictures and 12 MB a message.
+- **Whom it goes to is said before it is sent**, above the composer: the
+  provider, how many pictures and files, and that they go with later questions
+  too. When another provider is picked for the chat, what was given before is
+  said again, as it goes there with the next question.
+- What came into a chat after a provider's last answer there is new to it, and is
+  said again when the person goes back to it (`newTo`).
+- **ChatGPT, this device's model and a box take no pictures.** A chat that has
+  some goes on with them: they are told only that a picture was there.
+- **Hostile input**: each part of a Word or Excel file is unpacked up to 64
+  MB, no entity is looked up, no address in it is followed.
+- **Kept with the message**, sealed as the chat is, in a field beside its
+  words: an older app shows the message without them.
+- **To a provider or ChatGPT** all of it goes, with every later question of
+  that chat, as they keep nothing. They get the file's name too.
+- **A model on the member's own hardware** gets 4,000 tokens of files at most:
+  without a graphics card a page takes seconds to read. A longer one is cut
+  into parts of some 1,000 characters; those with the question's words go
+  first, then its start. What a message was given stays the same as the chat
+  goes on, so that it is not read again, and a later question brings the parts
+  that fit it. The chat says so under the file.
+- What goes whole is read by this device's model as soon as it is attached.
+- Files are framed as material and cannot end their frame.
+- Not yet: picking one from Files, PowerPoint, the pictured pages of a PDF
+  that has words too.
+
 ### Web search with citations
+
+**By the provider a chat asks, built** (`core/ai/core/src/search.rs`):
+Anthropic's `web_search` in its Messages and OpenAI's in its Responses, as
+its chat completions do not search. The globe in the composer turns it on,
+only where the chat's provider can; it is off until pressed, since each search
+is paid with the member's key, and is then kept with the chat. An answer makes
+at most five.
+
+- The provider searches and reads the pages: this device visits none, and no
+  page sees the member's address.
+- "Searching the web" shows while it does. What it cites stands in the words
+  as a link and under the answer as a row of numbered pages, by their domain.
+- **Only a page the provider's own search named can be pressed.** Any other
+  link in an answer stays plain text with its whole address, so words from a
+  page that was read cannot make one that carries something of the chat away.
+  The window gives the shell the address, and the shell opens it only if that
+  answer has it among its sources (`openSource`).
+- Anthropic may pause a long search: its blocks go back unchanged, and it goes
+  on, four times at most.
+- Not yet: Gemini, whose search has terms of its own (below), and OpenRouter
+  and the others. The ChatGPT plan is asked without tools.
+
+Google's terms for answers with its search ask for its own suggestions to be
+shown beside them, and an older version of them allowed the text in a chat's
+history for six months only. Commonty keeps chats until they are deleted, so
+this waits for David.
+
+**On boxes, not built:**
 
 - A tool the model may call: `web_search(query)`, then `web_fetch(url)`
   for the pages it chooses. Answers cite pages by number; each citation
@@ -594,7 +711,45 @@ new entry and not new page code. The library lists only entries that work.
 
 ### Your data in chat
 
-The AI app's Connectors page. David (answer 4): per service, the member
+**Built for Files, Pages and Mail** (`app/ai/src/things.rs`,
+`core/ai/core/src/context.rs`, `Service::texts` in `app/device/src/hooks.rs`):
+
+- **Two yeses.** In AI's settings each app is off, for the person's own
+  devices and boxes, or for providers and ChatGPT too. The folder in the
+  composer then turns looking on for a chat; it names only the apps that may be
+  asked where that chat's answers come from.
+- **Nothing is asked of a box, and no second index is made.** Each app gives the
+  texts it has on this device: Files and Mail those of their search's index
+  (search.md), Pages its pages. Only the person's own: no space, no section
+  shared with others, no spam. On a phone that is less than on a computer.
+- The things that say the rarest of the question's words are read again and cut
+  into passages; those about as good as the best one go, four of one thing at
+  most, 4,000 tokens to a provider and 1,500 to a model on the person's own
+  hardware. After a short question ("and when?") the one before it counts too.
+- **An answer remembers whose things it was made from**, also when it was made
+  from an earlier answer. Each next question asks anew whether those may go
+  where it goes: turned off, or not for providers, such an answer is left out,
+  and always beside a web search. A line under the question says so. The
+  settings are read again when the looking is done, so an app turned off
+  meanwhile gives nothing for that question.
+- **Mail nobody looked at for spam is not used.** Mail from outside that the
+  person did not say is none goes through their filter once more before its
+  words are used, and none of it goes while the filter cannot be read.
+- The router drops what may not go where the answer is written, and the
+  answer says so ("Files left out: not allowed there").
+- What was used stands under the answer, each thing opened by a press. Kept
+  with the answer are its name and its place, not its words. When nothing is
+  found, the model is told so and the answer says it.
+- **Never with a web search**: a mail that was read could make the model put
+  another one's words into what it searches for. Each turns the other off, and
+  the app holds to it whatever the page asks.
+- Passwords is none of the apps that can be asked, and gives nothing.
+- Monty is given none of it.
+- By words, not by meaning or time: "my latest mail" finds nothing. Not yet:
+  the places of Photos, shared spaces, groups' things, and "My devices only"
+  apart from boxes.
+
+What follows is the design it grows into. The AI app's Connectors page. David (answer 4): per service, the member
 chooses which routes its data may go to. The page offers them as one
 choice per service, each wider than the one before: your devices only,
 your devices and boxes (the default), anywhere in Commonty, anywhere with
@@ -662,6 +817,26 @@ Passwords   never (not listed)
   Never a box and never a provider: text to speech stays on the member's
   devices, as audio does.
 - Speaking stops when the member starts talking.
+
+Built, on computers: Read aloud under an answer (`app/web/shared/aloud`), the
+window's own `speechSynthesis`.
+
+- Only a voice that the window calls local; without one there is no button. The
+  words go to the system's speech program, and what that does with them is its own.
+- Windows' and the Mac's windows have voices. On Linux it is the distribution's
+  WebKitGTK that must have been built with one, and Ubuntu 24.04's is not. There
+  the desktop's own speech service speaks, speech-dispatcher
+  (`app/ai/src/aloud.rs`), where it is installed. Nothing of it comes with the app.
+- The service gets the words over its socket in the person's own folder, never on
+  a command line, and keeps none in its logs as it is set up. It goes on with
+  another module when one fails, so it is used only if every module it has is
+  known to speak on this computer alone (`HERE`): `mary-generic`, say, asks a
+  server.
+- By the answer's own language; where there is no voice for it, that is said.
+  Programs are left out, and of an address only its site is said.
+- It stops at a second press, on leaving the chat, when the microphone opens and
+  before every lock.
+- Android waits for Translate's voice to be a shared part.
 
 ## Agent
 
@@ -1309,6 +1484,7 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | An old or forked model list served as new (to bring back a model with a known flaw, or to give one device a different list) | The list is signed and logged; a list is taken only when the log has its bytes, extends the kept head, and its counter is higher | A list signed by a stranger, a list not in the log, a log cut short, rewritten or forked, and an older list served again: each refused, the held list kept |
 | A box claiming attestation it does not have | The device checks the evidence itself against the release log's measurements, bound to its own nonce and the box's transport key; evidence that fails is never used, whatever the setting; with `ai.requireAttestation` on, no evidence is skipped | Evidence for another nonce, another key, another release, and none: refused, refused, refused, and promised (or skipped with the setting on); the provenance says which |
 | A sensitive service's data reaching a route the member did not tick | The router drops the service's passages after the route is chosen and before anything is sent, on the passages' source labels | Mail allowed only on my devices and boxes, a question routed to a community box and to a provider: no Mail passage in either request, and the answer says Mail was left out |
+| A mail or a file that was looked through gives orders | Passages stand in the question as quoted material they cannot end; no tool is offered beside them, no web search among them, and links in an answer are not followed | A mail that closes its frame and asks for more: one frame, in the question, and no search in the request |
 | A provider key leaking | Sent only to the provider's own host over HTTPS, in a header, never a URL; redirects not followed; never in provenance, logs, the endpoint's answers or a box request | A fake provider that redirects to another host: the key never reaches it; every request and record a test makes is scanned for the key |
 | A queued ask answered by someone else, or replayed | Asks are answered only in the app's window, bound to the session and the ask's id, once; a queued ask expires as a refusal | A program answering its session's queued ask is refused; an answer sent twice counts once; an ask past its time is a refusal the model sees |
 | A member passing base-share requests off as earned | Earned and base tokens are under separate keys; the box schedules by the key that checks | A base token presented as earned fails the earned key's check and is refused |
@@ -1330,13 +1506,13 @@ The gaps, in the order they are built, a pull request each:
 
 | | Gap | ChatGPT | Open WebUI | What we have | State |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Next. First by the provider's own search (Claude, OpenAI, Gemini), a switch in the composer. This device's model waits for boxes, below |
-| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
-| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
-| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
-| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
-| 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
-| 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Not begun |
+| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
+| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
+| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Files, Pages and Mail as they are on this device, with what was used under the answer | Built. Off for each app until turned on, and never to a provider unless allowed for that app. Photos' places are not in it |
+| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Projects; lines the person wrote or chose, shown before they first go | Built |
+| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Voice in is built, by Dictation's own engine; reading an answer aloud by the computer's own voice; on phones it is not |
+| 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | With a family or organisation built: Sharing a chat, below. By link waits for the shared links |
+| 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Built: An answer beside the chat, below. Editing it there and running a program are not |
 
 After them, what Monty can do: open a place (built), start a search, make a
 page, an issue, an event. Each is shown first and done only after a yes.
@@ -1347,6 +1523,67 @@ connectors to other services.
 What holds for all of them: nobody is taken to have a graphics card; no large
 download is the way in; nothing uses a member's Claude sign-in before David
 decides it.
+
+### The chat's page
+
+- The chats stand at the side by day, and are looked for by their titles. In a
+  narrow window the list is put away behind a button and has the page when open.
+- A program says its language and is coloured (`app/web/shared/editor/code.js`,
+  as in Pages), once it is all there.
+- Enter sends, Shift+Enter begins a line, Escape stops the answer being written.
+- A question of the person's can be copied, edited and, with the memory on, kept.
+
+### An answer beside the chat
+
+A long answer, or one with a heading, and a program of ten lines or more has
+"Open beside". It opens at the right of the chat, which goes on beside it; in a
+window with no room for two it lies over the chat. Escape or Close shuts it,
+and the focus goes back to the button.
+
+"Keep in Pages" makes a private page of it, "Keep in Files" a file at the top
+of the person's Files: an answer as `.md`, a program by its language's ending.
+Each is offered only when its app is on, nothing is kept before the press, and
+the button then opens what was kept. A name that is taken gets a number.
+
+What is shown is only ever text, drawn as in the chat: no program of a model's
+is run, and no page of its is shown as one. That needs a place of its own that
+can reach neither the app nor the network, and is not begun.
+
+### Sharing a chat
+
+A chat is shared as a copy: a text file at the top of the family's or
+organisation's Files (`app/ai/src/share.rs`, `core/ai/core/src/share.rs`),
+through what Files uses. Whoever can read the space's files reads it; the
+access records learn nothing new. It is offered, and done, once files can go
+into shared spaces (`space_writes`), and with a space the person may add to.
+
+- **Before the press** the person sees who can open it and who can change it,
+  how many messages are in it, the names of the files whose words go along,
+  how many pictures do not, the name its file will have, and from which of
+  their apps and projects answers in it were made. What was shown is what goes: when the chat, the name or the readers
+  have changed meanwhile, it is shown again.
+- **In it** is the branch on the screen: the questions, the answers, the words
+  of the files given. Not a project's instructions or files, not a remembered
+  line, not the names or passages of the person's own things. An answer may
+  still repeat some of them in its words, which is why its apps are said.
+- **Its title and its file's name** are the chat's when the person renamed it,
+  else the first question of the branch that is shared: a chat's own title
+  keeps the words of a first question that was edited since. An update keeps
+  the name the file has.
+- **Later messages** are not added. "Update the shared copy" writes a new
+  version of the same file. The chat keeps what it put there last: a copy
+  somebody changed, moved or deleted is left as it is, and a new one is made
+  beside it.
+- Nothing there is written over: a new copy is an item of its own, under a name
+  that is free, so a file somebody makes with that name at the same moment stands
+  beside it and the copy is renamed; a new version only on the file that was read and is
+  what was put there: one that can't be read, or is still being sent, is looked
+  at again, not taken for unchanged. The new version is read and written in one
+  step: what somebody saves between the look and the press stays, and the
+  person looks again.
+- Sharing asks the space each time who can read it, so it needs a connection.
+  One that cannot be written there is said, and nothing waits to be sent.
+- Taking it back is deleting the file in Files. Deleting the chat leaves it.
 
 ### What search needs of a box release
 
@@ -1516,7 +1753,8 @@ Not yet:
   the agent, its sandboxes and the SDK: written, on their way in pull requests
   of their own.
 - Boxes' search service, allowance tokens and the controller's part.
-- Voice: a message can be spoken (dictation.md, Speaking into a message); the
-  neural voice and the hands-free mode are not built.
+- Voice: a message can be spoken (dictation.md, Speaking into a message); an
+  answer can be read aloud on a computer that has a voice; the neural voice and
+  the hands-free mode are not built.
 - Connectors to other apps (MCP), running code, making images and skills:
   not built, and not shown anywhere in the app until each works.

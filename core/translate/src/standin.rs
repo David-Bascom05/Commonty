@@ -6,6 +6,7 @@
 use crate::audio::RATE;
 use crate::engine::{Models, Translator};
 use crate::listen::Recogniser;
+use crate::tongues::Tongue;
 use crate::{text, Engine, Error, Lang};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,8 @@ pub struct Plan {
     pub break_after: Option<usize>,
     /// each translation takes this long; over a second it falls behind
     pub slow: Duration,
+    /// it says "right" for "left"
+    pub wrong: bool,
 }
 
 /// Said over and over, by two people in turn: the words, their translation
@@ -38,6 +41,18 @@ pub const SCRIPT: [(&str, &str); 5] = [
     ("太好了，谢谢你！", "Great, thank you!"),
 ];
 
+/// Written text in the languages a talk does not have
+pub const WRITTEN: [(&str, &str, &str); 7] = [
+    ("zh", "12 Garden Road", "花园路12号"),
+    ("en", "花园路12号", "12 Garden Road"),
+    ("es", "Where is the station?", "¿Dónde está la estación?"),
+    ("en", "¿Dónde está la estación?", "Where is the station?"),
+    // a mistake the real model made
+    ("es", "Peanuts too.", "Las manzanas también."),
+    ("en", "Las manzanas también.", "The apples too."),
+    ("es", "The train leaves on Thursday at ten to eight.", "El tren sale el lunes a las 8:10."),
+];
+
 impl Engine {
     /// `load` with scripted words; no files are read
     pub fn stand_in(plan: Plan) -> Result<Engine, Error> {
@@ -49,6 +64,7 @@ impl Engine {
                     made: 0,
                     break_after: plan.break_after,
                     slow: plan.slow,
+                    wrong: plan.wrong,
                 }),
             })),
         }
@@ -104,6 +120,7 @@ struct Phrasebook {
     made: usize,
     break_after: Option<usize>,
     slow: Duration,
+    wrong: bool,
 }
 
 impl Translator for Phrasebook {
@@ -128,11 +145,26 @@ impl Translator for Phrasebook {
         let upto = if last { units.len() } else { units.len() * source.len() / said.len() };
         // the newest word is often another one until more is heard
         let mut out = units[..upto].concat();
+        if self.wrong {
+            out = out.replace('左', "右");
+        }
         if !last && upto < units.len() {
             out += if to == Lang::En { " well" } else { "吧" };
         }
         let out = if out.starts_with(committed) { out } else { committed.to_string() };
         made(&out);
         Ok(out)
+    }
+
+    fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        match WRITTEN.iter().find(|(code, said, _)| *code == to.code && *said == source) {
+            Some((_, _, translation)) => {
+                if !made(translation) {
+                    return Err(Error::Broke { detail: "stopped".into() });
+                }
+                Ok((*translation).into())
+            }
+            None => self.translate(text::detect(source), text::detect(to.name), source, "", true, made),
+        }
     }
 }

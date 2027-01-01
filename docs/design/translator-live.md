@@ -27,6 +27,53 @@ translator (translator.md).
   that half hour, under the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
+- **A line also ends where the language changes**, however short the pause: the
+  answer is the other person's. Before (2026-12-29), a line ended only after
+  0.64 s of silence with no words, and people answer sooner: of answers after
+  0 to 0.8 s, one line often held both, on one side of the screen. On 36
+  recordings, three pairs of voices both ways, gaps of 0 to 1.2 s:
+
+  | Middle speaker's words on their own side | gap 0 to 0.8 s, before | now | 1.2 s |
+  | --- | --- | --- | --- |
+  | Mandarin between English | 29 to 63% | 38 to 72%, all that was heard | 72% |
+  | English between Mandarin | 0% | 64 to 100%, all that was heard | 100% |
+
+  After Chinese, one or two words in Latin letters may be a name in it: they
+  wait for the next word, a third one makes them an answer. A sentence's end
+  before them does at once. What is not mended: an answer with no gap at all is
+  partly not heard, as the recogniser stays with the first language for a moment.
+- **In a noisy place** (2026-12-29). Four talks of 55 s, two English and two
+  Mandarin, with a café or a restaurant mixed in (DEMAND, CC BY 4.0, which of its places
+  told by the set's order), so many dB under the voice:
+
+  | Noise | words wrong, English | Mandarin | sentences whose line never ended, of 28, before | now |
+  | --- | --- | --- | --- | --- |
+  | none | 6% | 3% | 0 | 0 |
+  | 20 dB under | 10 to 13% | 4% | 0 to 2 | 0 |
+  | 10 dB under | 17 to 19% | 14 to 17% | 23 | 2 |
+  | 5 dB under | 30 to 33% | 37 to 41% | 24 | 4 |
+  | as loud | 57 to 62% | 72% | 24 | 13 to 15 |
+
+  - *Mended:* a line ended only in silence, and in a café there is none: whole
+    minutes were one line, and its last words were not made final. It ends now after 1 s
+    without words too. 0.8 s cuts slow talk in quiet (26 lines instead of 16).
+  - *Mended:* where voices hardly stand out for 10 s, the talk says to move the
+    phone closer. Half as far is about 6 dB: from a third of the words wrong to a
+    sixth. It came after 12 to 16 s in all four talks at 5 dB, in the two Mandarin
+    ones at 10, in none at 20 or in quiet, and twice in one of four real meetings.
+  - The noise is not taken for words: 30 s of either place alone, none.
+  - *A voice at the next table* is taken for words, mostly in the talk's own
+    pauses: 20 dB under, 20% wrong in English and 11% in Mandarin; 10 dB
+    under, 50 and 73%. Leaving out what is much quieter than the
+    talk was tried: at 18 dB it gains nothing, and at 16 it already takes words from a
+    person who speaks 10 dB lower than the other (29% wrong instead of 23%).
+    Not built. It needs a voice print, which is a new model.
+  - Filtering the noise out first (a Wiener filter) was tried: no gain. Not built.
+  - What a phone's own microphone processing does to this is not measured.
+- **What is typed into a talk goes between two of its translations.** On four
+  cores of a computer, 30 s of read English with three things typed: they were
+  translated in 1.2 to 2.4 s, and the spoken words came 0.14 s later (median
+  1.10 s instead of 0.96 s, once each); none was lost. Not measured on a phone.
 - **A pause is silence in which no words come either.** By loudness alone a
   quiet voice across the table counted as silence, and each new word was cut
   off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
@@ -556,6 +603,117 @@ end of a spoken word, median / slowest tenth:
 
   Up to 1.5, 88% of the words are said faster than 1.3. Nobody has listened to
   that yet, so 1.3 stays the top.
+
+### Times of day
+
+The model reads "ten to eight" as ten o'clock and eight, and 八点差十分 as minutes
+past. `clock.rs` writes such times as a clock shows them (7:50) before the model gets
+the text; the person's own words stay on the screen as they were said. A range
+stays a range ("open ten to eight", "from ten to eight"), and so do a coin, a
+part of the year and a score: in English "five to three" is a time only after a
+word that says so (at, by, until, it's) and where no thing that could be
+counted follows. In a talk, words that may only have begun a time ("at ten",
+一点 without what follows) wait for the next ones, and "…", the model's sign for
+what was not said yet, is never final.
+
+Sentences with a wrong meaning, of 27 English and 19 Mandarin ones, 16 and 14
+of them with a time and the others only looking so (2026-12-29, on a computer; judged by the
+times and the thing that must be in the translation; the talk's words were
+written into it as the listener writes them, at the pace of speech):
+
+| | Before | Now |
+| --- | --- | --- |
+| Typed, English into Mandarin | 11 | 1 (a quarter as a coin became small change) |
+| Typed, Mandarin into English | 10 | 0 |
+| Talk, English into Mandarin | 13 | 1 (the coin) |
+| Talk, Mandarin into English | 10 | 1 ("Doctor 2 can see you") |
+| A word until it is final, median, English / Mandarin | 0.55 / 0.73 s | 0.67 / 0.73 s |
+| The slowest tenth | 1.16 / 1.27 s | 1.24 / 1.76 s |
+
+These sentences are full of times, so the waiting shows more than in a talk
+about something else. In 2.6 million characters of read sentences, meetings
+and this repository's documents the rules changed nothing.
+
+### From the end of a sentence
+
+The listener writes a word only when it has heard on. Built, 2026-12-29: after
+480 ms of silence it is given the silence it still waits for at once, block by
+block until it writes nothing more, and as much is left out when it comes from
+the microphone. Anything near the noise threshold is heard all the same.
+
+Read sentences by turns, 1.6 to 2.6 s of the room's own noise between them
+(LibriSpeech and AISHELL-1). The real listener, translator, cutter and queue
+on a clock with the Pixel 9's computing and voice times. Calculated, not heard.
+Median / slowest tenth, from the end of the sentence:
+
+| | English: before | now | Mandarin: before | now |
+| --- | --- | --- | --- | --- |
+| Its last word is written | 0.79 / 2.01 s | 0.60 / 2.04 s | 0.76 / 1.20 s | 0.65 / 1.00 s |
+| Its translation is final | 1.51 / 1.84 s | 1.27 / 1.45 s | 1.59 / 1.98 s | 1.39 / 1.69 s |
+| Its last word is heard | 2.76 / 3.60 s | 2.76 / 3.78 s | 2.95 / 3.94 s | 2.77 / 3.87 s |
+| Misheard | 3.3% | 3.0% | 4.0% | 3.8% |
+
+(The first and last rows are 72 sentences each way, the others 36.)
+
+- **The words are no worse**: COMET -0.2 (-2.1 to +1.6) into Mandarin and -0.6
+  (-1.6 to +0.4) into English. In four Mandarin meetings (AISHELL-4, two
+  minutes each), against people's transcripts, +1.7 (-0.4 to +3.7), with 17.1%
+  instead of 16.5% of the words not heard right. There the translation is heard
+  6.1 / 13.6 s after a word is written, before 6.3 / 11.2 s.
+- **What is left is speaking.** When a sentence ends, about 2.5 s of its
+  translation is not final, and the voice needs about 2 s for it. Only a faster
+  voice helps: always 1.3 gives 2.60 and 2.58 s, up to 1.5 gives 2.61 and
+  2.55 s, always 1.5 gives 2.33 and 2.32 s. Saying only a sentence's last words
+  at 1.3 gains 0.02 to 0.08 s.
+- **Not built: ending the line then too**, after 640 ms without waiting for
+  480 ms without words. The translation is final 0.1 s sooner, but the meetings
+  fall into 135 lines instead of 91 (101 as built), at COMET 0.0 (-2.4 to +2.5).
+- **Silence after only 160 or 240 ms** falls inside words: Mandarin ones came
+  out twice, and 4.2 to 5.3% were misheard.
+
+### Dense talk
+
+Why the slowest tenth of the four meetings came later (13.6 instead of 11.2 s):
+one of them has more words than the voice can say. At 1.3 its words take 111%
+of the time (113% with the 6 words more the listener then wrote), so the voice
+falls behind by the minute: from 3 s in the first 20 s of it to 14 s. The other
+three stayed as they were (10.3 to 9.5, 10.0 to 10.6 and 7.6 to 7.6 s).
+
+Built, 2026-12-29: a voice still behind at 1.3 goes on to 1.5, from 2 s waited,
+wholly at 4 s. And Faster, a person's choice: up to 1.5 in ordinary talk too.
+The app's own queue on the same recordings, from when a word is written, median
+/ slowest tenth. Calculated, not heard:
+
+| | Before | Normal | Faster |
+| --- | --- | --- | --- |
+| Four Mandarin meetings into English | 6.1 / 13.6 s | 4.7 / 8.1 s | 3.5 / 7.0 s |
+| The densest of them | 12.9 / 14.6 s | 5.9 / 8.8 s | 4.4 / 7.4 s |
+| Read English into Mandarin | 1.8 / 2.7 s | 1.8 / 2.7 s | 1.8 / 2.5 s |
+| Read Mandarin into English | 1.8 / 2.8 s | 1.8 / 2.8 s | 1.7 / 2.6 s |
+| Words faster than 1.3: meetings, read into Mandarin, into English | none | 51, 0, 2% | 83, 34, 47% |
+
+- **No word is left out for it.** Of 1,524 words given to the voice in the
+  meetings it left out two sounds of thinking and one word said twice, and
+  said "it is" as "it's".
+- **Not built: going on to the newest line when 8 s behind.** 10.3 s for the
+  slowest tenth instead of 9.4 (a simpler count of the same), and 5% of the
+  words only on the screen.
+
+### Work in half an hour
+
+What warms the phone, counted in the same replays with its computing times. It
+is not a temperature: only the phone shows that (41.2 C after 30 minutes, "What
+runs where").
+
+| In 30 minutes of | Translator at work: before | now | Listener, minutes of one core: before | now |
+| --- | --- | --- | --- | --- |
+| English by turns | 15.6 min | 15.5 min | 7.1 | 6.7 |
+| Mandarin by turns | 13.0 min | 12.6 min | 7.1 | 6.8 |
+| Meetings | 18.6 min | 18.6 min | 7.1 | 7.6 |
+
+The translator is most of it: about 80 to 110 steps a minute. Fewer steps would
+be cooler and later, so that is for a phone that says it is hot, and is not
+built.
 
 ### Fewer words for the voice
 

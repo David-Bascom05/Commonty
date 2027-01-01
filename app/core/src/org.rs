@@ -81,6 +81,11 @@ pub enum Org {
         pin: Option<Zeroizing<String>>,
     },
     Leave { id: String },
+    /// this person's answer to the invitation that was `shown` (its
+    /// inviter's signature)
+    Answer { id: String, shown: String, yes: bool },
+    /// an invitation taken back
+    Withdraw { id: String, person: String },
     /// a team, its people and one grant, made together
     AddTeam {
         id: String,
@@ -175,7 +180,7 @@ pub fn rung_ok(s: &str) -> bool {
 
 /// The apps an organisation may hide in its space (the users Worker's
 /// orgs.rs HIDEABLE): its services and the others shared there, never Mail
-pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
+pub const HIDEABLE: [&str; 8] = ["files", "photos", "git", "games", "computers", "sites", "movies", "pages"];
 
 /// Passwords' shared folders in an organisation's record: the first kind after
 /// the four with names of their own (docs/design/accounts.md, The access
@@ -228,7 +233,7 @@ impl Org {
         };
         match self {
             Org::List | Org::Spaces => Ok(()),
-            Org::Read { id: i } | Org::Leave { id: i } | Org::DropTeam { id: i, .. } => id(i),
+            Org::Read { id: i } | Org::Leave { id: i } | Org::Answer { id: i, .. } | Org::DropTeam { id: i, .. } => id(i),
             Org::Found { name, kind } => {
                 if !name_ok(name) {
                     return Err(format!("{name} is not a name an organisation can have"));
@@ -262,7 +267,7 @@ impl Org {
                 }
                 grant(r, at)
             }
-            Org::Remove { id: i, person: p, .. } | Org::Part { id: i, person: p, .. } => id(i).and(person(p)),
+            Org::Withdraw { id: i, person: p } | Org::Remove { id: i, person: p, .. } | Org::Part { id: i, person: p, .. } => id(i).and(person(p)),
             Org::AddTeam { id: i, name, people, rung: r, at, .. } => {
                 id(i)?;
                 if !team_name_ok(name) {
@@ -295,7 +300,7 @@ impl Org {
             }
             Org::Open { id: i, service } => {
                 id(i)?;
-                if !matches!(service.as_str(), "movies" | PASSWORDS) { return Err("not a service an organisation opens".into()); }
+                if !matches!(service.as_str(), "movies" | PASSWORDS | "kind-5") { return Err("not a service an organisation opens".into()); }
                 Ok(())
             }
             Org::Hide { id: i, apps } => {
@@ -313,7 +318,7 @@ impl Org {
     /// grant), handing over ownership, or taking any of it back. Only the
     /// organisation's settings, leaving it oneself and founding one do not
     pub fn asks_again(&self) -> bool {
-        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Open { .. } | Org::Leave { .. })
+        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Open { .. } | Org::Leave { .. } | Org::Answer { .. } | Org::Withdraw { .. })
     }
 
     /// The device PIN the window sent with a change that asks again
@@ -406,6 +411,7 @@ mod tests {
         assert!(check(r#"{"do":"configure","id":"$K","storage":"mine","leaving":"go"}"#).is_err());
         assert!(check(r#"{"do":"hide","id":"$K","apps":["git","photos"]}"#).is_ok());
         assert!(check(r#"{"do":"hide","id":"$K","apps":[]}"#).is_ok());
+        assert!(check(r#"{"do":"hide","id":"$K","apps":["pages"]}"#).is_ok());
         assert!(check(r#"{"do":"hide","id":"$K","apps":["mail"]}"#).is_err());
     }
 

@@ -29,7 +29,7 @@ If many names are taken, the line at the bottom answers for all of them, with **
 
 ## On a phone
 
-**New** has **Upload files** only, and takes up to 500 MB at once.
+**New** has no **Upload a folder** there, and **Upload files** takes up to 500 MB at once.
 
 ## If something goes wrong
 

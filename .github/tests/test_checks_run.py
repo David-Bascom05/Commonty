@@ -35,7 +35,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "ai", "app-audit", "backup", "calendar", "ci", "cli", "compute", "contacts", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "ai", "app-audit", "backup", "calendar", "ci", "cli", "compute", "contacts", "control", "drive", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
@@ -93,6 +93,7 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
+    "tests/kit/bar-end.sh": ("tests/default.nix", "${./kit/bar-end.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
@@ -102,6 +103,7 @@ FILES = {
     # helpers and scripts a person runs, not tests of their own
     "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
+    "tests/movies/jump-film.sh": None,  # makes the films of tests/movies/jumps.py
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
@@ -116,6 +118,8 @@ FILES = {
     "tests/dictation/session.sh": None,  # run by gnome.sh, inside that folder
     "tests/dictation/plasma.sh": None,  # by hand: root, a 2 GB KDE folder and a speech model
     "tests/dictation/plasma_session.sh": None,  # run by plasma.sh, inside that folder
+    "tests/dictation/x11.sh": None,  # by hand: root, gnome.sh's folder and a speech model
+    "tests/dictation/x11_session.sh": None,  # run by x11.sh, inside that folder
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
@@ -128,6 +132,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
+    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # makes the recordings that tests/web/terminal.test.mjs reads
     "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check

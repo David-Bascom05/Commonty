@@ -16,8 +16,8 @@ const wide = matchMedia("(min-width: 721px)");
 // body: where the lines stand; rows(): each line's element, in the order of the page;
 // items(i): the menu of line i, opened by menu(at, items, { label }); drop(i, { gap, column }): line i goes before line `gap`,
 // into that column; add(i, above): the "+" was pressed (no "+" without it); `copies` (a third value of drop): Alt was held; or drop(i, { by }): into a column of its own, right of line `by`,
-// where `sides(i, by)` lets it
-export function handle({ body, rows, items, drop, sides, menu, add }) {
+// where `sides(i, by)` lets it; or drop(i, { into }): into the page of line `into`, where `takes(i, into)`
+export function handle({ body, rows, items, drop, sides, menu, add, takes }) {
   const button = el("c-iconbutton", { icon: "grip", size: "small", label: "Line", popup: "menu" });
   const grip = el("span", { className: "pgrip" }, button);
   const plus = el("span", { className: "pplus" }, el("c-iconbutton", { icon: "plus", size: "small", label: "Add a line. With Alt above this one", onclick: (e) => { if (row?.isConnected) add(place(), e.altKey); } }));
@@ -49,7 +49,7 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
   holder.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !holder.contains(document.activeElement)) off(); });
   body.addEventListener("focusin", (e) => { cursor = rowOf(e)?.dataset.id ?? null; off(); beside(rowOf(e)); });
   const place = () => rows().indexOf(row);
-  const show = () => { if (row?.isConnected) menu(button, items(place()), { label: "Line" }); };
+  const show = () => { if (row?.isConnected) menu(button, items(place()), { label: "Line", search: "Search actions" }); };
   // the place before the line whose upper half is under `y`, and where that is: among
   // the lines of the column at `x`, or beside the line whose right end is there
   const gapAt = (x, y) => {
@@ -62,6 +62,9 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
       const by = all.indexOf(over);
       if (sides?.(place(), by)) return { by, box: { left: (cols ? box(col) : box(over)).right + (cols ? 18 : 2), top: box(over).top, height: box(over).height } };
     }
+    // on the middle of a page's line: into that page
+    const on = all.findIndex((r) => seen(r) && !r.contains(row) && y >= box(r).top + box(r).height / 4 && y < box(r).bottom - box(r).height / 4 && x >= box(r).left - 36 && x < box(r).right);
+    if (on >= 0 && takes?.(place(), on)) { const r = box(all[on]); return { into: on, box: { left: r.left, top: r.top, width: r.width, height: r.height } }; }
     const near = [...(col ?? body).children].filter(seen), next = near.find((r) => y < box(r).top + box(r).height / 2);
     const { left, width } = box(col ?? body);
     // (a line that is a group of columns: before its first)
@@ -85,8 +88,9 @@ export function handle({ body, rows, items, drop, sides, menu, add }) {
     drag.to = to;
     row.classList.add("moved");
     mark.hidden = false;
-    mark.classList.toggle("side", Boolean(box.height));
-    Object.assign(mark.style, { left: `${box.left - from.left}px`, top: `${box.top - from.top - (box.height ? 0 : 1)}px`, width: box.height ? "" : `${box.width}px`, height: box.height ? `${box.height}px` : "" });
+    mark.classList.toggle("side", Boolean(box.height) && to.into === undefined);
+    mark.classList.toggle("into", to.into !== undefined);
+    Object.assign(mark.style, { left: `${box.left - from.left}px`, top: `${box.top - from.top - (box.height ? 0 : 1)}px`, width: box.width ? `${box.width}px` : "", height: box.height ? `${box.height}px` : "" });
     if (e.clientY < 90) scrollBy(0, -12); else if (e.clientY > innerHeight - 60) scrollBy(0, 12);
   });
   let dragged = false;

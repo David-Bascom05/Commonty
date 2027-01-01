@@ -65,6 +65,9 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         if f.rung != commonty_passwords::sharing::Rung::Write {
             return Err("the storage edge refuses a write below Write".into());
         }
+        if record["notes"] == "refused" {
+            return Err("too large".into());
+        }
         let mut record = record.clone();
         if f.items.iter().any(|r| r["id"] == record["id"] && opened != Some(&r["revisionDate"])) {
             record["id"] = commonty_passwords::keys::uuid().into();
@@ -72,6 +75,9 @@ impl commonty_passwords::sharing::Shared for FakeShared {
         f.items.retain(|r| r["id"] != record["id"]);
         f.items.push(record.clone());
         Ok(record)
+    }
+    fn move_in(&self, folder: &str, record: &Value) -> Result<Value, String> {
+        self.put(folder, record, None)
     }
     fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
         let mut m = self.0.lock().unwrap();
@@ -655,6 +661,41 @@ fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     assert!(fits("https://more.example").unwrap()["logins"].is_array());
 }
 
+// a site's QR picture (extension.md): whose codes it sets up is told, the key
+// never, and a login keeps them after the second press alone, once
+#[test]
+fn a_picture_adds_codes_to_a_login_without() {
+    use base64::Engine;
+    let picture = |words: &str| {
+        let q = qrcode::QrCode::new(words).unwrap();
+        let (n, c) = (q.width(), q.to_colors());
+        let bits: Vec<u8> = c.chunks(n).flat_map(|row| row.chunks(8).map(|b| b.iter().enumerate().fold(0, |v, (i, m)| v | if *m == qrcode::Color::Dark { 128 >> i } else { 0 })).collect::<Vec<u8>>()).collect();
+        (n, base64::engine::general_purpose::STANDARD.encode(bits))
+    };
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let key = "otpauth://totp/Shop:ana?secret=GEZDGNBVGY3TQOJQ&issuer=Shop";
+    let ask = |id: &str, words: &str, keep: bool| {
+        let (n, dots) = picture(words);
+        api.screen(&json!({ "do": "picture", "origin": "https://shop.example", "id": id, "wide": n, "high": n, "dots": dots, "keep": keep }))
+    };
+    assert!(ask("a", key, true).is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Shop", "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://shop.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let kept = || api.screen(&json!({ "do": "items" })).unwrap()["items"][0]["login"].clone();
+    for keep in [false, true] {
+        assert_eq!(ask(&id, "https://shop.example/a?secret=GEZDGNBV", keep).unwrap(), json!({ "read": false }), "no other words are told");
+    }
+    assert_eq!(ask(&id, key, false).unwrap(), json!({ "read": true, "site": "Shop", "account": "ana" }));
+    assert!(kept()["totp"].as_str().unwrap_or_default().is_empty(), "looked at, not kept");
+    assert_eq!(ask(&id, key, true).unwrap(), json!({ "id": id }));
+    assert_eq!((kept()["totp"].as_str(), kept()["password"].as_str()), (Some(key), Some("p")));
+    // another picture never takes the place of what is there
+    assert!(ask(&id, "otpauth://totp/x?secret=MFRGGZDF", true).unwrap_err().contains("already"));
+    assert_eq!(kept()["totp"], key);
+}
+
 // a login that asks for the PIN each time (extension.md): listed and marked,
 // given once after the PIN, to the site it was given for
 #[test]
@@ -740,8 +781,14 @@ fn a_passkey_made_is_kept_first() {
     let asked = api.screen(&json!({ "do": "passkeys", "origin": "https://library.example", "rp": "library.example", "allow": [v["id"]] })).unwrap();
     assert_eq!(asked["logins"][0]["id"], id.as_str());
     assert!(ask(json!({ "have": [v["id"]] })).is_err(), "it has it already");
-    // not the login that was shown; not for a name above it: nothing is kept
-    assert!(ask(json!({ "id": "new" })).is_err() && ask(json!({ "origin": "https://www.library.example" })).is_err());
+    // not the login that was shown; not for another site's name, one under its
+    // own, or one that others have names under: nothing is kept
+    assert!(ask(json!({ "id": "new" })).is_err());
+    for (origin, rp) in [("https://evil.example", "library.example"), ("https://library.example", "www.library.example"), ("https://library.example", "example"), ("https://library.github.io", "github.io")] {
+        for what in ["newPasskey", "makePasskey"] {
+            assert!(ask(json!({ "do": what, "origin": origin, "rp": rp })).unwrap_err().contains("may not"), "{what}: {origin} for {rp}");
+        }
+    }
     assert_eq!((logins().len(), logins()[0]["login"]["fido2Credentials"].as_array().unwrap().len()), (1, 1));
     // the person proven: by the PIN for this very request
     let ben = |challenge: &str| ask(json!({ "user": "ben", "id": "new", "verify": true, "challenge": challenge }));
@@ -769,6 +816,9 @@ fn a_passkey_made_is_kept_first() {
     assert!(make()["ask"].is_object(), "the PIN to sign in, used to make one");
     yes("passkey");
     assert!(sign()["signature"].is_string());
+    // from a page under the site, for the site: the PIN's question names what it is for
+    let www = ask(json!({ "origin": "https://www.library.example", "user": "cat", "id": "new", "verify": true })).unwrap();
+    assert_eq!(www["ask"]["site"], "library.example");
 }
 
 // a passkey (extension.md): only the site itself or one under its name is
@@ -833,18 +883,40 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert!(ask("keep", json!({})).is_err(), "closed: nothing");
     sign_in(&d, approve);
     assert_eq!(ask("known", json!({})).unwrap()["state"], "new");
-    let made = ask("keep", json!({ "name": "Shop" })).unwrap();
+    // the person's own folders are named for a new one, and it goes into the one picked
+    assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([]));
+    let folder = |name: &str| api.screen(&json!({ "do": "folder", "name": name })).unwrap()["id"].as_str().unwrap().to_string();
+    let (work, home) = (folder("Work"), folder("home"));
+    assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([{ "id": home, "name": "home" }, { "id": work, "name": "Work" }]));
+    assert_eq!(ask("folders", json!({})).unwrap(), json!({ "folders": [{ "id": home, "name": "home" }, { "id": work, "name": "Work" }] }), "for one typed in the popup too");
+    assert!(ask("folders", json!({ "origin": "null" })).is_err());
+    let made = ask("keep", json!({ "name": "Shop", "folder": home })).unwrap();
     let id = made["id"].as_str().unwrap();
     assert_eq!(made, json!({ "id": id }), "nothing else is answered");
     assert_eq!(ask("known", json!({})).unwrap()["state"], "same");
     assert!(ask("keep", json!({})).is_err(), "no doubles");
-    assert_eq!(ask("known", json!({ "password": "two" })).unwrap()["logins"][0]["id"], id);
+    let two = ask("known", json!({ "password": "two" })).unwrap();
+    assert_eq!((&two["logins"][0]["id"], &two["folders"]), (&json!(id), &Value::Null), "no folder is named but for a new one");
     assert!(ask("keep", json!({ "password": "two", "id": id, "origin": "https://other.example" })).is_err());
     ask("keep", json!({ "password": "two", "id": id })).unwrap();
     let items = api.screen(&json!({ "do": "items" })).unwrap();
     let r = items["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
     assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], &r["name"]), (&json!("two"), &json!("one"), &json!("Shop")));
-    for i in 0..8 {
+    assert_eq!(r["folderId"], home.as_str());
+    // one deleted since it was named: the login is saved all the same
+    api.screen(&json!({ "do": "deleteFolder", "id": work })).unwrap();
+    // pasted on a site: whose password it is, where that is another's, and a few times a minute
+    let pasted = |origin: &str, password: &str| api.screen(&json!({ "do": "elsewhere", "origin": origin, "password": password }));
+    ask("keep", json!({ "user": "long", "password": "made-up-shop", "name": "Shop" })).unwrap();
+    assert_eq!(pasted("https://evil.example", "made-up-shop").unwrap(), json!({ "of": { "name": "Shop", "site": "shop.example" } }));
+    assert_eq!(pasted("https://shop.example", "made-up-shop").unwrap(), json!({ "of": null }));
+    assert!(pasted("not a site", "made-up-shop").is_err());
+    let held = (0..12).map(|i| pasted("https://evil.example", &format!("made-up-{i}"))).filter(|r| r.is_err()).count();
+    assert_eq!(held, 4, "ten in all, whatever the site");
+    let late = ask("keep", json!({ "user": "late", "folder": work })).unwrap();
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(items["items"].as_array().unwrap().iter().find(|r| r["id"] == late["id"]).unwrap()["folderId"], Value::Null);
+    for i in 0..6 {
         ask("keep", json!({ "user": format!("u{i}") })).unwrap();
     }
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
@@ -1963,6 +2035,27 @@ fn shared_folders() {
     assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
 }
 
+// what a shared folder does not take stays the person's own
+#[test]
+fn a_refused_move_loses_nothing() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let folder = d.host.shared.0.lock().unwrap()[0].id.clone();
+    let mut item = json!({ "type": 1, "name": "Mine", "notes": "refused", "login": { "username": "ana", "password": "made-up" } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].clone();
+    let go = || api.screen(&json!({ "do": "sharedMove", "folder": folder, "id": id }));
+    let mine = || api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned();
+    assert_eq!(go().unwrap_err(), "too large");
+    assert_eq!(mine().unwrap()["login"]["password"], "made-up");
+    item = mine().unwrap();
+    item["notes"] = "short".into();
+    api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    go().unwrap();
+    assert!(mine().is_none(), "moved once it is taken");
+}
+
 // An app moves an entry into a shared folder with its own copy of it, and the person's own then goes:
 // only where that copy has everything the entry has
 #[test]
@@ -2073,6 +2166,33 @@ fn shared_folders_from_the_screen() {
     // what is not read is said
     d.host.shared.0.lock().unwrap()[0].unread = 2;
     assert_eq!(api.screen(&json!({ "do": "items" })).unwrap()["shared"][0]["unread"], 2);
+}
+
+// what was typed in a shared folder and not saved: into that folder, or it stays unfinished
+#[test]
+fn unfinished_in_a_shared_folder() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let dir = tempfile::tempdir().unwrap();
+    let (fam, team) = ("11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8bbb-222222222222");
+    let old = api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "Hulu", "login": { "password": "h" } } })).unwrap();
+    let mut changed = old.clone();
+    changed["login"]["password"] = "typed".into();
+    changed["_shared"] = json!({ "folder": fam });
+    let keep = |name: &str, item: &Value| api.draft(dir.path(), &json!({ "do": "draftKeep", "name": name, "item": item })).unwrap();
+    keep("a", &changed);
+    keep("b", &json!({ "type": 1, "name": "New there", "login": {}, "_shared": { "folder": fam } }));
+    keep("c", &json!({ "type": 1, "name": "View only", "login": {}, "_shared": { "folder": team } }));
+    assert_eq!(api.save_unfinished(dir.path()).unwrap(), 1, "the folder one may only view");
+    let left = api.draft(dir.path(), &json!({ "do": "draftRead" })).unwrap();
+    assert_eq!(left["drafts"][0]["item"]["name"], "View only");
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let there = list["shared"][0]["items"].as_array().unwrap();
+    assert!(there.iter().any(|r| r["id"] == old["id"] && r["login"]["password"] == "typed" && r["_shared"].is_null()));
+    assert!(there.iter().any(|r| r["name"] == "New there"));
+    assert!(list["items"].as_array().unwrap().is_empty(), "none among the person's own");
 }
 
 // Other people choose the ids in their folders: an app's change of the member's own entry

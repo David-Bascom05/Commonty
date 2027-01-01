@@ -421,7 +421,7 @@ in
 
   # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
   long-lists = inBrowser "long-lists" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log
+    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log || { cat log; exit 1; }
     cat log
     mv log $out
   '';
@@ -470,6 +470,38 @@ in
       }
       ''
         bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
+  # a page's scroll bar in the app's own engine: moved, it is drawn once and the
+  # page is not styled again (tests/kit/bar-end.sh)
+  bar-end =
+    pkgs.runCommand "bar-end"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = fonts;
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/bar-end.sh} ${./kit} ${../app/web} | tee $out
       '';
 
   # the scripts no build step already lints
@@ -682,7 +714,7 @@ in
       gib = 1024 * 1024 * 1024;
       boxOf =
         memory: system:
-        (self.lib.mkBox {
+        ((self.lib.mkBox {
           name = "box";
           fleet = {
             adminKeys = [ "ssh-ed25519 AAAA test" ];
@@ -714,6 +746,9 @@ in
               images = [ "nixos" ];
             };
           };
+        }).extendModules {
+          # the scripts only name the job program, which the CI tests check: made quickly
+          modules = [ { commonty.ci.package = pkgs.callPackage ../core/ci/package.nix { quick = true; }; } ];
         }).config;
       settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
       big = boxOf (16 * gib) "x86_64-linux";
@@ -1096,6 +1131,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the Files folder's core: the tree, names, changes held until they are sent
+  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # calendar: times over every zone, repeats, calendar files, reminders
   calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
   # contacts: vCard files in and out, names in order, likely doubles
@@ -1108,6 +1145,19 @@ in
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
   monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window = inBrowser "popups-window" [ ] ''
+    node ${./window}/popups.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # sizes watched without an error of the page, on a slowed processor too
+  sizes-window = inBrowser "sizes-window" [ ] ''
+    node ${./window}/sizes.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''
@@ -1117,16 +1167,11 @@ in
   '';
   # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
   # in Git (tests/window/tree.mjs)
-  tree-window =
-    pkgs.runCommand "tree-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  tree-window = inBrowser "tree-window" [ ] ''
+    node ${./window}/tree.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window = inBrowser "photos-window" [ ] ''
@@ -1156,6 +1201,13 @@ in
   # own, and in the way of no click (tests/window/tips.mjs)
   tips-window = inBrowser "tips-window" [ ] ''
     node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window = inBrowser "widths-window" [ ] ''
+    node ${./window}/widths.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
   '';
@@ -1213,11 +1265,21 @@ in
   app-states = inBrowser "app-states" [ ] ''
     # the script in a message's frame, for Mail's states
     export MESSAGE_RS=${../app/core/src/message.rs}
-    for app in ${./window}/states/*.mjs; do
-      node "$app" ${../app/web} "$chromium" >> log
-    done
-    cat log
-    mv log $out
+    # two apps side by side, the longest first; each one's words together
+    one() {
+      mkdir "$2"
+      HOME=$PWD/$2 node "$1" ${../app/web} "$chromium" > "$2.log" 2>&1 || touch "$2.failed"
+      echo "== $2, $SECONDS s"
+      cat "$2.log"
+    }
+    export -f one
+    ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
+    failed=$(find . -maxdepth 1 -name '*.failed')
+    if [ -n "$failed" ]; then
+      echo "not as they should be: $failed"
+      exit 1
+    fi
+    cat *.log > $out
   '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };

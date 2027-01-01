@@ -60,9 +60,16 @@ jobs:
           echo "changes, checks, ci-windows, engine, friends, translate: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
+  # the flake's checks in parts side by side (.github/nixchecks.py, PARTS); "rest"
+  # has the steps after them and the scripts' tests too
   checks:
+    name: checks (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [friends, workers, rest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -83,16 +90,20 @@ jobs:
       # the flake's inputs, which an evaluation of every check downloads on a
       # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
       # each pinned by flake.lock): fetched here first, a failed download tried
-      # again, three times at most, so the tests below download nothing
+      # again, three times at most, so the tests below download nothing. 30 s
+      # nine times in ten; one machine's archives from GitHub crept for 30 min
+      # (job 162518238380): the first two tries are ended and begun again over a
+      # new connection, keeping what came, the last may take as long as it needs
       - name: The flake's inputs, from flake.lock
         run: |
           for try in 1 2 3; do
-            nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
+            timeout $((try < 3 ? try * 120 : 0)) nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
             echo "the flake's inputs did not all download (try $try of 3)"
             sleep $((try * 20))
           done
           exit 1
       - name: The storage guarantees, and what tests each
+        if: matrix.part == 'rest'
         run: python3 .github/storage/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
       # the names of what passed in a run that is merged (passed.yml)
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -105,13 +116,14 @@ jobs:
       # own tests: the step is red if either is
       - name: Checks, and the scripts' own tests
         env:
+          PART: ${{ matrix.part }}
           RECORD: ${{ inputs.base && format('{0}/passed/checks', runner.temp) }}
           # two minutes: what the flake's own files decide
           VM_PLAN_NEEDS_NIX: ${{ steps.steps.outputs.flake == 'true' && '1' || '' }}
         run: |
-          (for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done) > "$RUNNER_TEMP/scripts.log" 2>&1 &
+          (if [ "$PART" = rest ]; then for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done; fi) > "$RUNNER_TEMP/scripts.log" 2>&1 &
           built=0 tested=0
-          python3 -B .github/nixchecks.py build "$RECORD" "$RUNNER_TEMP/list/passed" || built=$?
+          python3 -B .github/nixchecks.py build "$RECORD" "$RUNNER_TEMP/list/passed" "$PART" || built=$?
           wait $! || tested=$?
           cat "$RUNNER_TEMP/scripts.log"
           echo "the checks ended with $built, the scripts' own tests with $tested"
@@ -119,11 +131,12 @@ jobs:
       # main takes it once this run is green and merged
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: nix-passed
+          name: nix-passed-${{ matrix.part }}
           path: ${{ runner.temp }}/list/passed
           if-no-files-found: error
           retention-days: 14
       - name: Each box's toplevel, instantiated
+        if: matrix.part == 'rest'
         shell: bash
         run: |
           set -euo pipefail
@@ -152,6 +165,7 @@ jobs:
 
       # a box builds its images from the pin's revision (docs/design/ci.md, Runner images)
       - name: The full image passed at the pinned commit before a box offers it
+        if: matrix.part == 'rest'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -165,7 +179,7 @@ jobs:
       # enrolling a box's disks, with a power cut at every step: it needs
       # mounts of its own, which a Nix build may not make
       - name: The disk keys, cut off at every step
-        if: steps.steps.outputs.disks == 'true'
+        if: matrix.part == 'rest' && steps.steps.outputs.disks == 'true'
         run: sudo python3 -I tests/disks/sim/sim.py
 
   # the live translator: its engine's tests and the native libraries the app
@@ -182,6 +196,10 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # twenty minutes of it, which only its pinned sources change, from main's cache (kept.yml)
+      - uses: ./.github/actions/nix-crates
+        with:
+          what: translate
       - run: >-
           nix build -L --no-link --keep-going
           .#checks.x86_64-linux.translate
@@ -234,9 +252,8 @@ jobs:
           persist-credentials: false
       - name: No live service
         run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: x86_64-pc-windows-gnu
       - name: The MinGW compiler, for the crates' C
         run: bash .github/apt-install.sh gcc-mingw-w64-x86-64

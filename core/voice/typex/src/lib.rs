@@ -4,7 +4,11 @@
 //! Only what `commonty_voice::typing::plan` returns is typed, and only
 //! characters the keyboard has a key for: ASCII, the Return key. Anything
 //! else is the clipboard's job (`typing::strategy`), never a guessed key.
+pub mod clipboard;
 pub mod hotkey;
+mod front;
+mod selected;
+pub mod since;
 use commonty_voice::typing::{while_still, Action};
 use libloading::{Library, Symbol};
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
@@ -44,7 +48,15 @@ fn libxtst() -> Result<&'static Library, Error> {
     LIB.get_or_init(|| unsafe { Library::new("libXtst.so.6").ok() }).as_ref().ok_or(Error::NoLibraries)
 }
 
+/// For `since`: a computer without it only types no space between two texts
+pub(crate) fn libxi() -> Result<&'static Library, Error> {
+    static LIB: std::sync::OnceLock<Option<Library>> = std::sync::OnceLock::new();
+    // SAFETY: as above.
+    LIB.get_or_init(|| unsafe { Library::new("libXi.so.6").ok() }).as_ref().ok_or(Error::NoLibraries)
+}
+
 const SHIFT_L: c_ulong = 0xffe1;
+const CONTROL_L: c_ulong = 0xffe3;
 /// Shift, Control, Alt, Super and the level keys, in the state the server gives; not Caps Lock (2) and Num Lock (16)
 const MODIFIERS: c_uint = 1 | 4 | 8 | 0x20 | 0x40 | 0x80;
 const RETURN: c_ulong = 0xff0d;
@@ -205,32 +217,41 @@ impl Typer {
         self.flush();
     }
 
+    /// The window with the input focus, or under the pointer where nothing is focused. Called with Xlib held
+    fn front(&self) -> Option<c_ulong> {
+        // SAFETY: the display is live; each call takes what its signature says.
+        unsafe {
+            type Window = c_ulong;
+            let focus: Symbol<unsafe extern "C" fn(Display, *mut Window, *mut c_int) -> c_int> = self.x11.get(b"XGetInputFocus\0").ok()?;
+            let mut win: Window = 0;
+            let mut revert = 0;
+            focus(self.dpy, &mut win, &mut revert);
+            if win <= 1 {
+                // PointerRoot or None
+                let root_of: Symbol<unsafe extern "C" fn(Display, c_int) -> Window> = self.x11.get(b"XDefaultRootWindow\0").ok()?;
+                let qp: Symbol<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut c_int, *mut c_int, *mut c_int, *mut c_int, *mut c_uint) -> c_int> = self.x11.get(b"XQueryPointer\0").ok()?;
+                let (mut r, mut child, mut a, mut b, mut c, mut d, mut mask) = (0, 0, 0, 0, 0, 0, 0);
+                qp(self.dpy, root_of(self.dpy, 0), &mut r, &mut child, &mut a, &mut b, &mut c, &mut d, &mut mask);
+                win = child;
+            }
+            (win > 1).then_some(win)
+        }
+    }
+
     /// The name of the app that has the keyboard: the class of the window with the input
     /// focus (or under the pointer where nothing is focused, as with no window manager),
     /// looked for upward through its parents, as an app's own windows are inside a frame.
     /// Settings name apps by it ("KeePassXC"); the window's title is never read.
     pub fn active_app(&self) -> Option<String> {
         let _x = xlock();
+        let mut win = self.front()?;
         // SAFETY: the display is live; each call takes what its signature says, and the strings
         // Xlib allocates are copied and freed with XFree.
         unsafe {
             type Window = c_ulong;
-            let focus: Symbol<unsafe extern "C" fn(Display, *mut Window, *mut c_int) -> c_int> = self.x11.get(b"XGetInputFocus\0").ok()?;
             let query_tree: Symbol<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut *mut Window, *mut c_uint) -> c_int> = self.x11.get(b"XQueryTree\0").ok()?;
             let class_hint: Symbol<unsafe extern "C" fn(Display, Window, *mut [*mut c_char; 2]) -> c_int> = self.x11.get(b"XGetClassHint\0").ok()?;
             let free: Symbol<unsafe extern "C" fn(*mut c_void) -> c_int> = self.x11.get(b"XFree\0").ok()?;
-            let mut win: Window = 0;
-            let mut revert = 0;
-            focus(self.dpy, &mut win, &mut revert);
-            if win <= 1 {
-                // PointerRoot or None: the window under the pointer
-                let root_of: Symbol<unsafe extern "C" fn(Display, c_int) -> Window> = self.x11.get(b"XDefaultRootWindow\0").ok()?;
-                let qp: Symbol<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut c_int, *mut c_int, *mut c_int, *mut c_int, *mut c_uint) -> c_int> = self.x11.get(b"XQueryPointer\0").ok()?;
-                let root = root_of(self.dpy, 0);
-                let (mut r, mut child, mut a, mut b, mut c, mut d, mut mask) = (0, 0, 0, 0, 0, 0, 0);
-                qp(self.dpy, root, &mut r, &mut child, &mut a, &mut b, &mut c, &mut d, &mut mask);
-                win = child;
-            }
             for _ in 0..16 {
                 if win <= 1 {
                     return None;
@@ -437,15 +458,37 @@ impl Typer {
     }
 }
 
-impl Drop for Typer {
-    fn drop(&mut self) {
+impl Typer {
+    /// Pastes the text where the keyboard is, in one go (`clipboard`). An error: nothing was written.
+    pub fn paste(&mut self, display: Option<&str>, text: &str) -> Result<(), String> {
+        clipboard::paste(display, text, &mut || {
+            if self.keys_held() {
+                return Err(Error::KeysHeld.to_string());
+            }
+            self.chord(&[CONTROL_L], b'v' as c_ulong, std::time::Duration::from_millis(20)).map_err(|_| "Your keyboard's layout has no V, which pasting needs, so nothing was written".into())
+        })
+    }
+}
+
+impl Typer {
+    fn close(&mut self) {
+        let dpy = std::mem::replace(&mut self.dpy, std::ptr::null_mut());
+        if dpy.is_null() {
+            return;
+        }
         let _x = xlock();
         // SAFETY: the display was opened by `open` and is closed once.
         unsafe {
             if let Ok(f) = self.x11.get::<unsafe extern "C" fn(Display) -> c_int>(b"XCloseDisplay\0") {
-                f(self.dpy);
+                f(dpy);
             }
         }
+    }
+}
+
+impl Drop for Typer {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

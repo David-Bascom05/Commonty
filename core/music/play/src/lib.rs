@@ -5,7 +5,10 @@
 //! nothing plaintext is written to disk.
 pub mod decode;
 pub mod encode;
+mod flac;
+pub mod equalizer;
 pub mod gain;
+pub mod loudness;
 pub mod ogg;
 pub mod output;
 pub mod player;
@@ -13,13 +16,14 @@ pub mod quality;
 pub mod queue;
 pub mod resample;
 pub mod source;
+pub mod stretch;
 
 pub use encode::{encode_small, Small};
 pub use gain::Gain;
 pub use output::{CpalOutput, NullClock, NullOutput, OutFormat, Output};
-pub use player::{Alive, Clock, Feed, Heard, Player, Refused, Status, CLOCK_BACK_MS, LOCKED_MOST_MS};
+pub use player::{Alive, Clock, Feed, Heard, Listened, Player, Refused, Sleep, Status, CLOCK_BACK_MS, LOCKED_MOST_MS};
 pub use quality::{Network, Version};
-pub use queue::{FileHandle, Item, Library, LockedQueue, Repeat, State};
+pub use queue::{FileHandle, Item, Library, LockedQueue, Of, Repeat, State};
 pub use source::RangeSource;
 
 #[derive(Debug)]

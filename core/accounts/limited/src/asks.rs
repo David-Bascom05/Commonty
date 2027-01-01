@@ -141,7 +141,8 @@ impl Queue {
         ids.into_iter().for_each(|i| self.close(i));
     }
 
-    fn close(&mut self, id: u64) {
+    /// A question that is about nothing any more.
+    pub fn close(&mut self, id: u64) {
         if let Some(q) = self.open.remove(&id) {
             if q.answer.is_none() {
                 self.limits.end(&q.asker, false);

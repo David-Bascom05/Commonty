@@ -2,7 +2,7 @@ use commonty_music_core::access::{Library, Rung};
 use commonty_music_core::entry::TrackRef;
 use commonty_music_core::rights::{Action, Holders, Rights, Role, Standing};
 use commonty_music_core::tags::{Codec, Container, Lyrics, Picture, PictureKind, Read, Tags};
-use commonty_music_store::mine::{Item, Playlist, Queue, Repeat, Settings};
+use commonty_music_store::mine::{Covers, Item, Playlist, Queue, Repeat, Settings};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, Quality, READ};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -371,8 +371,9 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     let t2 = add(&mut one, &lib, &bytes(200, 2), None, "T2");
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     one.mark(&Mine(&mine), &Item::Track(t1.clone()), true, Some(4), 100).unwrap();
-    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
+    // said before it had the other's word, and earlier
     two.mark(&Mine(&mine), &Item::Track(t1.clone()), false, Some(2), 99).unwrap();
+    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
     one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     for m in [&one, &two] {
@@ -393,6 +394,23 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     // paused: no line
     one.set_settings(&Mine(&mine), Settings { history_paused: true, changed: 200, ..Default::default() }).unwrap();
     assert!(!one.played(&Mine(&mine), "laptop", &t1, 5_000, 200).unwrap());
+    one.change_settings(&Mine(&mine), 201, &|s| s.history_paused = false).unwrap();
+    // a song of no library of the person's counts the same way, by the length it is said to have
+    let far = commonty_music_core::entry::TrackRef::new("free", &"f".repeat(32));
+    assert!(one.heard(&Mine(&mine), "laptop", far.clone(), 0, 5_500, 240).unwrap());
+    assert!(!one.heard(&Mine(&mine), "laptop", far.clone(), 200, 5_600, 90).unwrap(), "not half of it");
+    assert_eq!(one.history().last().map(|p| p.track.clone()), Some(far));
+    // cleared: gone here and from the storage, hidden on a device that still has its lines, and
+    // not brought back by that device's next one
+    one.clear_history(&Mine(&mine), 6_000).unwrap();
+    assert!(one.history().is_empty() && mine.list("music/p/h/").unwrap().is_empty());
+    two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert!(two.history().is_empty());
+    assert!(!two.played(&Mine(&mine), "phone", &t2, 5_900, 200).unwrap(), "heard before it was cleared");
+    assert!(two.played(&Mine(&mine), "phone", &t2, 7_000, 200).unwrap());
+    one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert_eq!(one.history().iter().map(|p| p.at).collect::<Vec<_>>(), [7_000]);
+    one.change_settings(&Mine(&mine), 6_100, &|s| s.history_paused = true).unwrap();
     // the queue: the later word wins on both
     let q = |changed: i64, device: &str, index: usize| Queue { tracks: vec![r(&t1), r(&t2)], index, position_ms: 5, shuffle: true, repeat: Repeat::All, changed, device: device.into() };
     two.set_queue(&Mine(&mine), q(300, "phone", 1)).unwrap();
@@ -430,6 +448,45 @@ fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     assert!(!two.settings().looks_up());
     two.change_settings(&Mine(&old), 100, &|s| s.history_paused = true).unwrap();
     assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
+}
+
+// Covers are their own choice: none until it is made, and a yes to lyrics is none to covers
+#[test]
+fn covers_are_chosen_apart_from_lyrics() {
+    let mine = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut m = own(d.path(), 1);
+    m.change_settings(&Mine(&mine), 100, &|s| s.lookups = true).unwrap();
+    assert_eq!((m.covers_chosen(), m.settings().looks_up()), (None, true));
+    for on in [true, false, true, false] {
+        m.choose_covers(&Mine(&mine), on, 100).unwrap();
+        assert_eq!((m.covers_chosen(), m.settings().looks_up()), (Some(on), true), "the newest word, twice in one second too");
+    }
+    m.change_settings(&Mine(&mine), 101, &|s| s.lookups = false).unwrap();
+    assert_eq!((m.covers_chosen(), m.settings().looks_up()), (Some(false), false));
+    let (yes, no) = (Covers { on: true, changed: 5 }, Covers { on: false, changed: 5 });
+    assert_eq!((yes.merge(&no), no.merge(&yes)), (no.clone(), no), "two devices in one moment: no");
+}
+
+// An app from before the question reads the settings, knows nothing of covers and writes the settings
+// back as it knows them: the person's no stands, here and on a device that is new
+#[test]
+fn an_older_app_that_saves_the_settings_does_not_turn_covers_on() {
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let older = |at: i64| mine.put("music/p/settings", format!(r#"{{"original_on_data":true,"lookups":true,"history_paused":false,"changed":{at}}}"#).as_bytes()).unwrap();
+    let mut one = own(d1.path(), 1);
+    // nothing said yet: what the older app calls look-ups is no yes to covers
+    older(100);
+    one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert_eq!((one.covers_chosen(), one.settings().looks_up()), (None, true));
+    one.choose_covers(&Mine(&mine), false, 200).unwrap();
+    older(9_000);
+    one.refresh(&lib, &Mine(&mine), &none, 10_000).unwrap();
+    let mut two = own(d2.path(), 2);
+    two.refresh(&lib, &Mine(&mine), &none, 10_000).unwrap();
+    assert!(one.settings().original_on_data && two.settings().original_on_data, "the older app's change came in");
+    assert_eq!((one.covers_chosen(), two.covers_chosen()), (Some(false), Some(false)));
 }
 
 // A person's own library takes a change however old the view is; only freeing
@@ -666,7 +723,7 @@ fn the_family_library_is_one_thing_per_record() {
     assert_eq!(commonty_music_store::family_thing(&a).len(), 64);
     let want: String = blake3::derive_key("commonty music family library v1", &a).iter().map(|x| format!("{x:02x}")).collect();
     assert_eq!(commonty_music_store::family_thing(&a), want);
-    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "music"}));
+    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "kind-5"}));
 }
 
 // Lyrics, look-ups and the library's settings fold by the rights as entries
@@ -1656,4 +1713,44 @@ fn records_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
     t.look(&mut a, 500);
     t.look(&mut b, 500);
     assert_eq!((ids(&a), ids(&b)), (vec!["r2".to_string()], vec!["r2".to_string()]), "and the next read agrees");
+}
+
+// a word said while the clock was ahead is no longer than the next one: each
+// is dated after the one it replaces, on this device and on the others
+#[test]
+fn what_was_said_while_the_clock_was_ahead_can_be_said_anew() {
+    const AHEAD: i64 = 1_000_000;
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let (mut one, mut two) = (own(d1.path(), 1), own(d2.path(), 2));
+    let t = add(&mut one, &lib, &bytes(100, 1), None, "T");
+    let on = Item::Track(t);
+    let feed = "https://example.org/feed";
+    let mut wrong = Vec::new();
+    // the clock set right, and two words within one second
+    for (what, then) in [("ahead", AHEAD), ("the same second", 100)] {
+        one.mark(&Mine(&mine), &on, true, Some(5), then).unwrap();
+        one.mark(&Mine(&mine), &on, false, Some(2), 100).unwrap();
+        two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+        for m in [&one, &two] {
+            let k = &m.marks("me").unwrap().items[&on.key()];
+            if (k.star, k.rating) != (false, Some(2)) { wrong.push(format!("star, {what}")); }
+        }
+    }
+    let gone = |m: &Music| m.subscriptions().feeds[feed].removed;
+    let place = |m: &Music| m.subscriptions().feeds[feed].played["e"].ms;
+    one.subscribe(&Mine(&mine), feed, "Show", AHEAD).unwrap();
+    one.listened(&Mine(&mine), feed, "e", 9_000, true, AHEAD).unwrap();
+    one.listened(&Mine(&mine), feed, "e", 4_000, false, 100).unwrap();
+    if place(&one) != 4_000 { wrong.push("the place in an episode".into()); }
+    one.unsubscribe(&Mine(&mine), feed, 100).unwrap();
+    if !gone(&one) { wrong.push("unfollowing".into()); }
+    one.unsubscribe(&Mine(&mine), feed, AHEAD * 2).unwrap();
+    one.subscribe(&Mine(&mine), feed, "Show", 101).unwrap();
+    if gone(&one) { wrong.push("following again".into()); }
+    let server = commonty_music_store::mine::Source { name: "S".into(), base: "https://example.org".into(), user: "u".into(), password: "p".into(), added: 0, at: AHEAD, removed: false };
+    one.add_server(&Mine(&mine), "s1", server).unwrap();
+    one.remove_server(&Mine(&mine), "s1", 100).unwrap();
+    if !one.servers().items["s1"].removed { wrong.push("removing a server".into()); }
+    assert!(wrong.is_empty(), "the old word stood: {wrong:?}");
 }

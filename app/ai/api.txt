@@ -1,4 +1,5 @@
 # commonty-app-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod aloud
 crate: impl AiDevice for Device
 crate: impl Begun
 crate: impl Http for Brief
@@ -21,6 +22,11 @@ crate: pub mod boxes
 crate: pub mod by
 crate: pub mod chatgpt
 crate: pub mod endpoint
+crate: pub mod files
+crate: pub mod memory
+crate: pub mod projects
+crate: pub mod share
+crate: pub mod things
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
 crate: pub struct AppRunner<'a> :: pub http: &'a dyn Http
@@ -29,6 +35,10 @@ crate: pub struct AppRunner<'a> :: pub remember: bool
 crate: pub struct Https
 crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
+crate::aloud: impl Talk
+crate::aloud: pub fn hush(run: u64)
+crate::aloud: pub fn say(d: &Device, run: u64, module: &str, voice: &str, text: &str) -> Result<Value, String>
+crate::aloud: pub fn voices() -> Vec<Value>
 crate::boxes: impl Mine
 crate::boxes: impl OfSitting for Known
 crate::boxes: pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String>
@@ -78,6 +88,16 @@ crate::endpoint: pub fn go_on(device: &Device)
 crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
 crate::endpoint: pub struct Running
 crate::endpoint: pub struct Running :: pub port: u16
+crate::files: impl Words
+crate::files: impl commonty_app_device::sitting::OfSitting for Dropped
+crate::files: pub const MOST_FILE: usize
+crate::files: pub const MOST_WORDS: usize
+crate::files: pub fn dropped(d: &Device, paths: Vec<PathBuf>)
+crate::files: pub fn free(name: &str, had: impl Fn(&str) -> bool) -> String
+crate::files: pub fn keep(d: &Device, action: &Value) -> Result<Value, String>
+crate::files: pub fn read(action: &Value) -> Result<Value, String>
+crate::files: pub fn view(name: &str, bytes: &[u8]) -> Result<Value, String>
+crate::files: pub fn words(bytes: &[u8]) -> Result<(String, bool), String>
 crate::keys: pub const SALTS: &str
 crate::keys: pub fn clear(d: &Device) -> Result<(), String>
 crate::keys: pub fn open(d: &Device, k: &Key) -> Option<Key>
@@ -110,3 +130,14 @@ crate::local::nowhere: pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut
 crate::local::nowhere: pub fn state(_: &Device) -> Value
 crate::local::nowhere: pub fn stop_reading()
 crate::local::nowhere: pub fn warm(_: &Device) -> Result<Value, String>
+crate::memory: pub const NAME: &str
+crate::projects: pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String>
+crate::projects: pub fn list(d: &Device) -> Result<Vec<Value>, String>
+crate::projects: pub fn of(d: &Device, meta: &Meta) -> Result<Project, String>
+crate::projects: pub fn there(d: &Device, id: &str) -> Result<(), String>
+crate::share: pub fn beside(d: &Device, space: &str, name: &str, text: &str) -> Result<(Namespace, String), String>
+crate::share: pub fn handle(d: &Device, what: &str, action: &Value) -> Result<Value, String>
+crate::share: pub fn over(d: &Device, at: &Namespace, last: &Copy, text: &str) -> Result<(), String>
+crate::things: pub const APPS: &[&str]
+crate::things: pub fn choose(s: &mut Settings, chosen: &Value) -> Result<(), String>
+crate::things: pub fn routes(to: &Value) -> Result<ServiceRoutes, String>

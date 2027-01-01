@@ -223,7 +223,10 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let Some(draft) = draft.filter(|_| !check) else { return go(d, l, None, draft, check) };
     let files: Vec<_> = l.files.iter().map(|f| (f.name.clone(), blake3::hash(&f.bytes).to_hex().to_string())).collect();
     let of = drafts::content(l.to, l.cc, l.bcc, l.subject, l.body, &files);
-    if let Err(e) = drafts::wait(d, &draft.id, &of) {
+    // a time it had is over: it goes now
+    later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
+    let noted = drafts::wait(d, &draft.id, &of, l.confirm);
+    if let Err(e) = &noted {
         eprintln!("mail: that a draft waits is not written down: {e}");
     }
     let went = go(d, l, Some((&of, false)), Some(draft), false);
@@ -232,11 +235,18 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         drafts::settled(d, &draft.id, &of);
         return Err("The mail service did not answer: not sent".into());
     }
+    // nor does what is not known to wait: the person is told, not promised
+    if let (Ok(Sent::Later | Sent::Full), Err(e)) = (&went, &noted) {
+        return Err(format!("The mail service did not answer: not sent. That it waits could not be saved here: {e}"));
+    }
     settle(d, draft, &of, &went);
     went
 }
 
 fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
+    if matches!(went, Ok(Sent::Later | Sent::Full)) {
+        drafts::goes(d, &draft.id).unwrap_or_else(|e| eprintln!("mail: a draft that waits is not marked so: {e}"));
+    }
     // locked meanwhile, it waits on
     if !matches!(went, Ok(Sent::Later | Sent::Full | Sent::Stopped)) && d.account_key().is_ok() {
         drafts::settled(d, &draft.id, of);
@@ -322,7 +332,7 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
     let (mut sent, mut waiting, mut problems) = (0, 0, Vec::new());
     let mut heard = true;
     for id in drafts::waiting(d)? {
-        if !heard || sent > 0 || but.contains(&id) {
+        if !heard || sent > 0 || but.contains(&id) || drafts::undo_stands(d, &id) {
             waiting += 1;
             continue;
         }
@@ -348,7 +358,14 @@ fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
         let timed = later::sent_at(d, &draft.id, &of);
         let confirm = timed.clone().map(|t| t.1).unwrap_or_default();
         let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &confirm, files: &files };
-        let went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        let mut went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        // the person said so when they pressed Send
+        if let Ok(Sent::Aliases(whose)) = &went {
+            if drafts::confirmed(d, &draft.id, whose) {
+                let confirm = confirm.iter().chain(whose).map(|(a, w)| (a.clone(), w.clone())).collect();
+                went = go(d, &Letter { confirm: &confirm, ..letter }, Some((&of, true)), Some(&draft), false);
+            }
+        }
         // it did not go for a reason the person has to see: not by itself again
         if timed.is_some() && matches!(went, Ok(Sent::Aliases(_)) | Err(_)) {
             later::send_at(d, &draft.id, &of, None, &BTreeMap::new()).unwrap_or_else(|e| eprintln!("mail: still said to go by itself: {e}"));
@@ -505,8 +522,14 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
             return Ok(());
         }
         if !before.is_empty() {
-            let old = format!("mail/{}.", hex::encode(id_of(&before)));
+            let [old, new] = [&before, &had].map(|h| format!("mail/{}.", hex::encode(id_of(h))));
+            // what waits here is in storage before any change of it: both are
+            // there, and the one before goes only if the new one is. The list
+            // knows a message is gone by its deleted file
             d.by("mail").with_client_mut(|c| {
+                if !c.list().iter().any(|l| l.name.starts_with(&new)) {
+                    return Err("the new copy in Sent waits yet".to_string());
+                }
                 let files: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(&old)).collect();
                 files.iter().try_for_each(|f| c.delete(f).map(drop)).map_err(|e| e.to_string())
             })?;
@@ -753,7 +776,7 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
         Ok(opened)
     })?;
     let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
-    let said = [(entry.id.clone(), message::text_of(&opened.raw))].into();
+    let said = [(entry.id.clone(), message::searched(&opened.raw))].into();
     // a send tried again: the copy is there
     if lists::here(d, &last_list(d, account)).is_ok_and(|(index, _)| index.all().iter().any(|e| e.id == entry.id)) {
         return Ok(());
@@ -761,10 +784,10 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
     // or it is there and the app stopped before it was listed: under this
     // message's own id, the same but for its date, so that one is listed
     let of = format!("mail/{}.", entry.id);
-    let there = d.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
+    let there = drafts::saves(d).names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
     match there {
         Some(hash) => entry.hash = hash,
-        None => d.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
+        None => drafts::keep_whole(d, &message_file(&entry), &opened.raw)?,
     }
     words::seen(d, said);
     lists::change(d, |index| {

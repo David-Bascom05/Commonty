@@ -105,7 +105,7 @@ Version one backs up from Android and from computers. iPhone comes later.
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
   last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/tauri/src/photos_backup.rs`).
+  again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
@@ -157,7 +157,7 @@ at the size it is shown. It is met by making loading and drawing fast:
 - A device keeps no copy of the library (David, 2026-12-10). It keeps the
   library's small records (the timeline's index, entries, albums) and, in
   one recent cache, the pictures viewed lately: least recently used out
-  first, 200 MB by default, set in Settings, This device, Keep recently
+  first, 200 MB by default, set in Settings, Storage, Keep recently
   viewed (Nothing keeps none). The map's tiles, Movies' pictures and
   Games' covers share that budget. Everything else is fetched from the boxes when it is looked
   at, read with no client held while the boxes answer.
@@ -396,7 +396,9 @@ way.
   (the walk holds both). Its library and style are loaded, and the planet
   looked for, once the grid has readied what it shows. The map itself starts
   out of sight as its button is come to. The land is drawn first and waits
-  for no names. The world built into the app always lies under the planet,
+  for no names, the photos next, then how many are in each and the names.
+  What draws each of these is built ahead, on a small map out of sight, a
+  part at a time and only while the person does nothing. The photos are grouped while the land is on its way. The world built into the app always lies under the planet,
   so a tile still on its way shows the world and never a gap; a planet found
   late is laid over what is drawn. Left, the map is kept out of the page
   with its view for five minutes, its stylesheet off; a lock lets it go and

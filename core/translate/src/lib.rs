@@ -15,9 +15,11 @@
 //! - `engine`: the whole interface; `Engine::write` is for typed text, a piece
 //!   (`pieces`) at a time
 //! - `pack`: the models' files, their hashes and licences
+//! - `tongues`: the languages for typed text
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
 
 mod audio;
+mod clock;
 mod commit;
 #[cfg(test)]
 mod contract_test;
@@ -30,9 +32,14 @@ pub mod pack;
 pub mod standin;
 mod talk;
 mod text;
+pub mod tongues;
 
+/// Times of day as a clock shows them, as the model gets them; `last`: the text
+/// is whole
+pub use clock::told as times_told;
 pub use engine::{Engine, Error, Event, Talk};
 pub use text::{detect, pieces};
+pub use tongues::Tongue;
 
 use serde::{Deserialize, Serialize};
 

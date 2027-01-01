@@ -99,10 +99,8 @@ struct Translator {
         return choices;
     }
 
-    std::string translate(const std::string & source, bool to_english, const std::string & committed, bool last, Made made_so_far, void * whom) {
-        // Hy-MT2's template and its model card's request
-        const char * ask = to_english ? "将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n"
-                                      : "将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\n";
+    std::string translate(const std::string & source, const std::string & ask, const std::string & committed, bool last, Made made_so_far, void * whom) {
+        // Hy-MT2's template; `ask` is its model card's request (tongues.rs)
         tokens all = cut(std::string("<｜hy_begin▁of▁sentence｜><｜hy_User｜>") + ask, true);
         const auto add = [&](const tokens & more) { all.insert(all.end(), more.begin(), more.end()); };
         // what was heard is words, never the template's marks
@@ -203,14 +201,14 @@ EXPORT Translator * commonty_translate_open(const char * path, const char * cach
     }
 }
 
-// A translation of `source` that starts with `committed`, into `out`: its
+// A translation of `source`, asked for as `ask` says, that starts with `committed`, into `out`: its
 // length, or -1 and `out` says why. Before it returns, `made` is told how far
 // it is: each time a beginning of the translation, whose last word may still
 // grow. It answers 0 where the rest is not wanted: then this stops, and
 // nothing of the text stays in the model. Not from two threads at once.
-EXPORT int commonty_translate_line(Translator * t, const char * source, size_t source_size, int to_english, const char * committed, size_t committed_size, int last, Made made, void * whom, char * out, size_t room) {
+EXPORT int commonty_translate_line(Translator * t, const char * source, size_t source_size, const char * ask, size_t ask_size, const char * committed, size_t committed_size, int last, Made made, void * whom, char * out, size_t room) {
     try {
-        return give(t->translate({source, source_size}, to_english, {committed, committed_size}, last, made, whom), out, room);
+        return give(t->translate({source, source_size}, {ask, ask_size}, {committed, committed_size}, last, made, whom), out, room);
     } catch (const std::exception & x) {
         t->before.clear();
         t->held.clear();

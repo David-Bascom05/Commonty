@@ -12,6 +12,7 @@ import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
+import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../../shared/video/pieces.js";
 import { currentSpace } from "../../space.js";
 import * as here from "../../here.js";
 
@@ -242,11 +243,20 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// names and pictures for what has none yet, behind the page
+const lookUp = () => ask({ do: "lookup" }).catch(() => {});
+
 // storage's copy behind the one drawn. An entry that does not come is left
 // out, said, and asked for again by itself, less often each time
 function refreshed(page, again, tries) {
   const space = libSpace;
   ask({ do: "refresh" }).then((n) => {
+    // changed here while another device deleted them, files and all: said once
+    if (n.gone?.length) {
+      const more = n.gone.length - 3;
+      toast(`${n.gone.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""} ${n.gone.length > 1 ? "were" : "was"} deleted on another device.`);
+      ask({ space, do: "goneSaid" }).catch(() => {});
+    }
     if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
     if (n.unread) {
       say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
@@ -254,7 +264,7 @@ function refreshed(page, again, tries) {
     } else if (tries) {
       say(page, "");
     }
-    if (!tries) ask({ do: "lookup" }).catch(() => {});
+    if (!tries) lookUp();
   }, (e) => {
     // the app locked meanwhile: the lock screen is on its way (app.js)
     if (String(e) === "locked") return;
@@ -280,7 +290,7 @@ function load(page, here) {
     show(page, l);
     if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
-    ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
+    ask({ do: "importState" }).then((s) => { if (s.running || s.waiting || s.unsaid) followAdding(); }, () => {});
     refreshed(page, again, 0);
   }, (e) => {
     opened = true;
@@ -330,6 +340,7 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    may() && r.apart?.length ? outline("Put these episodes together", () => putTogether(r.apart)) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
@@ -343,27 +354,7 @@ async function openTitle(id, at, quiet = false) {
   // the picture sits behind; the words start over its lower part
   card.append(top, el("div", { className: "mv-t-room", ariaHidden: "true" }), close, copy);
   if (show) {
-    const list = el("ul", { className: "mv-eps" });
-    const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
-    const season = (n) => {
-      for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
-      list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
-        const q = v.place;
-        const still = el("span", { className: "mv-still" });
-        still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
-        if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
-        if (q?.started && q.of) still.append(bar(q.at / q.of));
-        const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
-        const b = el("button", { type: "button", className: "mv-ep", onclick: () => play(t, v, true) },
-          el("span", { className: "n", text: String(v.episode ?? "·") }), still,
-          el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
-          el("span", { className: "len", text: left }));
-        if (v.id === next?.id) b.ariaCurrent = "true";
-        return el("li", {}, b);
-      }));
-    };
-    for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
-    seasons.hidden = r.seasons.length < 2;
+    const { seasons, list, season } = episodesOf(t, r, next?.id, (v) => play(t, v, true));
     card.append(el("div", { className: "mv-t-eps" }, seasons, list));
     requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
   }
@@ -377,8 +368,8 @@ async function openTitle(id, at, quiet = false) {
   if (next) warm([next]);
 }
 function onTitleKey(e) {
-  // the player over the card has Esc for itself
-  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
+  // the player or a popup over the card has Esc for itself
+  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player, .c-popup")) { e.stopPropagation(); closeRibbon(); }
 }
 // Download a film or a season, as every app keeps things on this device
 // (here.js); none in a family's library, which has the one below
@@ -389,6 +380,33 @@ function keepButton(t, show, next, season) {
 
 // Download a family's film or season to this device (movies.md, Downloads); a
 // second press takes it off again
+// A show's episodes, a season at a time, in its title and in the player:
+// `at` is the one it goes on with or that plays, `pick` what a press does
+function episodesOf(t, r, at, pick) {
+  const list = el("ul", { className: "mv-eps" });
+  const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
+  const season = (n) => {
+    for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
+    list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
+      const q = v.place;
+      const still = el("span", { className: "mv-still" });
+      still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
+      if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
+      if (q?.started && q.of) still.append(bar(q.at / q.of));
+      const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
+      const b = el("button", { type: "button", className: "mv-ep", onclick: () => pick(v) },
+        el("span", { className: "n", text: String(v.episode ?? "·") }), still,
+        el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
+        el("span", { className: "len", text: left }));
+      if (v.id === at) b.ariaCurrent = "true";
+      return el("li", {}, b);
+    }));
+  };
+  for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
+  seasons.hidden = r.seasons.length < 2;
+  return { seasons, list, season };
+}
+
 function downloadButton(show, videos, season) {
   if (!videos.length) return null;
   const held = () => lib?.downloads?.videos || {};
@@ -466,6 +484,34 @@ function under(on) {
   m.classList.toggle("under", on);
 }
 
+// Episodes that came in as a show each ("S01E01 Pilot"), put into one. Two of
+// the same number are of two shows: only the first of them is ticked
+function putTogether(videos) {
+  const name = el("c-field", { label: "Name of the show", required: true, maxlength: 199 });
+  const seen = new Set();
+  const rows = videos.map((v) => {
+    const at = `${v.season ?? 1} ${v.episode ?? v.id}`, first = !seen.has(at);
+    seen.add(at);
+    return el("c-check", { label: `S${v.season ?? 1} E${v.episode ?? "?"}`, line: v.file, checked: first });
+  });
+  const save = el("c-button", { label: "Put together", variant: "primary", onclick: async () => {
+    const picked = videos.filter((_, i) => rows[i].checked).map((v) => v.id);
+    name.error = name.value.trim() ? null : "Give the show a name";
+    if (name.error || !picked.length) return;
+    save.disabled = true;
+    try {
+      const r = await ask({ do: "together", videos: picked, name: name.value.trim() });
+      p.close();
+      closeRibbon();
+      lookUp();
+      await behind();
+      openTitle(r.id);
+    } catch (e) { fail(e); save.disabled = false; }
+  } });
+  const p = popup({ title: "Put these episodes together", body: [name, el("div", { className: "mv-apart" }, ...rows)],
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }), save] });
+}
+
 async function remove(t) {
   try {
     // (Undo is for this library, whichever is shown by then)
@@ -481,17 +527,30 @@ async function remove(t) {
 
 // How long the pointer may rest before the controls and the cursor go
 const IDLE_MS = 3000;
+// the next episode is shown this long before it begins by itself, and how many
+// do in a row with nobody touching anything
+const NEXT_S = 15, ALONE_MOST = 4;
+let alone = 0;
 
 let playing = null;
 // `resume`: true starts where the person stopped, false from the start
-function play(t, v, resume, convert = false, burn = null) {
+// films this window's decoder stopped at (by video, while the app runs):
+// played encoded anew, never as they are
+const undecodable = new Set();
+// when films were begun again in place, lately
+let restarts = [];
+
+function play(t, v, resume, convert = false, burn = null, paused = false, track = soundFor(v.sounds, lib?.sound?.language)) {
   stopPlaying(false);
+  const whole = lib?.converts && undecodable.has(v.id);
+  if (whole) convert = true;
   // MP4 box parsing plays only MP4: anything else goes the converter's way
   if (!convert && lib?.converts && v.container && !["mp4", "m4v", "mov"].includes(v.container)) convert = true;
   const from = resume && v.place?.started ? v.place.at : 0;
   const t0 = performance.now();
   const url = videoUrl(v.id);
-  let held = from === 0 && !convert ? takeHeld(url) : null;
+  // (one readied ahead has the first soundtrack)
+  let held = from === 0 && !convert && !track ? takeHeld(url) : null;
   const source = held?.source ?? new MediaSource();
   const video = held?.video ?? el("video", { className: "mv-video", playsInline: true, src: URL.createObjectURL(source) });
   video.classList.add("mv-video");
@@ -500,7 +559,7 @@ function play(t, v, resume, convert = false, burn = null) {
   video.muted = Boolean(sound.muted);
   // what the person asked for: the element is held to it, whatever else
   // starts or stops it (a player readied ahead, a stream begun again)
-  let want = "play";
+  let want = paused ? "pause" : "play";
   const note = el("p", { className: "mv-note", role: "status" });
   let noteTimer = 0;
   const say = (text, ms = 0) => { clearTimeout(noteTimer); note.textContent = text; if (ms) noteTimer = setTimeout(() => { if (note.textContent === text) note.textContent = ""; }, ms); };
@@ -510,7 +569,7 @@ function play(t, v, resume, convert = false, burn = null) {
   const played = el("i", { className: "played" });
   // the time under the pointer, over the bar
   const hover = el("div", { className: "mv-hover", ariaHidden: "true" });
-  const track = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
+  const barLine = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
   // a button a mouse presses keeps the focus where it was, so Space and
   // the keys below stay the player's, never a button's pressed again
   const btn = (props, ...kids) => el("button", { type: "button", onpointerdown: (e) => e.preventDefault(), ...props }, ...kids);
@@ -522,22 +581,105 @@ function play(t, v, resume, convert = false, burn = null) {
   const start = () => { if (want === "play" && !cast && playing?.video === video) video.play().catch(refused); };
   // a play the window refuses (not a pause that came first) leaves it paused
   const refused = (e) => { if (e?.name !== "AbortError" && video.paused) { want = "pause"; paint(); } };
+  let ranOut = false;
   const setWant = (w) => {
     want = w;
     if (cast) { cast.paused = w === "pause"; order(w === "pause" ? "pause" : "play"); paint(); return; }
+    // played from its end it begins again, also where the window did not say that it had ended
+    if (w === "play" && ranOut) seekTo(0);
     if (w === "play") video.play().catch(refused); else video.pause();
     paint();
   };
   const toggle = () => setWant(want === "play" ? "pause" : "play");
   const playBtn = btn({ className: "mv-ic", ariaLabel: "Pause", onclick: toggle }, icon("pause"));
-  const bigPlay = btn({ className: "mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play"));
+  const bigPlay = btn({ className: "mv-btn white mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play", 20), "Play");
   // one seek at a time: one asked for while another is under way waits for
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
-  let nextSeek = null;
-  const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
-  video.addEventListener("seeked", () => { trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? ""); if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
+  let nextSeek = null, leaving = null, wanted = 0;
+  // where the clock and the bar are: at the jump's place the moment it is
+  // asked for, the picture follows
+  const clockAt = () => nextSeek ?? leaving ?? video.currentTime;
+  const seekTo = async (t) => {
+    if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
+    leaving = wanted = t;
+    paint();
+    // what the jump needs that is not here is asked for now, while what is here is made ready for it
+    playing?.stop?.ahead?.(t);
+    try {
+      // (moved on meanwhile: made ready for where it goes now)
+      for (;;) {
+        await playing?.stop?.fresh?.(wanted);
+        if (nextSeek === null) break;
+        wanted = nextSeek;
+        nextSeek = null;
+      }
+    } finally { leaving = null; }
+    if (playing?.video !== video) return;
+    listen();
+    video.currentTime = wanted;
+    clearTimeout(landing);
+    landing = setTimeout(landAgain, 3000);
+  };
+  // A jump that has not landed though its place is held: now and then the
+  // window's player got no picture of it for good (WebKitGTK 2.52, AV1). Made
+  // again, to where the bar is now, and if that does not land either, the
+  // player is begun again there (asked for again and again it never landed)
+  let landing = 0;
+  const landAgain = (tried = false) => {
+    if (playing?.video !== video || !video.seeking) return;
+    const b = video.buffered;
+    let held = false;
+    for (let i = 0; i < b.length; i++) held ||= b.start(i) <= wanted + NEAR && b.end(i) > wanted + 0.5;
+    if (held && tried && beginAgain("a jump did not land")) return;
+    if (held) {
+      wanted = nextSeek ?? wanted;
+      nextSeek = null;
+      trace("again", wanted.toFixed(1));
+      listen();
+      video.currentTime = wanted;
+    }
+    landing = setTimeout(landAgain, 3000, held);
+  };
+  // where the film is, also once its player has failed (which then says 0)
+  let lastAt = 0;
+  video.addEventListener("timeupdate", () => { if (!video.error && !video.seeking && video.currentTime) lastAt = video.currentTime; });
+  const placeNow = () => nextSeek ?? (leaving !== null || video.seeking || !lastAt ? wanted || from : lastAt);
+  // The film begun again where it is, playing or paused as it was. `anew`: encoded anew
+  const restart = (anew, sound = track) => {
+    const at = placeNow(), still = want === "pause";
+    stopPlaying(false, true);
+    play(t, { ...v, place: { started: at > 0, at } }, at > 0, anew, burn, still, sound);
+  };
+  // the same way, a few times at most: a film that stops each time is said to
+  const beginAgain = (why) => {
+    restarts = restarts.filter((x) => performance.now() - x < 30_000);
+    if (restarts.length >= 3) return false;
+    restarts.push(performance.now());
+    trace("again from here", placeNow().toFixed(1), why);
+    restart(convert);
+    return true;
+  };
+  // the picture of the jump being made is out, or none is told of
+  let told = null;
+  const listen = () => { told = new Promise((ok) => { video.requestVideoFrameCallback?.(ok); }); };
+  const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
+  video.addEventListener("seeked", () => {
+    trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
+    if (!video.seeking) clearTimeout(landing);
+    if (nextSeek === null) return;
+    // the next one only once this one's picture is out: a jump begun in the
+    // moment the last had landed hung the window's player for good (AV1, the
+    // bar dragged, WebKitGTK 2.52)
+    leaving = nextSeek;
+    nextSeek = null;
+    pictureOut().then(() => {
+      const t = nextSeek ?? leaving;
+      leaving = nextSeek = null;
+      if (playing?.video === video) seekTo(t);
+    });
+  });
   // a skip is shown: a mark by the side it goes to, for a moment
   let markEl = null, markTimer = 0;
   const mark = (d) => {
@@ -551,17 +693,18 @@ function play(t, v, resume, convert = false, burn = null) {
   const skip = (d) => {
     mark(d);
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", { at: cast.at }); return; }
-    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
+    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, clockAt() + d)));
   };
   const castOff = async () => {
     const c = cast;
     cast = null;
     clearInterval(c.timer);
     castBtn.ariaPressed = "false";
+    soundsBtn.hidden = sounds.length < 2;
     say("");
     await ask({ do: "castStop" }).catch(() => {});
     if (playing?.video !== video) return;
-    video.currentTime = c.at;
+    await seekTo(c.at);
     start();
     // subtitles chosen meanwhile were the TV's: they go on here too
     if (c.subs) showSubs(chosen, false); else showCues();
@@ -602,6 +745,7 @@ function play(t, v, resume, convert = false, burn = null) {
     if (r?.changed) { keyChanged(tv); return; }
     video.pause();
     castBtn.ariaPressed = "true";
+    soundsBtn.hidden = true;
     say(`Playing on ${tv.name}`);
     // (`playing` is what the TV last said of itself: a change is its own remote's too)
     cast = { at: video.currentTime || 0, paused: false, playing: false, subs: false, timer: setInterval(async () => {
@@ -638,8 +782,14 @@ function play(t, v, resume, convert = false, burn = null) {
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device.
   // Drawn by the page over the picture, never by the window's own tracks
-  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+  const kept = (subs) => (subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n }));
+  const choices = [{ label: "Off" }, ...kept(v.subs),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
+  // words to show at once (not a picture burned in): kept with the video, or just read
+  const spoken = (c) => c.n !== undefined || c.vtt !== undefined;
+  // what the menu says cannot be read; while the file is asked for its own,
+  // added before they could be read, nothing is said of them but that
+  let unreadable = v.unread || [], reading = Boolean(v.wordless);
   let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
   const subsLine = el("div", { className: "mv-subs", ariaLive: "off" });
@@ -665,17 +815,17 @@ function play(t, v, resume, convert = false, burn = null) {
       order("subtitles", subsForTv());
       return;
     }
-    const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b); };
+    const again = (b) => { const at = video.currentTime || from; stopPlaying(false, true); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b, false, track); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
-    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(c.lang ?? ""); again(null); return; }
+    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(i ? c.lang ?? "" : "off"); again(null); return; }
     chosen = i;
     subsBtn.ariaPressed = String(i > 0);
     cues = [];
     showCues();
-    if (remember) keepSubs(c.lang ?? "");
-    if (c.n === undefined) return;
+    if (remember) keepSubs(i ? c.lang ?? "" : "off");
+    if (!spoken(c)) return;
     let r;
-    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
+    try { r = c.vtt !== undefined ? c : await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
     if (chosen !== i || !video.isConnected) return;
     cues = parseVtt(r.vtt);
     if (!cues.length) say("This subtitle track has no lines to show.", 6000);
@@ -693,13 +843,37 @@ function play(t, v, resume, convert = false, burn = null) {
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const setSpeed = (r) => { video.playbackRate = r; hud(`${r}×`); };
   const speedBtn = btn({ className: "mv-ic", ariaLabel: "Speed", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("speed"));
+  // which of the film's soundtracks, when it has several (not on a TV, which plays the first)
+  const sounds = soundNames(v.sounds);
+  const soundsBtn = btn({ className: "mv-ic", ariaLabel: "Soundtrack", ariaHasPopup: "menu", ariaExpanded: "false", hidden: sounds.length < 2 }, icon("soundtrack"));
   const sizes = [["small", "S"], ["medium", "M"], ["large", "L"]];
   // the look of the words: on a box, with an edge round them, or bare
   const looks = [["box", "Box"], ["edge", "Edge"], ["none", "None"]];
   const keepLook = (k) => { try { localStorage.setItem("movies.subsbg", k); } catch { /* not kept */ } };
   const lookNow = () => { try { return localStorage.getItem("movies.subsbg") || "box"; } catch { return "box"; } };
   let menu = null;
-  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; awake(); };
+  // captions come on by themselves, unless the person turned them off
+  const inLanguage = () => {
+    if (burn !== null || chosen > 0) return;
+    const i = captionsFor(choices.map((c) => (spoken(c) ? c.lang ?? "" : null)), lib?.subtitles?.language, navigator.language);
+    if (i > 0) showSubs(i, false);
+  };
+  const readWords = () => ask({ do: "words", video: v.id }).then((r) => {
+    unreadable = r.unread;
+    if (r.kept) Object.assign(v, { subs: r.subs, unread: r.unread, wordless: false });
+    // the one chosen stays chosen; the pictures come last
+    const was = choices[chosen], pictures = choices.filter((c) => c.burn !== undefined);
+    const now = [...kept(r.subs), ...r.read.map((w) => ({ label: langName(w.lang) || "Subtitles", lang: w.lang, vtt: w.vtt }))];
+    choices.splice(1, Infinity, ...now, ...pictures);
+    chosen = Math.max(0, choices.findIndex((c) => c === was || (was.n !== undefined && c.n === was.n)));
+    lastLook = 0;
+  }, () => {}).then(() => { // not reached now: said as it was, and read at another time
+    reading = false;
+    if (playing?.video !== video) return;
+    inLanguage();
+    if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
+  });
+  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; soundsBtn.ariaExpanded = "false"; epsBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
     const item = (c, i) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(i === chosen), text: c.label, onclick: () => { closeMenu(); showSubs(i, true); } });
@@ -711,7 +885,8 @@ function play(t, v, resume, convert = false, burn = null) {
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
     // what the file holds and this cannot read, said and never left out
-    const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
+    const pictures = lib?.converts ? [] : (v.burn || []).map((b) => ({ lang: b.lang, why: "pictures, which a computer that converts films has to draw in" }));
+    const unread = [...(reading ? [] : unreadable), ...pictures].map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
     const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
       ...looks.map(([k, label]) => btn({ text: label, ariaLabel: label, ariaPressed: String(overlay.dataset.subsbg === k), onclick: (e) => {
         overlay.dataset.subsbg = k;
@@ -719,9 +894,26 @@ function play(t, v, resume, convert = false, burn = null) {
         for (const b of e.currentTarget.parentElement.querySelectorAll("button")) b.ariaPressed = String(b === e.currentTarget);
       } })));
     menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...(choices.length > 1 ? choices.map(item) : []), ...unread,
-      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+      ...(reading ? [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: "Reading the film's subtitles…" })] : []),
+      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length || reading ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+    menu.dataset.for = "subtitles";
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
+    awake();
+  });
+
+  soundsBtn.addEventListener("click", () => {
+    if (menu) { const mine = menu.dataset.for === "sounds"; closeMenu(); if (mine) return; }
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Soundtrack" }, ...sounds.map((name, i) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(i === track), text: name, onclick: () => {
+      closeMenu();
+      if (i === track) return;
+      if (lib) lib.sound = { ...(lib.sound || {}), language: v.sounds[i] };
+      ask({ do: "prefs", sound: v.sounds[i] }).catch(() => {}); // not kept: this film plays it all the same
+      restart(convert, i);
+    } })));
+    menu.dataset.for = "sounds";
+    controls.append(menu);
+    soundsBtn.ariaExpanded = "true";
     awake();
   });
 
@@ -745,7 +937,7 @@ function play(t, v, resume, convert = false, burn = null) {
   volume.addEventListener("change", keepSound);
   function keepSound() {
     const s = { volume: Math.round(video.volume * 100), muted: video.muted };
-    if (lib) lib.sound = s;
+    if (lib) lib.sound = { ...(lib.sound || {}), ...s };
     ask({ do: "prefs", ...s }).catch(() => {});
   }
   const paintSound = () => {
@@ -756,7 +948,8 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   video.addEventListener("volumechange", paintSound);
 
-  const full = () => (document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.())?.catch?.(() => {});
+  // (the page, not the player: a film begun again, or the next episode, stays on the whole screen)
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {});
   const fullBtn = btn({ className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full"));
   // the film in a small window over the others, where the window's player can
   const small = document.pictureInPictureEnabled && video.requestPictureInPicture ? {
@@ -765,18 +958,69 @@ function play(t, v, resume, convert = false, burn = null) {
       on: () => video.webkitPresentationMode === "picture-in-picture", go: () => video.webkitSetPresentationMode(small.on() ? "inline" : "picture-in-picture") } : null;
   const toSmall = () => { try { small?.go()?.catch?.(() => {}); } catch { /* the window would not */ } };
   const smallBtn = btn({ className: "mv-ic", ariaLabel: "Picture in picture", hidden: !small, onclick: toSmall }, icon("pip"));
-  const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement === overlay ? "exit-full" : "full"));
+  const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement ? "exit-full" : "full"));
   document.addEventListener("fullscreenchange", onFull);
-  const controls = el("div", { className: "mv-controls" }, track,
+  onFull();
+  // an episode's next one, once the library has said which
+  let after = null;
+  const goTo = (e) => { stopPlaying(false, true); play(t, e, true); };
+  const goOn = () => { if (after) goTo(after); };
+  // the show's episodes, from the player: the one that plays is marked
+  let show = null;
+  const epsBtn = btn({ className: "mv-ic", ariaLabel: "Episodes", ariaHasPopup: "dialog", ariaExpanded: "false", hidden: true }, icon("list"));
+  epsBtn.addEventListener("click", () => {
+    if (menu) { const mine = menu.dataset.for === "episodes"; closeMenu(); if (mine) return; }
+    const { seasons, list, season } = episodesOf(t, show, v.id, (e) => (e.id === v.id ? closeMenu() : goTo(e)));
+    season(v.season ?? 1);
+    menu = el("div", { className: "mv-menu mv-pick", role: "dialog", ariaLabel: "Episodes" }, seasons, list);
+    menu.dataset.for = "episodes";
+    controls.append(menu);
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
+    epsBtn.ariaExpanded = "true";
+    awake();
+  });
+  const nextBtn = btn({ className: "mv-ic", ariaLabel: "Next episode", hidden: true, onclick: goOn }, icon("next"));
+  nextBtn.classList.add("next");
+  const nextWide = btn({ className: "mv-btn outline", hidden: true, onclick: goOn }, icon("next", 18), "Next episode");
+  if (t.kind === "show") ask({ do: "title", id: t.id }).then((r) => {
+    const at = r.videos.findIndex((x) => x.id === v.id);
+    after = (at >= 0 && r.videos[at + 1]) || null;
+    nextBtn.hidden = nextWide.hidden = !after;
+    show = r;
+    epsBtn.hidden = r.videos.length < 2;
+  }, () => {});
+  // An episode's last seconds: the next one is shown in a corner and begins by
+  // itself at the end, unless the person stays. After a few with nobody there it waits
+  let coming = null, stay = false;
+  const comes = () => after && !cast && !stay && alone < ALONE_MOST;
+  const paintNext = (len) => {
+    const left = len - video.currentTime, on = comes() && want === "play" && len > 0 && left <= Math.min(NEXT_S, len / 4) && !video.seeking;
+    if (!on) { coming?.remove(); coming = null; overlay.classList.remove("ending"); return; }
+    if (!coming) {
+      const still = el("span", { className: "mv-still" });
+      still.style.setProperty("--h", hue(`${t.name}${after.episode}`));
+      if (art(after.still)) still.append(el("img", { src: art(after.still), alt: "" }));
+      coming = el("div", { className: "mv-coming", role: "group", ariaLabel: "Next episode" }, still,
+        el("div", {}, el("p", { className: "in", role: "timer" }), el("p", { className: "name", text: [epLabel(after), after.name].filter(Boolean).join(" · ") }),
+          el("div", { className: "acts" }, btn({ className: "mv-btn white", onclick: goOn }, icon("play", 18), "Play now"),
+            btn({ className: "mv-btn outline", onclick: () => { stay = true; paintNext(0); overlay.focus(); } }, "Stay here"))));
+      overlay.append(coming);
+      overlay.classList.add("ending");
+    }
+    const says = `Next episode in ${Math.max(0, Math.ceil(left / video.playbackRate))} s`, line = coming.querySelector(".in");
+    if (line.textContent !== says) line.textContent = says;
+  };
+  const controls = el("div", { className: "mv-controls" }, barLine,
     el("div", { className: "mv-c-row" }, playBtn,
       btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
       btn({ className: "mv-ic", ariaLabel: "On 10 seconds", onclick: () => skip(10) }, icon("skip-fwd")),
+      nextBtn,
       el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
-      subsBtn, speedBtn, castBtn, smallBtn,
+      epsBtn, soundsBtn, subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
-  // what plays, over the bar: its name, what is known of it and what it is about, while
-  // it is paused
+  // what plays, over the bar: its name, what is known of it, what it is about and what
+  // to do, while it is paused
   const isShow = t.kind === "show";
   const facts = [t.year, isShow ? epLabel(v) : null, v.ms ? minutes(v.ms / 1000) : v.runtime ? `${v.runtime} m` : null, v.quality].filter(Boolean);
   const about = (isShow ? v.overview : t.overview) || "";
@@ -784,23 +1028,27 @@ function play(t, v, resume, convert = false, burn = null) {
     el("h2", { text: t.name }),
     isShow && v.name ? el("p", { className: "ep", text: v.name }) : null,
     facts.length ? el("p", { className: "facts" }, ...facts.map((f) => el("span", { text: String(f) }))) : null,
-    about ? el("p", { className: "about", text: about }) : null);
+    about ? el("p", { className: "about", text: about }) : null,
+    el("div", { className: "acts" }, bigPlay,
+      btn({ className: "mv-btn outline", onclick: () => { if (cast) { cast.at = 0; order("seek", 0); } else seekTo(0); setWant("play"); } }, icon("undo", 18), "Start over"),
+      nextWide));
   controls.prepend(title);
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
     video, subsLine,
     el("div", { className: "mv-p-top" },
       btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
-    el("div", { className: "mv-center" }, bigPlay), note, controls);
+    note, controls);
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
   overlay.dataset.subsbg = lookNow();
   // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
   const spin = el("div", { className: "mv-spin", ariaHidden: "true" });
   overlay.append(spin);
-  let spinTimer = 0;
+  let spinTimer = 0, lateTimer = 0;
+  const LATE = "Waiting for the film. It goes on by itself.";
   const waitingNow = () => !cast && !video.ended && (video.seeking || (want === "play" && !video.paused && video.readyState < 3));
   const paintSpin = () => {
-    if (waitingNow()) { if (!spinTimer && !spin.classList.contains("on")) spinTimer = setTimeout(() => { spinTimer = 0; if (waitingNow()) spin.classList.add("on"); }, 500); }
-    else { clearTimeout(spinTimer); spinTimer = 0; spin.classList.remove("on"); }
+    if (waitingNow()) { lateTimer ||= setTimeout(() => { if (waitingNow() && playing?.video === video && !note.textContent) say(LATE); }, 8000); if (!spinTimer && !spin.classList.contains("on")) spinTimer = setTimeout(() => { spinTimer = 0; if (waitingNow()) spin.classList.add("on"); }, 500); }
+    else { if (note.textContent === LATE) say(""); clearTimeout(lateTimer); clearTimeout(spinTimer); spinTimer = lateTimer = 0; spin.classList.remove("on"); }
   };
   for (const e of ["seeking", "seeked", "waiting", "canplay", "playing", "pause"]) video.addEventListener(e, paintSpin);
   // the wheel over the picture is the sound
@@ -821,10 +1069,11 @@ function play(t, v, resume, convert = false, burn = null) {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => { idleTimer = 0; if (want === "play" && !video.paused && !menu && !cast) overlay.classList.add("idle"); else awake(); }, IDLE_MS);
   }
+  for (const e of ["pointermove", "pointerdown", "keydown"]) overlay.addEventListener(e, () => { alone = 0; }, true);
   overlay.addEventListener("pointermove", awake);
   overlay.addEventListener("pointerdown", awake);
   // a click on the picture plays or pauses it; a double click is the whole screen
-  const onPicture = (e) => e.target === video || e.target === overlay || e.target.classList?.contains("mv-center") || e.target === subsLine || subsLine.contains(e.target);
+  const onPicture = (e) => e.target === video || e.target === overlay || e.target === subsLine || subsLine.contains(e.target);
   // a finger: a tap shows or hides the controls, two on a side jump ten seconds to it
   let touch = false, tapped = -Infinity;
   overlay.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; }, true);
@@ -840,9 +1089,8 @@ function play(t, v, resume, convert = false, burn = null) {
   overlay.addEventListener("click", (e) => { if (onPicture(e)) { if (menu) closeMenu(); else if (touch) tap(e); else toggle(); } });
   overlay.addEventListener("dblclick", (e) => { if (onPicture(e) && !touch) full(); });
 
-  // the person's language, when this video has it
-  const language = lib?.subtitles?.language;
-  if (burn === null && language) { const i = choices.findIndex((c) => lang3(c.lang) === lang3(language) && c.n !== undefined); if (i > 0) showSubs(i, false); }
+  inLanguage();
+  if (reading) readWords();
   subsBtn.ariaPressed = String(chosen > 0);
   const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
   let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
@@ -865,24 +1113,30 @@ function play(t, v, resume, convert = false, burn = null) {
   function paint() {
     const len = video.duration || v.ms / 1000 || 0;
     seek.max = String(Math.max(1, Math.round(len)));
-    if (!seek.matches(":active")) seek.value = String(Math.round(video.currentTime));
+    if (!seek.matches(":active")) seek.value = String(Math.round(clockAt()));
     const pct = (x) => `${len ? Math.min(100, (x / len) * 100) : 0}%`;
-    played.style.width = pct(video.currentTime);
+    played.style.width = pct(clockAt());
     buffered.style.width = pct(ahead());
     // all of it on hover where a phone's width cuts it short
-    if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
+    if (!cast) time.textContent = time.title = len ? `${clock(clockAt())} / ${clock(len)}` : clock(clockAt());
     const paused = cast ? cast.paused : want === "pause";
     // (drawn anew only when it changes: this runs with every tick of the clock)
     if (playBtn.ariaLabel !== (paused ? "Play" : "Pause")) playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";
-    overlay.classList.toggle("paused", paused);
+    if (paused !== overlay.classList.contains("paused")) {
+      overlay.classList.toggle("paused", paused);
+      // the captions stand over the words, however many lines these take
+      if (paused) overlay.style.setProperty("--words", `${controls.offsetHeight - parseFloat(getComputedStyle(controls).paddingTop)}px`);
+    }
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
     if (cues.length) showCues();
+    paintNext(video.duration || 0);
     paintSpin();
   }
   // the bar and the subtitles follow the picture, also while it waits
-  const ticker = setInterval(() => { if (video.isConnected) paint(); }, 250);
+  const ticker = setInterval(() => { if (video.isConnected) { paint(); atEnd(); } }, 250);
   video.addEventListener("timeupdate", () => {
+    if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;
     paint();
     const now = performance.now();
     if (now - lastLocal > 10_000) { lastLocal = now; save(now - lastStored > 120_000); if (now - lastStored > 120_000) lastStored = now; }
@@ -892,14 +1146,32 @@ function play(t, v, resume, convert = false, burn = null) {
   // the element held to what the person asked for
   video.addEventListener("play", () => { if (want === "pause" || cast) video.pause(); paint(); });
   video.addEventListener("pause", () => {
-    if (want === "play" && video.ended) want = "pause";
+    if (want === "play" && video.ended && !comes()) want = "pause";
     paint();
     save(true);
   });
-  video.addEventListener("ended", () => { want = "pause"; paint(); save(true); });
+  const ended = () => {
+    if (want === "play" && comes()) { alone++; goOn(); return; }
+    want = "pause";
+    paint();
+    save(true);
+  };
+  video.addEventListener("ended", ended);
+  // The window's player sometimes stands still a few pictures before the end
+  // after a jump near it, and never says it ended (WebKitGTK, an MP4 played as
+  // it is, 2026-12-29): a film that stands at its end has ended
+  let stoodAt = -1, stood = 0;
+  const atEnd = () => {
+    const at = video.currentTime, now = performance.now();
+    if (cast || want !== "play" || video.seeking || !(video.duration - at < 0.5) || at !== stoodAt) { stoodAt = at; stood = now; return; }
+    if (now - stood < 1500) return;
+    ranOut = !video.ended;
+    video.pause();
+    ended();
+  };
   for (const e of ["playing", "waiting", "progress", "seeked", "durationchange"]) video.addEventListener(e, paint);
   video.addEventListener("playing", () => { if (window.__movies.play < 0 || playing?.t0 === t0) window.__movies.play = performance.now() - t0; }, { once: true });
-  video.addEventListener("seeking", () => { if (playing) playing.seekAt = performance.now(); paint(); });
+  video.addEventListener("seeking", () => { ranOut = false; if (playing) playing.seekAt = performance.now(); paint(); });
   video.addEventListener("seeked", () => { if (playing?.seekAt) window.__movies.seek = performance.now() - playing.seekAt; });
   // a picture that stops for more data while playing, for the walk's note
   const stats = { waiting: 0, stalledMs: 0, since: 0 };
@@ -912,7 +1184,7 @@ function play(t, v, resume, convert = false, burn = null) {
   seek.addEventListener("pointermove", (e) => {
     clearTimeout(leaveTimer);
     clearTimeout(hoverTimer);
-    const r = seek.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
+    const r = barLine.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
     hover.textContent = clock(t);
@@ -922,6 +1194,9 @@ function play(t, v, resume, convert = false, burn = null) {
   });
   seek.addEventListener("pointerleave", () => { hover.classList.remove("on"); clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
   seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", { at: cast.at }); } else seekTo(Number(seek.value)); });
+  // the bar let go by a mouse or a finger: the arrows are the player's ten
+  // seconds again, not the bar's own one (reached by Tab, it keeps them)
+  seek.addEventListener("pointerup", () => overlay.focus());
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();
@@ -937,7 +1212,7 @@ function play(t, v, resume, convert = false, burn = null) {
     else if (e.key === "End" && len && !cast) seekTo(Math.max(0, len - 1));
     else if ((e.key === "," || e.key === ".") && video.paused && !cast) seekTo(Math.max(0, video.currentTime + (e.key === "." ? 1 : -1) / 24));
     else if (e.key === ">" || e.key === "<") { const i = speeds.indexOf(video.playbackRate); const at = i < 0 ? speeds.indexOf(1) : i; setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, at + (e.key === ">" ? 1 : -1)))]); }
-    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex((c) => c.n !== undefined), true); }
+    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex(spoken), true); }
     else if (e.key === "i") toSmall();
     else if (e.key === "f") full();
     else if (e.key === "m") muteBtn.click();
@@ -948,12 +1223,21 @@ function play(t, v, resume, convert = false, burn = null) {
   document.addEventListener("visibilitychange", hidden);
   window.__movies.play = -1;
   // what the window cannot play is converted on this computer, when it can
-  const cannot = (why) => {
-    if (!convert && lib?.converts) { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true); return; }
+  // (the place is the last one asked for: a player that failed says 0)
+  const cannot = (why, stopped = false) => {
+    trace("cannot", why, stopped);
+    // encoded anew already, and its decoder stopped: begun again as it is
+    if (stopped && whole && beginAgain(why)) return;
+    // its decoder stopped, or it never played: from the same place, encoded anew
+    if ((!convert || (stopped && !whole)) && lib?.converts) {
+      if (stopped) undecodable.add(v.id);
+      restart(true);
+      return;
+    }
     // nothing on this device can contain the converter: said as it is
     say(String(why).startsWith("Can't convert safely") ? String(why) : `This device cannot play this file yet (${why}).`);
   };
-  const stop = convert ? convertedStream(video, source, v, from, cannot, burn) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
+  const stop = convert ? convertedStream(video, source, v, from, cannot, burn, whole, track) : held ? held.start(cannot) : playVideo(video, source, url, cannot, undefined, track);
   if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
   playing = { overlay, video, stop, save, t0, v, t, done: () => { clearInterval(ticker); clearTimeout(idleTimer); clearTimeout(noteTimer); document.removeEventListener("visibilitychange", hidden); } };
   held = null;
@@ -985,6 +1269,21 @@ const THREE = { en: "eng", fr: "fre", fra: "fre", de: "ger", deu: "ger", es: "sp
   no: "nor", nb: "nor", da: "dan", fi: "fin", pl: "pol", ru: "rus", zh: "chi", zho: "chi", ja: "jpn", ko: "kor", ar: "ara", hi: "hin",
   tr: "tur", el: "gre", ell: "gre", he: "heb" };
 const lang3 = (c) => { const l = (c || "").toLowerCase(); return THREE[l] ?? l; };
+// Which captions a film begins with: in the language chosen last, else the
+// app's own, else the first it has; none once the person chose Off. `langs`:
+// each choice's language, null where it is none to show at once (Off, pictures)
+function captionsFor(langs, chosen, own) {
+  if (chosen === "off") return 0;
+  for (const want of [chosen, (own || "").split("-")[0]]) {
+    const i = want ? langs.findIndex((l) => l !== null && lang3(l) === lang3(want)) : -1;
+    if (i > 0) return i;
+  }
+  return Math.max(0, langs.findIndex((l) => l !== null));
+}
+// Which soundtrack a film begins with: in the language chosen last, else its first
+function soundFor(langs, chosen) {
+  return Math.max(0, chosen ? (langs || []).findIndex((l) => l && lang3(l) === lang3(chosen)) : 0);
+}
 // "fre" or "fr": the language's own name, as the system names it
 // Matroska names languages by their bibliographic codes ("ger"), which the
 // system's names know by their terminology codes ("deu")
@@ -1002,6 +1301,12 @@ function langName(code) {
   let named = "";
   try { named = new Intl.DisplayNames([navigator.language || "en", "en"], { type: "language" }).of(c) || ""; } catch { /* no names here */ }
   return named && named.toLowerCase() !== c ? named : own ?? code;
+}
+
+// The soundtracks as the menu names them: two in one language are told apart by number
+function soundNames(langs) {
+  const names = (langs || []).map((l) => langName(l) || "Soundtrack"), seen = new Map();
+  return names.map((n) => { const k = (seen.get(n) ?? 0) + 1; seen.set(n, k); return k > 1 || (n === "Soundtrack" && names.length > 1) ? `${n} ${k}` : n; });
 }
 
 function keepSubs(language) {
@@ -1023,11 +1328,19 @@ function copying(v) {
 // A converted stream (movies_convert.rs): pieces of fragmented MP4 in
 // order, appended as they come; a seek outside what is here starts the
 // conversion again there. The bar keeps the film's own time.
-function convertedStream(video, source, v, from, cannot, burnIn = null) {
+function convertedStream(video, source, v, from, cannot, burnIn = null, whole = false, track = 0) {
   let session = null, stopped = false, sb = null, gen = 0;
+  // the stream playing was let go by whoever converts it: what is loaded is all there is of it
+  let cut = false;
+  // an H.264 film with open groups of pictures, once a piece has shown it (pieces.js)
+  let openGroups = false;
   // where the stream being asked for begins: a seek there is its own start,
   // not a reason to ask again; and where the stream playing began
   let starting = null, playingFrom = null, asked = 0;
+  // The window closes the source as its decoder stops, a moment before it tells
+  // of the error (`failed`): from then on the buffer answers nothing
+  const over = () => stopped || source.readyState === "closed";
+  const loaded = () => (sb && !over() ? sb.buffered : { length: 0 });
   // the source buffer done with whatever it was doing, whoever asked
   const idle = async () => { while (sb?.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); };
   // A conversion asked for ahead of a jump, while the pointer rests on the
@@ -1036,7 +1349,13 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // time, let go if no jump takes it
   let prepared = null, asking = 0, lastPrepared = 0, preparing = null;
   // an error ends this stream and lets the one asked for ahead go with it
-  const giveUp = (why) => { dropPrepared(); cannot(why); };
+  const giveUp = (why, decoder = false) => { dropPrepared(); cannot(why, decoder); };
+  // the window's decoder stopped: nothing more of this stream shows
+  const failed = () => { if (!stopped) giveUp("the window could not play this video", true); };
+  video.addEventListener("error", failed);
+  // a piece the window refused: every one is, once its decoder has stopped, a
+  // moment before the error is told of
+  const refused = (e) => { if (video.error) failed(); else giveUp(String(e)); };
   const dropPrepared = () => {
     clearTimeout(preparing);
     const p = prepared;
@@ -1050,25 +1369,37 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // the one before), and a new one only after a pause since the last, so the
   // pointer moving along the bar starts no conversion after another
   const PREPARE_EVERY = 1500;
+  // whether a jump to `t` can take it
+  const suits = (p, t) => t >= p.at && t - p.at < 3;
   const prepare = (t) => {
     if (stopped || !sb || here(t)) return;
-    if (prepared && Math.abs(prepared.at - t) < 2) return;
+    if (prepared && suits(prepared, Math.round(t))) return;
     clearTimeout(preparing);
     const wait = Math.max(0, lastPrepared + PREPARE_EVERY - performance.now());
-    if (asking || (prepared && !prepared.answered) || wait) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
+    // nor while a jump waits for its first picture: a box or this device keeps
+    // few conversions, and one more would end the one the jump took
+    if (asking || (prepared && !prepared.answered) || wait || !here(video.currentTime)) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
+    // from a second before: the bar lands on whole seconds, the pointer rests
+    // between them, and a stream from after the place would never show it
+    askAhead(Math.max(0, Math.round(t) - 1));
+  };
+  // `own`: asked for by the jump itself, as it begins, so its failure is the jump's
+  const askAhead = (from, own = false) => {
     dropPrepared();
     lastPrepared = performance.now();
-    const p = prepared = { at: t, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
-    p.r = ask({ do: "convert", video: v.id, from: t, copy: copying(v), burn: burnIn });
+    const p = prepared = { at: from, own, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
+    p.r = ask({ do: "convert", video: v.id, from, copy: whole ? null : copying(v), burn: burnIn, sound: track });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
     // its first piece too, as soon as it answers
     p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null); // none ahead: the jump asks for it itself
-    p.r.catch(() => { if (prepared === p) prepared = null; });
+    p.r.catch(() => { if (prepared === p && !own) prepared = null; });
   };
   // the prepared one, when it is for where the jump lands
   const takePrepared = (at) => {
     const p = prepared;
-    if (!p || Math.abs(p.at - at) >= 2) return null;
+    if (!p) return null;
+    // (one for elsewhere would end the one this jump asks for: two are kept)
+    if (!suits(p, at)) { dropPrepared(); return null; }
     prepared = null;
     clearTimeout(p.timer);
     return p;
@@ -1079,7 +1410,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // keeps the playing one (its start cleared the place the player went back
   // to, and the seek waited there for good: the bar dragged on and back,
   // PlayerScrub, 2026-12-21)
-  const begin = async (at) => {
+  // `on`: the film is under way and its stream broke off, so one that cannot be
+  // had now is asked for again
+  const begin = async (at, on = false) => {
     const mine = ++asked;
     starting = at;
     trace("begin", mine, at.toFixed(1));
@@ -1091,22 +1424,30 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     asking++;
     try {
       // one that failed is no failure of the jump: asked again the ordinary way, and only then said
-      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch { trace("prepared failed", mine, at.toFixed(1)); ahead = null; } }
-      if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn });
-    } catch (e) { if (!stopped && mine === asked) giveUp(String(e)); return; } finally { asking--; }
+      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch (e) { trace("prepared failed", mine, at.toFixed(1)); if (ahead.own) throw e; ahead = null; } }
+      if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: whole ? null : copying(v), burn: burnIn, sound: track });
+    } catch (e) {
+      if (on) await new Promise((ok) => setTimeout(ok, 2000));
+      if (stopped || mine !== asked) return;
+      if (on) begin(video.currentTime, true); else giveUp(String(e));
+      return;
+    } finally { asking--; }
     if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
     const now = video.currentTime;
-    if (!(now >= at - 0.01 && now - at < 10)) {
+    // (a place the playing one has, though this one would come to it too,
+    // as after ten seconds back and forward again, is played from there)
+    const keep = sb && !cut && here(now);
+    if (!(now >= at - 0.01 && now - at < 10) || (keep && now - at > 1)) {
       ask({ do: "convertStop", session: r.session }).catch(() => {});
       starting = playingFrom;
-      const keep = sb && here(now);
       trace("moved", mine, at.toFixed(1), now.toFixed(1), keep ? "kept" : "again");
-      if (!keep) begin(now);
+      if (!keep) begin(now, on);
       return;
     }
     // this stream's now: the one before ends
     const g = ++gen;
     playingFrom = at;
+    cut = false;
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     session = r.session;
     const sess = r.session;
@@ -1114,6 +1455,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     mark("answered");
     trace("answered", mine, r.on ?? "", r.offset ?? "");
     if (!sb) {
+      // closed while the conversion was asked for: the video's own error, which
+      // comes with it, ends this stream (failed)
+      if (source.readyState !== "open") { trace("closed", mine); return; }
       if (!MediaSource.isTypeSupported(r.mime)) { giveUp("no H.264 here"); return; }
       sb = source.addSourceBuffer(r.mime);
       sb.mode = "segments";
@@ -1122,75 +1466,134 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // then the buffer is this stream's alone (setting its offset while it
       // updates threw, and this stream never began: a far seek never landed)
       await idle();
-      if (stopped || g !== gen) return;
-      trace("clear", mine, source.readyState, ranges(sb.buffered));
+      if (over() || g !== gen) return;
+      trace("clear", mine, source.readyState, ranges(loaded()));
       if (source.readyState === "open") sb.abort();
-      if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
-      if (stopped || g !== gen) return;
+      if (loaded().length) { sb.remove(0, Infinity); await idle(); }
+      if (over() || g !== gen) return;
       // moved after the answer and before the clearing was done: the place
       // still counted as here, so nothing asked for it, and it is gone now
       const moved = video.currentTime;
       if (!(moved >= at - 0.01 && moved - at < 10)) { trace("moved", mine, at.toFixed(1), moved.toFixed(1), "cleared"); begin(moved); return; }
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
-    sb.timestampOffset = r.offset ?? at;
-    while (!stopped && g === gen) {
+    const offset = r.offset ?? at;
+    let tracks = null, times = null, waiting = null;
+    while (!over() && g === gen) {
       // the first piece may be here already (asked for ahead)
       const early = k === 0 && ahead ? await ahead.piece : null;
       const res = early ? { ok: true, status: 200, arrayBuffer: async () => early } : await fetch(`${base}mc/${sess}/${k}`).catch(() => null); // no answer is said below, as a stopped conversion
       // a stream begun again elsewhere (a seek) or stopped: this one's end,
       // a refusal of its ended session, is not the film's end
-      if (stopped || g !== gen) return;
+      if (over() || g !== gen) return;
       // not made yet (the file reads slowly): asked again, never taken for the end
       if (res?.status === 503) { trace("503", mine, k); continue; }
       // the end of the film; before any of it, the conversion stopped:
       // said, never a black screen waiting
       if (!res?.ok) {
-        if (k > 1) { if (source.readyState === "open") source.endOfStream(); return; }
+        if (waiting) { const last = waiting; waiting = null; await idle(); if (over() || g !== gen) return; try { sb.appendBuffer(last); } catch (e) { refused(e); return; } await idle(); }
         const why = res ? await res.text().catch(() => "") : "";
-        if (stopped || g !== gen) return;
+        if (over() || g !== gen) return;
+        // Let go by whoever converts it (movies_convert.rs keeps two, and a jump
+        // on another's heels ends the older): not the film's end. Taken for it,
+        // the film's length was cut to what is loaded, the jump landed there
+        // instead, and the window's decoder failed. The jump begins its own
+        if (why === "no such session" || (mine !== asked && why !== "the end")) {
+          trace("let go", mine, k, why);
+          cut = true;
+          if (mine === asked) begin(video.currentTime);
+          return;
+        }
+        // Whoever converted it went away in the middle (a box, the line to it): not
+        // the film's end either. What is here plays, and the rest is begun near its end
+        if (k > 1 && why !== "the end") {
+          trace("broke off", mine, k, why);
+          cut = true;
+          while (!over() && g === gen && mine === asked && loaded().length && loaded().end(loaded().length - 1) - video.currentTime > 5) await new Promise((ok) => setTimeout(ok, 500));
+          if (!over() && g === gen && mine === asked) begin(video.currentTime, true);
+          return;
+        }
+        if (k > 1) { trace("end", mine, k, why); if (source.readyState === "open") source.endOfStream(); return; }
+        // one asked for ahead that ended meanwhile: asked for again, the ordinary way
+        if (ahead) { trace("prepared ended", mine, k, why); begin(at); return; }
         giveUp(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
         return;
       }
-      const piece = await res.arrayBuffer();
+      let piece = await res.arrayBuffer();
+      // each piece as the window's player needs it (pieces.js)
+      if (k === 0) tracks = tracksOf(piece);
+      else {
+        if (/avc[13]/.test(r.mime)) openGroups ||= hasLeading(piece, tracks);
+        times ??= timesOf(piece, tracks, offset);
+        const edge = !waiting && !here(video.currentTime) && edgeAt(piece, tracks, video.currentTime - offset);
+        piece = ready(piece, tracks, times, k === 1);
+        if (!piece) { giveUp("a piece of it does not read as one"); return; }
+        if (waiting) { piece = joined(waiting, piece); waiting = null; }
+        // the picture waited for comes with the next piece: together, then
+        if (edge) { waiting = piece; k++; continue; }
+      }
       mark(`got ${k} (${Math.round(piece.byteLength / 1e3)} kB)`, k);
-      if (stopped || g !== gen) return;
+      if (over() || g !== gen) return;
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
-      if (stopped || g !== gen) return;
-      try { sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); giveUp(String(e)); return; }
+      while (!over() && g === gen && left(mine)) await new Promise((ok) => setTimeout(ok, 10));
+      if (over() || g !== gen) return;
+      try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
-      if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
+      // (closed meanwhile: the buffer is no longer its source's)
+      if (over()) return;
+      if (k < 3) trace("appended", mine, k, ranges(loaded()), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${k}`, k);
       k++;
       // far enough ahead: wait for the player to catch up
-      while (!stopped && g === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
+      while (!over() && g === gen && loaded().length && loaded().end(loaded().length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
     }
   };
-  const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
+  const here = (t) => { for (let i = 0; i < loaded().length; i++) if (loaded().start(i) <= t + NEAR && t < loaded().end(i)) return true; return false; };
+  // Whether the player has gone on from stream `mine` to a place not held: the
+  // stream then adds nothing more until the place is held or another is asked
+  // for. The window takes the next piece for the one the jump waits for, and a
+  // piece that goes on from the one before has no key picture for its decoder:
+  // AV1's stopped at it for good, others draw grey or green
+  let seen = from;
+  const left = (mine) => (mine !== asked || video.currentTime !== seen) && video.seeking && !here(video.currentTime);
   const seeking = () => {
-    const t = video.currentTime;
+    const t = seen = video.currentTime;
     // a stream sends from where it began on: a seek just before that start
     // is not its own, and begins one there
     const why = !sb ? "no buffer" : here(t) ? "here" : starting !== null && t >= starting - 0.01 && t - starting < 1 ? "starting" : "";
-    trace("seeking", t.toFixed(1), why || "begin", ranges(sb?.buffered));
+    trace("seeking", t.toFixed(1), why || "begin", ranges(loaded()));
     if (why) return;
     begin(t);
   };
   video.addEventListener("seeking", seeking);
   // the bar in the film's own time: its length as read at import
   // the film's own times: the picture is at `from` (a resume), not at 0
-  const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
+  const open = () => { if (over()) return; const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
-  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
+  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); video.removeEventListener("error", failed); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
+  // Before a jump to where what the window holds ends, and before each of a
+  // film with open groups of pictures: what the window holds is let go, so the
+  // jump begins a stream of its own (video.js, fresh)
+  stop.fresh = async (t) => {
+    if (!sb || over() || !(openGroups || endsBy(loaded(), t))) return;
+    const g = ++gen;
+    starting = playingFrom = null;
+    await idle();
+    if (over() || g !== gen) return;
+    if (loaded().length) { sb.remove(0, Infinity); await idle(); }
+  };
   stop.prepare = prepare;
+  // a jump to `t` has begun: its stream from exactly there, unless it is here or asked for
+  stop.ahead = (t) => { if (!stopped && sb && !here(t) && !(prepared && suits(prepared, t))) askAhead(t, true); };
   stop.unprepare = dropPrepared;
   return stop;
 }
 
 // `after`: the player is closed (not begun again), and the library and the
 // title behind it show where it stopped
-function stopPlaying(after = true) {
+// `goesOn`: another begins in its place, on the whole screen if this was
+function stopPlaying(after = true, goesOn = false) {
   if (!playing) return;
   const p = playing;
   playing = null;
@@ -1198,7 +1601,7 @@ function stopPlaying(after = true) {
   p.done();
   p.stop?.();
   release(p.video);
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.fullscreenElement && !goesOn) document.exitFullscreen().catch(() => {});
   p.overlay.remove();
   if (after) Promise.resolve(saved).finally(() => afterPlaying());
 }
@@ -1295,12 +1698,22 @@ function openImport() {
   ask({ do: "importState" }).then((s) => { if (pop === mine && !s.running && s.plan?.length) show(s); }, () => {});
 }
 
+// What an import that ended says: what was added, and which files were there
+// already; what failed is said by itself
+function importSaid({ done = 0, errors = [], already = [] }) {
+  const n = already.length, added = done - errors.length - n;
+  const names = already.slice(0, 3).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+  return [added > 0 && (n || !errors.length) ? "Added to Movies" : "", n ? `Already in Movies: ${names}` : ""].filter(Boolean).join(". ");
+}
+
 // What is going up, on its title's cover in the library until it is in
 let adding = [];
 let following = false;
 async function followAdding() {
   if (following) return;
   following = true;
+  // an import a lock stopped goes on a moment after the unlock: looked for a minute
+  const until = performance.now() + 60_000;
   try {
     for (;;) {
       const s = await ask({ do: "importState" }).catch(() => null);
@@ -1308,9 +1721,12 @@ async function followAdding() {
       adding = s.running ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
       const page = document.querySelector(".mv-page");
       if (page) drawAdding(page);
+      if (!s.running && s.waiting && !s.done && page && performance.now() < until) { await new Promise((ok) => setTimeout(ok, 1000)); continue; }
       if (!s.running) {
         if (s.errors?.length) fail(s.errors.join("\n"));
-        else if (s.done) toast("Added to Movies");
+        if (s.unsaid) ask({ do: "importSaid" }).catch(() => null); // said at the next opening then
+        const said = importSaid(s);
+        if (said) toast(said);
         if (page?.isConnected) load(page, spaceId());
         break;
       }

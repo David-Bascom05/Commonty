@@ -72,6 +72,11 @@ pub trait Backend: Send + Sync + 'static {
     /// The person's answer, Allow (true) or Deny; false on no answer in
     /// time or a lock meanwhile
     fn ask(&self, q: &Question) -> bool;
+    /// Whether the no just given to `q` was nobody's: its time ran out.
+    /// Taken once
+    fn unanswered(&self, _q: &Question) -> bool {
+        false
+    }
     /// One request, already checked. `input`: the bytes that came with it,
     /// in a file. `confirm` asks the person about a risk found on the way
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
@@ -122,6 +127,24 @@ pub trait Backend: Send + Sync + 'static {
     fn username(&self) -> Option<String> {
         None
     }
+}
+
+/// The error of a `confirm` whose question nobody answered in time: whoever
+/// asked does as with a no
+pub const UNANSWERED: &str = "not done: nobody answered in the Commonty app";
+const SAID_NO: &str = "not done: you said no in the Commonty app";
+
+fn refused(program: &Program, service: Service, nobody: bool) -> Answer {
+    let why = if nobody { "nobody answered" } else { "you said no" };
+    Answer::Error(format!("{} may not use {}: {why} in the Commonty app", program.name(), service.name()))
+}
+
+/// What became of a question. Nobody is as good as No, but for the words
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Yes,
+    No,
+    Nobody,
 }
 
 #[derive(Clone, Copy)]
@@ -324,6 +347,8 @@ impl Server {
                     if self.open.fetch_add(1, Ordering::SeqCst) >= MOST_CONNECTIONS {
                         self.open.fetch_sub(1, Ordering::SeqCst);
                         say(&mut s, Answer::Error("too many programs are connected".into()));
+                        #[cfg(unix)]
+                        s.closer().close();
                         continue;
                     }
                     let me = self.clone();
@@ -456,13 +481,14 @@ impl Server {
         None
     }
 
-    /// The person asked, within the limits; true for Allow. Taken only if
+    /// The person asked, within the limits. Taken only if
     /// the sitting is still the one it was asked in
-    fn ask(&self, s: &mut Stream, q: Question, permit: Permit) -> Result<bool, String> {
+    fn ask(&self, s: &mut Stream, q: Question, permit: Permit) -> Result<Said, String> {
         let p = q.program().clone();
         guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
         let _ = say(s, Answer::Wait(WAITING.into()));
         let yes = self.backend.ask(&q);
+        let nobody = self.backend.unanswered(&q) && !yes;
         // what Photos was allowed with, asked of the app before the gate is held
         let chosen = match &q {
             Question::Use { service: Service::Photos, .. } if yes => Some(self.backend.grant_for(&q)),
@@ -483,7 +509,7 @@ impl Server {
             return Err("the program's authorization ended".into());
         }
         if let Question::Use { service, .. } = &q {
-            g.answer(&p, *service, yes);
+            if nobody { g.nobody(&p, *service) } else { g.answer(&p, *service, yes) }
         }
         if let Some(c) = chosen.clone() {
             g.grant(&p, c);
@@ -499,15 +525,16 @@ impl Server {
         }
         drop(remembering);
         self.backend.changed();
-        Ok(yes)
+        Ok(if yes { Said::Yes } else if nobody { Said::Nobody } else { Said::No })
     }
 
     /// Asked for this run alone (Level::Ask): nothing is kept of the answer
-    fn ask_once(&self, s: &mut Stream, q: Question, permit: Permit) -> Result<bool, String> {
+    fn ask_once(&self, s: &mut Stream, q: Question, permit: Permit) -> Result<Said, String> {
         let p = q.program().clone();
         guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
         let _ = say(s, Answer::Wait(WAITING.into()));
         let yes = self.backend.ask(&q);
+        let nobody = self.backend.unanswered(&q) && !yes;
         // this run's alone: a program at Ask keeps nothing of it, its level
         // neither (the app offers none); taken so no later Allow takes it up
         let _ = self.backend.level_for(&q);
@@ -518,7 +545,7 @@ impl Server {
         if self.stopped.load(Ordering::SeqCst) || session != Some(permit.epoch) || !g.current(&p, permit.epoch, permit.revision) {
             return Err("the program's authorization ended".into());
         }
-        Ok(yes)
+        Ok(if yes { Said::Yes } else if nobody { Said::Nobody } else { Said::No })
     }
 
     fn handle(self: Arc<Self>, mut s: Stream, peer: Peer) {
@@ -564,7 +591,7 @@ impl Server {
         // Stop between
         let remembering = guard(&self.remembering);
         let kept = if program.process.is_none() { self.backend.remembered(&program, service) } else { None };
-        let (permit, decided) = {
+        let (permit, decided, nobody) = {
             let mut gate = guard(&self.gate);
             let session = self.backend.session();
             gate.session(session);
@@ -580,7 +607,7 @@ impl Server {
                     decided = gate.decide(&program, service);
                 }
             }
-            (Permit { epoch, revision }, decided)
+            (Permit { epoch, revision }, decided, gate.unanswered(&program, service))
         };
         // the level after the decision, under the lock a level change is
         // written under (`level_changed`); not under the gate, as it reads
@@ -595,18 +622,18 @@ impl Server {
         // each run is asked (Photos keeps its grant, asked as before). Only
         // a program allowed reads, or changes, unasked (cli.md, Levels)
         if decided == Decision::Denied {
-            say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
+            say(&mut s, refused(&program, service, nobody));
             return;
         }
         let per_run = level == proto::Level::Ask && service != Service::Photos;
         let mut this_run = false;
         if per_run || decided != Decision::Allowed {
             let q = Question::Use { program: program.clone(), service };
-            let yes = if per_run { self.ask_once(&mut s, q, permit) } else { self.ask(&mut s, q, permit) };
-            match yes {
-                Ok(true) => this_run = per_run,
-                Ok(false) => {
-                    say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
+            let said = if per_run { self.ask_once(&mut s, q, permit) } else { self.ask(&mut s, q, permit) };
+            match said {
+                Ok(Said::Yes) => this_run = per_run,
+                Ok(no) => {
+                    say(&mut s, refused(&program, service, no == Said::Nobody));
                     return;
                 }
                 Err(e) => {
@@ -677,11 +704,11 @@ impl Server {
         if !self.still(program, service, permit) {
             return Err("the program's authorization ended".into());
         }
-        let answer = ask()?;
+        let answer = ask();
         if !self.still(program, service, permit) {
             return Err("the program's authorization ended".into());
         }
-        Ok(answer)
+        answer
     }
 
     fn requests(self: &Arc<Self>, s: &mut Stream, program: &Program, service: Service, permit: Permit, run: Run) {
@@ -737,9 +764,9 @@ impl Server {
             }
             if let Some(risk) = req.risk().filter(|_| run.level.asks_step(true)) {
                 match self.ask(s, Question::Risk { program: program.clone(), risk }, permit) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        if !say(s, Answer::Error("not done: you said no in the Commonty app".into())) {
+                    Ok(Said::Yes) => {}
+                    Ok(no) => {
+                        if !say(s, Answer::Error(if no == Said::Nobody { UNANSWERED } else { SAID_NO }.into())) {
                             return;
                         }
                         continue;
@@ -762,7 +789,10 @@ impl Server {
                 // at All, a risky step goes on unasked, but those of `always`
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
                     if !risk.always() && !run.level.asks_step(true) { return Ok(true); }
-                    self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
+                    match self.ask(s, Question::Risk { program: program.clone(), risk }, permit)? {
+                        Said::Nobody => Err(UNANSWERED.into()),
+                        said => Ok(said == Said::Yes),
+                    }
                 });
                 // Photos only within what the person chose; none means nothing
                 let grant = if service == Service::Photos { guard(&self.gate).grant_of(program, service) } else { None };
@@ -959,6 +989,56 @@ mod tests {
         assert_eq!(b.asked.load(Ordering::SeqCst), 1);
         assert!(read().unwrap_err().contains("you said no"), "refused again, even at Allow everything");
         assert_eq!(b.asked.load(Ordering::SeqCst), 1, "not asked again");
+        server.stop();
+    }
+
+    // a question nobody answers is a no, and is not called one: for the
+    // program, for a step of an allowed one, and for a risk found on the way
+    #[cfg(unix)]
+    #[test]
+    fn a_question_nobody_answered_is_not_called_a_no() {
+        #[derive(Default)]
+        struct Away {
+            asked: Mutex<Vec<String>>,
+            there: AtomicBool,
+        }
+        impl Backend for Away {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, q: &Question) -> bool {
+                guard(&self.asked).push(q.words());
+                self.there.load(Ordering::SeqCst)
+            }
+            fn unanswered(&self, _: &Question) -> bool { true }
+            fn level(&self, _: &Program, s: Service) -> proto::Level { if s == Service::Mail { proto::Level::Ask } else { proto::Level::Default } }
+            fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                confirm(Risk::DeleteFile { name: "a".into() }).map(|yes| Reply::Json(json!(yes)))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let b = Arc::new(Away::default());
+        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let call = |s: Service, r: Request| crate::client::Client::connect_at(&path, s, false).and_then(|(mut c, _)| c.call(&r));
+        for _ in 0..2 {
+            let e = call(Service::Computers, Request::ComputersList).unwrap_err();
+            assert!(e.contains("may not use") && e.contains("nobody answered") && !e.contains("you said no"), "{e}");
+        }
+        assert_eq!(guard(&b.asked).len(), 1, "refused as by a no: not asked again until the lock");
+        // allowed, then away when a step asks
+        b.there.store(true, Ordering::SeqCst);
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Files, false).unwrap();
+        b.there.store(false, Ordering::SeqCst);
+        assert_eq!(c.call(&Request::FilesDelete { name: "a".into() }).unwrap_err(), UNANSWERED, "a risky step");
+        assert_eq!(c.call(&Request::FilesList { prefix: None }).unwrap_err(), UNANSWERED, "a risk found on the way");
+        server.stop();
+        // at Ask, a run of its own (another door: three unanswered a minute are the most)
+        b.there.store(false, Ordering::SeqCst);
+        let path = tmp.path().join("other").join("agent.sock");
+        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let read = Request::MailList { unread: false, sent: false, spam: false, label: None, text: None, limit: None };
+        let e = crate::client::Client::connect_at(&path, Service::Mail, false).and_then(|(mut c, _)| c.call(&read)).unwrap_err();
+        assert!(e.contains("may not use") && e.contains("nobody answered"), "{e}");
         server.stop();
     }
 

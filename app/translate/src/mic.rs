@@ -9,7 +9,7 @@ use commonty_app_device::device::Device;
 use commonty_translate::pack::File;
 #[cfg(feature = "stand-in")]
 use commonty_translate::pack::Part;
-use commonty_translate::{Engine, Lang};
+use commonty_translate::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,13 +21,6 @@ struct Phone {
     test: bool,
     behind: Behind,
     used: Box<dyn Fn() + Send + Sync>,
-}
-
-fn code(lang: Lang) -> &'static str {
-    match lang {
-        Lang::En => "en",
-        Lang::Zh => "zh",
-    }
 }
 
 fn plain(e: String) -> String {
@@ -42,6 +35,12 @@ impl Host for Phone {
             android::memory()
         }
     }
+    fn short(&self) -> bool {
+        android::memory_short()
+    }
+    fn battery(&self) -> Option<u8> {
+        android::battery()
+    }
     fn metered(&self) -> bool {
         android::metered()
     }
@@ -49,11 +48,19 @@ impl Host for Phone {
         let wanted: Vec<_> = files.iter().map(|f| serde_json::json!({ "name": f.name, "size": f.size })).collect();
         android::translate_folder(&serde_json::json!({ "into": into, "files": wanted })).map_err(plain)
     }
-    fn mic_start(&self, echo: bool) -> Result<(), String> {
-        android::translate_mic(if echo { "echo" } else { "on" }).map_err(plain)
+    fn mic_ask(&self) -> Result<(), String> {
+        android::translate_ask().map_err(plain)
+    }
+    fn mic_settings(&self) {
+        if let Err(e) = android::app_settings() {
+            eprintln!("translate: the app's settings: {e}");
+        }
+    }
+    fn mic_start(&self, echo: bool, talk: u64) -> Result<(), String> {
+        android::translate_mic(Some((echo, talk))).map_err(plain)
     }
     fn mic_stop(&self) {
-        if let Err(e) = android::translate_mic("off") {
+        if let Err(e) = android::translate_mic(None) {
             eprintln!("translate: the microphone: {e}");
         }
     }
@@ -72,8 +79,8 @@ impl Voice for Phone {
     fn can(&self) -> bool {
         true
     }
-    fn missing(&self, lang: Lang) -> bool {
-        android::voice_state().is_ok_and(|v| v["missing"].as_array().is_some_and(|m| m.iter().any(|l| l == code(lang))))
+    fn missing(&self, lang: &'static str) -> bool {
+        android::voice_state().is_ok_and(|v| v["missing"].as_array().is_some_and(|m| m.iter().any(|l| l == lang)))
     }
     fn earbuds(&self) -> bool {
         android::voice_state().is_ok_and(|v| v["earbuds"] == true)
@@ -83,10 +90,13 @@ impl Voice for Phone {
             Out::Earbuds => "earbuds",
             Out::Speaker => "speaker",
         };
-        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": code(u.lang), "out": out, "speed": u.speed }));
+        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": u.lang, "out": out, "speed": u.speed }));
         if let Err(e) = said {
             eprintln!("translate: the voice: {e}");
         }
+    }
+    fn pace(&self, id: u64, speed: u32) {
+        android::voice_pace(id, speed);
     }
     fn hush(&self) {
         android::voice_hush();
@@ -139,6 +149,12 @@ impl Told for Translate {
     }
     fn ended(self: Arc<Self>) {
         self.closed();
+    }
+    fn lost(self: Arc<Self>, of: u64) {
+        self.mic_lost(of);
+    }
+    fn held(self: Arc<Self>, of: u64, on: bool) {
+        Translate::held(&self, of, on);
     }
     fn playing(&self, speaker: bool, on: bool) {
         Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);

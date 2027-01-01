@@ -586,7 +586,7 @@ impl Source for Stand {
     fn sleep(&self, _: Duration) {}
 }
 
-/// The walk's covers, made here so the walk never reaches Steam: a picture
+/// The walk's and the other UI tests' covers, made here so none reaches Steam: a picture
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
@@ -633,7 +633,16 @@ pub fn network(action: &Value) -> Result<Value, String> {
     if action["do"] == "system" {
         ON.store(action["on"] == true, Ordering::SeqCst);
     }
-    Ok(json!({ "networks": [], "forwards": [], "system": ON.load(Ordering::SeqCst), "systemOffered": true }))
+    let node = |name: &str, n: u8, hosted: bool, connected: bool| {
+        json!({ "name": format!("{name}.internal"), "hosted": hosted, "connected": connected, "v4": format!("100.64.0.{n}"), "v6": format!("fd7a:115c:a1e0::{n}") })
+    };
+    Ok(json!({ "networks": [
+            { "label": "david", "kind": "member", "me": "laptop.david", "v4": "100.64.0.1", "v6": "fd7a:115c:a1e0::1", "joined": "app",
+              "nodes": [node("dev.david", 2, true, true), node("desktop.david", 3, false, false)] },
+            { "label": "Acme", "kind": "org", "me": "laptop.david", "v4": "100.64.0.1", "v6": "fd7a:115c:a1e0::a1", "joined": "app",
+              "nodes": [node("staging.acme", 4, true, false)] }],
+        "forwards": [{ "local": 41001, "name": "dev.david.internal", "port": 5432, "state": "up" }],
+        "system": ON.load(Ordering::SeqCst), "systemOffered": true }))
 }
 
 pub fn games(action: &Value) -> Result<Value, String> {

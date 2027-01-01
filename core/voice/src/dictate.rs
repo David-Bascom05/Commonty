@@ -10,6 +10,7 @@ use crate::history::{self, Record};
 use crate::meeting::{self, Meeting, Speech};
 use crate::pipeline::{self, Mode, Outcome};
 use crate::settings::{Account, Device};
+use crate::tone::{self, Tone};
 use crate::transcript::Segment;
 use crate::vocab::Vocabulary;
 
@@ -70,6 +71,8 @@ pub struct Tidy {
     pub raw: String,
     pub vocab: Vocabulary,
     pub room: u32,
+    pub tone: Tone,
+    pub lang: Option<String>,
 }
 
 impl Tidy {
@@ -91,7 +94,9 @@ impl Tidy {
         };
         let out = pipeline::process(&self.raw, Mode::Clean, &self.vocab, Some(&mut cleaner));
         let plain = pipeline::process(&self.raw, Mode::Clean, &self.vocab, None).text;
-        (out.note.is_none() && out.text != plain).then_some(out.text)
+        let toned = |text: &str| tone::apply(text, self.tone, self.lang.as_deref(), &self.vocab);
+        let (text, plain) = (toned(&out.text), toned(&plain));
+        (out.note.is_none() && text != plain).then_some(text)
     }
 }
 
@@ -147,6 +152,7 @@ fn dictation(
     now: u64,
 ) -> Result<Dictated, Refused> {
     let mode = account.mode_for(app).ok_or(Refused::NeverHere)?;
+    let tone = account.tone_for(app);
     let mut segments = recognise(ears, pcm, device, vocab)?;
     // a sound that is no speech is not typed
     segments.iter_mut().for_each(|s| s.text = crate::marks::without(&s.text));
@@ -176,9 +182,17 @@ fn dictation(
     // Chinese is typed as heard unless the account asked for it cleaned: no wait, and nothing for the model to translate
     let skip = !account.clean_up_chinese && crate::text::is_chinese(lang.as_deref(), &raw);
     let cleaning = mode == Mode::Clean && brain.is_some() && !skip;
-    let outcome = pipeline::process(&raw, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
+    // what the person took back is not typed; history has it, as it was heard. Never in a terminal, nor where the app may be one
+    // (Wayland names none: clean-up is off there)
+    let said = if mode == Mode::Clean { crate::amend::amend(&raw) } else { raw.clone() };
+    let mut outcome = pipeline::process(&said, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
+    outcome.raw = raw;
     // what is left for the model to do once the text has gone out
-    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: raw.clone(), vocab: vocab.clone(), room });
+    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: said, vocab: vocab.clone(), room, tone, lang: lang.clone() });
+    // (after the model's need was judged: a stop left out is none that is missing.) What a command made is not touched
+    if outcome.command.is_none() || outcome.note.is_some() {
+        outcome.text = tone::apply(&outcome.text, tone, lang.as_deref(), vocab);
+    }
     let record = history::keep(account.history, false).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
@@ -227,6 +241,36 @@ mod tests {
     }
 
     #[test]
+    fn each_app_gets_its_tone_and_a_terminal_none() {
+        let mut account = Account { tone: Tone::Relaxed, ..Account::default() };
+        account.tones.insert("slack".into(), Tone::Small);
+        account.tones.insert("thunderbird".into(), Tone::Full);
+        account.tones.insert("konsole".into(), Tone::Small);
+        let said = "Are you there? See you at five.";
+        for (app, written) in [
+            (Some("Slack.exe"), "are you there? see you at five"),
+            (Some("Thunderbird"), said),
+            (Some("Firefox"), "Are you there? See you at five"),
+            (None, "Are you there? See you at five"),
+            (Some("konsole"), said),
+        ] {
+            // no model on the device: the same; and with one it is not asked for a stop that the tone left out
+            for brain in [None, Some(&Scripted::text(&[]))] {
+                let ears = Scripted::answering(vec![heard(&[(0.0, 1.0, said)])]);
+                let d = dictate_now(&ears, brain.map(|b| b as &dyn Backend), &[0.1; 1600], app, &account, &Device::default(), &Vocabulary::default(), "laptop", "d1", 1).unwrap();
+                assert_eq!((d.outcome.text.as_str(), d.outcome.raw.as_str(), d.tidy.is_some()), (written, said, false), "{app:?}");
+                assert_eq!(d.record.unwrap().text, written, "the history has what was typed");
+            }
+        }
+        // what the model makes of it afterwards, for the history, is in the same tone
+        let ears = Scripted::answering(vec![heard(&[(0.0, 1.0, "So um we should ship it on Monday.")])]);
+        let brain = Scripted::text(&["So we should ship it on Monday."]);
+        let d = dictate_now(&ears, Some(&brain), &[0.1; 1600], Some("Slack"), &account, &Device::default(), &Vocabulary::default(), "laptop", "d1", 1).unwrap();
+        assert_eq!(d.outcome.text, "so um we should ship it on Monday");
+        assert_eq!(d.tidy.unwrap().run(&brain).as_deref(), Some("so we should ship it on Monday"));
+    }
+
+    #[test]
     fn a_dictation_is_cleaned_kept_and_typed() {
         let ears = Scripted::answering(vec![heard(&[(0.0, 1.0, "so um hello"), (1.0, 2.0, "world")])]);
         let brain = Scripted::text(&["so hello world"]);
@@ -266,6 +310,25 @@ mod tests {
         let d = run(&ears, Some(&brain), Some("Firefox"), &Account::default()).unwrap();
         assert_eq!(d.outcome.text, "Please remember to buy milk, eggs, and bread.");
         assert!(brain.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_is_taken_back_is_not_typed_and_history_has_it_as_it_was_heard() {
+        let said = "Let's meet on Wednesday, no wait, Thursday.";
+        let now = |app: Option<&str>, account: &Account| {
+            let ears = Scripted::answering(vec![heard(&[(0.0, 2.0, said)])]);
+            dictate_now(&ears, Some(&Scripted::text(&["x"])), &[0.1; 1600], app, account, &Device::default(), &Vocabulary::default(), "laptop", "d1", 1000).unwrap()
+        };
+        let d = now(Some("Firefox"), &Account::default());
+        assert_eq!((d.outcome.text.as_str(), d.outcome.raw.as_str()), ("Let's meet on Thursday.", said));
+        let kept = d.record.unwrap();
+        assert_eq!((kept.text.as_str(), kept.raw.as_str()), ("Let's meet on Thursday.", said));
+        assert!(d.tidy.is_none(), "nothing is left for the model");
+        // a terminal, a person who wants it as heard, and Wayland, which does not say which app it is
+        let off = Account { clean_up: false, ..Account::default() };
+        for (app, account) in [(Some("kitty"), &Account::default()), (Some("Firefox"), &off), (None, &off)] {
+            assert_eq!(now(app, account).outcome.text, said, "{app:?}");
+        }
     }
 
     #[test]

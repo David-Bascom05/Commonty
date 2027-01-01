@@ -3,9 +3,10 @@
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
+import { watchSizes } from "../kit/sizes.js";
 import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
-import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
-import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
+import { currentSpace, inOrg, hasService, spaceList, pickSpace, invitations } from "../space.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, inSpace, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
 import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
@@ -63,13 +64,14 @@ export const home = {
       b.dataset.name = label;
       return b;
     };
-    // the apps turned on (Settings, Apps) that this space has: Files, Git and
-    // Movies are a space's services, where the person has them, and its pages are
+    // the apps turned on (Settings, Apps) that this space has: Files, Git,
+    // Movies and Music are a space's services, where the person has them, and its pages are
     // among its files; every other
     // app is the person's own and has nothing in an organisation's space
     const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (SPACE_APPS.includes(a.key) ? hasService(a.key) : org && a.key === "pages" ? hasService("files") : !org && (status.account || !own.includes(a.key)))));
+      && (org ? inSpace(a.key, currentSpace().sections)
+        : (a.key === "pages" || !SPACE_APPS.includes(a.key) || hasService(a.key)) && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     const asking = el("span", { className: "count", hidden: true });
@@ -122,12 +124,26 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
-    // an organisation somebody added this person to waits for their own yes
-    const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
+    // an organisation somebody invited or added this person to waits for their own yes
+    const invite = !warn && !askNote ? invitations().find((i) => !i.accepted) : null;
+    const added = invite ?? (!warn && !askNote ? spaceList().find((s) => s.asked) : null);
     const addedNote = added
-      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
+      ? el("div", { className: "home-check" }, el("c-notice", { text: invite ? `${invite.by ?? "Somebody"} invites you to ${invite.title}.` : `You were added to ${added.title}. It waits for your answer.` }),
         el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
       : null;
+    // and so does a server somebody who is no friend invited them to: this
+    // device is on none of those before a yes (games.md)
+    const servers = el("div", { className: "home-check", hidden: true });
+    let said = "";
+    const waiting = (l) => {
+      const words = l.length === 1 ? `${l[0].owner} invited you to the game server ${l[0].name}. It waits for your answer.` : `${l.length} game servers wait for your answer.`;
+      servers.hidden = !l.length;
+      if (l.length && words !== said) servers.replaceChildren(el("c-notice", { text: words }), el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("games") }));
+      said = l.length ? words : "";
+    };
+    const lookServers = () => import("./games/games.js").then((g) => g.offered()).then((l) => { if (servers.isConnected) waiting(l); }).catch(() => {}) // asked again below; Games says what is wrong
+      .finally(() => setTimeout(() => { if (servers.isConnected) lookServers(); }, 30000));
+    if (!warn && !askNote && shown.some((a) => a.key === "games")) lookServers();
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -140,12 +156,12 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check, addedNote,
+      unstored, damaged, warn, askNote, check, addedNote, servers,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
     rows?.disconnect();
-    rows = new ResizeObserver(() => evenRows(apps));
+    rows = watchSizes(() => evenRows(apps));
     // told by a line as wide as the page, whose size the rows never change
     const across = el("div", { className: "home-across" });
     drawn.append(across);

@@ -28,14 +28,16 @@ cp "$program" "$root/root/dictation-session"
 cp "$here"/{session.sh,person.py,field.py} "$root/root/"
 cp -r "$models"/. "$root/root/models/"
 cp "$recordings"/05-[0-3].* "$root/root/sp/"
+chroot "$root" sh -c 'command -v espeak-ng || apt-get install -y --no-install-recommends espeak-ng' > /dev/null
+chroot "$root" espeak-ng -w /root/sp/shorter.wav "Make it shorter."
 # no desktop file: an AppImage installs none, and GNOME 46 asks for none
 rm -f "$root/usr/share/applications/org.commonty.app.desktop"
 cp "$here/../../app/tauri/icons/128x128.png" "$root/usr/share/pixmaps/org.commonty.app.png"
 for d in proc dev dev/pts; do mountpoint -q "$root/$d" || mount --bind "/$d" "$root/$d"; done
 trap 'for d in dev/pts dev proc; do umount -l "$root/$d" || true; done' EXIT
 scene() {
-  rm -f "$root/tmp/term" "$root/tmp/field"
-  timeout 130 chroot "$root" env LIMIT=100 "$@" bash /root/session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
+  rm -f "$root/tmp/term" "$root/tmp/field" "$root/tmp/mail-did"
+  timeout 230 chroot "$root" env LIMIT=200 "$@" bash /root/session.sh 2>&1 | grep -E '^ok|FAILED|panicked|Traceback'
   ! grep -q panicked "$root/tmp/out/dictation.log"
 }
 scene

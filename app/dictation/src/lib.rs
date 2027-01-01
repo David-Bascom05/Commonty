@@ -16,13 +16,17 @@ use commonty_app_device::saves::Saves;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_voice::api::{Api, Files, Listed};
 use commonty_voice::models::{self, Role};
-use commonty_voice_run::{Context, Finished, Kind, Recorder};
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+use commonty_voice_portal::Pressed;
+use commonty_voice_run::{Context, Ended, Finished, Kind, Recorder, NONE_KEPT};
 pub use commonty_voice_run::MEETING_SECONDS;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod command;
 #[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
@@ -76,6 +80,9 @@ struct Live {
     /// where the desktop lets no app set a shortcut (`gnome`): the key of the person's own, if one is set up
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     own_key: Option<Option<String>>,
+    /// and that of the second, for the selected text
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    own_command: Option<String>,
     /// where the desktop gives a shortcut only to an app it has a desktop file of (`known`)
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     known: Option<known::Known>,
@@ -87,8 +94,12 @@ struct Live {
     turns: u64,
     /// the last thing that went wrong with a recording started by the shortcut, with how long it is shown
     notice: Option<(u64, String)>,
-    /// the meeting being recorded, recognised or kept for another try: its notes and its text have this id
+    /// the meeting being recorded: its notes and its text have this id
     meeting: Option<String>,
+    /// the meetings that are over and being worked out
+    working_out: Vec<String>,
+    /// those kept for another try, each after what the recorder knows it by (`Recorder::end_kept`)
+    kept_meetings: Vec<(String, String)>,
     /// the settings and words the last recording began with
     with: Option<(commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary)>,
     /// see `Own::turn`
@@ -102,6 +113,23 @@ struct Live {
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,
+    /// the shortcut's last recording, and the answer whether it was begun in a password field
+    #[cfg(not(target_os = "android"))]
+    secret: Option<(u64, host::Asked)>,
+    /// that recording, and what says at once whether a password field has the keyboard now, where a system has that
+    #[cfg(not(target_os = "android"))]
+    guard: Option<(u64, fn() -> bool)>,
+    /// the last recording of a command on another app's text (`command`): it is typed and kept nowhere
+    asks: Option<u64>,
+    /// the corrections (heard, written) the person does not want as a rule: not asked about again in this sitting
+    unwanted: std::collections::HashSet<(String, String)>,
+    /// that shortcut: "on", or why it is not; None where there is none
+    command_state: Option<String>,
+    /// what was taken last from another app, and how often one was
+    #[cfg(any(windows, target_os = "linux"))]
+    taken: Option<command::Taken>,
+    #[cfg(any(windows, target_os = "linux"))]
+    takes: u64,
 }
 
 impl OfSitting for Live {
@@ -153,14 +181,14 @@ impl Files for Own<'_> {
         }
         // typed on what is there, so another device's text is kept beside, never overwritten
         let on = self.saves.read(path)?.map(|t| t.stamp);
-        self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
+        self.saves.save(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String> {
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         match self.saves.read(path)? {
-            Some(t) if t.bytes == was => self.saves.save_now(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
+            Some(t) if t.bytes == was => self.saves.save(path, bytes, Some(t.stamp)).map(|_| true).map_err(|e| e.to_string()),
             _ => Ok(false),
         }
     }
@@ -269,20 +297,32 @@ fn layout(chars: &[char]) -> Option<Vec<Vec<gnome::Sym>>> {
     LAYOUT.get().and_then(|read| read(chars))
 }
 
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+fn of_action(action: &Value) -> Pressed {
+    if action["of"] == "command" { Pressed::Command } else { Pressed::Dictate }
+}
+
 /// What the button in Settings does where the shortcut needs one, and its opposite: the shortcut of the person's own with `key`
 /// (`gnome`), or the desktop file (`known`).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
-fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, String> {
+fn set_shortcut(device: &Device, set: bool, key: Option<&str>, of: Pressed) -> Result<Value, String> {
     let s = sitting(device)?;
     let (own, known) = s.memory(|l: &mut Live| (l.own_key.is_some(), l.known)).ok_or("locked")?;
     if own {
         let key = if set { Some(key.ok_or("which key")?) } else { None };
         match key {
-            Some(k) => gnome::set_up(&gnome::Gsettings, k)?,
-            None => gnome::remove(&gnome::Gsettings)?,
+            Some(k) => gnome::set_up(&gnome::Gsettings, of, k)?,
+            None => gnome::remove(&gnome::Gsettings, of)?,
+        }
+        // nothing answers the second without the first
+        if key.is_none() && of == Pressed::Dictate {
+            gnome::remove(&gnome::Gsettings, Pressed::Command)?;
         }
         s.memory(|l: &mut Live| {
-            l.own_key = Some(key.map(String::from));
+            match of {
+                Pressed::Dictate => l.own_key = Some(key.map(String::from)),
+                Pressed::Command => l.own_command = key.map(String::from),
+            }
             l.asked += 1;
         });
         return Ok(json!({ "key": key }));
@@ -307,7 +347,7 @@ fn set_shortcut(device: &Device, set: bool, key: Option<&str>) -> Result<Value, 
 fn own_key(l: &Live) -> Value {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     return match (&l.own_key, l.known) {
-        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS }),
+        (Some(k), _) => json!({ "key": k, "keys": gnome::KEYS, "command": l.own_command }),
         (None, Some(k)) => json!({ "file": known::path().map(|p| known::shown(&p)), "set": k.set, "works": k.works }),
         (None, None) => Value::Null,
     };
@@ -358,6 +398,12 @@ fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
 }
 
+/// The same of the command shortcut
+#[cfg(any(windows, target_os = "linux"))]
+fn command_state(device: &Device, state: Option<String>) {
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.command_state = state));
+}
+
 /// Whether the person has Dictation on (Settings, Apps): nothing of it runs by itself, and it answers nobody, while it is off
 fn on(device: &Device) -> bool {
     device.app_on(APP)
@@ -368,7 +414,8 @@ fn working(sitting: &Sitting) -> bool {
     sitting.now() && on(sitting.device())
 }
 
-/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off
+/// Holds the shortcut with `run`, a system's own, once in a sitting, until the lock or until Dictation is turned off. It may see that
+/// seconds late, in the next sitting: it ends no recording then. The lock does (`Watched`), and `end`
 #[cfg(not(target_os = "android"))]
 fn shortcut(device: &Device, run: fn(&Sitting)) {
     let Ok(s) = sitting(device) else { return };
@@ -582,11 +629,11 @@ fn live_notes(own: &Own, id: &str) -> Result<Option<Notes>, String> {
 /// The notes of meetings that were never saved (a lock, a crash, an engine that failed): offered in the meetings list.
 /// Notes whose meeting is in the library went into it: only their removal was cut off, and is done here
 fn left_over(device: &Device, own: &Own, me: &str) -> Vec<(String, Notes)> {
-    let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.meeting.clone())).flatten();
+    let current = sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.working_out.iter().chain(&l.meeting).chain(l.kept_meetings.iter().map(|k| &k.1)).cloned().collect::<Vec<_>>())).unwrap_or_default();
     let mut out = Vec::new();
     for path in own.list(LIVE).names {
         let Some(id) = path.strip_prefix(LIVE).and_then(|n| n.strip_suffix(".json")) else { continue };
-        if current.as_deref() == Some(id) {
+        if current.iter().any(|c| c == id) {
             continue;
         }
         // not known now: neither offered nor removed
@@ -627,16 +674,21 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     // what to expect, for the words shown while the person speaks
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
+    // never the recorder itself: a lock drops it, and the microphone with it
+    let watched = Watched(Arc::downgrade(&rec), run);
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
     let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.with) = (meeting, None, Some(with)));
-    // never the recorder itself: a lock drops it, and the microphone with it
-    let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
-    device.behind(APP, move |sitting| {
+    let begun = device.behind(APP, move |sitting| {
         while working(sitting) {
-            match watched.upgrade() {
+            match watched.0.upgrade() {
                 // spoken into a message: dropped when its page is gone, and at the longest, where the words are in the message
-                Some(r) if left_alone(sitting, run) || (r.is_full(run) && is_talk(sitting, run)) => return r.cancel_run(run),
+                Some(r) if left_alone(sitting, run) || (r.is_full(run) && (is_talk(sitting, run) || is_command(sitting, run))) => return r.cancel_run(run),
+                #[cfg(not(target_os = "android"))]
+                Some(r) if guarded(sitting, Some(run)) => {
+                    r.cancel_run(run);
+                    return notice(sitting.device(), host::GUARDED.into());
+                }
                 Some(r) if r.is_full(run) => return end_full(sitting.device(), &id, run, kind),
                 Some(r) if r.goes_on(run) => {}
                 _ => return,
@@ -644,7 +696,20 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     });
-    Ok(run)
+    // no watch, and so closed again
+    if begun { Ok(run) } else { Err("The recording could not begin".into()) }
+}
+
+/// The watch over a recording: no recording goes on without it. An earlier one that is still worked out may hold the recorder over a
+/// lock, and the microphone with it; and a lock that comes at once leaves the watch no time to begin
+struct Watched(std::sync::Weak<Recorder>, u64);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(r) = self.0.upgrade() {
+            r.cancel_run(self.1);
+        }
+    }
 }
 
 /// How long the page of a recording spoken into a message may be silent about it: it asks twice a second
@@ -652,6 +717,10 @@ const LEFT_ALONE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn is_talk(sitting: &Sitting, run: u64) -> bool {
     sitting.memory(|l: &mut Live| l.talk.is_some_and(|t| t.0 == run)).unwrap_or(false)
+}
+
+fn is_command(sitting: &Sitting, run: u64) -> bool {
+    sitting.memory(|l: &mut Live| l.asks == Some(run)).unwrap_or(false)
 }
 
 fn left_alone(sitting: &Sitting, run: u64) -> bool {
@@ -673,6 +742,7 @@ fn end_full(device: &Device, id: &str, run: u64, kind: Kind) {
         Err(e) => e,
         Ok(_) if kind == Kind::Meeting => "It is saved in Meetings.".into(),
         Ok(v) if v["kept"] == true => "What you said is in your history.".into(),
+        Ok(v) if v["secret"] == true => "It was said into a password field, so it is kept nowhere.".into(),
         // the person keeps no history, but this text was never shown to them
         Ok(v) => {
             let text = v["text"].as_str().unwrap_or("");
@@ -713,6 +783,11 @@ fn unheard(error: &str, kept: bool) -> String {
         error.to_string()
     };
     if kept { format!("{what} Your recording is kept in memory: press Try again on the Record page.") } else { what }
+}
+
+fn pair_of(p: &Value) -> (String, String) {
+    let word = |k: &str| p[k].as_str().unwrap_or("").to_lowercase();
+    (word("heard"), p["written"].as_str().unwrap_or("").to_string())
 }
 
 /// A dictation into history, and the Record page told of it (`Live::said`), whoever started the recording; whether it is there
@@ -790,8 +865,44 @@ fn expire_daily(sitting: &Sitting) {
     }
 }
 
-/// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
+/// A recording that is over, with all that working it out needs: another one may begin meanwhile.
+struct Spoken {
+    // a lock drops the recorder, and then there is nothing to work out
+    recorder: std::sync::Weak<Recorder>,
+    ended: Ended,
+    with: (commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary),
+    at: u64,
+    title: String,
+    /// what it is saved as
+    record: String,
+    meeting: Option<String>,
+    notes: Vec<(f32, String)>,
+    /// the notes are all here
+    whole: bool,
+    talk: bool,
+    /// whether it was said into a password field: one yes is enough, and then nothing of it is kept
+    secret: Vec<Box<dyn FnOnce() -> Option<bool> + Send>>,
+    /// it is typed where the keyboard is: what is kept where no field answered then waits for how that goes (`Later`)
+    to_type: bool,
+}
+
+/// What is to be kept of a dictation, once it is known how its typing went: no field said whether it was for a password
+struct Later(commonty_voice::history::Record, Option<commonty_voice::dictate::Tidy>);
+
+/// Whether the recording `run`, begun by the shortcut, has a password field before it now
+#[cfg(not(target_os = "android"))]
+fn guarded(sitting: &Sitting, run: Option<u64>) -> bool {
+    sitting.memory(|l: &mut Live| l.guard).flatten().is_some_and(|(of, now)| Some(of) == run && now())
+}
+
 fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, take: Take) -> Result<Value, String> {
+    let spoken = end_recording(device, api, id, as_heard, take)?;
+    work_out(device, api, id, app, spoken).map(|done| done.0)
+}
+
+/// Closes the microphone, and nothing that takes long.
+/// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
+fn end_recording(device: &Device, api: &Api, id: &str, as_heard: bool, take: Take) -> Result<Spoken, String> {
     // what is being said is not lost for settings that cannot be read now: those it began with
     let began = || sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.with.clone())).flatten();
     let (mut account, settings, vocab) = api.current().or_else(|e| began().ok_or(e))?;
@@ -800,83 +911,133 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     }
     // a date to go by later
     let at = dated(told(device), now());
-    let title = meeting_title(at);
     let own = Own::new(device);
     let s = sitting(device)?;
-    let meeting = s.memory(|l: &mut Live| l.meeting.clone()).flatten();
+    let rec = recorder(device)?;
+    let talk = matches!(take, Take::Talk(_));
+    #[cfg(target_os = "android")]
+    let secret = vec![];
+    #[cfg(not(target_os = "android"))]
+    let secret = {
+        let run = match take {
+            Take::Any => rec.run(),
+            Take::Run(run) => Some(run),
+            _ => None,
+        };
+        let mut asked: Vec<host::Asked> = s.memory(|l: &mut Live| l.secret.take_if(|x| Some(x.0) == run).map(|x| x.1)).flatten().into_iter().collect();
+        // since it was looked last
+        if guarded(&s, run) {
+            asked.push(Box::new(|| Some(true)));
+        }
+        asked
+    };
+    let (ended, before) = match take {
+        Take::Any => (rec.end()?, None),
+        Take::Run(run) | Take::Talk(run) => (rec.end_run(run)?, None),
+        Take::Kept => rec.end_kept().map(|(e, id)| (e, Some(id))).ok_or(NONE_KEPT)?,
+    };
+    let is_meeting = ended.kind() == Kind::Meeting;
+    let meeting = s.memory(|l: &mut Live| {
+        let m = match &before {
+            Some(id) => l.kept_meetings.iter().position(|k| k.0 == *id).map(|at| l.kept_meetings.remove(at).1),
+            None => l.meeting.take_if(|_| is_meeting),
+        };
+        l.working_out.extend(m.clone());
+        m
+    }).flatten();
     // a meeting is saved under its notes' own id, so that notes left beside a saved one are known for what they are. Notes that
     // cannot be read now stay where they are, and are offered later
     let (record, notes, whole) = match meeting.as_deref().map(|m| live_notes(&own, m)) {
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
-    let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
-    let rec = recorder(device)?;
-    if matches!(take, Take::Kept) && !rec.has_kept() {
-        return Err("There is no recording to try again".into());
+    Ok(Spoken { recorder: Arc::downgrade(&rec), ended, with: (account, settings, vocab), at, title: meeting_title(at), record, meeting, notes, whole, talk, secret, to_type: false })
+}
+
+/// Keeps it in the history; whether it is there.
+fn keep_now(device: &Device, api: &Api, id: &str, Later(r, tidy): Later) -> bool {
+    // the words go where they were meant all the same
+    let kept = keep(device, api, &r).unwrap_or_else(|e| {
+        notice(device, format!("What you said was not kept in your history: {e}."));
+        false
+    });
+    // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
+    // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
+    if let (Some(t), true, Ok(rec)) = (tidy, kept, recorder(device)) {
+        let dir = models_dir(device);
+        let id = id.to_string();
+        device.behind(APP, move |sitting| {
+            let Some(cleaned) = rec.tidy(&dir, &t) else { return };
+            if !working(sitting) {
+                return;
+            }
+            let device = sitting.device();
+            let own = Own::new(device);
+            let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
+            // not if the person deleted it meanwhile
+            if api.keep_tidied(&r, cleaned) == Ok(true) {
+                said(device);
+            }
+        });
     }
-    let talk = matches!(take, Take::Talk(_));
+    kept
+}
+
+/// Recognises it, and keeps the text, or returns it to be kept `Later`.
+fn work_out(device: &Device, api: &Api, id: &str, app: Option<&str>, spoken: Spoken) -> Result<(Value, Option<Later>), String> {
+    let Spoken { recorder: rec, ended, with: (mut account, settings, vocab), at, title, record, meeting, notes, whole, talk, secret, to_type } = spoken;
+    if !to_type {
+        // a tone is for other apps
+        account.tone = Default::default();
+    }
+    let rec = rec.upgrade().ok_or("locked")?;
+    let s = sitting(device)?;
+    let own = Own::new(device);
+    let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: at, notes: &notes };
     let dir = models_dir(device);
-    let done = match take {
-        Take::Any => rec.stop(&dir, &ctx),
-        Take::Run(run) | Take::Talk(run) => rec.stop_run(run, &dir, &ctx),
-        Take::Kept => rec.retry(&dir, &ctx),
-    };
+    let done = rec.work_out(ended, &dir, &ctx);
+    let said: Vec<Option<bool>> = secret.into_iter().map(|answer| answer()).collect();
+    let secret = said.contains(&Some(true));
+    let unsure = to_type && !secret && said.contains(&None);
+    if secret {
+        rec.forget_kept(&record);
+    }
     // the meeting is over, unless it is kept for another try
-    let over = || s.memory(|l: &mut Live| if l.meeting == meeting { l.meeting = None });
+    let over = |kept: bool| s.memory(|l: &mut Live| if let Some(m) = &meeting {
+        l.working_out.retain(|w| w != m);
+        if kept {
+            l.kept_meetings.push((record.clone(), m.clone()));
+        }
+    });
     let done = match done {
         Ok(d) => d,
-        Err(e) if e == NOT_RECORDING => return Err(e),
         Err(e) => {
-            let kept = rec.has_kept();
-            if !kept {
-                let _ = over();
-            }
+            let kept = rec.keeps(&record);
+            let _ = over(kept);
             return Err(unheard(&e, kept));
         }
     };
     match done {
-        Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
+        Finished::Dictation(d) if talk => Ok((json!({ "text": d.outcome.text }), None)),
         Finished::Dictation(d) => {
-            let kept = match &d.record {
-                // the words go where they were meant all the same
-                Some(r) => keep(device, api, r).unwrap_or_else(|e| {
-                    notice(device, format!("What you said was not kept in your history: {e}."));
-                    false
-                }),
-                None => false,
+            let commonty_voice::dictate::Dictated { outcome, record, lang, tidy } = *d;
+            let later = record.filter(|_| !secret).map(|r| Later(r, tidy));
+            let (kept, later) = match later {
+                Some(l) if unsure => (false, Some(l)),
+                Some(l) => (keep_now(device, api, id, l), None),
+                None => (false, None),
             };
-            // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
-            // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
-            if let (Some(t), Some(r)) = (d.tidy.clone(), d.record.clone().filter(|_| kept)) {
-                let rec = recorder(device)?;
-                let dir = models_dir(device);
-                let id = id.to_string();
-                device.behind(APP, move |sitting| {
-                    let Some(cleaned) = rec.tidy(&dir, &t) else { return };
-                    if !working(sitting) {
-                        return;
-                    }
-                    let device = sitting.device();
-                    let own = Own::new(device);
-                    let api = Api { files: &own, now: now(), sure: sure(device), device: &id, mac: cfg!(target_os = "macos") };
-                    // not if the person deleted it meanwhile
-                    if api.keep_tidied(&r, cleaned) == Ok(true) {
-                        said(device);
-                    }
-                });
-            }
-            Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang, "kept": kept }))
+            Ok((json!({ "text": outcome.text, "raw": outcome.raw, "lang": lang, "kept": kept, "secret": secret }), later))
         }
         Finished::Meeting(m) => {
             let saved = api.keep_meeting(&m);
-            let _ = over();
+            let _ = over(false);
             // the notes go only now that the meeting they are in is saved
             let e = saved?;
             if whole {
                 let _ = own.remove(&live_path(&record));
             }
-            Ok(json!({ "text": e.text, "entry": e.id }))
+            Ok((json!({ "text": e.text, "entry": e.id }), None))
         }
     }
 }
@@ -1033,6 +1194,15 @@ pub fn decode_with(decode: Decode) {
     let _ = DECODER.set(decode);
 }
 
+/// Brings the window forward; true: on the page that shows a text just taken from another app
+type Front = Box<dyn Fn(bool) + Send + Sync>;
+static FRONT: std::sync::OnceLock<Front> = std::sync::OnceLock::new();
+
+/// The window hands this over, before the services are registered.
+pub fn front_with(front: Front) {
+    let _ = FRONT.set(front);
+}
+
 /// Dictation, told what the device does (commonty_app_device::hooks).
 pub fn register() {
     hooks::register(APP, &Dictation);
@@ -1085,7 +1255,16 @@ impl DictationExt for Device {
                 }
                 finish_recording(self, &api, &id, None, false, Take::Talk(run))
             }
-            Some("stop") => finish_recording(self, &api, &id, None, false, Take::Any),
+            // its words were for another app's text, not for this window
+            Some("stop") if recorder(self)?.run().is_some_and(|r| sitting(self).is_ok_and(|s| is_command(&s, r))) => {
+                recorder(self)?.cancel();
+                Ok(json!({ "text": "" }))
+            }
+            Some("stop") => match finish_recording(self, &api, &id, None, false, Take::Any)? {
+                // begun by the shortcut there, and ended here, where nothing is typed
+                v if v["secret"] == true => Err("That was said into a password field, so it is kept nowhere".into()),
+                v => Ok(v),
+            },
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
                 let s = sitting(self)?;
@@ -1093,7 +1272,16 @@ impl DictationExt for Device {
             }
             Some("cancel") => {
                 recorder(self)?.cancel();
-                let _ = sitting(self)?.memory(|l: &mut Live| l.meeting = None);
+                let _ = sitting(self)?.memory(|l: &mut Live| {
+                    l.meeting = None;
+                    l.kept_meetings.clear();
+                });
+                Ok(json!({ "ok": true }))
+            }
+            // the one that "Try again" would try. A meeting's notes stay, and are offered in the meetings list
+            Some("dropKept") => {
+                let (_, id) = recorder(self)?.end_kept().ok_or(NONE_KEPT)?;
+                let _ = sitting(self)?.memory(|l: &mut Live| l.kept_meetings.retain(|k| k.0 != id));
                 Ok(json!({ "ok": true }))
             }
             Some("note") => {
@@ -1118,14 +1306,45 @@ impl DictationExt for Device {
             }
             Some("keepNotes") => keep_left_over(self, &api, &own, action["id"].as_str().ok_or("which notes")?),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str()),
+            Some("setShortcut") => set_shortcut(self, true, action["key"].as_str(), of_action(action)),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
-            Some("dropShortcut") => set_shortcut(self, false, None),
+            Some("dropShortcut") => set_shortcut(self, false, None, of_action(action)),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice, trigger, said, own_key) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l))).unwrap_or_default();
+                let (state, notice, trigger, said, own_key, command) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said, own_key(l), l.command_state.clone())).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "own": own_key, "command": command,
+                    // neither X nor a portal says which field has the keyboard, and what it is for
+                    "secretUnknown": cfg!(all(target_os = "linux", not(target_os = "android"))) }))
+            }
+            // no shortcut takes one there
+            #[cfg(not(any(windows, target_os = "linux")))]
+            Some("taken") => Ok(Value::Null),
+            #[cfg(any(windows, target_os = "linux"))]
+            Some(what @ ("taken" | "leaveTaken" | "armTaken" | "writeTaken" | "writeBack")) => {
+                let s = sitting(self)?;
+                let of = action["id"].as_u64().unwrap_or(0);
+                match what {
+                    "taken" => return Ok(command::taken(&s)),
+                    "leaveTaken" => {
+                        command::leave(&s, of);
+                        return Ok(json!({}));
+                    }
+                    "armTaken" => return command::arm(&s, of, &action["then"]),
+                    _ => {}
+                }
+                #[cfg(windows)]
+                let there = windows::there(&s);
+                #[cfg(not(windows))]
+                let there = x11::there(&s);
+                let mut there = there.ok_or("Nothing can be written into other apps here")?;
+                let account = api.current()?.0;
+                let done = if what == "writeBack" { command::write_back(&s, there.as_mut(), &account, of) } else { command::write(&s, there.as_mut(), &account, of, action["text"].as_str().unwrap_or("")) };
+                // the page says why not, and the other app is in front by now
+                if let (Err(_), Some(front)) = (&done, FRONT.get()) {
+                    front(false);
+                }
+                done
             }
             Some("level") => {
                 let r = recorder(self)?;
@@ -1141,6 +1360,23 @@ impl DictationExt for Device {
                     is
                 }).unwrap_or(false);
                 Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard() }))
+            }
+            Some(what @ ("correct" | "learnFrom")) => {
+                let mut r = api.run(action)?;
+                let unwanted = sitting(self)?.memory(|l: &mut Live| l.unwanted.clone()).unwrap_or_default();
+                if let Some(ask) = r["ask"].as_array_mut() {
+                    let some = !ask.is_empty();
+                    ask.retain(|p| !unwanted.contains(&pair_of(p)));
+                    if some && ask.is_empty() && what == "learnFrom" {
+                        r["why"] = json!(commonty_voice::api::NOTHING_TO_LEARN);
+                    }
+                }
+                Ok(r)
+            }
+            Some("dontLearn") => {
+                // (locked meanwhile: there is nothing to keep it from)
+                let _ = sitting(self)?.memory(|l: &mut Live| l.unwanted.insert(pair_of(action)));
+                Ok(json!({ "ok": true }))
             }
             _ => api.run(action),
         }

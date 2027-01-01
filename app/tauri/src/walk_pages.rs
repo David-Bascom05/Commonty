@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+// a made-up account's key, as long as a real one, and whose it is
+fn key_of(name: &str) -> String { format!("{:0<64}", hex::encode(name)) }
+fn named(key: &str) -> Option<String> { ["lingyun", "ravi"].into_iter().find(|n| key_of(n) == key).map(String::from) }
+
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static HERE: AtomicBool = AtomicBool::new(false);
@@ -17,6 +21,7 @@ static FULL: AtomicBool = AtomicBool::new(false);
 // the one page shared with people here, and them: (name, rung)
 type With = (String, Vec<(String, String)>);
 static WITH: Mutex<Option<With>> = Mutex::new(None);
+static UNREAD: Mutex<Value> = Mutex::new(Value::Null);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -136,7 +141,7 @@ pub fn add(app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
     };
     // (nobody presses anything in another system's dialog here)
     #[cfg(not(target_os = "linux"))]
-    let picked = { let _ = app; vec![file] };
+    let picked = { let _ = app; vec![commonty_shared_take::picked::Picked::at(file)] };
     Ok(crate::commands::page_files_read(picked, |name, f| {
         let (name, mut had) = (file_path(page, name)?, vec![]);
         std::io::Read::read_to_end(f, &mut had).map_err(|e| e.to_string())?;
@@ -160,6 +165,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        "walk_comment" => {
+            let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
+            return p.commented_elsewhere(page.as_str().ok_or("no page")?, [9; 32], action["text"].as_str().unwrap_or_default()).map(|_| json!({}));
+        }
         "walk_at_once" => {
             let of = |k: &str| action[k].as_str().unwrap_or_default();
             return p.written_at_once(of("page"), of("row"), of("prop"), &action["here"], [9; 32], &action["there"]).map(|_| json!({}));
@@ -173,6 +182,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // the browser and the system's dialog are not here: what would open, and what would be saved
         "open_link" => { return Ok(json!({ "ok": commonty_app_pages::web_address(action["url"].as_str().unwrap_or_default()) })); }
+        "live" => return crate::live::asked(action["url"].as_str().unwrap_or_default()).map(|url| json!({ "src": crate::frametest::live(url) })),
         // the system's dialog is a real one on Linux, answered as the step before it said
         // (`walk_export`: `to` a folder, "gone" one that goes meanwhile, "cancel"; `wait`: ms the work takes)
         "walk_export" => { *EXPORT.lock().unwrap_or_else(|e| e.into_inner()) = action.clone(); return Ok(json!({})); }
@@ -217,10 +227,19 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;
             return Ok(json!({ "name": name, "file": file_path(action["page"].as_str().unwrap_or_default(), &format!("{id}.png"))? }));
         }
+        // a page inside this one is not read yet, until it is said again
+        "walk_unread" => { *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) = action["waits"].clone(); return Ok(Value::Null); }
+        "share" | "share_ready" if !UNREAD.lock().unwrap_or_else(|e| e.into_inner()).is_null() => return Ok(json!({ "waits": *UNREAD.lock().unwrap_or_else(|e| e.into_inner()) })),
+        "share_ready" => return Ok(json!({ "waits": null })),
+        // every other device is ravi's
+        "writers" => {
+            let of = |k: &str| action[k].as_array().into_iter().flatten().map(|x| (x.as_str().map_or_else(|| x.to_string(), String::from), json!({ "name": "ravi", "me": false }))).collect::<serde_json::Map<_, _>>();
+            return Ok(json!({ "devices": of("devices"), "peers": of("peers") }));
+        }
         "people" | "share" | "unshare" => {
             let page = id(&json!({ "id": action["page"] }));
             let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
-            let name = action["name"].as_str().or(action["person"].as_str()).unwrap_or_default().to_string();
+            let name = action["name"].as_str().map(String::from).or(action["person"].as_str().and_then(named)).unwrap_or_default();
             let mut l = with.take().filter(|w| w.0 == page).map(|w| w.1).unwrap_or_default();
             if action["do"] != "people" {
                 if action["do"] == "share" && !["lingyun", "ravi"].contains(&name.as_str()) { *with = Some((page, l)); return Err(format!("Nobody here is called {name}")); }
@@ -231,7 +250,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
                 }
             }
             let mut all = vec![json!({ "key": "david", "name": "david", "me": true, "rung": "owner" })];
-            all.extend(l.iter().map(|(n, r)| json!({ "key": n, "name": n, "me": false, "rung": r })));
+            all.extend(l.iter().map(|(n, r)| json!({ "key": key_of(n), "name": n, "me": false, "rung": r })));
             *with = Some((page, l));
             return Ok(json!({ "people": all, "manage": true }));
         }

@@ -7,12 +7,13 @@
 use crate::book::{Book, Cell, Column};
 use crate::formula::{letters, Area};
 use crate::load::{links, of_kind};
+use crate::package::Package;
 use crate::xml::{cell_text, escaped, Tag, Tags};
 use crate::{Refused, Value, DAMAGED};
 use std::collections::{BTreeMap, HashSet};
 
 const LOST: Refused = Refused("This spreadsheet can't be saved safely: read again, it was not the same. Nothing was changed in the file.");
-const TYPES: &str = "[Content_Types].xml";
+pub(crate) const TYPES: &str = "[Content_Types].xml";
 
 enum Sum {
     None,
@@ -24,12 +25,26 @@ struct Edit {
     cell: Cell,
     /// what was last saved stays, though it is out of date
     kept: bool,
+    /// only its look is another: all that is in it stays, letter by letter
+    look: bool,
     sum: Sum,
 }
 
 impl Book {
     /// The file as it is now
     pub fn save(&self) -> Result<Vec<u8>, Refused> {
+        let out = self.bytes()?;
+        let new = Book::open(out.clone()).map_err(|_| LOST)?;
+        if !self.same(&new) || (self.has_new_looks() && !self.styles.same(&new.styles)) {
+            return Err(LOST);
+        }
+        Ok(out)
+    }
+    fn has_new_looks(&self) -> bool {
+        self.first.iter().any(|((s, r, c), was)| self.sheets[*s].get(*r, *c).is_some_and(|x| Some(x) != was.as_ref() && self.styles.is_new(x.style)))
+    }
+
+    pub(crate) fn bytes(&self) -> Result<Vec<u8>, Refused> {
         let mut edits: Vec<BTreeMap<(u32, u32), Edit>> = self.sheets.iter().map(|_| BTreeMap::new()).collect();
         // formulas other cells share, whose own cell has lost it
         let (mut lost, mut chain, mut looks) = (HashSet::new(), false, false);
@@ -52,14 +67,15 @@ impl Book {
             }
             let sum = if new == 0 { Sum::None } else if new == old { Sum::Same } else { Sum::Text(self.text_of(new, *r, *c)) };
             let cell = now.cloned().unwrap_or_default();
-            looks = looks || self.styles.made(cell.style).is_some();
-            edits[*s].insert((*r, *c), Edit { cell, kept, sum });
+            let look = (kept || !cell.stale) && was.as_ref().is_some_and(|w| Cell { style: cell.style, ..w.clone() } == cell);
+            looks = looks || self.styles.is_new(cell.style);
+            edits[*s].insert((*r, *c), Edit { cell, kept, look, sum });
         }
         for (s, f) in lost {
             for (c, column) in self.sheets[s].columns.iter().enumerate() {
                 for (r, cell) in column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula == f) {
                     let at = (*r, c as u32);
-                    edits[s].insert(at, Edit { cell: cell.clone(), kept: self.keeps(cell), sum: Sum::Text(self.text_of(f, at.0, at.1)) });
+                    edits[s].insert(at, Edit { cell: cell.clone(), kept: self.keeps(cell), look: false, sum: Sum::Text(self.text_of(f, at.0, at.1)) });
                 }
             }
         }
@@ -76,21 +92,10 @@ impl Book {
         if self.is_stale() {
             files.insert(self.main.clone(), Some(worked_out_on_opening(&self.package.text(&self.main)?)?));
         }
-        // the order Excel last worked them out in names a cell without a
-        // formula: Excel calls such a file broken, and makes the list anew
-        if let Some(list) = of_kind(&links(&self.package, &self.main)?, "calcChain").filter(|f| chain && self.package.has(f)) {
-            let (dir, file) = self.main.rsplit_once('/').unwrap_or(("", &self.main));
-            let rels = format!("{dir}/_rels/{file}.rels");
-            let last = list.rsplit('/').next().unwrap_or_default();
-            files.insert(rels.clone(), Some(without(&self.package.text(&rels)?, "Relationship", &|t| t.attr("Type").is_some_and(|k| k.ends_with("/calcChain")))?));
-            files.insert(TYPES.into(), Some(without(&self.package.text(TYPES)?, "Override", &|t| t.attr("PartName").is_some_and(|p| p.ends_with(&format!("/{last}"))))?));
-            files.insert(list, None);
+        if chain {
+            without_chain(&self.package, &self.main, &mut files)?;
         }
-        let out = self.package.with(&files)?;
-        if !self.same(&Book::open(out.clone()).map_err(|_| LOST)?) {
-            return Err(LOST);
-        }
-        Ok(out)
+        self.package.with(&files)
     }
 
     fn same(&self, new: &Book) -> bool {
@@ -102,6 +107,19 @@ impl Book {
         let all = |book: &Book| book.sheets.iter().enumerate().all(|(s, x)| x.columns.iter().enumerate().all(|(c, Column { rows, .. })| rows.iter().all(|r| one(s, *r, c as u32))));
         self.sheets.len() == new.sheets.len() && all(self) && all(new)
     }
+}
+
+// the order Excel last worked them out in names a cell without a formula:
+// Excel calls such a file broken, and makes the list anew
+pub(crate) fn without_chain(package: &Package, main: &str, files: &mut BTreeMap<String, Option<String>>) -> Result<(), Refused> {
+    let Some(list) = of_kind(&links(package, main)?, "calcChain").filter(|f| package.has(f)) else { return Ok(()) };
+    let (dir, file) = main.rsplit_once('/').unwrap_or(("", main));
+    let rels = format!("{dir}/_rels/{file}.rels");
+    let last = list.rsplit('/').next().unwrap_or_default();
+    files.insert(rels.clone(), Some(without(&package.text(&rels)?, "Relationship", &|t| t.attr("Type").is_some_and(|k| k.ends_with("/calcChain")))?));
+    files.insert(TYPES.into(), Some(without(&package.text(TYPES)?, "Override", &|t| t.attr("PartName").is_some_and(|p| p.ends_with(&format!("/{last}"))))?));
+    files.insert(list, None);
+    Ok(())
 }
 
 fn name((r, c): (u32, u32)) -> String {
@@ -248,7 +266,11 @@ fn put(xml: &str, mut edits: BTreeMap<(u32, u32), Edit>) -> Result<String, Refus
                         let ((_, k), e) = e.remove_entry();
                         out.push_str(&xml[done..x.from]);
                         done = x.from;
-                        if k == c {
+                        if k == c && e.look {
+                            out.push_str(&x.with(&[("s", Some(e.cell.style).filter(|n| *n != 0).map(|n| n.to_string()))], x.close));
+                            out.push_str(&xml[x.to..to]);
+                            done = to;
+                        } else if k == c {
                             out.push_str(&written(x.prefix, (r, c), &e, true, sum));
                             done = to;
                         } else {
@@ -299,7 +321,7 @@ fn worked_out_on_opening(xml: &str) -> Result<String, Refused> {
     Ok(format!("{}<{p}calcPr fullCalcOnLoad=\"1\"/>{}", &xml[..at], &xml[at..]))
 }
 
-fn without(xml: &str, name: &str, which: &dyn Fn(&Tag) -> bool) -> Result<String, Refused> {
+pub(crate) fn without(xml: &str, name: &str, which: &dyn Fn(&Tag) -> bool) -> Result<String, Refused> {
     let (mut out, mut done, mut t) = (String::with_capacity(xml.len()), 0, Tags::new(xml));
     while let Some(tag) = t.next()? {
         if tag.open && tag.name == name && which(&tag) {

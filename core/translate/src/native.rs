@@ -1,8 +1,10 @@
 //! Our two libraries over the models' runtimes (native/), opened when they are
 //! needed: an app built without them still starts, and says it cannot translate.
 
+use crate::clock;
 use crate::engine::Translator;
 use crate::listen::Recogniser;
+use crate::tongues::{ask, Tongue};
 use crate::{Error, Lang};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
@@ -59,20 +61,24 @@ fn opened(model: *mut c_void, said: &[u8]) -> Result<*mut c_void, Error> {
     }
 }
 
+/// What a model wrote. In a script it knows badly it can put bytes that are no
+/// character among good ones: they are left out, and the rest stands
+fn text(made: &[u8]) -> String {
+    String::from_utf8_lossy(made).replace(char::REPLACEMENT_CHARACTER, "")
+}
+
 /// The text a call left in `out`, or its reason for not leaving one
 fn answer(n: c_int, mut out: Vec<u8>) -> Result<String, Error> {
     let Ok(n) = usize::try_from(n) else {
         return Err(Error::Broke { detail: why(&out) });
     };
     out.truncate(n);
-    String::from_utf8(out).map_err(|_| Error::Broke {
-        detail: "a model's answer is not text".into(),
-    })
+    Ok(text(&out))
 }
 
 type Open = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_char, usize) -> *mut c_void;
 type Made = unsafe extern "C" fn(*mut c_void, *const c_char, usize) -> c_int;
-type Line = unsafe extern "C" fn(*mut c_void, *const c_char, usize, c_int, *const c_char, usize, c_int, Made, *mut c_void, *mut c_char, usize) -> c_int;
+type Line = unsafe extern "C" fn(*mut c_void, *const c_char, usize, *const c_char, usize, *const c_char, usize, c_int, Made, *mut c_void, *mut c_char, usize) -> c_int;
 type Close = unsafe extern "C" fn(*mut c_void);
 
 /// Passes on what is made. A panic must not cross the library: it is kept in
@@ -84,7 +90,7 @@ unsafe extern "C" fn told(whom: *mut c_void, text: *const c_char, size: usize) -
     // is the library's until this returns
     let (told, text) = unsafe { (&mut *whom.cast::<Told>(), std::slice::from_raw_parts(text.cast::<u8>(), size)) };
     let made = &mut told.0;
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| made(&String::from_utf8_lossy(text)))) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| made(&self::text(text)))) {
         Ok(on) => on.into(),
         Err(panic) => {
             told.1 = Some(panic);
@@ -148,11 +154,25 @@ impl Native {
 
 impl Translator for Native {
     fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        let source = clock::told(source, last);
+        if source.is_empty() {
+            return Ok(committed.into());
+        }
+        self.asked(ask(to), &source, committed, last, made)
+    }
+
+    fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        self.asked(&to.request(), &clock::told(source, true), "", true, made)
+    }
+}
+
+impl Native {
+    fn asked(&mut self, ask: &str, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         let mut out = vec![0u8; ROOM];
         let mut whom: Told = (made, None);
         // SAFETY: each pointer goes with its length, and `model` is open until `drop`
         let n = unsafe {
-            (self.line)(self.model, source.as_ptr().cast(), source.len(), (to == Lang::En).into(), committed.as_ptr().cast(), committed.len(), last.into(), told, (&raw mut whom).cast(), out.as_mut_ptr().cast(), out.len())
+            (self.line)(self.model, source.as_ptr().cast(), source.len(), ask.as_ptr().cast(), ask.len(), committed.as_ptr().cast(), committed.len(), last.into(), told, (&raw mut whom).cast(), out.as_mut_ptr().cast(), out.len())
         };
         if let Some(panic) = whom.1 {
             std::panic::resume_unwind(panic);

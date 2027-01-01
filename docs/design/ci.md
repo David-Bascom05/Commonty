@@ -1160,6 +1160,27 @@ Threats, and the test for each:
   the newest record of a tag counts, deleting one is a record too.
   Unrelated boxes are boxes of different owners in different homes; the
   owner's own build counts by itself.
+- On its page the owner makes a release or a draft, changes its name, notes
+  and pre-release mark, and adds and takes out files. Which files is asked by
+  the system's own dialog, opened by the app: the window names none. They are
+  stored beside whatever else goes on, and only then named in the release. A
+  file taken out is deleted unless a release, a run, a package or a commit
+  names it too; that is looked up before anything is written.
+- A draft is shown to its owner only: no page and no address of the site gives
+  it. A public repository's draft, record and files, is in the owner's
+  storage, encrypted, and no box can read it. Publishing copies the files into
+  the clear, then writes the public record, then deletes the draft's; making a
+  release a draft again goes the other way and purges the files from the
+  boxes. A power cut between leaves the old one or the new one, never neither.
+  Drafts stay behind when a repository goes public.
+- No file goes while a record of the repository cannot be read, in either place:
+  it may be the only one that names it. Deleting a release or taking a file out
+  then changes nothing and says why; publishing and adding go on, and what was
+  left goes at a later change.
+- Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
+  download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
+  newest release that is neither a draft nor a pre-release (`/releases/latest`
+  leads to it), as on GitHub.
 
 ## Packages
 
@@ -1254,9 +1275,16 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
-record of what passed. A derivation's name is a hash of all it is made from, so
+record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
+the Workers with buckets, Projects and the app's states; and all others, every new
+check among them. Cold, one machine took an hour, most of it our own crates, which
+each of these checks builds with features of its own. Friends whole takes its test
+program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
+the outside ones as they ship; the released storage beside today's, and the box's
+image scripts, take their programs from `quick` (the same file), made the same way. The AI engine's C++ is a build of its own (`engine`,
+the same file), which each build of its crate links, the shipped one too. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
-built itself as an artifact. After a merge `passed.yml` adds them to the
+built itself as an artifact a part. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add
 nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
@@ -1265,7 +1293,7 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, beside the building, run the scripts' own tests; the one that
+In the last of the three, beside the building, run the scripts' own tests; the one that
 evaluates every check runs for a change to what an evaluation reads or to
 `.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
@@ -1394,6 +1422,16 @@ index's.
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- **A page is never tested in a window of other Rust than its head's.** No
+  finished window is handed from one run to another, so none can be of another
+  commit. Each run links its own, from its checkout: cargo takes a crate from
+  main's build only if every file it was made of has the content the head has,
+  and builds it otherwise. A change to pages alone, on main's newest Rust,
+  compiles the window's crate and nothing else: 18 s, where a finished window
+  would save no more than that. On a base main has moved on from, the crates
+  that differ are built too. `test_cache.py` (`Window`) holds it with cargo itself:
+  other pages, other Rust and older Rust on main's build. The pages are no part
+  of the key, so a merge of pages alone makes main build nothing.
 - The program that draws a STEP file is no crate of the workspace, so what
   it is built on has a cache of its own (139 MB). The program itself is
   compiled and tried in every run that tests it: 7 s, 449 s without the cache.
@@ -1405,10 +1443,15 @@ index's.
 ### One build a job
 
 A job chooses its packages once (`.github/app-build.sh`), so cargo works out
-one set of features and nothing is built twice. The app's jobs take every
+one set of features and nothing is built twice; every build of the app's
+jobs is in the tests' profile, or our crates are compiled again for the other.
+The app's jobs take every
 outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
-stable rustc). What ships is built by stable cargo alone, with each package's
+stable rustc). That rustc is the one `rust-toolchain.toml` names, for every job
+and on everybody's own computer (`.github/actions/rust`), so a lint says the
+same in both places. Raising it is a commit of its own; the phone app's build
+has its own (`app/android.nix`). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
@@ -1427,9 +1470,14 @@ only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
 
-A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
-(`.github/test-rustc.sh`): it was over half of their build, and they run as
+A crate's `tests/*.rs` are compiled without optimisation on every system
+(`.github/test-rustc.rs`): it was over half of their build, and they run as
 long as before, their time being that of the code under test.
+
+In tests the crates under `app/` are not optimised either, those under `core/` are:
+the app and its tests build in 6 minutes instead of 11 on four processors, and
+the 2,256 tests take as long as before (338 s, 326 s before). With `core/` not
+optimised too, tests that hold the app to a time go red.
 
 ## Merge queue of this repository
 
@@ -1531,10 +1579,12 @@ hash of its machines: GitHub's record of that step is its result, whatever its
 neighbours do. A test whose cases need nothing of each other lists them
 (`parts`): each is a step of its own.
 
-No job takes anything another one built, but three slow parts that only
+No job takes anything another one built, but some slow parts: three that only
 `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
 `tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
-it does the outside crates of the flake's checks, each a derivation of its own.
+it does the outside crates of the flake's checks, each a derivation of its own,
+the AI engine's C and C++, which few of the changes to its crates touch, and
+the ONNX Runtime of the translator's library for phones.
 All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
@@ -1577,20 +1627,30 @@ the complete run catches it, and the fix is a contract test.
 
 ### The walk in sections
 
-The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
-Home, the offline banner, locking) and one section a service. Each starts from
-Home, so it holds alone; `NEEDS` names the one that relies on another
-(`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
+The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up to
+Home, and after the sections, with what they left open, every app with no
+network, a lock, an unlock and what is drawn then), `home` (what no section
+changes: the help, the offline banner, Friends, "Forgot PIN?") and one section a
+service. Each starts from Home, so it holds alone; `NEEDS` names the one that
+relies on others (`org` on `settings` and `home`, `games` on `home`). `WALK_SECTIONS=photos,git`
+walks the shell and those. Whatever a change walks, `home` is walked too, once.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to five machines of about equal time (`shards`); each
-walks the shell and its share. One of them, counted as such, also runs the
-tests beside the walk: the window that comes back after its page died or hung,
-the locked app, Developer settings and hostile mail.
+splits them over as few machines as each stay under seven minutes, five at most
+(`shards`); each walks the shell and its share. One app is one machine, which
+builds for itself: more would first wait for another to build. The first,
+counted as such, also runs the tests beside the walk: the window that comes
+back after its page died or hung, the locked app and a TV always; Developer
+settings from end to end (`--agent-test`) when Settings, Files, Git, Photos,
+Pages or the agent change, hostile mail (`--frame-test`) when Mail does, both
+with whatever every section walks for (`BESIDE`; `test_units.py` holds that a
+test asks for every app it opens).
 
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no
 timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
-rests (a film) is looked at from 1.4 s on. The check must have been false
+rests is looked at from 1.4 s on. A clock that ticked before the act already is
+no unrest (the player of a playing film looks after its buffer twice a second), nor
+is getting the Map screen ready, once it was. The check must have been false
 before the act, or once it began; a check that holds all along proves nothing
 of its act, and the step fails. A step for what an act must leave as it is says
 why (`still`), and is looked at after 1.4 s, so what must not happen has time

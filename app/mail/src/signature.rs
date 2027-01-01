@@ -78,26 +78,34 @@ pub(crate) fn save(d: &Device, text: &str) -> Result<(), String> {
     if text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
         return Err("a signature is plain text".into());
     }
-    change(d, |s| {
-        if s.now.text == text {
-            return;
+    change(d, |s, read| {
+        // (not read, there may be another that this one replaces)
+        if read && s.now.text == text {
+            return Ok(());
         }
         let was = std::mem::replace(&mut s.now, Text { at: records::now(), text });
         if s.copies.iter().any(|c| c.text == s.now.text) {
             s.copies.push(was);
         }
+        Ok(())
     })
 }
 
 /// A copy the person has no use for
 pub(crate) fn drop_copy(d: &Device, text: &str) -> Result<(), String> {
-    change(d, |s| s.copies.retain(|c| c.text != text))
+    change(d, |s, read| {
+        if !read {
+            return Err(records::UNREAD.into());
+        }
+        s.copies.retain(|c| c.text != text);
+        Ok(())
+    })
 }
 
-fn change(d: &Device, f: impl FnOnce(&mut Signature)) -> Result<(), String> {
-    records::update(d, SIGNATURE, |was: Option<&Signature>| {
+fn change(d: &Device, f: impl FnOnce(&mut Signature, bool) -> Result<(), String>) -> Result<(), String> {
+    records::update_seen(d, SIGNATURE, |was: Option<&Signature>, read| {
         let mut now = was.cloned().unwrap_or_default();
-        f(&mut now);
+        f(&mut now, read)?;
         let now = now.tidy();
         Ok((Some(&now) != was).then_some(now))
     })

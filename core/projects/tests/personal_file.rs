@@ -4,10 +4,10 @@
 //! empty and written over, and nothing is shown as saved before it is kept
 use commonty_projects::local::LocalAccess;
 use commonty_projects::model::*;
-use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach};
+use commonty_projects::notify::{NoteKind, Personal, PersonalFile, Reach, MAX_DRAFTS, MAX_DRAFT_BYTES, MAX_FILE};
 use commonty_projects::store::Person;
 use commonty_projects::Workspace;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 const NOW: i64 = 1_766_200_000;
@@ -109,6 +109,40 @@ fn shape(w: &mut Workspace, place: &str, group: &str, now: i64) -> i64 {
     w.handle(&json!({ "do": "shape", "place": place, "shape": shape }), now).unwrap()["at"].as_i64().unwrap()
 }
 
+fn folded(w: &mut Workspace) -> Value {
+    w.handle(&json!({ "do": "home" }), NOW).unwrap()["shapes"]["list t"][1]["folded"].clone()
+}
+
+// folded.json: which groups of a list are folded, by this version; then the
+// one before (main at c10d516c8), which knows nothing of it, grouped the list
+// by something else
+#[test]
+fn the_version_before_keeps_which_groups_are_folded() {
+    let disk = Arc::new(Mutex::new(Disk { bytes: Some(include_bytes!("folded.json").to_vec()), ..Default::default() }));
+    let mut w = ws(&disk);
+    w.load_personal().unwrap();
+    assert_eq!(w.handle(&json!({ "do": "home" }), NOW).unwrap()["shapes"]["list t"][1]["group"], "label");
+    assert_eq!(folded(&mut w), json!({ "status": ["done", "todo"] }));
+}
+
+#[test]
+fn which_groups_are_folded_is_kept_with_the_list() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    let set = |w: &mut Workspace, folded: Value| w.handle(&json!({ "do": "shape", "place": "list t", "shape": { "layout": "list", "group": "status", "lanes": "", "order": "manual", "filter": "", "hide": [], "folded": folded } }), NOW).unwrap();
+    set(&mut w, json!({ "status": ["done", 4, "x".repeat(201)], "assignee": [], "label": "home", "priority": ["1"] }));
+    let mut again = ws(&disk);
+    again.load_personal().unwrap();
+    assert_eq!(folded(&mut again), json!({ "status": ["done"], "priority": ["1"] }));
+    // opened again, nothing is left of it in the file
+    set(&mut w, json!({}));
+    assert_eq!(folded(&mut w), Value::Null);
+    assert!(!String::from_utf8_lossy(disk.lock().unwrap().bytes.as_ref().unwrap()).contains("folded"));
+    // and never more than a list has use for
+    set(&mut w, json!({ "status": (0..500).map(|n| n.to_string()).collect::<Vec<_>>() }));
+    assert_eq!(folded(&mut w)["status"].as_array().unwrap().len(), 200);
+}
+
 #[test]
 fn how_a_list_is_shown_is_kept_and_the_later_choice_stands() {
     let disk = Arc::new(Mutex::new(Disk::default()));
@@ -199,4 +233,107 @@ fn a_clock_that_was_ahead_does_not_hold_a_choice_for_a_year() {
         assert!(said[n], "{}", choices(true)[n]);
         w.personal_file = Box::new(File(first.clone()));
     }
+}
+
+fn half(w: &mut Workspace, of: &str, words: Value, at: i64) -> Result<Value, String> {
+    w.handle(&json!({ "do": "draft", "of": of, "words": words }), at)
+}
+
+// Words begun and not sent are there after the app was shut, and on another
+// device; sent on one they are gone on both, whatever the clocks say
+#[test]
+fn what_is_begun_and_not_sent_is_kept() {
+    let (one, two) = (Arc::new(Mutex::new(Disk::default())), Arc::new(Mutex::new(Disk::default())));
+    let issue = json!({ "title": "Hang the door", "description": "Both hinges", "labels": ["l1"] });
+    half(&mut ws(&one), "say i1", json!("lost"), NOW).unwrap();
+    let mut w = ws(&one);
+    w.load_personal().unwrap();
+    let there = |w: &mut Workspace| w.handle(&json!({ "do": "home" }), NOW).unwrap()["drafts"].clone();
+    assert_eq!(there(&mut w), json!({ "say i1": [NOW, "lost"] }));
+    half(&mut w, "new ", issue.clone(), NOW + 5000).unwrap();
+    assert_eq!(there(&mut w)["new "], json!([NOW + 5000, issue]));
+
+    two.lock().unwrap().bytes = one.lock().unwrap().bytes.clone();
+    let mut other = ws(&two);
+    other.load_personal().unwrap();
+    let at = half(&mut other, "new ", Value::Null, NOW).unwrap()["at"].clone();
+    assert_eq!(at, NOW + 5001, "later than what it takes away");
+    let file = |d: &Arc<Mutex<Disk>>| Personal::from_bytes(d.lock().unwrap().bytes.as_ref().unwrap()).unwrap();
+    for (a, b) in [(&one, &two), (&two, &one)] {
+        let mut both = file(a);
+        both.merge(&file(b));
+        assert_eq!(both.drafts().map(|d| (d.0.to_string(), d.2.clone())).collect::<Vec<_>>(), [("new ".into(), Value::Null), ("say i1".into(), json!("lost"))]);
+    }
+    // it is no step for Undo to take back
+    assert_eq!(w.handle(&json!({ "do": "undo" }), NOW), Err("Nothing to undo".into()));
+    for (of, words) in [("", json!("x")), ("say i1", json!(3))] {
+        assert!(half(&mut w, of, words, NOW).is_err());
+    }
+}
+
+// The file never grows past what is read back, and what was written last stays
+#[test]
+fn drafts_have_a_limit_and_the_oldest_go() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    for n in 0..30 {
+        half(&mut w, &format!("say {n}"), json!("a".repeat(20_000)), NOW + n).unwrap();
+    }
+    let file = || Personal::from_bytes(disk.lock().unwrap().bytes.as_ref().unwrap()).unwrap();
+    let left: Vec<i64> = file().drafts().map(|d| d.1 - NOW).collect();
+    assert!((8..10).contains(&left.len()) && left.contains(&29) && !left.contains(&0), "{left:?}");
+    // one too long is refused, and the others stay
+    assert!(half(&mut w, "say long", json!("a".repeat(MAX_DRAFT_BYTES)), NOW + 99).is_err());
+    assert_eq!(file().drafts().count(), left.len());
+    for n in 0..300 {
+        half(&mut w, &format!("new {n}"), json!("b"), NOW + 100 + n).unwrap();
+    }
+    assert_eq!(file().drafts().count(), MAX_DRAFTS);
+    // a file that is full all the same lets drafts go, not notes
+    let mut full = file();
+    full.more.insert("later".into(), json!("c".repeat(MAX_FILE - 3_000)));
+    let kept = Personal::from_bytes(&full.to_bytes()).unwrap();
+    assert!(kept.drafts().count() < MAX_DRAFTS && kept.more["later"] == full.more["later"]);
+}
+
+#[test]
+fn a_reminder_is_told_once_at_its_time_on_each_device() {
+    let disk = Arc::new(Mutex::new(Disk::default()));
+    let mut w = ws(&disk);
+    let ask = |w: &mut Workspace, a: Value, now: i64| w.handle(&a, now);
+    let team = ask(&mut w, json!({ "do": "newTeam", "name": "House", "prefix": "HM" }), NOW).unwrap()["id"].clone();
+    let door = ask(&mut w, json!({ "do": "create", "team": team, "title": "Paint the door" }), NOW).unwrap()["id"].clone();
+    // nothing to be told, whatever a kind's setting says of due dates
+    ask(&mut w, json!({ "do": "setReach", "kind": "due", "reach": "off" }), NOW).unwrap();
+    assert!(w.to_say(NOW).is_empty());
+    assert!(ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW }), NOW).is_err(), "a time that is past");
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW + 3600 }), NOW).unwrap();
+    assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW).unwrap()["reminder"], NOW + 3600);
+    assert_eq!(w.next_to_say(NOW), Some(NOW + 3600));
+    assert!(w.to_say(NOW + 3599).is_empty());
+    let mut other = w.personal.clone();
+    let said = w.to_say(NOW + 3600);
+    assert_eq!(said.iter().map(|n| (n.title.as_str(), n.text.as_str())).collect::<Vec<_>>(), [("Reminder: HM-1", "Paint the door")]);
+    assert!(w.to_say(NOW + 3700).is_empty(), "told once");
+    assert_eq!(w.next_to_say(NOW + 3600), None);
+    assert_eq!(ask(&mut w, json!({ "do": "issue", "id": door }), NOW + 3700).unwrap()["reminder"], Value::Null);
+    // in the inbox as one note, read and archived as any other
+    let inbox = ask(&mut w, json!({ "do": "inbox" }), NOW + 3700).unwrap();
+    let id = inbox["notes"][0]["id"].clone();
+    assert_eq!((inbox["notes"].as_array().unwrap().len(), &inbox["notes"][0]["what"]), (1, &json!("reminder")));
+    ask(&mut w, json!({ "do": "note", "id": id, "action": "archive" }), NOW + 3700).unwrap();
+    assert!(w.to_say(NOW + 7200).is_empty());
+
+    // what another device made of the same one is the same note
+    other.merge(&w.personal);
+    assert_eq!(other.inbox.iter().filter(|n| n.what == "reminder").count(), 1);
+
+    // taken back there later: the later choice stands on both
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": NOW + 9000 }), NOW + 7300).unwrap();
+    let mut back = w.personal.clone();
+    ask(&mut w, json!({ "do": "remind", "id": door, "at": null }), NOW + 7300).unwrap();
+    back.merge(&w.personal);
+    assert_eq!(back.reminders().count(), 0);
+    assert!(w.to_say(NOW + 9001).is_empty());
+    assert_eq!(Personal::from_bytes(&back.to_bytes()).unwrap(), back);
 }

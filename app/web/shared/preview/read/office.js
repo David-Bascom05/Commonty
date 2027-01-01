@@ -104,12 +104,13 @@ export async function theme(zip, name) {
 }
 
 // lighter by `by`, or darker where it is below nothing
-export function tinted(colour, by) {
-  if (!by || !(Math.abs(by) <= 1)) return colour;
+export const tinted = (colour, by) => (!by || !(Math.abs(by) <= 1) ? colour : lit(colour, (l) => (by < 0 ? l * (1 + by) : l + (1 - l) * by)));
+// the same colour, as light as `to` makes of how light it is, from 0 to 1
+export function lit(colour, to) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
   let l = (hi + lo) / 2;
   const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0, h = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  l = by < 0 ? l * (1 + by) : l + (1 - l) * by;
+  l = Math.min(1, Math.max(0, to(l)));
   const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
   const of = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h) % 6];
   return `#${of.map((v) => Math.min(255, Math.max(0, Math.round((v + m) * 255))).toString(16).padStart(2, "0")).join("")}`;

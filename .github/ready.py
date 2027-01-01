@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,17 +27,22 @@ spec.loader.exec_module(windows)
 
 ANDROID = "aarch64-linux-android"
 APP = changes.DIRS["commonty-app"]
+BROWSERS = ("chromium", "chromium-browser", "google-chrome", "/opt/pw-browsers/chromium")
 
 
-def android(tmp):
-    """app.yml's own lint for Android; no C is looked at, as in windows-lint.py"""
+def android(tmp, files=()):
+    """app.yml's own lint for Android, and the crates changed that the app is
+    built on there; no C is looked at, as in windows-lint.py"""
     job = Path(units.ROOT, ".github/workflows/app.yml").read_text()
     lint = re.search(r"cargo (clippy [^\n]*--target aarch64-linux-android(?:[^\n]*\\\n)+[^\n]*) -- \$DENY", job)[1]
     env = {f"{tool}_{ANDROID.replace('-', '_')}": str(Path(__file__).with_name("windows-cc.sh")) for tool in ("CC", "CXX", "AR")}
     env |= {"WRY_ANDROID_PACKAGE": "org.commonty.app", "TAURI_ANDROID_PACKAGE_UNESCAPED": "org.commonty.app", "WRY_ANDROID_LIBRARY": "commonty_app",
             "WRY_ANDROID_KOTLIN_FILES_OUT_DIR": f"{tmp}/kotlin", "TAURI_ANDROID_PROJECT_PATH": f"{tmp}/project", "CARGO_PROFILE_DEV_DEBUG": "0",
             "OPUS_LIB_DIR": str(units.ROOT)}
-    return ["cargo", *lint.replace("\\\n", " ").split(), "--", "-D", "warnings"], env
+    lint = lint.replace("\\\n", " ").split()
+    names = windows.touched(files)
+    more = sorted(set(names) & windows.built(["commonty-app"], ANDROID) - set(lint)) if names else []
+    return ["cargo", *lint, *(a for n in more for a in ("-p", n)), "--", "-D", "warnings"], env
 
 
 def checks(files, tmp="/tmp"):
@@ -51,18 +57,34 @@ def checks(files, tmp="/tmp"):
     if any_of("Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock"):
         beside.append(("Cargo.nix", ["nix", "--extra-experimental-features", "nix-command flakes", "build", "-L", "--no-link",
                                      f".#checks.{platform.machine()}-linux.cargo-nix"], {}))
-    if changes.needs(files, ["app/web"]):
+    if changes.needs(files, ["app/web", "tests/window/widths.mjs"]):
         beside.append(("the pages' tests", ["bash", "-c", "cd app/web && find . -name '*.test.mjs' -print0 | xargs -0 node --test"], {}))
+        # a settings page that asks what the check's made-up app does not know
+        # turned a group red four times. Without a browser here CI alone says it
+        if browser := next((b for b in map(shutil.which, BROWSERS) if b), None):
+            beside.append(("every app's settings", ["node", "tests/window/widths.mjs", "app/web", browser, "--quick"], {}))
     cargo = []
-    rust = [f for f in files if f.endswith((".rs", "Cargo.toml", "Cargo.lock"))]
+    rust = [f for f in files if f.endswith((".rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"))]
+    if names := windows.touched(files):
+        # as app.yml's job linux and storage.yml ask it
+        cargo.append(("Linux' lint", ["cargo", "clippy", "--keep-going", *(a for n in names for a in ("-p", n)), "--all-targets", "--", "-D", "warnings"],
+                      {"CARGO_PROFILE_DEV_DEBUG": "0"}))
     if changes.needs(files, ["app/web"]) or changes.needs(rust, changes.JOBS["app"]["android"]):
         cargo.append(("a locked app's calls (doortest.rs)", ["cargo", "test", "-p", "commonty-app", "--lib", "doortest"],
                       {"CARGO_PROFILE_TEST_OPT_LEVEL": "0"}))  # a table is compared, nothing runs long
     if windows.crates(files):
         cargo.append(("Windows' lint", [*python, ".github/windows-lint.py"], {}))
     if changes.needs(rust, changes.JOBS["app"]["android"]):
-        cargo.append(("Android's lint", *android(tmp)))
+        cargo.append(("Android's lint", *android(tmp, files)))
     return beside, cargo
+
+
+def other_rust(root):
+    """What is wrong with the Rust here: another version's clippy asks other
+    things than GitHub's"""
+    named = re.search(r'(?m)^channel = "(.+)"$', Path(root, "rust-toolchain.toml").read_text())[1]
+    here = subprocess.run(["rustc", "-V"], cwd=root, check=True, capture_output=True, text=True).stdout.split()[1]
+    return None if here == named else f"rustc here is {here}, the repository's is {named} (rust-toolchain.toml): with rustup it comes by itself, else install it"
 
 
 def own_target(root, asked, worktrees):
@@ -99,6 +121,10 @@ def main():
         return 1
     if behind := int(git("rev-list", "--count", "HEAD..origin/main")):
         print(f"main has {behind} commits this branch does not: merge it first, or they are not tried together")
+    os.environ.pop("RUSTUP_TOOLCHAIN", None)  # it would go before rust-toolchain.toml
+    if wrong := other_rust(units.ROOT):
+        print(wrong)
+        return 1
     asked = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=units.ROOT, check=True, capture_output=True, text=True).stdout)["target_directory"]
     worktrees = [line.removeprefix("worktree ") for line in git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
     target, wrong = own_target(units.ROOT, asked, worktrees)

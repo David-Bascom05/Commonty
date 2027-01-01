@@ -1,7 +1,7 @@
 //! Fields put on a page, for others to fill in, and taken off again (12.7.4).
 use crate::append::{may_append, Clean};
 use crate::arrange::{dict_of, whole_tree};
-use crate::forms::{acro, look, read, rounded, ticked, Chain, Kind, COMBO, LINES, LOCKED, NEEDED, RADIO};
+use crate::forms::{fields as fields_of, Field, acro, look, read, writable, rounded, ticked, Chain, Kind, COMBO, LINES, LOCKED, NEEDED, RADIO};
 use crate::marks::{annotations, finish, from_view, key, name, reals, said, Bounds, Out, MOST, MOST_TEXT};
 use crate::lines::Face;
 use crate::retype::standard;
@@ -61,18 +61,22 @@ pub const LEAST_FIELD: f64 = 6.0;
 // the bytes of a name in a PDF, at most (annex C)
 const MOST_NAME: usize = 127;
 
-/// `doc` with fields put on and others (`off`, by their object) taken off, read back
-pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result<Document, Refused> {
+/// `doc` with fields put on, others (`off`, by their object) taken off, and the letters of others changed, read back
+pub fn make(doc: &Document, on: &[Made], off: &[u32], letters: &[(u32, Letters)], cancel: &Cancel) -> Result<Document, Refused> {
     may_append(doc)?;
     if may_delete(doc, cancel) == Ok(true) {
         return Err(Refused::Cannot("it is signed"));
     }
     let (_, pages) = whole_tree(doc, cancel)?;
-    if on.is_empty() && off.is_empty() {
+    if on.is_empty() && off.is_empty() && letters.is_empty() {
         return Err(Refused::Unchanged);
     }
-    if on.len() + off.len() > MOST {
+    if on.len() + off.len() + letters.len() > MOST || letters.iter().map(|(_, l)| l).chain(on.iter().filter_map(|m| m.letters.as_ref())).any(|l| l.size != 0.0 && !SIZES.contains(&l.size)) {
         return Err(Refused::TooMuch);
+    }
+    let dress: BTreeMap<u32, Letters> = letters.iter().copied().collect();
+    if dress.len() != letters.len() || off.iter().any(|of| dress.contains_key(of)) {
+        return Err(Refused::OtherFile);
     }
     let root = doc.root().ok_or(Refused::OtherFile)?;
     let mut form = acro(doc).unwrap_or_default();
@@ -84,7 +88,7 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     let mut dr = sub(&form, "DR");
     let mut fonts = sub(&dr, "Font");
     let mut named: BTreeMap<Face, String> = BTreeMap::new();
-    for face in on.iter().filter_map(|m| Some(m.letters?.face)).chain([Face::Sans]) {
+    for face in on.iter().filter_map(|m| Some(m.letters?.face)).chain(dress.values().map(|l| l.face)).chain([Face::Sans]) {
         if named.contains_key(&face) {
             continue;
         }
@@ -95,12 +99,19 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
     }
     dr.insert(key("Font"), Object::Dict(fonts));
     form.insert(key("DR"), Object::Dict(dr));
+    let written = |l: &Letters| {
+        let font = named.get(&l.face).map_or("Helv", String::as_str);
+        let [r, g, b] = l.color.map(|c| f64::from(c) / 255.0);
+        said(&if l.color == [0; 3] { format!("/{font} {} Tf 0 g", l.size) } else { format!("/{font} {} Tf {r:.3} {g:.3} {b:.3} rg", l.size) })
+    };
 
     // the names there are, those of the fields to stay, and what goes
     let (mut names, mut called) = (BTreeSet::new(), BTreeMap::new());
     let off: BTreeSet<u32> = off.iter().copied().collect();
     let (mut met, mut dead, mut words_went) = (BTreeSet::new(), HashSet::new(), false);
     let mut lists: BTreeMap<usize, Vec<Object>> = BTreeMap::new();
+    let (mut dressed, mut worn) = (BTreeSet::new(), vec![]);
+    let mut restyled = vec![];
     for (i, page) in pages.iter().enumerate() {
         cancel.check()?;
         let mut left = vec![];
@@ -118,6 +129,10 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
                 let full = chain.full(doc);
                 if let Some((_, f)) = read(doc, &layers, &form, page, w) {
                     called.insert(f.of, full.clone());
+                    if let Some(l) = dress.get(&f.of) {
+                        dressed.insert(f.of);
+                        worn.push((i, chain, f, *l));
+                    }
                 }
                 names.insert(full);
             }
@@ -126,8 +141,38 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
             lists.insert(i, left);
         }
     }
-    if met != off {
+    if met != off || dressed.len() != dress.len() {
         return Err(Refused::OtherFile);
+    }
+    // each place of a field whose letters change is written anew, with the answer it has
+    for (page, mut chain, f, l) in worn {
+        if matches!(f.kind, Kind::Tick { .. }) {
+            return Err(Refused::OtherFile);
+        }
+        writable(&f)?;
+        for (num, d) in chain.0.iter_mut().take_while(|(n, _)| *n != f.of) {
+            if !clean.is(*num) {
+                return Err(Refused::Damaged("an object to change was not read whole"));
+            }
+            d.insert(key("DA"), written(&l));
+        }
+        // the field itself: for a place that is not seen, and for a program that asks it alone
+        let at = chain.0.iter().position(|(n, _)| *n == f.of).ok_or(Refused::OtherFile)?;
+        if !clean.is(f.of) {
+            return Err(Refused::Damaged("an object to change was not read whole"));
+        }
+        let node = &mut chain.0[at].1;
+        node.insert(key("DA"), written(&l));
+        // the letters said in another way
+        for k in ["DS", "RV"] {
+            node.remove(&key(k));
+        }
+        let drawn = out.add(Object::Stream(look(doc, &form, &chain, &f.kind, l.size, f.align, &f.value)))?;
+        chain.0[0].1.insert(key("AP"), Object::Dict(Dict::from([(key("N"), drawn)])));
+        for (num, d) in chain.0.drain(..=at) {
+            out.changed.insert(num, Object::Dict(d));
+        }
+        restyled.push((page, f, l));
     }
 
     // each new one is called what it asks, and no two the same; a dot would make a name two
@@ -170,15 +215,7 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
             (key("MK"), Object::Dict(look_of)), (key("T"), said(own)), (key("TU"), said(&m.name)),
         ]);
         let mut ff = if m.required { NEEDED } else { 0 };
-        if m.letters.is_some_and(|l| l.size != 0.0 && !SIZES.contains(&l.size)) {
-            return Err(Refused::TooMuch);
-        }
-        let letters = |usual: f64| {
-            let l = m.letters.unwrap_or(Letters { face: Face::Sans, size: usual, color: [0; 3] });
-            let font = named.get(&l.face).map_or("Helv", String::as_str);
-            let [r, g, b] = l.color.map(|c| f64::from(c) / 255.0);
-            said(&if l.color == [0; 3] { format!("/{font} {} Tf 0 g", l.size) } else { format!("/{font} {} Tf {r:.3} {g:.3} {b:.3} rg", l.size) })
-        };
+        let letters = |usual: f64| written(&m.letters.unwrap_or(Letters { face: Face::Sans, size: usual, color: [0; 3] }));
         match &m.kind {
             Making::Text { lines } => {
                 ff |= if *lines { LINES } else { 0 };
@@ -287,7 +324,7 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
         if !clean.is(up.num) {
             return Err(Refused::Damaged("an object to change was not read whole"));
         }
-        let mut d = dict_of(doc, up)?;
+        let mut d = match out.changed.get(&up.num) { Some(Object::Dict(d)) => d.clone(), _ => dict_of(doc, up)? };
         let kids = list(&d, "Kids").into_iter().filter(|k| !gone(k)).collect();
         d.insert(key("Kids"), Object::Array(kids));
         out.changed.insert(up.num, Object::Dict(d));
@@ -315,5 +352,18 @@ pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result
         return Err(Refused::Damaged("an object to change was not read whole"));
     }
     out.changed.insert(at, Object::Dict(d));
-    finish(doc, &pages, out, words_went, dead, cancel)
+    let new = finish(doc, &pages, out, words_went, dead, cancel)?;
+    if !restyled.is_empty() {
+        let (_, pages) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
+        // by its place: a file written anew has other numbers
+        let mut got: BTreeMap<usize, Vec<Field>> = BTreeMap::new();
+        for (page, was, l) in restyled {
+            let there = got.entry(page).or_insert_with(|| pages.get(page).map(|p| fields_of(&new, p)).unwrap_or_default());
+            let is = there.iter().find(|f| f.bounds == was.bounds && f.name == was.name);
+            if !is.is_some_and(|f| f.face == l.face && (f.size - l.size).abs() < 0.01 && f.color == l.color && f.value == was.value && f.kind == was.kind) {
+                return Err(Refused::ReadBack("its form"));
+            }
+        }
+    }
+    Ok(new)
 }

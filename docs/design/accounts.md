@@ -248,6 +248,12 @@ Decided with David 2026-12-06; not implemented yet.
   signs in to every service.
 - It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
+- Before any of these locks the window saves what was typed last, for at most
+  2 s (1.5 on Windows); then it locks, whatever the window holds or answers.
+  Before the idle lock it does so a round ahead. A lock the person asks for
+  waits for a change in Files that is not done yet, 2.5 s at most, and then
+  asks. Nothing is written while locked. A draft is saved
+  within a second of a pause anyway (`app/tauri/src/leaving.rs`).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by the Commonty app (app.md).
@@ -492,7 +498,7 @@ The 0.12 app, for one release:
   no single device silences the others: a stolen device asking to remove
   every other one leaves each of them using the account, contesting and
   disputing, and none goes before the day.
-- Every device shows each removal waiting (Settings, Removals waiting, and
+- Every device shows each removal waiting (Settings, Account, Removals waiting, and
   on Home when another way asked), with who asked and when it takes
   effect; the recovery key decides it there.
 - "Is this you?" Each ask is also mailed to the member's outside address,
@@ -798,7 +804,23 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
-- An organisation is joined by the person's own yes: until then their devices
+- Adding somebody to an organisation invites them, at a users service with
+  invitations (`core/accounts/worker/src/invited.rs`): they are no member,
+  hold no key of it and see nothing of it until they say yes. Home and
+  Settings, Organisations show them the invitation, with who sent it and what
+  it gives: Accept or Decline. The organisation's page shows them as Invited,
+  then Accepted, with Withdraw. A yes is to that one invitation; after it the
+  first device of anybody who may add people takes them in, with its next
+  sync or when it opens the page, and their keys follow. A team with somebody
+  who is not in the organisation is not given all of it. What a device signed
+  counts while it is one of theirs: with it gone, the person is asked again,
+  and an invitation of the inviter's is none any more. Anything taken from
+  the person in the organisation ends the invitation from before it too. Tests:
+  `an_organisation_founded_shared_with_git_only_and_left`,
+  `an_invitation_signed_by_a_device_since_removed_is_asked_again`,
+  `nobody_comes_back_by_an_invitation_from_before_their_access_was_taken`.
+- At an older service adding is at once, and an organisation is joined by the
+  person's own yes on their side only: until then their devices
   take no part in its private network, and its game servers are asked about as
   anybody's (games.md). Everything else of it is theirs as before. Home says
   that it waits, and Settings, Organisations asks once: Accept, or Leave. Its
@@ -812,7 +834,8 @@ one, so the app and boxes that know it go out before the first is published.
   Organisations (work), each with its own heading and its own New; a group
   with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
-  owner's or shared), and what happens to a leaver's things.
+  owner's or shared). A leaver's things stay with it; taking them along
+  comes later, as a feature of its own (2026-12-26).
 
 ## Closing an account
 

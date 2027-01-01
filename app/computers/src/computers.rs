@@ -7,11 +7,13 @@
 use crate::prelude::*;
 pub use commonty_app_device::ask_pace::openssh_public;
 use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY, LIST_MOST_WAIT};
+use commonty_app_device::away;
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, OfSitting, Sitting};
 use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
+use commonty_storage::merged::Mergeable;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
@@ -413,22 +415,62 @@ pub fn open_terminal(name: &str) -> Result<bool, String> {
 
 /// connections kept per computer, for its activity
 const CONNECTS: usize = 10;
+// where older versions keep them, still read
 const CONNECTS_FILE: &str = "computer-connects.json";
 
-/// When this device last connected to each computer, by account and name
-fn connects(dir: &std::path::Path) -> BTreeMap<String, Vec<u64>> {
-    std::fs::read(dir.join(CONNECTS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// When this device last connected to each computer, by account and name:
+/// a record of its own in the account's storage, through core's saves
+#[derive(Clone, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+struct Connects(BTreeMap<String, Vec<u64>>);
+
+impl Mergeable for Connects {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok()
+    }
+    fn encode(&self) -> Vec<u8> {
+        json!(self.0).to_string().into_bytes()
+    }
+    fn merge(_: Option<&Self>, a: &Self, b: &Self) -> Self {
+        let mut all = a.clone();
+        for (computer, times) in &b.0 {
+            let l = all.0.entry(computer.clone()).or_default();
+            l.extend(times);
+            l.sort_unstable();
+            l.dedup();
+            l.drain(..l.len().saturating_sub(CONNECTS));
+        }
+        all
+    }
 }
 
-fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
-    let mut all = connects(dir);
-    let l = all.entry(format!("{who}/{name}")).or_default();
-    l.push(at);
-    let extra = l.len().saturating_sub(CONNECTS);
-    l.drain(..extra);
-    if let Ok(b) = serde_json::to_vec(&all) {
-        let _ = std::fs::write(dir.join(CONNECTS_FILE), b);
+impl Connects {
+    // `now` with what an older version kept
+    fn of(d: &Device, now: Option<&Connects>) -> Connects {
+        let older = std::fs::read(d.dir.join(CONNECTS_FILE)).ok().and_then(|b| Connects::decode(&b)).unwrap_or_default();
+        now.map_or(older.clone(), |now| Connects::merge(None, now, &older))
     }
+
+    fn name(d: &Device) -> Result<String, String> {
+        Ok(format!("{}computers/connects-{}", commonty_app_core::apps::FOLDER, hex::encode(&d.controller_key()?.public()[..8])))
+    }
+}
+
+fn connects(d: &Device) -> Result<Connects, String> {
+    let now = d.saves("computers").record::<Connects>(&Connects::name(d)?)?;
+    Ok(Connects::of(d, now.as_deref()))
+}
+
+// the same for a page, which shows the rest without them
+fn connects_shown(d: &Device) -> Connects {
+    connects(d).unwrap_or_else(|e| {
+        eprintln!("computers: this device's connections not read: {e}");
+        Connects::default()
+    })
+}
+
+fn connected(d: &Device, who: &str, name: &str, at: u64) -> Result<(), String> {
+    let new = Connects(BTreeMap::from([(format!("{who}/{name}"), vec![at])]));
+    d.saves("computers").update(&Connects::name(d)?, |now| Ok(Some(Connects::merge(None, &Connects::of(d, now), &new)))).map(drop)
 }
 
 /// What computers.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -539,7 +581,7 @@ impl ComputersExt for Device {
             // from here: the controller does not say whose keys one lets in
             "access" => {
                 let mut v = key_shown(&self.ssh_key()?);
-                let all = connects(&self.dir);
+                let all = connects_shown(self).0;
                 let list = self.computers_listed(sitting, &username)?.0;
                 let opened: serde_json::Map<String, Value> = computers_only(&list, &username).iter()
                     .filter_map(|c| Some((c["id"].as_str()?.to_string(), json!(all.get(&format!("{username}/{}", c["name"].as_str()?))?.last()?)))).collect();
@@ -668,23 +710,23 @@ impl ComputersExt for Device {
             None => self.computer_by_id(sitting, username, id)?,
         };
         let name = c["name"].as_str().unwrap_or_default().to_string();
-        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
+        let mine = connects_shown(self).0.remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
-        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
+        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| away::no_answer("not connected to the fleet")))?;
         let ask = json!({ "node": node }).to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {
-                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
-                let mut s = conn.open().await.map_err(|e| e.to_string())?;
+                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(away::no_answer)?;
+                let mut s = conn.open().await.map_err(away::no_answer)?;
                 s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
                 (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
-            }).await.map_err(|_| "its box did not answer".to_string())?
+            }).await.map_err(|_| away::no_answer("its box did not answer"))?
         }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         if let Some(e) = v.get("error") {
@@ -727,7 +769,9 @@ impl ComputersExt for Device {
             }
             Request::ComputersConnect { name } => {
                 let (address, _) = self.computer_address(&name)?;
-                connected(&self.dir, &self.username()?, &name, commonty_app_device::device::now());
+                if let Err(e) = connected(self, &self.username()?, &name, commonty_app_device::device::now()) {
+                    eprintln!("computers: a connection not noted: {e}");
+                }
                 let (_, rt, _) = self.net.router().ok_or("not connected to the fleet")?;
                 let (stack, ip) = self.privnet.reach(&address).ok_or_else(|| format!("{name} is not on a network this device is on"))?;
                 Ok(Reply::Pipe(json!({ "host": address }), Box::new(move |from, into| {
@@ -1372,5 +1416,53 @@ mod tests {
         assert_eq!(c(json!({ "running": false, "trashed": 5 })), "trash");
         assert_eq!(c(json!({ "running": false, "trashed": 5, "purging": true })), "purging");
         assert_eq!(shown(&json!({ "name": "dev" }), "Dana B")["address"], "dev.dana-b.internal");
+    }
+
+    // A connection noted by an app that ends at every step, also while a sync
+    // has the storage
+    #[cfg(unix)]
+    #[test]
+    fn a_connection_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        crate::register();
+        let before = |d: &Device| connected(d, "ann", "garden", 1).unwrap();
+        let shows = |d: &Device| format!("{:?}", connects(d).unwrap().0);
+        ended_at_every_step(&before, &|d| connected(d, "ann", "garden", 2), &shows);
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                connected(d, "ann", "garden", 2)
+            },
+            &shows,
+        );
+    }
+
+    // from an older version's file on; noted at once with a sync under way,
+    // the ten newest of each, and that file left as it is
+    #[cfg(unix)]
+    #[test]
+    fn connections_go_through_cores_saves() {
+        use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        let old = br#"{"ann/garden":[1,2],"ann/shed":[7]}"#;
+        std::fs::write(d.dir.join(CONNECTS_FILE), old).unwrap();
+        d.unlock(Some(PIN)).unwrap();
+        let of = |name: &str| connects(&d).unwrap().0.remove(name).unwrap_or_default();
+        assert_eq!(of("ann/garden"), [1, 2]);
+        connected(&d, "ann", "garden", 3).unwrap();
+        with_a_sync_out(&d, || {
+            connected(&d, "ann", "garden", 4).unwrap();
+            assert_eq!(of("ann/garden"), [1, 2, 3, 4]);
+        });
+        (5..=12).for_each(|at| connected(&d, "ann", "garden", at).unwrap());
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(connects(&d).is_err());
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(of("ann/garden"), (3..=12).collect::<Vec<_>>());
+        assert_eq!(of("ann/shed"), [7]);
+        assert_eq!(std::fs::read(d.dir.join(CONNECTS_FILE)).unwrap(), old);
     }
 }

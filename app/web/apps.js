@@ -5,7 +5,7 @@
 "use strict";
 
 import { invoke, status, settingsWrite } from "./app.js";
-import { currentSpace, loadSpaces } from "./space.js";
+import { currentSpace, loadSpaces, spaceList } from "./space.js";
 
 // `service`: the screens' header name;
 // `background`: what stops on the person's devices when it is off
@@ -67,10 +67,17 @@ export function mineOn(key) { return Boolean(byKey(key)?.always) || choices()[ke
 // An organisation's hidden apps (its signed settings, changed by whoever
 // manages it), as changed here until the app has them, by its id
 const hiding = new Map();
-export function hiddenIn(space) { return space?.id ? hiding.get(space.id) ?? space.hidden ?? [] : []; }
+// (as the space is now: a page drawn before the last change still has the older one)
+export function hiddenIn(space) {
+  if (!space?.id) return [];
+  return hiding.get(space.id) ?? (spaceList().find((s) => s.id === space.id) ?? space).hidden ?? [];
+}
 
-// The apps an organisation's space shows, which it may hide
-export const SPACE_APPS = ["files", "git", "movies"];
+// The apps an organisation's space shows, and those of them it may hide (the users service's list)
+export const SPACE_APPS = ["files", "git", "movies", "music", "pages"];
+export const HIDES = ["files", "git", "movies", "pages"];
+// whether a space has one: by its service, and its pages are among its files
+export const inSpace = (key, sections) => SPACE_APPS.includes(key) && sections.includes(key === "pages" ? "files" : key);
 
 // on here: for the person and, in an organisation's space, there too
 export function appOn(key, space = currentSpace()) {

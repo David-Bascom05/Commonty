@@ -109,6 +109,8 @@ const OPENS = 16 * 1024 * 1024;
 export const files = {
   frame: "app",
   service: "Files",
+  // only where this computer can show the folder
+  get settings() { return status.filesFolder ? "filesSettings" : ""; },
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
@@ -140,7 +142,7 @@ export const files = {
     let from = p.sel ?? null; // where a shift-click reaches from
     let history = null; // { of, list }: the versions of the one picked
     let holders = null; // { of, list, all }: who has the one picked, in a shared space
-    let naming = null; // { name, fresh }: a name typed in its row
+    let naming = null; // { name, fresh: "folder" or "sheet" }: a name typed in its row
     let moving = null; // { list, at }: picking where to
     let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
     let busy = false; // the pointer holds something: nothing is drawn under it
@@ -230,7 +232,7 @@ export const files = {
           there.set(name, t); all.push(t);
         }
       }
-      if (naming?.fresh) all.push({ name: naming.name, folder: true, time: 0, size: 0, count: 0 });
+      if (naming?.fresh) all.push({ name: naming.name, folder: naming.fresh === "folder", time: 0, size: 0, count: 0 });
       return sorted(all);
     };
 
@@ -284,13 +286,14 @@ export const files = {
       if (going.length && stay(going, to)) store.move(going, to);
       else { draw(); if (going.length && goesTo(going, to)) share(going, currentSpace(), true, to); }
     };
-    const newFolder = () => {
+    // named in its row; a sheet is opened then
+    const makes = (fresh, called, end = "") => () => {
       const l = store.list();
       if (!l) return;
       const there = new Set(inside(l.things, l.folders, folder).map((t) => t.name));
-      let name = join(folder, "New folder");
-      for (let n = 2; there.has(name); n++) name = join(folder, `New folder (${n})`);
-      naming = { name, id: name, fresh: true };
+      let name = join(folder, called + end);
+      for (let n = 2; there.has(name); n++) name = join(folder, `${called} (${n})${end}`);
+      naming = { name, id: name, fresh };
       draw();
     };
     // the copies are picked: what is done next is done to them. With no
@@ -304,6 +307,8 @@ export const files = {
     };
     const asPdf = (l) => import("../../shared/pdf/pictures.js").then((m) => m.pdfOfPictures({ names: l.map((t) => t.name),
       call: (action) => invoke("pdf", { action }), onDone: (name) => go("file", { name }) })).catch(fail);
+    const number = (l) => import("../../shared/pdf/running.js").then((m) => m.numberPdfs({ names: l.map((t) => t.name), call: (action) => invoke("pdf", { action }), onDone: (says) => toast(says) })).catch(fail);
+    const several = (l) => import("../../shared/pdf/several.js").then((m) => m.changePdfs({ names: l.map((t) => t.name), call: (action) => invoke("pdf", { action }), onDone: (says) => toast(says) })).catch(fail);
     // others read it from then on: asked first, with who they are
     const share = async (l, s, moves, into) => {
       const place = into ? base(into) : s.title;
@@ -353,6 +358,8 @@ export const files = {
           { label: "Move", icon: "folder", onpick: move }] : []),
         { label: "Download", icon: "download", onpick: () => store.download(l) },
         l.every((t) => !t.folder && /\.(jpe?g|png)$/i.test(t.name)) ? { label: "Make a PDF", icon: "file", onpick: () => asPdf(l) } : null,
+        l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Number the pages", icon: "file", onpick: () => number(l) } : null,
+        l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Change several PDFs", icon: "file", onpick: () => several(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
@@ -387,21 +394,24 @@ export const files = {
       // the name itself, typed over where it stands: no label, no room of its own
       const field = el("input", { className: "fs-name", ariaLabel: "Name", value: was, onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() }); // in its row
       let over = false;
-      const end = (save) => {
+      const end = (save, opens = false) => {
         if (over) return;
         over = true;
-        const to = field.value.trim().replaceAll("/", "-");
         const fresh = naming?.fresh;
+        let to = field.value.trim().replaceAll("/", "-");
+        if (fresh === "sheet" && to && !/\.xlsx$/i.test(to)) to += ".xlsx";
         naming = null;
         const name = join(parent(t.name), to);
         if (save && to && (fresh || to !== was)) {
           from = name;
-          if (fresh) store.newFolder(name); else from = idOf({ ...t, twin: false, name: store.rename(t, name) });
+          if (fresh === "folder") store.newFolder(name);
+          else if (fresh) store.newSheet(name).then((n) => { if (opens && body.isConnected) go("file", { name: n }); }, () => {}); // (store.js says why)
+          else from = idOf({ ...t, twin: false, name: store.rename(t, name) });
           picked.clear(); picked.add(from); mark();
         } else draw();
         focusRow(from);
       };
-      field.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") end(true); if (e.key === "Escape") end(false); });
+      field.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") end(true, true); if (e.key === "Escape") end(false); });
       field.addEventListener("blur", () => end(true));
       const dot = was.lastIndexOf(".");
       queueMicrotask(() => { field.focus(); field.setSelectionRange(0, t.folder || dot < 1 ? was.length : dot); });
@@ -632,7 +642,7 @@ export const files = {
     // from a list that is not theirs to put things in (Recent, a search, the apps' folders), into My files
     const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.add({ do: "pick", to: view === "mine" ? folder : "", folders }); };
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !adds, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !adds, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: makes("folder", "New folder") }] : []), ...(mine && view === "mine" ? [{ label: "Spreadsheet", icon: "grid", onpick: makes("sheet", "New spreadsheet", ".xlsx") }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       // New stands everywhere: without it the entries under it would move away from the mouse

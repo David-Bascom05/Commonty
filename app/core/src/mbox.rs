@@ -35,18 +35,40 @@ pub struct Mbox<R> {
     // the line that begins the next message, once it was read
     next: Option<Vec<u8>>,
     begun: bool,
+    read: u64,
+    // the last line had no end
+    cut: bool,
 }
 
 impl<R: BufRead> Mbox<R> {
     pub fn new(from: R) -> Self {
-        Mbox { from, next: None, begun: false }
+        Mbox { from, next: None, begun: false, read: 0, cut: false }
+    }
+
+    /// Where the next message begins, in bytes from where this did
+    pub fn at(&self) -> u64 {
+        self.read - self.next.as_ref().map_or(0, |l| l.len() as u64)
+    }
+
+    /// The file ended within a line
+    pub fn cut(&self) -> bool {
+        self.cut && self.next.is_none()
+    }
+
+    fn line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let line = line(&mut self.from)?;
+        if let Some(l) = &line {
+            self.read += l.len() as u64;
+            self.cut = !l.ends_with(b"\n");
+        }
+        Ok(line)
     }
 
     // the message up to the next one's first line
     fn body(&mut self) -> io::Result<Option<Vec<u8>>> {
         let (mut raw, mut size, mut blank) = (Vec::new(), 0usize, 0usize);
         let mut fresh = true;
-        while let Some(line) = line(&mut self.from)? {
+        while let Some(line) = self.line()? {
             if (blank > 0 || size == 0) && fresh && begins(&line) {
                 self.next = Some(line);
                 break;
@@ -117,7 +139,7 @@ impl<R: BufRead> Iterator for Mbox<R> {
         let mut read = || -> io::Result<Option<Old>> {
             // empty lines before the first
             while !self.begun {
-                match line(&mut self.from)? {
+                match self.line()? {
                     Some(l) if l.trim_ascii().is_empty() => {}
                     Some(l) if begins(&l) => (self.next, self.begun) = (Some(l), true),
                     _ => return Ok(None),
@@ -205,8 +227,9 @@ fn split(labels: &str) -> Vec<String> {
     all.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
-/// The label of a message with a star: no folder
-pub const STAR: &str = "Starred";
+/// The label of a message with a star, Mail's own (commonty-mail's index.rs,
+/// STARRED): no folder
+pub const STAR: &str = " starred";
 
 /// Where an old message goes in Mail
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -318,7 +341,7 @@ mod tests {
     fn labels_say_where_a_message_goes() {
         let at = |labels: &[&str]| place(&Marks { labels: Some(labels.iter().map(|l| l.to_string()).collect()), ..Marks::default() }, Some("All mail"));
         assert_eq!(at(&["Inbox", "Unread", "Important", "Category Updates", "Clients/Acme"]), Place { inbox: true, unread: true, labels: vec!["Clients/Acme".into()], ..Place::default() });
-        assert_eq!(at(&["Gesendet", "Geöffnet", "Markiert"]), Place { sent: true, labels: vec!["Starred".into()], ..Place::default() });
+        assert_eq!(at(&["Gesendet", "Geöffnet", "Markiert"]), Place { sent: true, labels: vec![STAR.into()], ..Place::default() });
         assert_eq!(at(&["Archived", "Opened"]), Place::default());
         for out in ["Spam", "Trash", "Entwürfe", "Corbeille"] {
             assert!(at(&[out, "Inbox"]).left_out, "{out}");

@@ -61,11 +61,18 @@ pub struct World {
     pub record: Key,
     pub david: Key,
     pub david_dev: SigningKey,
+    /// each person's device
+    pub ways: std::sync::Mutex<Vec<(Key, SigningKey)>>,
 }
 
 impl World {
     pub fn change(&self, op: Value) {
         let (_, next) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
+        // nobody comes in without their own yes
+        let ways = self.ways.lock().unwrap();
+        if let Some((k, way)) = ways.iter().find(|(k, _)| op["do"] == "add" && op["key"].as_str().and_then(|s| commonty_accounts::users::hex32(s).ok()) == Some(*k)) {
+            return self.u.comes_in(&self.record, (&self.david, &self.david_dev), (k, way), &op).unwrap();
+        }
         self.u.access_change(&self.record, next, &self.david, &self.david_dev, &op).unwrap();
     }
 
@@ -93,7 +100,9 @@ impl World {
         self.u
             .invite(&self.david, &self.david_dev, &Speaker::public(&key(invite)), None, None)
             .unwrap();
-        self.u.sign_up(&key(invite), name, &key(root), &key(dev), None).unwrap()
+        let k = self.u.sign_up(&key(invite), name, &key(root), &key(dev), None).unwrap();
+        self.ways.lock().unwrap().push((k, key(dev)));
+        k
     }
 }
 
@@ -132,8 +141,7 @@ pub fn world() -> World {
         u,
         record,
         david: d,
-        david_dev,
-    }
+        david_dev, ways: Default::default() }
 }
 
 // The real shared request gate, with only its physical wire transport replaced

@@ -9,6 +9,7 @@ mod fs;
 mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
+mod kept;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]
@@ -21,7 +22,7 @@ use commonty_app_device::hooks::{self, Service};
 use serde_json::Value;
 
 pub use search::search;
-pub use sheets::{of_book, sheet};
+pub use sheets::{back, new_sheet, of_book, sheet};
 
 pub(crate) const APP: &str = "files";
 
@@ -37,6 +38,9 @@ impl Service for Files {
 
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         commonty_app_device::files::stored(device, id)
+    }
+    fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(hooks::Said<'_>) -> bool) -> Result<(), String> {
+        search::texts(device, wanted, take)
     }
 
     // what the search reads follows the files: behind the window, never here

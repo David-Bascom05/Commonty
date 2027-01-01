@@ -4,13 +4,13 @@
 //! prompt) and hands its press and release to the dictator. Text is typed as
 //! posted key events carrying its Unicode (Accessibility), refused while a password
 //! field has the keyboard; where an app drops them the clipboard and Command+V are used.
-use super::host::{Hosted, Platform};
+use super::host::{Asked, Hosted, Platform, Typist};
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing;
-use commonty_voice_typemac::{active_app, keys_held, paste_text, run as tap_run, type_plan, Edge as MEdge, Error as MError};
+use commonty_voice_typemac::{active_app, keys_held, paste_text, run as tap_run, secure_input, type_plan, Edge as MEdge, Error as MError};
 use std::time::{Duration, Instant};
 
 struct Mac<'a>(&'a Sitting);
@@ -22,6 +22,19 @@ impl Platform for Mac<'_> {
 
     fn keys_held(&mut self) -> bool {
         keys_held()
+    }
+
+    fn refuses(&mut self) -> Option<String> {
+        secure_input().then(|| format!("Nothing was recorded: {}", MError::SecureInput))
+    }
+
+    fn guard(&self) -> Option<fn() -> bool> {
+        Some(secure_input)
+    }
+
+    // (asked once the words are there: it answers at once)
+    fn secret(&mut self) -> Option<Asked> {
+        Some(Box::new(|| Some(secure_input())))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
@@ -47,6 +60,7 @@ pub(crate) fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut platform = Mac(sitting);
+    let typist = Typist::new(sitting, &id, |sitting, work| work.type_all(sitting, &mut Mac(sitting)));
     let mut dictator = Dictator::default();
     while working(sitting) {
         let Some(chord) = chord_of(device, &id) else {
@@ -74,14 +88,11 @@ pub(crate) fn run(sitting: &Sitting) {
                 MEdge::Down => Edge::Down,
                 MEdge::Up => Edge::Up,
             };
-            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform }, edge);
+            dictator.edge(&mut Hosted { sitting, id: &id, platform: &mut platform, typist: Some(&typist), spoken: None, secret: false, later: None }, edge);
         });
         if let Err(e) = result {
             hotkey_state(device, &format!("{chord} is not available: {e}."));
             std::thread::sleep(Duration::from_secs(5));
         }
-    }
-    if let Some(rec) = device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten() {
-        rec.cancel();
     }
 }

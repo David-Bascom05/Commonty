@@ -145,6 +145,10 @@ impl Personal {
     pub fn stations() -> Personal {
         Personal("music/p/radio".into())
     }
+    /// Whether covers are looked up: apart from the settings, which an app from before the question writes without it.
+    pub fn covers() -> Personal {
+        Personal("music/p/covers".into())
+    }
     pub fn settings() -> Personal {
         Personal("music/p/settings".into())
     }

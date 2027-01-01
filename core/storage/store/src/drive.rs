@@ -93,7 +93,8 @@ impl Client {
         let parent = target.filter(|t| *t != src.id).or(Some(src.id));
         let gone = self.empty_content();
         let left = self.add_as(src.path.clone(), gone, 0, true, Some(src.id));
-        let id = self.add_as(to.into_bytes(), src.content, src.size, false, parent);
+        let time = self.time_for(&to, parent, base, &[]);
+        let id = self.add_at(to.into_bytes(), src.content, src.size, false, parent, time);
         self.commit_new(&[left, id])?;
         Ok(id)
     }
@@ -176,7 +177,10 @@ impl Client {
         let mut made = Vec::with_capacity(2 * plan.len());
         for (v, new, over) in plan {
             made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
-            let now = self.add_as(new, v.content, v.size, false, over.or(Some(v.id)));
+            let parent = over.or(Some(v.id));
+            let base = if over_files { Base::On(parent) } else { Base::Seen(parent) };
+            let time = self.time_for(&String::from_utf8_lossy(&new), parent, base, &[]);
+            let now = self.add_at(new, v.content, v.size, false, parent, time);
             made.push(now);
             moved.push((v.id, now));
         }
@@ -331,6 +335,38 @@ impl Client {
     /// A version by its id, unless the history rules have let it go
     pub fn version(&self, id: VersionId) -> Option<&Version> {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
+    }
+
+    /// The files these versions are of as they are now, each by the version of
+    /// it that is current: a file written again, moved or renamed since is the
+    /// same file, and so is one put back after it was deleted. One that is
+    /// deleted, or never was here, is left out
+    pub fn now_of(&self, ids: &BTreeSet<VersionId>) -> BTreeMap<VersionId, VersionId> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return out;
+        }
+        let by_id: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        // the file that kept its name before a conflicting copy of it
+        let mut now = self.list();
+        now.sort_by_key(|l| l.conflict);
+        // where it went before what is at its old name since: that one comes
+        // after a deletion
+        for past_deletion in [false, true] {
+            for l in &now {
+                let (mut at, mut seen) = (Some(l.version), BTreeSet::new());
+                while let Some(v) = at.filter(|v| seen.insert(*v)).and_then(|v| by_id.get(&v)) {
+                    if v.deleted && !past_deletion {
+                        break;
+                    }
+                    if ids.contains(&v.id) {
+                        out.entry(v.id).or_insert(l.version);
+                    }
+                    at = v.parent;
+                }
+            }
+        }
+        out
     }
 
     /// What became of the version `id`, stored at `path`. One whose newer

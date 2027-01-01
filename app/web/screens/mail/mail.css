@@ -2,10 +2,7 @@
 
 .mail { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
 .cmdbar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); overflow-x: auto; }
-.cmd { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; font: 600 14px var(--sans); color: var(--ink); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
-.cmd:hover:not(:disabled) { background: var(--panel); }
-.cmd:disabled { color: var(--ink-off); cursor: not-allowed; }
-.cmd.square { width: 36px; padding: 0; justify-content: center; }
+.cmdbar .cmd { flex: none; }
 .cmdbar .rule { width: 1px; height: 24px; background: var(--line); margin: 0 6px; flex-shrink: 0; }
 .cmdbar .grow { flex: 1; }
 .cmdbar .new { margin: 0 8px 0 4px; }
@@ -16,8 +13,8 @@
 .cmdbar .why, .cmdbar .cmd-acts { display: inline-flex; flex-shrink: 0; }
 .cmdbar .cmd-acts { gap: 4px; }
 /* the acts are icons, with their words as a tip, where all of it has no room */
-@media (max-width: 1290px) { .cmdbar .cmd-acts .cmd > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@media (max-width: 1000px) { .cmdbar .brief > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1290px) { .cmdbar .cmd-acts .cmd button { padding: 0 8px; } .cmdbar .cmd-acts .cmd button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1000px) { .cmdbar .brief button { padding: 0 8px; } .cmdbar .brief button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 @media (max-width: 760px) { .cmdbar { gap: 0; padding: 0 6px; } .cmdbar .cmd-acts { gap: 0; } }
 .list-head c-select { flex: none; }
 .list .nothing { flex: 1; border: 0; }
@@ -25,11 +22,11 @@
 .file-chip > .icon { width: 16px; height: 16px; }
 
 .mail-body { flex: 1; min-height: 0; display: flex; }
-.folders { flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.folders { position: relative; flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .folders > * { flex: none; }
 .folders.closed { display: none; }
 .folder { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font: 500 15px var(--sans); color: var(--ink); cursor: pointer; text-align: left; width: 100%; }
-.folder:hover { background: #E9EDF2; }
+.folder:hover, .folders .fold:hover { background: #E9EDF2; }
 .folder.on { background: var(--picked); color: var(--navy); font-weight: 700; }
 .folder .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .folder .n { font-size: 13px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
@@ -40,7 +37,11 @@
 .folders .rule { height: 1px; background: var(--line); margin: 12px 4px; flex-shrink: 0; }
 .folders c-keep { margin: 0 2px; }
 .folders .head { padding: 0 12px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
-
+.folders .fold { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font-family: var(--sans); text-align: left; cursor: pointer; }
+.folders .fold .icon { color: var(--ink-3); }
+.folders .fold[aria-expanded="false"] .icon { rotate: -90deg; }
+.folders .fold .grow { flex: 1; }
+.folders .fold .n { color: var(--navy); }
 .folders .head-row { display: flex; align-items: center; }
 .folders .head-row .head { flex: 1; padding-bottom: 0; }
 .folder-line { display: flex; align-items: center; flex: none; }
@@ -81,15 +82,20 @@
 .msg .start { font-size: var(--t-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .msg .below .subj { flex: 1; min-width: 0; }
+.msg .stands-in { flex: 0 1 auto; max-width: 45%; padding: 0 6px; border-radius: 4px; background: var(--line-soft); color: var(--ink-2); font-size: var(--t-xs); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a row's box: under the mouse, and on every row while some are picked */
+.msg .star { display: flex; flex: none; position: relative; color: var(--ink-3); }
+.msg .star::after { content: ""; position: absolute; inset: -8px -6px; }
+.mail .star.lit, .mail .star.lit button { color: var(--amber); }
 .msg .pick { display: none; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin: -1px 0; border: 1.5px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; position: relative; }
 .msg .pick::after { content: ""; position: absolute; inset: -8px; }
 .msg:hover .pick, .msg:focus-visible .pick, .mail.picking .msg .pick { display: flex; }
 .msg.picked { background: var(--picked); }
 .msg.picked .pick { background: var(--navy); border-color: var(--navy); color: var(--paper); }
-.pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
-.pick-bar b { padding: 0 2px; white-space: pre; }
+.pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 0 4px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
+.pick-bar b { padding: 0 6px 0 2px; white-space: pre; }
 .pick-bar .grow { flex: 1; }
+.pick-rest { flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); text-align: center; }
 .pick-bar b span { display: none; }
 .mail.picking .list .list-head { display: none; }
 .msg.unread .who { font-weight: 700; }
@@ -103,6 +109,7 @@
 .sender { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
 .sender .names { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mail-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
 .sender .line b { min-width: 0; overflow-wrap: anywhere; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -121,6 +128,7 @@
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .earlier { align-self: center; }
+.save-all { align-self: center; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
 .file-chip .about { min-width: 0; display: flex; flex-direction: column; }
@@ -164,6 +172,7 @@
 .compose-form .line input { flex: 1; min-width: 0; border: 0; outline: 0; font: 15px var(--sans); color: var(--ink); background: transparent; }
 .mail-names { min-width: 220px; padding: 6px; }
 .mail-names .name { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm); font: 500 var(--t-sm) var(--sans); cursor: pointer; }
+.mail-names .many { margin-left: auto; padding-left: 16px; color: var(--ink-2); font-weight: 400; }
 .mail-names .name:hover { background: var(--panel); }
 .mail-names .name[aria-selected="true"] { background: var(--picked); }
 @media (pointer: coarse) { .mail-names .name { min-height: 46px; } }
@@ -197,7 +206,7 @@
 .other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-sm); }
 .other-head b { margin-right: auto; }
 .other-text { margin-top: 8px; font-size: var(--t-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
-c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
+.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
 .msg .versions { font-size: var(--t-sm); color: var(--ink-2); }
 
 /* a reply, under the message it answers */
@@ -218,15 +227,11 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 .mail-keys dd { margin: 0; }
 .mail-keys kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); font: 600 var(--t-xs) var(--mono); }
 
-/* addresses */
-.addresses { flex: 1; padding: 36px 56px; display: flex; flex-direction: column; gap: 20px; background: var(--ground); }
-.addresses h1 { font-size: 26px; font-weight: 700; }
+/* settings: a new address */
+.addr-acts { display: inline-flex; align-items: center; gap: 8px; }
 .addr-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .addr-form c-field { flex: 1; min-width: 160px; }
 .addr-form .suffix { height: 46px; display: flex; align-items: center; font: 15px var(--mono); color: var(--ink-2); }
-.addr-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
-.addr-row .addr { flex: 1; min-width: 0; font: 600 15px var(--mono); color: var(--navy); overflow-wrap: anywhere; }
-.addresses .problem { margin: 0 20px 16px; width: auto; }
 
 /* a small window: the list and the message get the room */
 @media (max-width: 1000px) {
@@ -235,6 +240,9 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .found .list-head { gap: 4px; }
   .list { width: 260px; }
   .pick-bar { gap: 0; padding: 0 4px; }
+  .pick-bar b { padding: 0 2px; }
+  .pick-bar c-iconbutton { flex: 0 1 36px; min-width: 24px; }
+  .pick-bar c-iconbutton button { width: 100%; }
   .reader-in { padding: 24px 24px 96px; }
 }
 
@@ -261,7 +269,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .phone-tabs c-tabs { flex: 1; min-width: 0; }
   .mail.narrowed .list-head { display: flex; height: auto; min-height: 52px; background: var(--ground); order: 1; border-bottom: 0; }
   .list-head h1 { white-space: normal; overflow-wrap: anywhere; }
-  .list > c-notice, .not-opened { order: 2; }
+  .list > c-notice, .not-opened, .pick-rest.of-one { order: 2; }
   .items { order: 3; }
   .items { margin-top: 8px; }
   .items .day { display: none; }
@@ -285,6 +293,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   /* at hand however long the message is; Monty's button stands beside it */
   .phone-acts { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px max(18px, var(--corner-w) + 12px) 14px 18px; border-top: 1px solid var(--line-soft); }
   .phone-acts c-button { flex: 1; }
+  .sender .about { display: none; }
   .reader:has(.reply) .phone-acts, .reply-acts .grow { display: none; }
   .phone-acts c-iconbutton { margin-left: auto; }
   .fab { display: flex; position: absolute; right: 18px; bottom: 24px; width: 60px; height: 60px; border: 0; border-radius: 18px; background: var(--green); color: #fff; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(22, 48, 79, .25); cursor: pointer; }
@@ -299,14 +308,17 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .compose-bar .buttons { gap: 6px; flex-shrink: 0; }
   /* a phone's width holds their icons: the names stay for a screen reader */
   .compose-bar c-button:not(.send) button > span:not(.icon), .reply-acts .sign button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .compose-form { padding: 8px 16px; }
-  .addresses { padding: 20px 16px; }
+  /* all of it scrolls as one, so that with the keyboard up the words have the room */
+  .compose-form { padding: 8px 16px; overflow-y: auto; }
+  .compose-form > * { flex-shrink: 0; }
+  .compose-form textarea { flex: 1 0 auto; min-height: 120px; field-sizing: content; }
+  .compose-form .others { max-height: none; }
   /* the header has the way back */
-  .addresses .back-link, .compose-bar c-button.closing { display: none; }
+  .compose-bar c-button.closing { display: none; }
 }
 /* room for a finger */
 @media (pointer: coarse) {
-  .file-chip c-button button, .reply c-button button, .compose-bar c-button button, .compose-form c-button button { min-width: 44px; height: 44px; }
+  .file-chip c-button button, .save-all button, .reply c-button button, .compose-bar c-button button, .compose-form c-button button { min-width: 44px; height: 44px; }
   .pick-bar c-button button { height: 44px; }
   .pick-bar c-iconbutton { flex: 0 1 44px; min-width: 32px; }
   .pick-bar c-iconbutton button { width: 100%; height: 44px; }
@@ -333,11 +345,19 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 
 /* a filter: what it asks for beside what it does, one under the other on a phone */
 .filter-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
-.mailbox-form { display: grid; gap: 16px; }
+.group-form, .mailbox-form { display: grid; gap: 16px; }
 .filter-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .filter-part h3 { font-size: var(--t); font-weight: 700; }
 .filter-count { font-size: var(--t-sm); font-weight: 600; margin-bottom: 4px; }
 .filter-hit { display: flex; gap: 12px; padding: 4px 0; font-size: var(--t-sm); }
 .filter-hit .by { flex: 0 0 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-hit .what { flex: 1; min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 600px) { .filter-form { grid-template-columns: 1fr; } }
+.filter-here:not([hidden]) { margin-right: auto; }
+@media (max-width: 600px) { .filter-form { grid-template-columns: 1fr; } .filter-here:not([hidden]) { flex: 1 0 100%; } }
+
+/* a phone with its keyboard up: what stands above the words is low */
+@media (max-width: 720px) and (max-height: 480px) {
+  .compose-bar { height: 52px; }
+  .compose-form .line { height: 44px; }
+  .compose-form .foot { padding-bottom: 8px; }
+}
