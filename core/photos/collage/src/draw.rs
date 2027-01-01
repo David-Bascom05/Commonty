@@ -231,10 +231,10 @@ pub fn draw_ground(page: &Page, w: u32, h: u32, side: f32, from: &dyn Sources) -
     })
 }
 
-fn smooth(px: &mut Vec<[f32; 3]>, w: usize, h: usize, times: usize) {
+fn smooth(px: &mut [[f32; 3]], w: usize, h: usize, times: usize) {
     for _ in 0..times {
         for step in [1usize, w] {
-            let was = px.clone();
+            let was = px.to_vec();
             for (i, p) in px.iter_mut().enumerate() {
                 let (at, n) = if step == 1 { (i % w, w) } else { (i / w, h) };
                 let get = |d: i64| { let j = (at as i64 + d).clamp(0, n as i64 - 1) - at as i64; was[(i as i64 + j * step as i64) as usize] };
