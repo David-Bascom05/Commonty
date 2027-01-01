@@ -260,6 +260,9 @@ window.__layoutCheck = (scope = document.body) => {
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    // the small photos under an open one run on past both sides, cut by their
+    // strip, which is itself looked at here
+    if (e.parentElement?.closest(".ph-strip")) continue;
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
   }
