@@ -13,7 +13,7 @@ sys.path.insert(0, str(GITHUB))
 import ready
 
 ALWAYS = ["the scripts' tests", "api.txt"]
-DOOR, WINDOWS, ANDROID = "a locked app's calls (doortest.rs)", "Windows' lint", "Android's lint"
+DOOR, LINUX, WINDOWS, ANDROID = "a locked app's calls (doortest.rs)", "Linux' lint", "Windows' lint", "Android's lint"
 
 
 def names(*files):
@@ -25,13 +25,32 @@ class Ready(unittest.TestCase):
         for files, more in (
             (["docs/design/app.md"], []),
             (["app/web/app.js"], ["the pages' tests", DOOR]),  # a page sends an action the table lacks
-            (["app/device/src/device.rs"], [DOOR, WINDOWS, ANDROID]),
-            (["core/git/view/src/lib.rs"], [DOOR, WINDOWS, ANDROID]),  # the window reads it
-            (["core/storage/store/Cargo.toml"], ["Cargo.nix", DOOR, WINDOWS, ANDROID]),
+            (["app/device/src/device.rs"], [DOOR, LINUX, WINDOWS, ANDROID]),
+            (["core/git/view/src/lib.rs"], [DOOR, LINUX, WINDOWS, ANDROID]),  # the window reads it
+            (["core/storage/store/Cargo.toml"], ["Cargo.nix", DOOR, LINUX, WINDOWS, ANDROID]),
+            (["core/vmm/src/lib.rs"], [LINUX]),  # a box's alone
+            (["rust-toolchain.toml"], [DOOR, LINUX, WINDOWS, ANDROID]),
             (["Cargo.nix"], ["Cargo.nix"]),
             ([".github/runner/setup.sh"], ["the tests of .github/runner"]),
         ):
             self.assertCountEqual(names(*files), ALWAYS + more, files)
+
+    def test_a_changed_crate_of_core_is_linted_itself(self):
+        # what the window's own lint did not say of core/git/remote turned a group red
+        for of in ready.checks(["core/git/remote/src/left_out.rs"])[1]:
+            if of[0] in (LINUX, ANDROID):
+                at = of[1].index("commonty-git")
+                self.assertEqual((of[1][at - 1], of[1][-3:]), ("-p", ["--", "-D", "warnings"]), of[0])
+        self.assertEqual(ready.windows.crates(["core/git/remote/src/left_out.rs"]), ["commonty-git"])
+        self.assertNotIn("commonty-vmm", ready.android("/x", ["core/vmm/src/lib.rs"])[0])
+
+    def test_another_rust_is_told_before_anything_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            for named, wrong in (("1.2.3", True), (None, False)):
+                here = ready.subprocess.run(["rustc", "-V"], cwd=GITHUB.parent, capture_output=True, text=True).stdout.split()[1]
+                Path(d, "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{named or here}"\n')
+                with mock.patch.object(ready.subprocess, "run", return_value=mock.Mock(stdout=f"rustc {here} (abc)")):
+                    self.assertEqual(bool(ready.other_rust(d)), wrong)
 
     def test_androids_lint_is_the_jobs_own(self):
         command, env = ready.android("/x")
@@ -78,7 +97,7 @@ class Ready(unittest.TestCase):
             one = [("one", [sys.executable, "-c", f"import os; exit({code} if os.environ['CARGO_TARGET_DIR'] == '{GITHUB.parent}/target' else 2)"], {})]
             with mock.patch.object(ready, "checks", return_value=(one, [])), mock.patch.object(ready.windows, "changed", return_value=[]), \
                  mock.patch.object(ready.subprocess, "run", side_effect=self.no_git(ready.subprocess.run)), \
-                 mock.patch.dict(ready.os.environ), \
+                 mock.patch.dict(ready.os.environ), mock.patch.object(ready, "other_rust", return_value=None), \
                  contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(ready.main(), code)
             self.assertIn(word, out.getvalue())

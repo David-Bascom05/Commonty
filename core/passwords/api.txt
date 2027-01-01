@@ -42,6 +42,7 @@ crate: pub mod crypto
 crate: pub mod details
 crate: pub mod draft
 crate: pub mod emergency
+crate: pub mod endings
 crate: pub mod fit
 crate: pub mod hub
 crate: pub mod icons
@@ -66,6 +67,7 @@ crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn empty_trash(&self, now: i64)
+crate::api: impl Api :: pub fn files_named(&self) -> Vec<String>
 crate::api: impl Api :: pub fn has_away(&self) -> bool
 crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
@@ -239,6 +241,7 @@ crate::emergency: pub trait Holder: Send + Sync :: fn keep(&self, grant: &str, w
 crate::emergency: pub trait Holder: Send + Sync :: fn refuse(&self, grant: &str) -> Result<(), Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn release(&self, grant: &str, now: Time) -> Result<Vec<String>, Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn request(&self, grant: &str, at: Time) -> Result<(), Refused>
+crate::endings: pub fn site_of(host: &str) -> Option<&str>
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Here
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Near(String)
@@ -265,7 +268,9 @@ crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
 crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
 crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
 crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
+crate::fit: pub fn more(r: &Value, page: &Site) -> Result<Value, String>
 crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
+crate::fit: pub fn own_field(r: &Value, page: &Site, at: usize) -> Result<Value, String>
 crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
@@ -399,14 +404,16 @@ crate::leaks: pub fn look(wanted: &[Hash], known: &HashMap<Hash, bool>, ask: &(d
 crate::leaks: pub fn prefix(h: &Hash) -> String
 crate::leaks: pub type Hash = [u8; 20]
 crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
+crate::made: pub const LONGEST: usize
+crate::made: pub const WORDS: std::ops::RangeInclusive<usize>
 crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
+crate::made: pub fn words(count: usize, digit: bool) -> String
 crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
 crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
 crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
 crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
 crate::passkey: pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String>
 crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
-crate::passkey: pub fn may_make(site: &Site, rp: &str) -> bool
 crate::passkey: pub fn once(what: &str, host: &str, challenge: &str) -> String
 crate::passkey: pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String>
 crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>
@@ -588,6 +595,7 @@ crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut reco
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn files_named(&self) -> Vec<String>
 crate::vault: impl Vault :: pub fn goes_at(&self, id: &str) -> Option<i64>
 crate::vault: impl Vault :: pub fn is_gone(&self, id: &str) -> bool
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>

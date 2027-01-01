@@ -261,3 +261,36 @@ fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
     assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
 }
+
+#[test]
+fn a_text_stands_before_the_cursor_until_anything_but_the_shortcut_is_pressed() {
+    use commonty_voice_typex::since::Since;
+    const CTRL: u64 = 0xffe3;
+    const ALT: u64 = 0xffe9;
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    // the shortcut is held by the app, which hides its events from every other program but not these
+    let mut hotkey = commonty_voice_typex::hotkey::Hotkey::grab(Some(&name), "Ctrl+Alt+Space").unwrap();
+    let after = |t: &mut Typer| {
+        t.type_plan(&plan("One.", Mode::Clean), &|| true).unwrap();
+        Since::now(Some(&name), "Ctrl+Alt+Space").expect("this server says it")
+    };
+    let mut s = after(&mut t);
+    assert!(s.untouched());
+    t.chord(&[CTRL, ALT], 0x20, Duration::from_millis(700)).unwrap();
+    assert!(hotkey.next(Duration::from_secs(2)).is_some());
+    assert!(s.untouched(), "the shortcut, held");
+    t.pointer_to(130, 100);
+    assert!(s.untouched(), "the pointer moved inside the window");
+    t.chord(&[], 0x61, Duration::from_millis(20)).unwrap();
+    assert!(!s.untouched(), "a letter");
+    assert!(!s.untouched(), "and it stays so");
+    let mut s = after(&mut t);
+    t.chord(&[CTRL], 0x20, Duration::from_millis(20)).unwrap();
+    assert!(!s.untouched(), "another shortcut");
+    // nothing is focused here: the window under the pointer has the keyboard
+    let mut s = after(&mut t);
+    t.pointer_to(700, 500);
+    assert!(!s.untouched(), "no window, or another one, has the keyboard");
+}

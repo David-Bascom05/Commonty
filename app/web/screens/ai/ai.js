@@ -325,7 +325,7 @@ function composer(chatId, meta, project = null) {
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
-  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), talkButton(box), act);
+  bar.append(attach, seek, things, where.el, pace, el("span", { className: "grow" }), talkButton(box, { leads: true }), act);
   const button = () => {
     where.refresh();
     memory.draw();
