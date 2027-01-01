@@ -9,7 +9,7 @@
 use ab_glyph::{point, Font, FontRef, GlyphId, PxScale, VariableFont};
 use image::RgbImage;
 
-pub(crate) const FONT: &[u8] = include_bytes!("../fonts/PublicSans.ttf");
+pub(crate) const FONT: &[u8] = commonty_fonts::PUBLIC_SANS;
 const WEIGHT: f32 = 700.0;
 
 /// Fill `text` in `col` (0..255 each), `px` pixels to the em, its baseline
