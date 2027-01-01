@@ -247,7 +247,7 @@ mod tests {
         // all one date, with a heading of its own after those of its year
         let one = ask(json!({ "do": "datesSet", "ids": ids[..2], "change": { "date": "about 1974" } }));
         let summary = ask(json!({ "do": "summary", "view": "timeline" }));
-        assert_eq!(summary.as_array().unwrap().last().unwrap(), &json!({ "month": 197400, "count": 2, "days": [[0, 2]] }));
+        assert_eq!(summary.as_array().unwrap().last().unwrap(), &json!({ "month": 197400, "count": 2, "days": [[0, 2]], "under": 0 }));
         assert_eq!(ask(json!({ "do": "month", "view": "timeline", "month": 197400 }))[0]["sure"], 5);
         // an album's card says it no surer
         let album = "ab".repeat(16);

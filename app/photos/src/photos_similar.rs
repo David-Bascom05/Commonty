@@ -97,6 +97,8 @@ pub struct Found {
 impl Looks {
     // those of photos hidden, in Trash or gone are dropped, here and from the disk
     fn tidy(&self, lib: &Photos) -> Result<(), String> {
+        // nor is one named in what shows as one
+        lib.close(lib.closed().only(|id| lib.library().get(id).is_some_and(|i| !i.hidden)))?;
         let mut known = held(&self.of);
         let known = known.get_or_insert_with(|| read(&lib.locals()));
         let had = (known.looks.len(), known.closer.len());

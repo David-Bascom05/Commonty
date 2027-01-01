@@ -65,7 +65,7 @@ fn items(d: &Device) -> Vec<Item> {
         i.from = None;
         i.fp = [0; 32];
         i.content = Default::default();
-        i.set_facts(&Facts { import: None, ..i.facts() });
+        i.set_facts(&Facts { import: None, touched: false, ..i.facts() });
         i
     }).collect()
 }

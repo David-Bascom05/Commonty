@@ -23,6 +23,12 @@ impl Closed {
     /// The one on top of a photo that is under another.
     pub fn over(&self, id: &Id) -> Option<&Id> { self.under.get(id) }
 
+    /// Without those that may not be named here any more. Where one on top
+    /// goes, its others stand by themselves until it is worked out again.
+    pub fn only(&self, may: impl Fn(&Id) -> bool) -> Closed {
+        Closed::new(self.of.iter().map(|(top, ids)| (*top, ids.iter().filter(|i| may(i)).copied().collect())))
+    }
+
     /// As a device keeps it: the one on top, how many, and each.
     pub fn bytes(&self) -> Vec<u8> {
         self.of.iter().flat_map(|(top, ids)| top.iter().copied().chain((ids.len() as u32).to_le_bytes()).chain(ids.iter().flatten().copied()).collect::<Vec<_>>()).collect()
@@ -104,6 +110,8 @@ mod tests {
         assert_eq!((c.of(&[1; 32]).unwrap().len(), c.over(&[2; 32]), c.over(&[1; 32]), c.over(&[9; 32])), (3, Some(&[1; 32]), None, None));
         let b = c.bytes();
         assert_eq!(Closed::read(&b), Some(c));
+        assert_eq!(c.only(|i| i[0] != 2), Closed::new([([1; 32], vec![[1; 32], [3; 32]])]));
+        assert!(c.only(|i| i[0] != 1).is_empty(), "the one on top went");
         for cut in [1, 31, 33, 40, b.len() - 1] { assert_eq!(Closed::read(&b[..cut]), None); }
         assert_eq!(Closed::read(&[255; 36]), None, "more than there is");
     }

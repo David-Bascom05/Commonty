@@ -101,16 +101,18 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     assert!(stored().is_empty());
     let said = program(smooth(json!({}))).unwrap();
     assert!(said["edit"] != 0);
-    // now it is stored: in this photo's own records, sealed as all of them are
+    // now it is stored: in the records of the copy it made, sealed as all of them are
+    let made = said["id"].as_str().unwrap().to_string();
+    assert_ne!(made, id);
     let kept = stored();
-    assert!(!kept.is_empty() && kept.iter().all(|f| f.contains(&id)), "{kept:?}");
-    let edits = ask(json!({ "do": "edits", "id": id })).unwrap();
+    assert!(!kept.is_empty() && kept.iter().all(|f| f.contains(&made)), "{kept:?}");
+    let edits = ask(json!({ "do": "edits", "id": made })).unwrap();
     assert!(edits["edits"]["tools"]["portrait"]["people"][0]["found"]["face"].is_object());
     // and drawn from there, with nobody looked for again
     ask(json!({ "do": "deepDone", "id": id })).unwrap();
     assert_eq!(held(&d), 0, "let go with the editor");
-    ask(json!({ "do": "look", "id": id, "recipe": edits["edits"] })).unwrap();
-    assert!(program(json!({ "do": "photos.edit", "id": id, "portrait": [{ "person": 1, "teeth": { "white": 20 } }] })).is_ok());
+    ask(json!({ "do": "look", "id": made, "recipe": edits["edits"] })).unwrap();
+    assert!(program(json!({ "do": "photos.edit", "id": made, "portrait": [{ "person": 1, "teeth": { "white": 20 } }] })).is_ok());
     assert_eq!(asked(), 1);
 
     // hidden: no program, and not the window until Hidden is open

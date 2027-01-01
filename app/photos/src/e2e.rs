@@ -1342,10 +1342,15 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     assert!(send(out(id, &name, json!({})), &reads).is_err());
     let (said, _) = send(out(id, &name, json!({ "preview": true })), &edits).unwrap();
     assert!(said["remove"]["taken"] == 1, "{said}");
+    // (saved as a photo of its own: the one it was made of stays as it is)
     let (said, _) = send(out(id, &name, json!({})), &edits).unwrap();
-    let kept = laptop.photos(&json!({ "do": "edits", "id": id })).unwrap();
+    let made = said["id"].clone();
+    assert!(made != id && laptop.photos(&json!({ "do": "edits", "id": id })).unwrap()["edits"].is_null());
+    let kept = laptop.photos(&json!({ "do": "edits", "id": made })).unwrap();
     assert!(kept["edits"]["tools"]["remove"]["gone"].as_array().unwrap().len() == 1 && kept["edits"]["tools"]["remove"]["hides"] == true, "{kept}");
-    assert_eq!(send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "remove": { "back": true } }), &edits).unwrap().0["edit"], 0);
+    assert_eq!(send(json!({ "do": "photos.edit", "id": made, "was": said["edit"], "remove": { "back": true } }), &edits).unwrap().0["edit"], 0);
+    laptop.photos(&json!({ "do": "trash", "id": made })).unwrap();
+    assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
     // not another photo's, not the window's, not another program's
     laptop.photos(&json!({ "do": "select", "id": id, "selection": name, "ask": { "invert": true } })).unwrap_err();
     let mine = laptop.photos(&json!({ "do": "select", "id": id, "ask": { "outline": corner } })).unwrap();

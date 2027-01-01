@@ -19,7 +19,7 @@ for (const size of sizes) {
   const p = await page(b, { ...size, script: DEVICE({ photos: 120, years: 1, people: true }) });
   const picture = async (name) => { if (!pictures) return; await p.rest(); await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `people-${name}-${size.width}.png`), await p.shot()); };
   const settles = async (what, why) => { try { await p.until(what, at + why); return true; } catch { hold(false, at + why); return false; } };
-  const press = (label) => p.run(`[...document.querySelectorAll('button, [role=menuitem]')].find((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.offsetParent)?.click()`);
+  const press = (label) => p.run(`[...document.querySelectorAll('button, [role=menuitem]')].find((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.offsetParent && !x.closest('c-sidenav'))?.click()`);
   const last = (what) => `window.__dev.asked.filter((a) => a.do === ${JSON.stringify(what)}).at(-1)`;
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");

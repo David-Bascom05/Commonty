@@ -7,7 +7,7 @@
 /* a photo's button, on the page's light ground */
 .ph-head .ph-act { color: inherit; }
 .ph-head .ph-act:hover { background: var(--picked); }
-.ph-count { color: var(--ink-4); font-size: 14px; }
+.ph-count { color: var(--ink-4); font-size: 14px; white-space: nowrap; }
 .grow { flex: 1; }
 .ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
 .ph-btn.primary { border: 0; background: var(--green); color: #fff; }
