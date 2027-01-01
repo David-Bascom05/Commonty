@@ -12366,6 +12366,20 @@ rec {
             name = "proptest";
             packageId = "proptest";
           }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
         ];
 
       };

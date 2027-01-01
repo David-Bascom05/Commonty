@@ -5,6 +5,7 @@ crate: pub mod auto
 crate: pub mod copies
 crate: pub mod dates
 crate: pub mod exif
+crate: pub mod export
 crate: pub mod facts
 crate: pub mod found
 crate: pub mod frame
@@ -142,6 +143,96 @@ crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub about: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub by_hand: bool
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub cover: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub created_seconds: i64
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub id: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub name: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub photos: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub albums: Vec<Album>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub form: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub made: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub missing: Vec<Missing>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub photos: Vec<Photo>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub version: u32
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Library :: pub zip: u32
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Missing
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Missing :: pub file: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Missing :: pub why: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub albums: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub bytes: u64
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub camera: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub caption: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub duration_ms: u32
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub edited: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub edits: Option<Recipe>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub favourite: bool
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub height: u32
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub hidden: bool
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub id: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub kind: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub name: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub offset_minutes: i16
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub people: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub place: Option<Place>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub sha256: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub shared_by: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub taken: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub taken_seconds: i64
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub width: u32
+crate::export: impl Photo
+crate::export: impl Photo :: pub fn of(i: &Item) -> Photo
+crate::export: pub const ABOUT: &str
+crate::export: pub const FORM: &str
+crate::export: pub const LIBRARY: &str
+crate::export: pub const MISSING: &str
+crate::export: pub const VERSION: u32
+crate::export: pub fn about() -> String
+crate::export: pub fn numbered(name: &str, zip: u32) -> String
+crate::export: pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::export: pub fn when(seconds: i64, offset: i16) -> String
+crate::export: pub mod csv
+crate::export: pub mod names
+crate::export: pub mod xmp
+crate::export: pub mod zip
+crate::export::csv: pub fn albums(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Vec<u8>
+crate::export::csv: pub fn photos(l: &Library) -> Vec<u8>
+crate::export::names: #[derive(Default)] pub struct Names
+crate::export::names: impl Names
+crate::export::names: impl Names :: pub fn apart(&mut self, name: &str) -> String
+crate::export::names: impl Names :: pub fn free(&self, name: &str) -> bool
+crate::export::names: impl Names :: pub fn take(&mut self, name: &str) -> String
+crate::export::names: pub fn bundle(told: &mut Names, folder: &str, name: &str, raw: bool) -> (String, String, String)
+crate::export::names: pub fn ending(name: &str) -> (&str, &str)
+crate::export::names: pub fn month(month: u32) -> String
+crate::export::names: pub fn safe(name: &str, else_: &str) -> String
+crate::export::xmp: pub fn of(p: &Photo) -> Vec<u8>
+crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
+crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub at: u64
+crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
+crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub crc: u32
+crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub name: String
+crate::export::zip: impl Crc
+crate::export::zip: impl Default for Crc
+crate::export::zip: impl Entry
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F>
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn add(&mut self, name: &str, seconds: i64, offset: i16, bytes: u64, from: &mut dyn Read) -> Result<()>
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn at(&self) -> u64
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn back_to(&mut self, count: usize)
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn begin(f: F) -> Zip<F>
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn entries(&self) -> &[Entry]
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn finish(mut self) -> Result<(F, u64)>
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn go_on(mut f: F, cut: &mut dyn FnMut(&mut F, u64) -> Result<()>, see: &mut dyn FnMut(&Entry, &[u8])) -> Result<Zip<F>>
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn is_empty(&self) -> bool
+crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn len(&self) -> u64
+crate::export::zip: pub fn cost(name: &str, bytes: u64) -> u64
+crate::export::zip: pub fn walk<F: Read + Seek>(f: &mut F, see: &mut dyn FnMut(&Entry, &[u8])) -> Result<(Vec<Entry>, u64)>
+crate::export::zip: pub struct Zip<F>
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
