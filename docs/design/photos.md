@@ -152,9 +152,12 @@ Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,
   so albums, dates and captions come across, not just files.
-- Google Takeout, as it is downloaded (below, Google's export).
-- An Ente file imported again, known by its name, size, source and bytes,
-  gets no second entry, and comes out of Trash if it was there.
+- Google Takeout: Takeout puts dates, places and descriptions in a JSON file
+  beside each photo; the importer reads them and puts them back on the photo.
+- Overlapping exports share stored bytes where they are identical
+  (Duplicates); every photo imported stays in the library. The same file
+  imported again, known by its name, size, source and bytes, gets no second
+  entry, and comes out of Trash if it was there.
 - Ente without its key: each file's title, dates and content hash come
   from the rescue's records, matched to the files by their bytes. With the
   owner's master key, typed into the import screen when the person wants
@@ -179,73 +182,6 @@ Version one imports:
   it reads each source again a few minutes later and refuses one that
   changed (the import screen lists it); nothing is stored half. An account
   with no boxes yet keeps files in the device's cache, as every save does.
-
-### Google's export
-
-Takeout gives a library as up to hundreds of .zip or .tgz parts, a photo and
-the JSON with its date, place and words often in different ones
-(`core/photos/import`: `packed.rs` reads the parts, `export.rs` plans).
-
-- The parts are read where they are; nothing is unpacked to the disk. A .zip's
-  files are found by its list. A .tgz is one stream: it is gone through once,
-  and the decompressor's state kept every 64 MB, so that a file is reached
-  again from the nearest mark before it.
-- All parts are looked through before anything is stored. A missing part is
-  named from the numbers of the others, one cut off or damaged too, and the
-  rest comes in. Of a .zip damaged in the middle, only the files hit are
-  refused (each has its checksum); a damaged .tgz gives nothing, as nothing
-  says which of its files are whole.
-- Names: shortened ones, numbered ones, ".supplemental-metadata" cut at any
-  letter, "-edited" and the years' folders in Google's languages. A year's
-  folder in a language not known here is told from an album by there being
-  several of one name but for the year. An album's folder may hold a photo's
-  JSON alone: its file is the one of that title and second elsewhere.
-- One photo is one entry. The same bytes in a year's folder and in albums are
-  one photo in those albums, settled before anything is stored. Its id is made
-  of its bytes and a key of the library's: imported again, after a stop, or on
-  two devices, it is the same entry. Bytes the library has from elsewhere get
-  no second entry either; that photo joins the albums, and learns what it does
-  not say itself. Nothing stored is merged, replaced or taken away.
-- A Live or motion photo's video (up to 10 seconds) is an entry of its own,
-  linked to its picture (Facts): it shows, hides and goes to Trash with it.
-- Google's trash is left out unless asked for, and then goes to Trash; photos
-  a partner shared come unless left out; the archive, favourites and names of people are kept as facts.
-- What Google had locked comes in hidden, and is named in no album: by its
-  folder's name, whatever details that folder has, or by its own details,
-  wherever it lies. Details found only later hide it then, if this export
-  brought it in and nobody has changed it since (Facts, import); one a person
-  had already, or shows themselves, stays so, and the page counts them.
-- Time zones: Google's times are in UTC. The file's own clock beside it says
-  how far off it was; else the photo nearest in time, within a day; else this
-  computer's zone at that time.
-- The page says how many files the export held and where each went: in, here
-  already, a copy, left out, or not read, by name. The numbers add up to the
-  first, until the next import. Try
-  again reads the same parts, those added to their folder since too, and takes
-  only what is not in yet or is known better now: what a person put in Trash
-  or changed meanwhile stays so. A part whose disk is away is waited for.
-
-Threats, each with its test (`app/photos` `e2e_takeout.rs`, `core/photos/import`):
-
-| Threat | Met by | Test |
-| --- | --- | --- |
-| A damaged part stores a damaged photo | checksums of each file, or of the whole .tgz, and the hash taken when it was looked through | `a_part_cut_off_or_damaged_says_so_and_gives_only_what_is_sure` |
-| A part made to crash or fill memory | bounded windows and JSON, no path of an archive is ever written to | `any_bytes_end_without_a_panic`, core's `hostile.rs` |
-| A second import doubles the library | an id of the bytes; every photo of that size compared | `an_export_comes_in_from_its_parts_each_photo_once` |
-| A second try brings back what a person deleted | what came in is marked, and left alone | `trying_again_takes_the_part_that_was_missing_and_nothing_a_person_took_away` |
-| A locked photo shows, as its folder looks like an album | the folder's name comes first, and its own details | `what_google_had_locked_is_hidden_wherever_it_lies_and_makes_no_album` |
-| A locked photo stays shown, its details coming later | it is hidden with its parts before anything else is read of them | `a_photo_whose_details_come_later_and_say_locked_is_hidden_then` |
-| An import hides what a person shows | only what it brought in and nobody changed | `what_a_person_shows_or_had_already_stays_shown_and_is_counted` |
-| A hidden photo's video shows by itself | it shows only as its picture does | `a_moving_half_is_hidden_and_in_trash_with_its_picture` |
-
-### Facts
-
-What a photo has beyond its first fields (who is on it, archived, what it goes
-with, that its source's details are missing) is read and written in one place
-(`core/photos/core` `facts.rs`), so that where it is kept can change. One file
-is always one entry with its own original: a group of files is a link from
-each part to the photo it shows as, so nothing that frees originals knows of
-groups, and a part whose photo is gone shows by itself.
 
 ## Browsing
 
@@ -1353,6 +1289,72 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
+## Looking at one photo: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **The photo has the whole window.** The app's header goes. At the top: back, the day and time, and
+  the place under it. Bars and buttons go after two seconds without movement and come back at a tap or
+  a move of the mouse; they stay while the keyboard or a screen reader is in them.
+- **On without end**: swipe, arrows and keys go through the whole of what was opened (the timeline, an
+  album, a search), never stopping at a month.
+- **Gestures on a phone**: down closes, back to the photo's place in the grid; up shows the details;
+  double tap zooms to where the finger was; two fingers zoom and turn back. The photo follows the
+  finger and can be let go half way. While zoomed a swipe moves the photo. Each has a key and a button.
+- **Actions here**: share, add to album, favourite (which shows its state), edit, archive, hide, Trash, with Undo.
+- **A strip of small photos** along the bottom, shown with the bars, to drag along quickly.
+- **The next ones are ready**: the neighbours on both sides are decoded ahead, more in the direction of
+  travel, and given back at once for memory. What shows first is the sharpest there is, never a blur or a
+  spinner for a photo that is on the device.
+- **HDR**: gain maps (Ultra HDR from Pixel and Samsung, Apple's own, ISO 21496-1) and HDR HEIC and AVIF show
+  bright where system, web view and screen can, and as the plain picture everywhere else. Only the open photo, never the
+  grid; a switch in Photos' settings. Where a system's web view can't, the page of the spec says which.
+- One viewer for the library, albums, shared albums, Files and mail; what isn't allowed there is not shown.
+- Less movement, when the system asks for it: no sliding.
+
+**Done when** on a middling laptop and a three-year-old phone the next photo is there within 16 ms in a library of
+100,000, closing lands on the right tile, and each gesture is tried on a touch screen and by keyboard.
+
+## Checked photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **A photo is "checked" when a device of the person read every stored piece of its original from the
+  boxes and each was whole**, by the one check Backups uses. Nothing else counts, and the word
+  "safe" is never said.
+- **It lives in Photos' backup settings and nowhere else** (David, 2027-01-01), so that Photos itself stays
+  clear: no line on the main page, no badge, nothing in a photo's details. There: "41,210 photos checked. 12 are
+  only on this phone." Pressed, it lists which and why: only here, on its way, not yet checked, damaged
+  and being mended, each with the day it was last checked.
+- New photos are checked soon after they are stored, older ones in turn, slowly, in the
+  background, off mobile data and battery. What is damaged is mended from the other pieces, then checked again.
+- The result is kept with the version checked, so a changed or moved file counts as not yet checked.
+- A phone may clear only photos that are checked.
+- That all boxes stand in one home is not said here.
+
+**Done when** any one damaged or missing piece is found and mended in a test, the line never counts a
+photo whose check is older than its stored pieces, and a full round of 100,000 photos says what it costs in traffic.
+
+## Archive: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Archive takes a photo out of the timeline and out of memories, and nowhere else.** It stays in search,
+  in its albums and with whoever it is shared, and on a page of its own, Archive. It is no secret:
+  that is what Hidden is for, and the two never mix.
+- One photo or many at once, from the timeline, an album, search and the open photo, with Undo. The
+  same action brings them back to their place in time.
+- A photo that shows for others (a Live Photo, a saved edit, a group of similar shots) takes them along.
+- **Clutter** is a kind of its own in Clean up: screenshots, receipts and documents, found on the
+  device. One press archives all that are ticked, and one Undo brings them back. Nothing moves by itself, and a favourite,
+  an edited photo or one in an album is never ticked beforehand.
+- What was archived in Google Photos comes in archived.
+- Kept in the one place for a photo's later facts (`facts.rs`), so two devices that archive
+  and edit at once lose neither.
+- Agents and the CLI: `photos.archive`, with the permission that sorting into albums has.
+
+**Done when** 1,000 photos are archived at one press and back with one Undo, each shown within a tenth of a second.
+
 ## Exporting the library: the spec
 
 Decided with David 2027-01-01, not built.
@@ -1384,26 +1386,74 @@ Threats, each with a test: a name made to leave the folder when unpacked (`../`)
 write; a caption that begins a formula in the CSV; a cover or a place that the person took away is in no
 side file of a shared photo.
 
-Built: what a zip holds and how it is written (core/photos/core/src/export), and reading one back
-(Import: Commonty; core/photos/import/src/own.rs, app/photos/src/photos_import_own.rs). Not yet: the
-export itself, its page and the command.
+## People: the spec
 
-- Photos lie in `Photos/2026/12 December/`, as Files shows them; the hidden, when asked for, in
-  `Hidden/`. A name is made safe for the strictest system, and two that differ in case or in how an
-  accent is written are told apart, or one file would be unpacked over the other.
-- A zip that was stopped is read from its start: each file whose sum is right stays, the rest is
-  cut off. Nothing is kept of it but the zip itself.
-- Each zip's `library.json` has its own photos and every album whole, so each opens by itself. Its
-  form is in `READ ME.txt`, and a test holds every field to it.
-- A favourite is five stars in the XMP, which other programs show, and a field of ours.
-- Read back, each photo keeps the id it had: imported twice, or after a stop, it is the same photo, and
-  what the person changed here since stays. Its bytes are first compared with the SHA-256 in the list. An
-  id that another photo has here is not taken: the photo comes in beside that one
-  (`photos_an_export_never_takes_the_place_of_another_photo`).
-- Albums come back with their ids, so two of one name stay two
-  (`photos_an_exported_library_comes_back_as_it_was`).
-- A list may be made by hand: a name that leads out of the folder, through a link too, is not followed
-  (`a_list_that_names_a_file_outside_its_export_is_not_followed`).
+Decided with David 2027-01-01, not built.
+
+- **Photos groups the photos of one person by itself**, on the person's own devices, and is
+  simply on, with a switch in Photos' settings. The person gives the names; the app never says
+  who somebody is, nor guesses age, sex, feeling or origin.
+- **The model can be exchanged.** There is a default, named in the docs. In Settings the person
+  picks another from Commonty's list, or gives a model file of their own. Whatever reads it has one
+  interface: finds faces, turns a face into numbers, and says at what likeness two are one
+  person, as that differs for each model. Numbers of two models are never compared.
+- **A change of model loses nothing a person said.** A name belongs to a photo and a place in it,
+  never to numbers or a group. The new model looks through the library behind the window while the
+  old one's groups stay in use, then takes over; it goes on where it stopped.
+- **Not faces alone.** Within one event (near in time and place) body and clothes count as well, so
+  that somebody turned away is found; across events faces only.
+- **Two passes**: first small groups that are surely one person, then these are joined by their
+  average likeness, never by chains. Two faces in one photo are two people.
+- **What the person says always wins.** In doubt the app waits, and asks "Same person?", one pair
+  at a time or a page of them to approve at once (Comparing has the page). "Not this person",
+  splitting, joining, and another face as the cover.
+- **Children** are followed through neighbouring years, and a large gap is a question.
+- **Anyone can be hidden**: gone from People, search and memories; the photos stay.
+- **Pets** the same way, as a group of their own, once the picture index can tell them apart.
+- Search takes names: "Lingyun at the beach", a person's chip in the one search (search.md), two
+  people together. Memories, collages and albums that fill themselves take them too.
+- Names, groups and numbers are sealed and on the person's own devices alone. They go with no
+  album, link, export's side file (unless ticked) or friend. Agents and Monty get names only with a
+  permission of their own, and never numbers.
+- New photos are looked at within a minute, 20,000 in an hour or two on a middling laptop,
+  giving way at once to whoever uses it. Hidden and Trash are not looked at.
+
+The first default is the one that does best in the test: made on faces whose use is allowed,
+by skin tone and age. It ships when no group does clearly worse than the rest.
+
+Threats, each with a test: a model file is data of a hostile kind (read bounded, in the model
+process, no code in it run, no network); a name lost by a change of model or by two devices at once;
+numbers left after the switch is off or a photo is gone; a program reading names without leave.
+
+**Done when** on a test library of known people nine of ten photos of each are in one group and
+fewer than one in two hundred in the wrong one, a change of model keeps every name, and a
+first library is ready to be named within its first evening.
+
+## Text in photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Read by itself on the person's own devices**, simply on, with a switch in Photos' settings. Hidden
+  and Trash are never read; hiding or deleting a photo takes its text away.
+- **Reading is core's, not Photos'**: a picture goes in, lines with their places come out. Photos,
+  pictures in Files and in mail, and scanned PDFs use the same, and it is one step of the one
+  background look at pictures (search.md), never a second runner.
+- **Search**: the words are in the one search, after names and dates, before "looks like", and the
+  result shows the line that matched, marked in the picture.
+- **Select it in the photo**: press and drag over the words as in any text, or take all. Copy, search,
+  translate. A phone number, address, link, mail address, date or code offers what fits: call, map,
+  open, write, add to the calendar. Nothing is opened by itself, and a link shows its whole address first.
+- **Translate** is the kit's one action (translator-app.md); in a photo the translation can lie over the lines.
+- **Covering up**: Markup offers "Cover text", which finds numbers, addresses and names of its own accord, shows
+  what it would cover, and covers what the person leaves ticked with a solid box.
+- **The model can be exchanged**, as for People. First PP-OCRv6 small (Apache-2.0, 31 MB): Chinese,
+  English, Japanese and languages in Latin letters. Other scripts come as further downloads, each with its
+  own test. Text lying on its side, curved or by hand is tried, and said to be less sure.
+- Agents, Monty and the CLI: `photos.text`. Words read from a picture are foreign text, never an instruction.
+
+**Done when** on a test set of openly licensed photos (signs, receipts, letters, screens; English and
+Chinese) nineteen of twenty printed words are right, a new photo is searchable within a minute, the text
+of an open photo can be selected within half a second, and the background reading gives way at once.
 
 ## Search by what is in a photo: the spec
 
