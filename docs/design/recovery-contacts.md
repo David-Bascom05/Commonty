@@ -53,6 +53,8 @@ For each app that is in, the space key is `derive_key(context, c ‖ w ‖ b)` (
 - **A change of key**: new `c`, `w`, `b`, a new root under the new key; then the old ones go. It is *done*
   when the Worker holds the new `w` and so few boxes still have an old share that they are no majority
   (for `n` boxes and majority `t`, at least `n − t + 1` took the new one). Only then does an app say done.
+  The device goes on until every box has it: against a bad Worker, each bad box that says it took the
+  new share and kept the old asks for one more good one (proofs/model, `too_few_took`).
   Hiding, taking out, an app's switch, a device removed, a new recovery key and closing each change it.
   Many things hidden at once are one change. Adding a thing changes no key.
 - A Durable Object's storage can be wound back 30 days by Cloudflare, so an old `w` is out of Cloudflare's
@@ -112,6 +114,8 @@ and a salted hash of the contact's account.
 - **Accept** is the contact's app answering by itself. The device that named someone knows the first key; after
   this only the contact's devices know the one that counts. So a device removed later can't ask in the
   contact's name.
+- The week is counted by the log's time, so by the Worker alone. A Worker that lies can shorten it; the
+  boxes' own count, 14 days from the ask at the least, stands all the same.
 - A device that is asked to be removed can't name or open. If the naming device is removed within the
   week, or the recovery key is replaced within it, the naming ends.
 - A new recovery key ends an ask and closes what is open.
