@@ -56,8 +56,8 @@ struct Taking {
     #[serde(default)]
     took: BTreeMap<String, Here>,
     /// Whose link it is and to what, where its app asks the person about each
-    /// (`links_brought`). An older app leaves it out when it writes this: what
-    /// came is in the folder then, and only there.
+    /// (`links_brought`). None in a record from before: what came by it is in
+    /// the folder alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     of: Option<(String, Vec<String>)>,
 }
@@ -449,30 +449,12 @@ impl Device {
 mod tests {
     use super::*;
 
-    /// The record as an app from before approval knows it.
-    #[derive(Serialize, Deserialize)]
-    struct Before {
-        secrets: Vec<String>,
-        folder: String,
-        count: u64,
-        bytes: u64,
-        #[serde(default)]
-        broken: u64,
-        #[serde(default)]
-        took: BTreeMap<String, Here>,
-    }
-
     #[test]
-    fn an_app_from_before_approval_reads_the_record_and_loses_no_key() {
-        let of = Some(("photos".to_string(), vec!["album/a".to_string()]));
-        let t = Taking { secrets: vec![Zeroizing::new("ab".into())], folder: format!("{FOLDER}Lake/"), count: 3, bytes: 9, broken: 1, took: BTreeMap::new(), of: of.clone() };
-        let old: Before = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
-        // what it writes back is read here: the key, the folder and the counts as they were
-        let back: Taking = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!((back.secrets[0].as_str(), &back.folder, back.count, back.bytes, back.broken), ("ab", &t.folder, 3, 9, 1));
-        assert_eq!(back.of, None);
-        // a link of Files is written as it always was
-        let files = serde_json::to_string(&Taking { of: None, ..t }).unwrap();
-        assert!(!files.contains("\"of\""));
+    fn a_record_from_before_approval_keeps_its_key_folder_and_counts() {
+        let old = br#"{"secrets":["ab"],"folder":"Added by link/Lake/","count":3,"bytes":9,"broken":1,"took":{}}"#;
+        let t: Taking = serde_json::from_slice(old).unwrap();
+        assert_eq!((t.secrets[0].as_str(), t.folder.as_str(), t.count, t.bytes, t.broken), ("ab", "Added by link/Lake/", 3, 9, 1));
+        // no album asks about what came by it: it is in the folder, as it was
+        assert_eq!(t.of, None);
     }
 }

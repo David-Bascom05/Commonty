@@ -229,9 +229,8 @@ What waits whole is never dropped for its age.
 - The pictures to choose by are made on the device, and the window gets those,
   never a file a stranger sent. A film shows its name only.
 - Whose album a folder belongs to is kept beside the link's key (`of` in
-  `adding`, `app/device/src/links/added.rs`). An app from before it leaves it out
-  when it writes that record: the album then asks about nothing, and what came is
-  still in Files.
+  `adding`, `app/device/src/links/added.rs`). A record from before has none:
+  its album asks about nothing, and what came is in Files.
 - **An album shared in an organisation** has a link from whoever manages it, as
   they already say who sees it; nobody else can make one. The other members are
   not told. The person's own photos in it are shown as in their library: with
