@@ -3,6 +3,7 @@
 //! entry, and only read and written here.
 use crate::fingerprint;
 use crate::library::Item;
+use serde_json::{Map, Value};
 
 const KEY: &str = "copyOf";
 
@@ -22,6 +23,42 @@ pub fn copy(of: &Item, id: [u8; 32]) -> Item {
 
 /// It stands by itself from now on: its original is a file of its own.
 pub fn alone(i: &mut Item) { i.other.remove(KEY); }
+
+/// What of an entry says which file it is and how that is shown. A copy that
+/// becomes a file of its own changes them together, so two devices' entries
+/// are joined with all of them from one (the store's joined.rs).
+const FILE: [&str; 10] = ["content", "fp", "bytes", "width", "height", "media", "name", "kind", "edits", KEY];
+const INSTEAD: &str = "fileInstead";
+
+/// That part of an entry's fields.
+pub fn file_of(i: &Map<String, Value>) -> Value { Value::Object(FILE.iter().filter_map(|k| Some(((*k).into(), i.get(*k)?.clone()))).collect()) }
+
+/// The fields with the file `won`; the one it took the place of is kept beside
+/// it until it is known that `won` is stored (the store's copies.rs).
+pub fn with_file(i: &mut Map<String, Value>, won: &Value, lost: Option<&Value>, before: [&Map<String, Value>; 2]) {
+    for k in FILE { match won.get(k) { Some(v) => i.insert(k.into(), v.clone()), None => i.remove(k) }; }
+    let mut beside: Vec<Value> = before.iter().filter_map(|b| b.get(INSTEAD)?.as_array()).flatten().chain(lost).cloned().collect();
+    beside.sort_by_key(Value::to_string);
+    beside.dedup();
+    beside.retain(|f| f["content"] != won["content"]);
+    if beside.is_empty() { i.remove(INSTEAD); } else { i.insert(INSTEAD.into(), beside.into()); }
+}
+
+/// The stored originals kept beside this entry's own.
+pub fn beside(i: &Item) -> Vec<&str> { i.other.get(INSTEAD).and_then(Value::as_array).into_iter().flatten().filter_map(|f| f["content"].as_str()).collect() }
+/// Every stored original an entry may need.
+pub fn contents(i: &Item) -> impl Iterator<Item = &str> { std::iter::once(i.content.as_str()).chain(beside(i)) }
+
+/// Its own file is the one with this key, and none is beside it.
+pub fn settled(i: &Item, content: &str) -> Option<Item> {
+    let Value::Object(mut f) = serde_json::to_value(i).ok()? else { return None };
+    let all = f.remove(INSTEAD)?;
+    if content != i.content {
+        let won = all.as_array()?.iter().find(|x| x["content"] == content)?;
+        for k in FILE { match won.get(k) { Some(v) => f.insert(k.into(), v.clone()), None => f.remove(k) }; }
+    }
+    serde_json::from_value(Value::Object(f)).ok()
+}
 
 #[cfg(test)]
 mod tests {
