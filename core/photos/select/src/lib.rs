@@ -8,12 +8,14 @@
 //! is the one without a model.
 mod edge;
 mod find;
+mod letters;
 mod mask;
 mod plain;
 mod selection;
 
 pub use edge::soften_to;
 pub use find::{Ask, Finder, Found, Picture, Reading, Ready, Why};
+pub use letters::letters;
 pub use mask::{Mask, MOST_SIDE};
 pub use plain::Plain;
 pub use selection::{How, Selecting, Selection, Step};

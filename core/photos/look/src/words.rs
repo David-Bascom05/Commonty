@@ -133,6 +133,7 @@ impl Read {
             let has = |all: &[&str]| low.split_whitespace().any(|w| all.contains(&w));
             // "the people behind us": where someone stands is not in the model's words
             if has(&["people", "persons", "everyone", "everybody", "strangers", "others"]) && has(&["behind", "background"]) { out.extend(self.ready(&Ready::Behind)?); continue; }
+            if matches!(low.as_str(), "text" | "writing" | "letters") || low.starts_with("text on ") || low.starts_with("writing on ") { out.extend(self.ready(&Ready::Text)?); continue; }
             let all = match low.as_str() { "people" | "persons" | "person" | "everyone" | "everybody" => looked.people(words)?, "sky" => looked.sky(words)?, _ => looked.named(words, &[&name], SURE)? };
             out.extend(self.cuts(&name, &all)?);
         }
@@ -160,6 +161,8 @@ impl Read {
                 if let Ready::Others(but) = which { found.retain(|f| !but.iter().any(|p: &Point| f.mask.at(p.x, p.y) >= 0.5)); }
                 Ok(found)
             }
+            // where its lines are is for a reader of text to say (`letters`): this model knows blocks at most
+            Ready::Text => Err(Why::NeedsModel),
             Ready::Sky => self.cuts("sky", &looked.sky(words)?),
             Ready::Subject => self.subject(words, looked),
             Ready::Background => {

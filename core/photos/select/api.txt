@@ -1,6 +1,7 @@
 # commonty-photos-select: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub use edge::soften_to
 crate: pub use find::
+crate: pub use letters::letters
 crate: pub use mask::
 crate: pub use plain::Plain
 crate: pub use selection::
@@ -33,6 +34,7 @@ crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum
 crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: People
 crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Sky
 crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Subject
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Text
 crate::find: impl Ask
 crate::find: impl Ask :: pub fn check(&self) -> Result<(), Why>
 crate::find: impl Picture
@@ -46,6 +48,7 @@ crate::find: pub trait Reading: Send + Sync
 crate::find: pub trait Reading: Send + Sync :: fn ahead(&self)
 crate::find: pub trait Reading: Send + Sync :: fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why>
 crate::find: pub trait Reading: Send + Sync :: fn mend(&self, now: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why>
+crate::letters: pub fn letters(p: &Picture, line: &[Point; 4]) -> Result<Mask, Why>
 crate::mask: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mask
 crate::mask: impl Mask
 crate::mask: impl Mask :: pub fn add(&mut self, other: &Mask) -> Result<(), Why>

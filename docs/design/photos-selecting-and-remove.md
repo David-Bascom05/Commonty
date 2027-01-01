@@ -7,6 +7,11 @@ says what is built, what was measured and what is left.
 
 - `core/photos/select`: what a selection is and every way to make one. `Finder`
   is what a model stands behind; `Plain` needs none and goes by colour.
+  `letters` is for a line of text: of its four corners it makes a mask of the
+  letters alone, so that little has to be made up behind them. It is not joined
+  to a screen or command yet: where the lines are comes from Photos' reader of
+  text. OWLv2 was tried for that and finds blocks, not lines: with them a board's
+  frame and a bat went too.
 - `core/photos/look`: two models as one `Finder`, run by `core/ai/engine`. SAM 2.1
   tiny knows where a thing ends. OWLv2 base knows where what words name is, a box
   each, for words and the ready ones (`words.rs`).
@@ -105,7 +110,7 @@ measured by kind (people, hair, cars, wires, signs, pets).
 
 ## Left
 
-Reflections; text; words in other languages than English; a quicker box;
+Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
 sharper; another photo behind from the tab; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details; Monty. Large fills on grass are
 flatter than the grass round them.
