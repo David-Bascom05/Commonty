@@ -152,9 +152,12 @@ Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,
   so albums, dates and captions come across, not just files.
-- Google Takeout, as it is downloaded (below, Google's export).
-- An Ente file imported again, known by its name, size, source and bytes,
-  gets no second entry, and comes out of Trash if it was there.
+- Google Takeout: Takeout puts dates, places and descriptions in a JSON file
+  beside each photo; the importer reads them and puts them back on the photo.
+- Overlapping exports share stored bytes where they are identical
+  (Duplicates); every photo imported stays in the library. The same file
+  imported again, known by its name, size, source and bytes, gets no second
+  entry, and comes out of Trash if it was there.
 - Ente without its key: each file's title, dates and content hash come
   from the rescue's records, matched to the files by their bytes. With the
   owner's master key, typed into the import screen when the person wants
@@ -179,73 +182,6 @@ Version one imports:
   it reads each source again a few minutes later and refuses one that
   changed (the import screen lists it); nothing is stored half. An account
   with no boxes yet keeps files in the device's cache, as every save does.
-
-### Google's export
-
-Takeout gives a library as up to hundreds of .zip or .tgz parts, a photo and
-the JSON with its date, place and words often in different ones
-(`core/photos/import`: `packed.rs` reads the parts, `export.rs` plans).
-
-- The parts are read where they are; nothing is unpacked to the disk. A .zip's
-  files are found by its list. A .tgz is one stream: it is gone through once,
-  and the decompressor's state kept every 64 MB, so that a file is reached
-  again from the nearest mark before it.
-- All parts are looked through before anything is stored. A missing part is
-  named from the numbers of the others, one cut off or damaged too, and the
-  rest comes in. Of a .zip damaged in the middle, only the files hit are
-  refused (each has its checksum); a damaged .tgz gives nothing, as nothing
-  says which of its files are whole.
-- Names: shortened ones, numbered ones, ".supplemental-metadata" cut at any
-  letter, "-edited" and the years' folders in Google's languages. A year's
-  folder in a language not known here is told from an album by there being
-  several of one name but for the year. An album's folder may hold a photo's
-  JSON alone: its file is the one of that title and second elsewhere.
-- One photo is one entry. The same bytes in a year's folder and in albums are
-  one photo in those albums, settled before anything is stored. Its id is made
-  of its bytes and a key of the library's: imported again, after a stop, or on
-  two devices, it is the same entry. Bytes the library has from elsewhere get
-  no second entry either; that photo joins the albums, and learns what it does
-  not say itself. Nothing stored is merged, replaced or taken away.
-- A Live or motion photo's video (up to 10 seconds) is an entry of its own,
-  linked to its picture (Facts): it shows, hides and goes to Trash with it.
-- Google's trash is left out unless asked for, and then goes to Trash; photos
-  a partner shared come unless left out; the archive, favourites and names of people are kept as facts.
-- What Google had locked comes in hidden, and is named in no album: by its
-  folder's name, whatever details that folder has, or by its own details,
-  wherever it lies. Details found only later hide it then, if this export
-  brought it in and nobody has changed it since (Facts, import); one a person
-  had already, or shows themselves, stays so, and the page counts them.
-- Time zones: Google's times are in UTC. The file's own clock beside it says
-  how far off it was; else the photo nearest in time, within a day; else this
-  computer's zone at that time.
-- The page says how many files the export held and where each went: in, here
-  already, a copy, left out, or not read, by name. The numbers add up to the
-  first, until the next import. Try
-  again reads the same parts, those added to their folder since too, and takes
-  only what is not in yet or is known better now: what a person put in Trash
-  or changed meanwhile stays so. A part whose disk is away is waited for.
-
-Threats, each with its test (`app/photos` `e2e_takeout.rs`, `core/photos/import`):
-
-| Threat | Met by | Test |
-| --- | --- | --- |
-| A damaged part stores a damaged photo | checksums of each file, or of the whole .tgz, and the hash taken when it was looked through | `a_part_cut_off_or_damaged_says_so_and_gives_only_what_is_sure` |
-| A part made to crash or fill memory | bounded windows and JSON, no path of an archive is ever written to | `any_bytes_end_without_a_panic`, core's `hostile.rs` |
-| A second import doubles the library | an id of the bytes; every photo of that size compared | `an_export_comes_in_from_its_parts_each_photo_once` |
-| A second try brings back what a person deleted | what came in is marked, and left alone | `trying_again_takes_the_part_that_was_missing_and_nothing_a_person_took_away` |
-| A locked photo shows, as its folder looks like an album | the folder's name comes first, and its own details | `what_google_had_locked_is_hidden_wherever_it_lies_and_makes_no_album` |
-| A locked photo stays shown, its details coming later | it is hidden with its parts before anything else is read of them | `a_photo_whose_details_come_later_and_say_locked_is_hidden_then` |
-| An import hides what a person shows | only what it brought in and nobody changed | `what_a_person_shows_or_had_already_stays_shown_and_is_counted` |
-| A hidden photo's video shows by itself | it shows only as its picture does | `a_moving_half_is_hidden_and_in_trash_with_its_picture` |
-
-### Facts
-
-What a photo has beyond its first fields (who is on it, archived, what it goes
-with, that its source's details are missing) is read and written in one place
-(`core/photos/core` `facts.rs`), so that where it is kept can change. One file
-is always one entry with its own original: a group of files is a link from
-each part to the photo it shows as, so nothing that frees originals knows of
-groups, and a part whose photo is gone shows by itself.
 
 ## Browsing
 
@@ -482,92 +418,6 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
   one are read from storage again at the next refresh. Until then an edit with
   nothing in it shows by the record beside the entry (`photos/marks`).
 
-## Everyday use: the spec
-
-Chosen 2027-01-01 from a review of the real screens. What is built is said at
-the end of each part; the rest is built in the order written. Nothing here
-may slow opening or scrolling: `tests/window/photos-speed.mjs` measures both
-with 20,000 made-up photos.
-
-**Through the library**
-
-- The viewer's Next and Previous go through everything the view holds. With
-  fewer than three photos left on a side it reads the month beside it
-  (`along.js`), and it stops at the end of the library, the album or the
-  search. Another device's change leaves the photo shown where it is.
-- Back to the grid, the photo last looked at is on the screen.
-- Built.
-
-**Taken back**
-
-- Move to Trash and Hide in the viewer go on to the next photo and say so with
-  Undo. So do Restore and Unhide. Undo is another change through the store's
-  same calls; how deletion works is not touched.
-- Keys: Delete, `f` for favourite, `e` for edit. A key held down is one press.
-- A favourite is a heart: an outline, filled when on, white on its tile.
-- Built.
-- Undo is a request of its own. A change answers with a word, and that word,
-  within a minute and once, takes back that change of those photos
-  (`photos_undo.rs`). Unhiding asked for plainly needs Hidden open, as before.
-- Threats, each with a test: Undo of Hide as a way round Hidden's check (only
-  the word does it, for what was just hidden; a wrong one, a second use, a
-  minute gone and a lock all end it).
-
-**Many photos**
-
-- On a computer a ring at a tile's corner shows under the mouse, and clicking
-  it starts selecting; one beside a day takes the day. Shift takes a run, a
-  drag paints, Ctrl and A takes all. On a phone a held finger or Select.
-- What can be done stands in the head, on a phone at the foot: Add to album,
-  Share, Favourite, Download, Hide, Move to Trash; in Trash Restore, in Hidden
-  Unhide; in search as in the timeline. Each says what it did with one Undo,
-  for just the photos it changed.
-- One request does it (`photos_many.rs`), at most 1,000 photos each, through
-  the store's calls for one. What was done before a failure is said and can be
-  taken back.
-- A program moves to Trash as before and marks favourites; hiding is asked
-  for; it restores only what it put in Trash itself in the same sitting.
-- Threats, each with a test: a hidden photo named among others while Hidden is
-  locked (refused whole, and nothing changed); a list made long to hold the
-  library (1,000); a program restoring or hiding what it may not see.
-- Built, but for a day's ring (it comes with the days) and Share.
-- Deleting chosen photos for good is not here: the store deletes what has
-  expired or all of Trash, and that is not changed for this.
-
-**Where one is in time**
-
-- Days have headings, "Mon, Nov 24", with the town most of the day's photos
-  are from. Days with few photos stand beside each other in a row, each under
-  its own heading, so a quiet month does not become a column.
-- The month at the top of the grid stands in the head.
-- At the right edge the years, as a scroll bar: dragged, it says the month
-  beside the hand; a click goes there. On a phone it shows while scrolling.
-- Days are counted by the device with the months (`days.rs`), so the grid is
-  laid out whole before any month is read.
-
-**Dates in words**
-
-- "yesterday", "last summer", "May 2019", "last Friday", "this month", a
-  season with or without its year: one pure function from words to days
-  (`when.rs`), which Photos' search asks. The one search (search.md) can ask it
-  too.
-- "last" is the latest that has ended, "this" the one now or the latest begun.
-  Seasons are by whole months, the northern ones unless most of the photos with
-  a place were taken south of the equator. A word that is also a name still
-  finds the name.
-
-**In and out**
-
-- An empty library is three buttons: on a phone Back up this phone, Import
-  from Google Photos, Add photos; on a computer Add photos, Import from Google
-  Photos, Back up a folder.
-- A phone has a bar at the foot: Photos, Albums, Search, More.
-- Backup says first how much is backed up, and the timeline says it while it
-  runs. How long Trash keeps photos is set in Trash.
-- Share, first in the viewer and in the selecting head: a family's or a
-  friend's shared album, new or there already. Links and Android's own sheet
-  add their rows to the same list.
-
 ## Map
 
 David (2026-12-09): the map is ours, not a map company's. Protomaps' planet
@@ -712,7 +562,7 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Crop has handles at the frame's corners and sides; the photo is dragged and
   zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
   frame. Let go, the frame grows to fill the room in a fifth of a second. A
-  shape (original, square, 4:5, 4:3, 3:2, 16:9, each on its side too) is held by
+  shape (original, square, 4:3, 3:2, 16:9, each on its side too) is held by
   every handle; it is a way of moving the frame and is not kept in the edit.
   The size in pixels is the one the export makes. The frame cannot leave the
   photo, at any angle, so an edit never has empty corners. Turning and
@@ -807,14 +657,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 
 ### Saving an edit: the spec
 
-Decided with David 2027-01-01. It goes before what Editing says of an edit being
-kept on the photo itself. Built: the copy, its write-out, the picture to share, the save menu for
-the library and its own albums, `photos.edit` and the CLI. Not yet: shared albums in that menu,
-both as one in the timeline, many photos at once.
-
-Code: `core/photos/core/src/copies.rs` (which photo it is a copy of),
-`core/photos/store/src/copies.rs` (the copy, what is shared of it, the write-out),
-`app/photos/src/photos_saved.rs`.
+Decided with David 2027-01-01, not built. It goes before what Editing says of an edit being
+kept on the photo itself.
 
 - **An edit always saves a copy.** The photo that was opened stays as it was, in the
   library and wherever it is shared. Save makes a new photo beside it, with its date, place,
@@ -848,8 +692,8 @@ saving leaves the original and either a whole copy or none.
 
 ### Crop: the spec
 
-Decided with David 2027-01-01, built, but for what stands at its end. What Crop
-did before (above) stays; this came to it. The other tabs get a spec of their own as they are decided.
+Decided with David 2027-01-01, not built. What Crop does today (above) stays;
+this comes to it. The other tabs get a spec of their own as they are decided.
 
 **Auto straighten.** One press levels the photo by its horizon or its upright
 lines. It is worked out on the device from the lines in the picture, with no
@@ -937,24 +781,10 @@ degrees by guide lines and 0.5 by Auto; a photo with no clear lines is left
 alone; and an agent straightens a photo from the CLI alone, by looking at it,
 drawing guides, looking at the preview and saving.
 
-**As built.** Perspective is a tool of the edit (`perspective`, version 1): the two
-sliders, the lines, and two numbers that only lines set, the lens and a skew. All of
-Crop is one 3 by 3 map between places in what is left and places in the original
-(photos-core, frame.rs), so the photo is drawn once, whatever is set. The page has
-the same sums (frame.js), and a file of made-up edits that the Rust writes holds the
-two together (`core/photos/core/tests/frame.json`).
-guides.rs works the numbers out from lines, by the least movement that makes them
-straight; lines.rs in photos-render finds lines in the screen's picture, auto.rs asks
-which numbers most of them agree on. The page asks the device for both
-(`do: "crop"`, photos_crop.rs), by the words a program uses. Not there yet: the lens
-is not read from the file, so a photo is taken to be from a 26 mm one until its lines
-say otherwise; and the comparison on real photos is not done.
-
 ### Photo types: the spec
 
-Decided with David 2027-01-01, being built: every common type of photo is shown at
-its full size, edited and exported, not only kept. Built so far: colour profiles
-(below).
+Decided with David 2027-01-01, not built: every common type of photo is shown at
+its full size, edited and exported, not only kept.
 
 | Type | Today | To come |
 | --- | --- | --- |
@@ -986,23 +816,6 @@ and JPEG XL by decoders chosen when that part is built. Each stands behind an
 interface of ours with tests that hold for any decoder, so that one that is slow
 or reads too little is replaced without the editor knowing. Each gets its row in
 docs/internal/dependencies.md.
-
-**Light and colour profiles** (`core/photos/types`, built). `open` reads a file
-as linear light with Rec. 2020's primaries and white at D65, in floats: 1 is white,
-nothing is cut off, so a colour outside the space is below 0 and light brighter than
-white above 1. It gives the whole photo, a part, or one averaged to a size in light.
-`write` is the only place that cuts, and puts the right profile in: that of the
-narrowest of sRGB, Display P3, Adobe RGB and Rec. 2020 that holds the file's colours
-(`Photo::space`). What is drawn for the grid and the screen is sRGB, as not every
-reader of it knows profiles. A file without a profile is sRGB; a PNG's cICP, gamma
-and primaries count too. Not read yet: profiles of inks (CMYK JPEGs); they are
-shown as before.
-
-A profile is hostile as well: it and its tables are bounded, and one that makes
-white anything but near white, black anything but near black, or a colour far
-outside what eyes see, is not used. Tests: `a_profile_that_lies_is_not_used`,
-`a_picture_too_large_is_refused_before_it_is_read`, and files and profiles damaged
-at random (`tests/fuzz.rs`).
 
 Threats: a photo is a hostile file. Decoders run with a limit on size, memory and
 time, those that are not memory-safe in the sandbox, and each is fuzzed. A file
@@ -1131,14 +944,14 @@ runs on the device.
 
 | Group | Tools |
 | --- | --- |
-| Skin | Smooth with its texture kept, detail, even tone, lighter or warmer tone, face and body alike, shine and glow, wrinkles by place, fuller places (cheeks, temples, under the eyes), blemishes by themselves or by a tap, hairs on arms and legs, a concealer brush |
-| Eyes | Under-eyes, whites, iris, catchlight, colour (lenses), pupil, size, height, length, distance, position, tilt, corners, eyelids, closed eyes, gaze, red-eye |
-| Teeth and mouth | Whiten, stains, straighten, brace, smile and other expressions, lips' colour, fullness, size, position, tilt and bow |
-| Brows and lashes | Position, thickness, distance, tilt, arch, fullness, colour |
-| Hair | Volume, crown, stray hairs, smoothness, gloss, grease, roots, colour over all or in streaks, hairline, thin places, beard, fringe and other styles |
-| Makeup | Foundation, blush, contour, nose shadow, highlight, eye shadow, liner, crease, lashes, lipstick and its line, freckles, marks, glitter; whole looks, a person's own or taken from a photo; mending smudged makeup, clearing it |
-| Face shape | Width, length, jaw, chin, double chin, temples, cheekbones, forehead, middle and lower face, nose by its parts, mouth, head size and a small turn of it, fullness, both sides alike; ready shapes and a person's own |
-| Body | Height, neck, shoulders, back, chest, waist, belly, hips, arms and legs by their parts, straight legs, muscle; ready shapes; a free push and pull |
+| Skin | Smooth with its texture kept, even tone, lighter or warmer tone, shine, wrinkles, blemishes by themselves or by a tap, a concealer brush |
+| Eyes | Under-eyes, whites, iris, colour (lenses), size, distance, red-eye |
+| Teeth and mouth | Whiten, straighten, smile, lips' colour and fullness |
+| Brows and lashes | Shape, fullness, colour |
+| Hair | Volume, stray hairs, roots, colour, hairline, fringe |
+| Makeup | Foundation, blush, contour, highlight, eye shadow, liner, lashes, lipstick; whole looks; mending smudged makeup |
+| Face shape | Width, jaw, chin, cheekbones, forehead, nose, mouth, head size, fullness |
+| Body | Height, waist, hips, arms, legs, shoulders, muscle; ready shapes; a free push and pull |
 
 - **A face, or everyone.** Each person in the photo is picked and set by
   themselves, a body with its face. Left and right can be set apart.
@@ -1157,8 +970,7 @@ runs on the device.
 
 **The list is kept whole.** Before building, every tool in Meitu's current portrait
 and body menus is written down beside its counterpart here; one without a
-counterpart is added. It is gone through again at each release of this tab. The
-list: [photos-portrait.md](photos-portrait.md).
+counterpart is added. It is gone through again at each release of this tab.
 
 **For agents.** `photos.faces { id }` gives the people in a photo by place, never by
 name. `photos.edit { portrait: [{ person, skin: { smooth: 30 }, ... }] }` takes
@@ -1335,32 +1147,9 @@ at least half the time without knowing which is which.
 **Order**: 1 the grid, templates, text and stickers, out as a picture or PDF. 2 free
 placing, several pages, other shapes. 3 moving ones and together.
 
-**Built: the core, with no screen yet.** `core/photos/collage` holds what a collage is,
-arranges it, and draws its pages. `core/photos/pieces` holds text and stickers, for
-collages and Markup alike.
-
-- **A collage** is pages with areas, and in them tiles: each names a photo of the library
-  and which part of it shows. An area is a tree of lines, so dragging one never leaves a
-  hole. Sizes are of the page's shorter side, so a page is the same at any size.
-- **Arranging** cuts the page in two again and again, and changes the cuts for the better
-  a few thousand times. It counts what is cut off each photo, how large the better ones
-  are, and which colours meet. It may not cut a face it is told of; finding faces is not
-  its work. What the person placed is not moved.
-- **Templates** are `templates.json`, made by `templates.py`: areas, text, stickers and a
-  background, for a wide, a square and a tall page.
-- **Stickers** of the sets are shapes in `stickers.json`, drawn for Commonty.
-- **A page comes out** as a picture or PDF from the same drawing. A printed page has 300
-  dots to the inch, and its bleed.
-- What a later version adds to a collage, a page or a piece is kept when this one saves it.
-
-Its threats, each with a test: a template is read with an exact list of fields, so a link
-or code in one is refused; a picture taken as a sticker is checked for its size before it
-is read; a collage with numbers out of range is refused and not drawn.
-
 ## Dates and places: the spec
 
-Decided with David 2027-01-01. Built: correcting dates and time zones, one or many, with
-undo (below). Not yet: places, Check dates, the corrected copy, albums, agents.
+Decided with David 2027-01-01, not built.
 
 - **One photo or many**, from the viewer, the grid or an album, in one step to undo. Many
   are moved by the same amount (a camera whose clock was wrong; their order stays) or
@@ -1386,21 +1175,6 @@ undo (below). Not yet: places, Check dates, the corrected copy, albums, agents.
 Threats, each with a test: a place the album does not show is in nothing that leaves the
 device, the file's own details included; two devices correcting one photo apart
 give the same date on both, and neither the original nor the earlier date is lost.
-
-How it is kept (core/photos/core/src/dates.rs, the one place that reads and writes it):
-
-- An entry's `taken`, `offset_minutes` and `place` are the ones shown, so the timeline, the
-  map, search, Files and albums need not know of corrections. What was said is beside them
-  in one field, `dates`: the date and the place said, when, and how sure; what the file
-  says; and every earlier correction. The three shown are worked out from it.
-- Two devices that correct one photo apart: the later correction is shown on both, the other
-  is kept among the earlier ones. A date corrected on one and a place on the other both hold.
-- A time not known to the month has a heading of its own: 1974, Summer 1974, 1970s. They
-  stand after the months of the time they begin. Seasons are the north's, by the month.
-- Undo is the sitting's: twenty changes back, each in one step. What was corrected since,
-  here or on another device, stays.
-- A version that keeps no field it does not know (0.49 and before) still shows the corrected
-  date; if it writes the entry again, how sure it was is gone.
 
 ## Live Photos and motion photos: the spec
 
@@ -1455,7 +1229,7 @@ photo hidden or deleted leaves a memory at once, and a video is not made with it
 
 ## Settings of Photos: the spec
 
-Decided with David 2027-01-01: whatever Photos does by itself has a switch.
+Decided with David 2027-01-01, not built: whatever Photos does by itself has a switch.
 
 - In Photos' own settings, each a line with a switch and no explanation beyond its name:
   each kind of memory and the row as a whole, search by what is in photos, Live Photos
@@ -1464,24 +1238,10 @@ Decided with David 2027-01-01: whatever Photos does by itself has a switch.
 - All are on at first. Off means it is gone from the pages and does no work, and what it had
   worked out is deleted; on again makes it anew. They hold for all the person's devices.
 
-Built: the page (Photos, Settings) and what every switch stands on. The lines are one list
-(`SWITCHES`, core/photos/store/src/switches.rs), and the page shows those whose work is
-`built`. Whatever works by itself asks `photos_switches::on` first, and names there what
-deletes its work (`WORK`). What the person set is one small record of the account's,
-`photos/switches`.
-
-| Threat | Met by | Tested |
-| --- | --- | --- |
-| Turned off on one device, another goes on or keeps what it worked out | each sync looks at the switches and deletes the work of those that are off | `photos_a_switch_turned_off_holds_on_the_other_device_and_its_work_is_deleted_there` |
-| A record that cannot be read turns everything on again | nothing works until it reads, and it is not written over | `a_record_that_does_not_read_turns_nothing_on_and_is_left_as_it_is` |
-| Two devices set switches apart, or one's clock is wrong | joined line by line from what both began with; the later holds, off where that does not tell | `what_two_devices_set_apart_is_joined`, `a_device_whose_clock_is_behind_still_turns_it_off` |
-| An older version drops a later one's switch | lines and fields it does not know are kept | `a_later_versions_switch_and_fields_are_kept` |
-
 ## Similar photos and comparing: the spec
 
-Decided with David 2027-01-01. The comparing page is built (below), the rest is not. The rule of
-Duplicates stands: **nothing is ever deleted, merged or put in Trash by itself.** The person
-approves, one by one or many at once.
+Decided with David 2027-01-01, not built. The rule of Duplicates stands: **nothing is ever
+deleted, merged or put in Trash by itself.** The person approves, one by one or many at once.
 
 **In the timeline**
 - Shots of one moment show as one with a small count, from the start; a switch in Photos'
@@ -1529,24 +1289,6 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
-**The comparing page, as built** (`app/web/screens/photos/compare.js`, `app/photos/src/photos_compare.rs`)
-- It is handed groups of photos; **Compare** in the timeline's selecting hands it one. The marks,
-  what comes next and undo are pure (`choices.js`).
-- All photos are looked at through one place in parts of the photo. The device measures on its own
-  pictures how sharp each is beside the others and how far the hand moved between two shots
-  (`core/photos/core/src/alike.rs`, no model), so that what is in the middle of one is in the
-  middle of each. The originals of several are held decoded, 768 MB at most (256 on a phone), the
-  shown ones first; the next photo's own pixels are in the page before it is asked for.
-- Marks put nothing in Trash. The last page shows what goes; its button sends each group **as it was
-  shown**: every photo of it with a stamp of all that was known of it. The device refuses a photo
-  no group showed, leaves a group of which any photo has another stamp by now, and never takes a
-  hidden one (`core/photos/core/src/approval.rs`).
-- What went is marked with the ones kept for it. When approvals on two devices took all of a
-  group between them, the kept ones come back once a device has read both, and until then none
-  of them leaves Trash for good.
-- Not there yet: the row of faces, which needs the parts of a face.
-
-
 ## Looking at one photo: the spec
 
 Decided with David 2027-01-01, not built.
@@ -1580,10 +1322,10 @@ Decided with David 2027-01-01, not built.
 - **A photo is "checked" when a device of the person read every stored piece of its original from the
   boxes and each was whole**, by the one check Backups uses. Nothing else counts, and the word
   "safe" is never said.
-- Photos' backup settings always show one line: "41,210 photos checked. 12 are only on this phone."
-  Photos' main page shows it only while photos wait or something is wrong. Pressed, it lists which and why: only
-  here, on its way, not yet checked, damaged and being mended.
-- A photo's details say "Checked on 28 December".
+- **It lives in Photos' backup settings and nowhere else** (David, 2027-01-01), so that Photos itself stays
+  clear: no line on the main page, no badge, nothing in a photo's details. There: "41,210 photos checked. 12 are
+  only on this phone." Pressed, it lists which and why: only here, on its way, not yet checked, damaged
+  and being mended, each with the day it was last checked.
 - New photos are checked soon after they are stored, older ones in turn, slowly, in the
   background, off mobile data and battery. What is damaged is mended from the other pieces, then checked again.
 - The result is kept with the version checked, so a changed or moved file counts as not yet checked.
@@ -1643,18 +1385,6 @@ Decided with David 2027-01-01, not built.
 Threats, each with a test: a name made to leave the folder when unpacked (`../`), or one Windows can't
 write; a caption that begins a formula in the CSV; a cover or a place that the person took away is in no
 side file of a shared photo.
-
-Built: what a zip holds and how it is written (core/photos/core/src/export). Not yet: the export
-itself, reading a zip back, the page and the command. Photos has no people yet, so that field is empty.
-
-- Photos lie in `Photos/2026/12 December/`, as Files shows them; the hidden, when asked for, in
-  `Hidden/`. A name is made safe for the strictest system, and two that differ in case or in how an
-  accent is written are told apart, or one file would be unpacked over the other.
-- A zip that was stopped is read from its start: each file whose sum is right stays, the rest is
-  cut off. Nothing is kept of it but the zip itself.
-- Each zip's `library.json` has its own photos and every album whole, so each opens by itself. Its
-  form is in `READ ME.txt`, and a test holds every field to it.
-- A favourite is five stars in the XMP, which other programs show, and a field of ours.
 
 ## People: the spec
 
@@ -1894,21 +1624,16 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
-photos.edit    { id, was?, preview?, to?, another?, <tool>: {...} }        its tools by name; saves a copy and gives its id; preview gives the picture and saves nothing
-photos.restore { ids }                                                     only what this program itself moved to Trash since the unlock
-photos.favourite { ids, on }
-photos.hide    { ids }                                                     asks every time
 photos.exportAll                                                           asks every time
 ```
 
-- Scope, chosen in the question: "Read" or "Read and add", with "Edit photos"
-  or without, over "Whole
+- Scope, chosen in the question: "Read" or "Read and add", over "Whole
   library" or "These albums" (picked in the question). A program given
   albums sees only those albums' photos, in list, get and export; one given
   Read never imports, adds or removes. Hidden is never reachable by a
   program, nor Trash.
 - Risky steps ask every time, saying what they do: moving photos to Trash
-  or to Hidden (how many), exporting the whole library, and each thousand originals more
+  (how many), exporting the whole library, and each thousand originals more
   in one sitting.
 - Albums here are the person's own; shared albums come to programs later.
 - Checks at the edge: ids as the library makes them; dates as seconds;
@@ -2046,8 +1771,9 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
 | Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
 | Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
+| Auto straighten, perspective and guide lines (Editing, Crop) | Crop, quarter turns, mirror and straightening by hand. | Spec agreed, not built |
 | Light, colour and detail as good as Lightroom (Editing, Adjust) | Brightness, contrast, warmth and saturation. | Spec agreed, not built |
-| Agents edit photos (the Photos API) | A program can crop and set exposure (`photos.edit`), nothing else of the editor. | Spec agreed, the rest not built |
+| Agents edit photos (the Photos API) | A program can list, get, import and export, not edit. | Spec agreed for Crop and Adjust, not built |
 | iPhone | Nothing. | Later (Open) |
 
 ## Kept on this device
