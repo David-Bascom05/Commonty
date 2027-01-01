@@ -263,7 +263,7 @@
   /* the tabs are a row of their own, moved sideways where they don't fit */
   .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
   .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; width: 100%; min-width: 0; gap: 0; }
-  .ph-ed-parts button { flex: 1 0 auto; padding-inline: 10px; }
+  .ph-ed-parts button { flex: 1 0 auto; padding-inline: 5px; }
 }
 @media (max-width: 1360px) { .ph-ed-strip > .ph-ed-line:has(+ .ph-shapes) { display: none; } }
 @media (max-width: 720px) {

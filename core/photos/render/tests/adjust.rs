@@ -89,7 +89,7 @@ fn a_photo_in_grey_is_toned_by_the_curves_of_its_colours() {
     let p = Photo::of(&scene(160, 120), (160, 120));
     let r = and(with(&[("saturation", -100.0)]), "curves", json!({ "red": [[0, 0], [0.5, 0.6], [1, 1]], "blue": [[0, 0], [0.5, 0.4], [1, 1]] }));
     let out = p.draw(&r).unwrap();
-    let warm = out.pixels().filter(|p| p[0] > p[2].saturating_add(10)).count();
+    let warm = out.pixels().filter(|p| i32::from(p[0]) > i32::from(p[2]) + 10).count();
     assert!(warm * 2 > out.pixels().len(), "{warm}");
 }
 
