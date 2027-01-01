@@ -118,3 +118,20 @@ pub fn sface() -> PathBuf {
 pub fn auraface() -> PathBuf {
     pinned("COMMONTY_TEST_AURAFACE", "auraface.onnx", "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60")
 }
+
+/// PP-OCRv6 small, its two networks and its characters, at the commits the app pins them to
+pub const FINDS_URL: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx";
+pub const FINDS_SHA: &str = "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e";
+pub const READS_URL: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx";
+pub const READS_SHA: &str = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634";
+pub const LETTERS_URL: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml";
+pub const LETTERS_SHA: &str = "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1";
+
+/// What finds lines, what reads one, and the characters
+pub fn reading_model() -> [PathBuf; 3] {
+    [
+        pinned("COMMONTY_TEST_TEXT_FINDS", "pp-ocrv6-small-det.onnx", FINDS_URL, FINDS_SHA),
+        pinned("COMMONTY_TEST_TEXT_READS", "pp-ocrv6-small-rec.onnx", READS_URL, READS_SHA),
+        pinned("COMMONTY_TEST_TEXT_LETTERS", "pp-ocrv6-small-rec.yml", LETTERS_URL, LETTERS_SHA),
+    ]
+}

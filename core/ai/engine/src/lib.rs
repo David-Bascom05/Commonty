@@ -7,6 +7,9 @@ pub mod asr_lang;
 pub mod backend;
 pub mod graph;
 pub mod net;
+pub mod any;
+mod form;
+pub mod reading;
 pub mod onnx;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
@@ -63,6 +66,12 @@ native! {
     fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
     fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
     fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Tells, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_any_open(threads: c_int, hurry: *const c_int) -> *mut Raw;
+    fn ce_any_close(n: *mut Raw);
+    fn ce_any_weight(n: *mut Raw, ne: *const i64, data: *const c_float) -> *mut Raw;
+    fn ce_any_begin(n: *mut Raw, ne: *const i64) -> *mut Raw;
+    fn ce_any_op(n: *mut Raw, op: c_int, a: *mut Raw, b: *mut Raw, i: *const i64, f: *const c_float) -> *mut Raw;
+    fn ce_any_run(n: *mut Raw, given: *mut Raw, from: *const c_float, out: *mut Raw, to: *mut c_float) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 

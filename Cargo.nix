@@ -6283,11 +6283,19 @@ rec {
         libName = "commonty_ai_engine";
         dependencies = [
           {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
           }
         ];
         devDependencies = [
+          {
+            name = "png";
+            packageId = "png";
+          }
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
