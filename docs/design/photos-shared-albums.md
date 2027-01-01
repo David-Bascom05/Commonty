@@ -46,7 +46,6 @@ what the person did (`Act`) and shows what counts (`Talk`).
 | Two devices at once, or one offline, lose a comment or bring one back | each thing is joined by itself, in any order | `two_devices_at_once_lose_nothing_and_what_was_taken_back_stays_so`, `joining_is_the_same_in_any_order` |
 | A box that does not answer makes a device write over what was said | an own file that does not come or read is never written over | `a_box_that_does_not_answer_or_a_file_that_does_not_read_is_never_written_over` |
 | A hostile file shows what it should not, or too much | ids, lengths, counts and direction marks are checked before anything shows | `a_hostile_file_shows_nothing_it_should_not` |
-| An older app drops what a newer one wrote | fields it does not know are kept | `what_a_newer_app_keeps_in_a_file_stays` |
 | Somebody taken out goes on writing | the boxes refuse; what waited on their device is dropped and they are told | `members_like_and_comment_offline_too_and_who_is_taken_out_writes_nothing_more` |
 
 ## News
@@ -154,7 +153,6 @@ code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
 | One taken out comes back | marked once it was in | the first of them |
 | Turned off on one device, on again by another | the later choice counts | `the_later_choice_counts_and_of_two_at_once_the_one_that_gives_nothing` |
 | A record that does not read lets photos in | nothing goes in then | `a_choice_that_does_not_come_lets_nothing_in` |
-| An older app drops what a newer one wrote | fields it does not know are kept | `what_a_later_version_keeps_in_a_choice_stays` |
 
 ## A large shared album
 
@@ -189,6 +187,10 @@ and app/photos/src/photos_copies.rs.
   the editor's menu names the shared ones the photo is in, where the person may
   add, as they were last read: "In Lake, with family". Where one does not take the
   copy, the copy is in the library all the same and the person is told why.
+- **A copy opened again in the editor** that is in an album, a shared one too, stays
+  as it is: an edit of it is one more copy, and Save asks where that one goes. A
+  program (`photos.edit`) changes a copy that is in shared albums alone itself; the
+  picture those albums have stays as it was drawn.
 - **Only in my library** holds for good. Each copy's short mark is kept as a family
   library's are (`photos/given/`, under a name no library has), so that it goes
   into none by itself, also once its original is deleted and it is a file of its
@@ -203,10 +205,10 @@ and app/photos/src/photos_copies.rs.
   `photos/drawn/<album>/<id>` says which photo it was drawn from. That record is
   the adder's alone. Taken out of the album by its adder, file and record go.
 - The photo in the library can go: what was drawn of it stays in the album.
-- **An older app on another device of the same person** works out what members may
-  open without the drawn pictures, as it does not know `photos/drawn/`. When a
-  newer app next reads the album it asks the users service about one of them, and
-  if that is missing names them all again, behind the window
+- **Another device of the same person that is behind**, and has not heard of the
+  last drawn picture, leaves it out of what members may open when it changes the
+  album. A device that knows of it asks the users service about it when it next
+  reads the album, and if it is missing names them all again, behind the window
   (`photos_copies::open_again`).
 
 | Threat | Met by | Tested |
@@ -214,23 +216,18 @@ and app/photos/src/photos_copies.rs.
 | A member with all their device holds gets the original, or what a blur or a crop took away | the entry has the drawn file's keys alone, and the boxes grant that file's bundles alone; an edited photo's own files are refused at the one way in | `a_member_gets_the_drawn_picture_and_nothing_of_the_original` |
 | The file itself tells more than the picture | only what draws it is copied | `a_shared_picture_says_nothing_but_the_picture` |
 | A copy saved to the library alone is seen by others | no album is written; it does not go into the family library by itself | `a_member_gets_the_drawn_picture_and_nothing_of_the_original`, `an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is_hidden` |
-| A copy for the library alone goes into the family library once its original is gone | its mark, made with the copy | `from_save_to_what_the_other_member_gets` |
+| A copy for the library alone goes into the family library once its original is gone | its mark, made with the copy, and again before the copy becomes a file of its own, which waits for it; only copies are marked | `from_save_to_what_the_other_member_gets`, `a_copy_that_was_never_marked_goes_into_no_family_library_and_asking_marks_nothing` |
+| Two devices mark or choose at once and one of it is not read | each record is read joined | `what_two_devices_mark_and_choose_at_once_is_read_as_both` |
 | A save stops half way | files first, then the record, then all entries in one change; tried again it uses what is there | `a_save_that_stops_leaves_the_album_with_all_of_it_or_none` |
 | An entry tells that two albums have one photo, or its id in the library | its id is made with a key only the account has | `the_same_picture_is_one_entry_and_two_albums_cannot_tell_it_is_one_photo` |
-| After an older app changes the album members cannot open its edited photos, for good | a newer app that reads it names them again, once, and never one that is hidden | `edited_photos_an_older_app_shut_out_open_again_by_themselves` |
-| An older app drops what a newer one keeps with it | fields it does not know are kept | `what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error` |
+| A device that was behind changes the album, and members cannot open an edited photo, for good | a device that knows of it names it again, once, and never one that is hidden | `edited_photos_a_device_that_was_behind_left_out_open_again_by_themselves` |
 
-The limit that stays: from a change by an older app until a newer app of the same
-person reads that album, having synced within the hour, members see the edited
-photos' small pictures and cannot open them. With no newer app in use, or its
-person no longer allowed to add to the album, they stay so. Nobody else's app can
-put it right, and each change by the older app shuts them again. Nothing is lost,
-and nobody sees more than before.
+The limit that stays: until such a device reads the album, having synced within
+the hour, members see that photo's small picture and cannot open it. Nothing is
+lost, and nobody sees more than before.
 
 Open:
 
 - A program (`photos.edit`, `to: album:<id>`) saves into the library's own albums
   only. What lets one add to an album other people see is to be decided first.
-- A copy that is opened again is changed itself, and Save does not ask. Its earlier
-  picture stays in a shared album, and the new one goes there by Add photos.
 - Save names the organisation, not each person who sees the album.
