@@ -8,6 +8,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { menu } from "../../kit/menu.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
+import { TABS } from "./tabs.js";
 import { askName, askPhoto, askPreset } from "./looks.js";
 
 // What filters were before looks, for an edit that has one: steps of CSS
@@ -125,7 +126,8 @@ export function filters(ed, invoke) {
     menu(more, [
       { label: "Save as a look", icon: "plus", onpick: () => askName("Save as a look", "", "Save", async (name) => { await change({ make: { name } }, { recipe: ed.recipe }); toast(`${name} is in your looks`); }) },
       { label: "Bring in a Lightroom preset", icon: "download", onpick: () => askPreset(async (preset) => { const a = await change({ import: { preset } }); set({ look: { name: a.name } }); return a; }, ed.wrong) },
-      ...(l ? [{ label: "Open in Adjust", icon: "adjust", onpick: async () => { const r = ed.recipe; try { const a = await ask({ id: ed.id, recipe: r, open: true }); if (ed.recipe === r) ed.take(a.recipe); } catch (e) { ed.wrong(e); } } }] : []),
+      // (once Adjust has a slider for each of its tools: a tab of its own file)
+      ...(l && TABS.some((t) => t.name === "Adjust" && t.open) ? [{ label: "Open in Adjust", icon: "adjust", onpick: async () => { const r = ed.recipe; try { const a = await ask({ id: ed.id, recipe: r, open: true }); if (ed.recipe === r) ed.take(a.recipe); } catch (e) { ed.wrong(e); } } }] : []),
       ...(own ? ["-", { label: "Rename", icon: "read", onpick: () => askName("Rename", own.name, "Rename", async (name) => { await change({ rename: { look: own.id, name } }); if (now()?.name === own.name) { const { v, ...rest } = now(); ed.use("look", { ...rest, name }, v); ed.done(); await drawn(true); } }) },
         { label: "Delete", icon: "trash", danger: true, onpick: () => confirmPopup({ title: `Delete ${own.name}?`, text: "Photos that have it stay as they are.", yes: "Delete", onyes: () => change({ delete: { look: own.id } }).catch((e) => { ed.wrong(e); throw e; }) }) }] : []),
     ], { label: "More", align: "end" });

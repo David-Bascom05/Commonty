@@ -44,4 +44,40 @@ Vignette and grain are two tools of the edit (photos-core, over.rs), drawn last
 **Measured** on a made-up photo of 1600 by 1200, in this session's container: the
 vignette is drawn in 0.06 s, both in 0.17 s.
 
-**Open**: the looks, my looks, Match a photo and presets.
+### Looks
+
+A look is a set of Adjust's tools, vignette and grain with a name and a strength from 0 to
+200 (photos-core, looks.rs, where the twenty are). An edit keeps the look it has whole, as
+the tool `look`, so changing or deleting a saved one changes no photo. It is drawn by the
+stages its tools have, after the edit's own. No look is in another: an edit that has one
+and is saved as a look becomes one set of tools, and **Open in Adjust** does the same to
+the edit. It is offered once Adjust's page has a slider for each tool.
+
+My looks are one record of the library, `photos/looks` (photos-store, looks.rs): 200 at
+most, 32 KB each, two devices' changes joined. A name is used once, whatever its capitals.
+
+Match a photo (photos-render, matching.rs) compares how light and how coloured both
+photos are from their darkest to their brightest parts, and sets Exposure and a curve each
+for red, green and blue, as a look named Match. Where that would take skin out of the
+colours of skin, the colour is taken back, then the contrast.
+
+A preset (photos-core, preset.rs) is read by a reader of our own, for the few things XML
+needs here. At most 1 MiB, 20,000 tags, 32 deep and 64 points a curve; a document type and
+names of its own are refused, so nothing is fetched.
+
+The page asks for all its small pictures as one (`do: "filters"`, photos_filters.rs).
+
+**Programs**: `photos.looks { change? }`, and `look` and `match` in `photos.edit`, by the
+permission "Edit photos". A photo matched, or made a look of, is one the program reaches,
+never one in Hidden or Trash; the window takes no colours from Hidden either.
+
+**Measured** on made-up pictures in this session's container: 22 small pictures in 0.06 s;
+a photo matched to the same one in other light comes within 5 (CIEDE2000) of its average
+colours.
+
+**Open**
+
+- One look on many photos in one step to undo: the CLI takes several ids and makes an
+  edit of each; the app has no such step yet.
+- The comparison on 50 real photos.
+- Today's nine filters are still drawn for an edit that has one, and are not offered.
