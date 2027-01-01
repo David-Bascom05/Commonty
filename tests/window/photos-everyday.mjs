@@ -704,7 +704,7 @@ parts.out = async () => {
   await q.press("More");
   await q.settles("window.__menu()[0]", "More opens");
   // (a menu on its way in has no words to see yet)
-  hold(await q.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Favourites,Collages,Archive,Map,Hidden,Trash,Import,Settings,Ask Monty", "More has the rest");
+  hold(await q.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Favourites,People,Collages,Archive,Clean up,Map,Hidden,Trash,Import,Settings,Ask Monty", "More has the rest");
   await q.picture("out-more");
   await q.run("[...document.querySelectorAll('[role=menu] button')].find((b) => b.innerText.trim() === 'Trash').click()");
   await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Trash' && document.querySelectorAll('.ph-left-days').length", "Trash opens, with the days each photo has left");

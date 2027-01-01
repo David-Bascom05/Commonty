@@ -31,7 +31,7 @@ export async function giveEdit(ids, recipe, told, again, stopped = () => false) 
       error = did.error;
     } catch (e) { error = e; }
   }
-  if (n) { again(); offer(n === 1 ? "A copy saved" : `${n.toLocaleString()} copies saved`, word, again); }
+  if (n) { again(); offer(n === 1 ? "A copy saved" : `${n.toLocaleString()} copies saved`, word, { undoing: () => {}, undone: again, still: again }); }
   if (error) fail(error);
   return n;
 }
