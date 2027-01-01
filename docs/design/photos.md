@@ -1320,6 +1320,49 @@ Threats, each with a test: a name made to leave the folder when unpacked (`../`)
 write; a caption that begins a formula in the CSV; a cover or a place that the person took away is in no
 side file of a shared photo.
 
+## People: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Photos groups the photos of one person by itself**, on the person's own devices, and is
+  simply on, with a switch in Photos' settings. The person gives the names; the app never says
+  who somebody is, nor guesses age, sex, feeling or origin.
+- **The model can be exchanged.** There is a default, named in the docs. In Settings the person
+  picks another from Commonty's list, or gives a model file of their own. Whatever reads it has one
+  interface: finds faces, turns a face into numbers, and says at what likeness two are one
+  person, as that differs for each model. Numbers of two models are never compared.
+- **A change of model loses nothing a person said.** A name belongs to a photo and a place in it,
+  never to numbers or a group. The new model looks through the library behind the window while the
+  old one's groups stay in use, then takes over; it goes on where it stopped.
+- **Not faces alone.** Within one event (near in time and place) body and clothes count as well, so
+  that somebody turned away is found; across events faces only.
+- **Two passes**: first small groups that are surely one person, then these are joined by their
+  average likeness, never by chains. Two faces in one photo are two people.
+- **What the person says always wins.** In doubt the app waits, and asks "Same person?", one pair
+  at a time or a page of them to approve at once (Comparing has the page). "Not this person",
+  splitting, joining, and another face as the cover.
+- **Children** are followed through neighbouring years, and a large gap is a question.
+- **Anyone can be hidden**: gone from People, search and memories; the photos stay.
+- **Pets** the same way, as a group of their own, once the picture index can tell them apart.
+- Search takes names: "Lingyun at the beach", a person's chip in the one search (search.md), two
+  people together. Memories, collages and albums that fill themselves take them too.
+- Names, groups and numbers are sealed and on the person's own devices alone. They go with no
+  album, link, export's side file (unless ticked) or friend. Agents and Monty get names only with a
+  permission of their own, and never numbers.
+- New photos are looked at within a minute, 20,000 in an hour or two on a middling laptop,
+  giving way at once to whoever uses it. Hidden and Trash are not looked at.
+
+The first default is the one that does best in the test: made on faces whose use is allowed,
+by skin tone and age. It ships when no group does clearly worse than the rest.
+
+Threats, each with a test: a model file is data of a hostile kind (read bounded, in the model
+process, no code in it run, no network); a name lost by a change of model or by two devices at once;
+numbers left after the switch is off or a photo is gone; a program reading names without leave.
+
+**Done when** on a test library of known people nine of ten photos of each are in one group and
+fewer than one in two hundred in the wrong one, a change of model keeps every name, and a
+first library is ready to be named within its first evening.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
