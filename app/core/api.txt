@@ -21,7 +21,7 @@ crate: pub mod spam
 crate: pub mod sync
 crate: pub mod update
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent
-crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Answer { id: u64, allow: bool, write: Option<bool>, albums: Option<Vec<String>>, level: Option<String>}
+crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Answer { id: u64, allow: bool, write: Option<bool>, albums: Option<Vec<String>>, people: bool, level: Option<String>}
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Level { key: String, service: String, level: String }
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Service { name: String, on: bool }
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: State

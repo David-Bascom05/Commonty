@@ -84,6 +84,7 @@ let
       ../core/ai/engine/vendor
       ../core/ai/engine/tests
       ../core/ai/device/tests
+      ../core/ai/faces/tests
       ./ai/tests
     ]
   );

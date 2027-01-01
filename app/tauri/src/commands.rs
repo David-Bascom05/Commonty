@@ -760,9 +760,9 @@ pub fn agent(
         Do::TurnOff => {
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, albums, level } => {
+        Do::Answer { id, allow, write, albums, people, level } => {
             // for Photos, how much the person chose: read unless they said add
-            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
+            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone(), people });
             // a login that asks for the PIN (extension.md): the Allow is the PIN
             let proved = allow && agent.proof(id);
             if proved {
