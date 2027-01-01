@@ -137,6 +137,8 @@ pub enum Keep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Timeline,
+    /// Kept, and out of the timeline
+    Archive,
     Favourites,
     Hidden,
     /// Hidden photos in Trash.
@@ -318,8 +320,9 @@ impl Library {
     }
 
     fn shows(&self, i: &Item, view: View) -> bool {
-        match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
+        self.lead(i).is_none() && match view {
+            View::Timeline => !i.hidden && i.trashed.is_none() && !i.archived(),
+            View::Archive => !i.hidden && i.trashed.is_none() && i.archived(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
             View::HiddenTrash => i.hidden && i.trashed.is_some(),
@@ -341,6 +344,7 @@ pub fn entry(i: &Item) -> Entry {
     if i.screenshot { flags |= index::SCREENSHOT; }
     if i.place.is_some() { flags |= index::HAS_PLACE; }
     if i.edits.is_some() { flags |= index::EDITED; }
+    if i.archived() { flags |= index::ARCHIVED; }
     let media = match i.media { 1 => Media::Video, 2 => Media::Raw, 3 => Media::Animated, 4 => Media::MotionPhoto, _ => Media::Photo };
     Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, duration_ms: i.duration_ms }
 }

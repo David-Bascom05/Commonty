@@ -20,12 +20,20 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
-import { librarySelect, addShared } from "./pick.js";
+import { addShared } from "./pick.js";
+import { selecting } from "./select.js";
+import { without } from "./leaves.js";
+import "./archive.js";
+import { countOn } from "./series.js";
+import { saver } from "./many.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { switches } from "./switches.js";
 import { photoEdit } from "./editor.js";
+import { photoCompare, forgetChoices } from "./compare.js";
+import { photoClean, forgetClean } from "./clean.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -41,7 +49,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { forgetChoices(); forgetClean(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -339,16 +347,21 @@ function pump() {
 // it differently (photos added or taken away meanwhile, an import under
 // way), so its rows never show empty places
 const months = new Map();
+const inMonth = (m, entries) => { for (const e of entries) e.month = m; return entries; };
 export function month(view, m, count) {
   const key = `${view}/${m}`;
   const had = months.get(key);
   if (had && (count === undefined || had.count === count)) return had.p;
-  const p = invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } }).then(noted);
+  const p = invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } }).then((l) => noted(inMonth(m, l)));
   // a month that could not be read is asked again next time
   const kept = { count, p: p.catch((e) => { if (months.get(key) === kept) months.delete(key); throw e; }) };
   months.set(key, kept);
   return kept.p;
 }
+// a view's months, newest first: as it was last opened, else asked for
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+// the screen now shown reads its photos again, as for another device's change
+export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
@@ -381,17 +394,19 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+export const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
-  { key: "favourites", label: "Favourites", icon: "check" },
+  { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
+  { key: "archive", label: "Archive", icon: "archive" },
+  { key: "clean", label: "Clean up", icon: "spark" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "down", monty: "photos.import-tab" },
-  { key: "settings", label: "Backup and Trash", icon: "upload" },
+  { key: "settings", label: "Settings", icon: "gear" },
 ];
 
 // Hidden (photos.md, Browsing): opened only after the device's own check,
@@ -461,6 +476,7 @@ export function side(at) {
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
+    if (v === "clean") return go("photoClean", {});
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
@@ -493,7 +509,7 @@ export const photos = {
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
+    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", archive: "Archive", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
     const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
       onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
@@ -521,8 +537,21 @@ export const photos = {
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
-    const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
-    if (sel) head.querySelector(".grow").after(sel.button);
+    const saving = saver();
+    // photos on their way out of this view are gone from the grid at once.
+    // What another device or this one says meanwhile waits for `done`
+    let moving = 0;
+    const leave = async (entries) => {
+      moving++;
+      const was = { summary, top: scroller.scrollTop, of: view }, next = await without(months, view, summary, entries);
+      const draws = (s) => { if (!left && view === was.of) { shown = ""; show({ ...opens.get(view), summary: s, first: null }); scroller.scrollTop = was.top; } };
+      draws(next.summary);
+      return { done() { moving--; }, back() { moving++; next.back(); draws(was.summary); } };
+    };
+    const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save, leave });
+    head.querySelector(".grow").after(sel.button);
+    page.append(saving.box);
+    queueMicrotask(saving.follow); // one begun before this page was opened
     let tile = 0, cols = 1;
     const GAP = 4, HEAD = 44;
     let summary = [];
@@ -584,8 +613,14 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
-      // back where it was left, once the grid is on the page: before that a
-      // place given to it is forgotten
+      // back where it was left, or where the photo last looked at is when that
+      // is off the screen
+      if (p.see && scroller.clientHeight) {
+        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + cols);
+        if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
+        p.see = null;
+      }
+      // once the grid is on the page: before that a place given to it is forgotten
       if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
@@ -640,8 +675,9 @@ export const photos = {
         b.ariaLabel = `Photo, ${when(e.taken, false)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
-        b.onclick = (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
-        sel?.tile(b, r.month);
+        b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
+        sel.tile(b, r.month, e);
+        countOn(b, e);
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -849,13 +885,14 @@ export const photos = {
       shown = key;
       if (o.first) {
         const c = o.summary.find((m) => m.month === o.first.month)?.count;
-        months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(noted(o.first.entries)) });
+        months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(noted(inMonth(o.first.month, o.first.entries))) });
       }
       if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
       summary = o.summary;
-      const total = summary.reduce((n, m) => n + m.count, 0);
+      const total = summary.reduce((n, m) => n + m.count + (m.under ?? 0), 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
+      sel.button.hidden = !total;
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -893,6 +930,7 @@ export const photos = {
     };
     const turn = (to) => {
       if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      sel.stop();
       view = p.view = to;
       p.query = typedIn(to) ?? "";
       heading.textContent = titleOf();
@@ -923,7 +961,7 @@ export const photos = {
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
     photos.changed = (services) => {
-      if (!services.includes("photos") || left) return;
+      if (!services.includes("photos") || left || moving) return;
       forgetMonths();
       const top = scroller.scrollTop;
       again = setTimeout(() => {
@@ -951,7 +989,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel?.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -1206,10 +1244,16 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
+    const itself = card("Done by itself", by.body);
+    itself.classList.add("wide");
+    itself.hidden = true;
+    ready().then(by.start);
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        itself,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
@@ -1274,4 +1318,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };

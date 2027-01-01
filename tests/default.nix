@@ -1168,6 +1168,21 @@ in
     cat log
     mv log $out
   '';
+  # comparing photos in a real Chromium, with made-up ones: looked at in the same
+  # place, kept or not by a key, a press and a swipe, and nothing in Trash but
+  # what the last page showed (tests/window/compare.mjs)
+  photos-compare-window = inBrowser "photos-compare-window" [ ] ''
+    node ${./window}/compare.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Photos used every day: through the library, taken back, many at once
+  # (tests/window/photos-everyday.mjs)
+  photos-everyday-window = inBrowser "photos-everyday-window" [ ] ''
+    node ${./window}/photos-everyday.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''
