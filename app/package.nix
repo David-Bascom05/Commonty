@@ -148,6 +148,8 @@ let
       "-p"
       "commonty-app-translate"
       "-p"
+      "commonty-app-translation"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;

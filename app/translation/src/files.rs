@@ -2,12 +2,14 @@
 //! was cut off, each held to the engine's sha256 before it takes its name.
 //! The pack is part of the app, so whoever serves the files cannot change
 //! what is accepted
+use crate::lock;
 use commonty_translate::pack::{self, File};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Where the files are: each at this followed by its name. The one place it
 /// is named. It may send on to another host, never out of https
@@ -26,6 +28,59 @@ pub struct Manifest {
 /// The engine's pack (core/translate), from ADDRESS
 pub fn shipped() -> Manifest {
     Manifest { address: ADDRESS.into(), files: pack::pack().files.clone() }
+}
+
+/// What written text alone needs of it: the same translator, no speech files
+pub fn text() -> Manifest {
+    Manifest { address: ADDRESS.into(), files: pack::text().files }
+}
+
+/// The one download at a time into a folder of models, whoever began it
+#[derive(Default)]
+pub struct Download {
+    pub running: AtomicBool,
+    /// picked files being copied in and checked
+    pub adding: AtomicBool,
+    pub cancel: AtomicBool,
+    pub got: AtomicU64,
+    /// what was here when it began to wait for the network
+    pub stuck: AtomicU64,
+    pub problem: Mutex<Option<String>>,
+}
+
+/// How long a download waits before it looks for the network again
+const AGAIN: Duration = Duration::from_secs(3);
+
+impl Download {
+    // a while later the network is tried again; false once it was cancelled
+    fn again(&self) -> bool {
+        let end = Instant::now() + AGAIN;
+        while Instant::now() < end {
+            if self.cancel.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        !self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// The files fetched into `dir`, on this thread, tried again while the
+    /// network is gone; until they are there, `cancel`, or `problem` says why
+    /// not. Whoever calls it has set `running`
+    pub fn run(&self, manifest: &Manifest, dir: &Path, metered: &dyn Fn() -> bool) {
+        let fetch = Fetch { manifest, dir, cancel: &self.cancel, got: &self.got, metered };
+        loop {
+            let ended = fetch.run().err();
+            self.stuck.store(self.got.load(Ordering::SeqCst), Ordering::SeqCst);
+            *lock(&self.problem) = ended.as_ref().and_then(Stopped::words);
+            if !ended.is_some_and(|e| e.waits()) || !self.again() {
+                break;
+            }
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            *lock(&self.problem) = None;
+        }
+    }
 }
 
 // a name is a file in the models' folder, never a path out of it
@@ -50,6 +105,20 @@ impl Manifest {
     /// Every file there, whole (each was checked before it took its name)
     pub fn ready(&self, dir: &Path) -> bool {
         self.listed() && self.files.iter().all(|f| fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
+    }
+
+    /// Its files gone from `dir`, and what came of a download of them; others'
+    /// there stay
+    pub fn remove(&self, dir: &Path) -> Result<(), String> {
+        for f in self.files.iter().filter(|f| plain(&f.name)) {
+            for p in [dir.join(&f.name), part(dir, f)] {
+                match fs::remove_file(p) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Bytes on this device now, the cut-off download's included
@@ -119,7 +188,7 @@ impl Stopped {
             Stopped::Metered => Some("Waiting for Wi-Fi.".into()),
             Stopped::Wrong => Some("A downloaded file was damaged. Try again.".into()),
             Stopped::Offline => Some("No connection. It goes on by itself.".into()),
-            Stopped::Full(more) => Some(format!("This phone is full. Make room for {:.1} GB, then press Resume.", (*more as f64 / 1e9).max(0.1))),
+            Stopped::Full(more) => Some(format!("This {} is full. Make room for {:.1} GB, then press Resume.", if cfg!(any(target_os = "android", target_os = "ios")) { "phone" } else { "computer" }, (*more as f64 / 1e9).max(0.1))),
             Stopped::Failed(e) => Some(format!("Download stopped: {e}")),
         }
     }
@@ -255,7 +324,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     /// A server on this machine for one file: each connection is served
     /// `cut` bytes at most and closed; the Range asked for is kept

@@ -34,6 +34,7 @@ WALKED = {
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-translate": ["translate"],
+    "commonty-app-translation": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],

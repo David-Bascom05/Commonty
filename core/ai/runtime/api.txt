@@ -64,6 +64,7 @@ crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub e
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Read { messages: Vec<Message>, limits: Limits }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Speak { text: String, voice: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Transcribe { pcm: Vec<f32>, languages: Vec<String>, context: Vec<String>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Write { before: String, words: String, after: String, max_output: u32 }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Image { mime: String, data: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Text { text: String }

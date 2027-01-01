@@ -64,6 +64,7 @@ native! {
     fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
     fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
     fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Tells, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_llama_write(l: *mut Raw, before: *const c_char, words: *const c_char, n_words: c_int, after: *const c_char, max_new: c_int, said: Tells, to: *mut c_void) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
@@ -741,6 +742,25 @@ impl Llama {
             _ => return Err(Error::Engine),
         };
         Ok(Answered { ended, prompt: done.prompt as u32, reused: done.reused as u32, output: done.output as u32 })
+    }
+
+    /// What a model that is no chat (a translator) writes after `before`, `words` and `after`, always the likeliest.
+    /// `before` and `after` are the program's own, with the model's marks in them; `words` are a person's, in which a
+    /// mark spelled out is only words. The model keeps `before` for the next call, and nothing of `words`.
+    /// `out` is told first how many tokens `words` and `after` are. `Error::Audio`: they are too long for the context.
+    pub fn write(&mut self, before: &str, words: &str, after: &str, max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Ended, Error> {
+        let own = |s: &str| CString::new(s).map_err(|_| Error::Language);
+        let (before, after) = (own(before)?, own(after)?);
+        let mut teller = Teller { out, part: Vec::new(), chose: &mut |_| {}, choosing: Choosing::default() };
+        // SAFETY: every pointer lives until the call returns, `words` goes with its length, and `said` is called on this thread, only during it.
+        let rc = unsafe { ce_llama_write(self.raw, before.as_ptr(), words.as_ptr().cast(), words.len() as c_int, after.as_ptr(), max_new.min(self.n_ctx) as c_int, said, (&raw mut teller).cast()) };
+        match rc {
+            0 => Ok(Ended::Whole),
+            1 => Ok(Ended::Limit),
+            2 => Ok(Ended::Stopped),
+            -2 => Err(Error::Audio),
+            _ => Err(Error::Engine),
+        }
     }
 
     /// Nothing of any conversation is left in the model's memory.

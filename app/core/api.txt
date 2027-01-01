@@ -971,6 +971,7 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_leaks: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_minutes: u32
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub previews: std::collections::BTreeMap<String, bool>
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub reads: String
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub services: Option<Vec<String>>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub space: Option<String>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub terminal_here: bool

@@ -68,6 +68,7 @@ pub const COMMANDS: &[&str] = &[
     "files",
     "tv",
     "translate",
+    "translation",
     "here",
 ];
 

@@ -233,8 +233,28 @@ impl Backend for Ggml {
                 };
                 Ok(Done { usage: Usage { prompt: a.prompt, output: a.output }, finish })
             }
+            (Job::Write { before, words, after, max_output }, Loaded::Llama(l)) => {
+                let mut usage = Usage::default();
+                let mut told = |t: Told<'_>| match t {
+                    Told::Read(_, all) => {
+                        usage.prompt = all;
+                        true
+                    }
+                    Told::Text(t) => t.is_empty() || out(Event::Text { text: t.to_string() }) == Flow::Go,
+                };
+                let ended = l.write(before, words, after, *max_output as usize, &mut told).map_err(|e| match e {
+                    crate::Error::Audio => Error::TooLong,
+                    e => Error::Engine(e.to_string()),
+                })?;
+                let finish = match ended {
+                    Ended::Whole => Finish::Stop,
+                    Ended::Limit => Finish::Length,
+                    Ended::Stopped => Finish::Stopped,
+                };
+                Ok(Done { usage, finish })
+            }
             (Job::Transcribe { .. }, _) => Err(Error::Unsupported("speech to text on this model")),
-            (Job::Generate { .. } | Job::Read { .. }, _) => Err(Error::Unsupported("chat on this model")),
+            (Job::Generate { .. } | Job::Read { .. } | Job::Write { .. }, _) => Err(Error::Unsupported("chat on this model")),
             (Job::Embed { .. }, _) => Err(Error::Unsupported("embeddings")),
             (Job::Speak { .. }, _) => Err(Error::Unsupported("speaking")),
         }

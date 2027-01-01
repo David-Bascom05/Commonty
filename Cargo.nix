@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-translation" = rec {
+      packageId = "commonty-app-translation";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-translation";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-updater" = rec {
       packageId = "commonty-app-updater";
       build = internal.buildRustCrateWithFeatures {
@@ -6609,6 +6619,10 @@ rec {
             packageId = "commonty-app-translate";
           }
           {
+            name = "commonty-app-translation";
+            packageId = "commonty-app-translation";
+          }
+          {
             name = "commonty-app-updater";
             packageId = "commonty-app-updater";
           }
@@ -9278,6 +9292,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-translation";
+            packageId = "commonty-app-translation";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -9289,6 +9307,69 @@ rec {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            features = [ "stand-in" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+        features = {
+          "stand-in" = [ "commonty-translate/stand-in" ];
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
+      };
+      "commonty-app-translation" = rec {
+        crateName = "commonty-app-translation";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/translation; };
+        libName = "commonty_app_translation";
+        dependencies = [
+          {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
           }
           {
             name = "serde_json";
@@ -9325,10 +9406,7 @@ rec {
             packageId = "tempfile";
           }
         ];
-        features = {
-          "stand-in" = [ "commonty-translate/stand-in" ];
-        };
-        resolvedDefaultFeatures = [ "stand-in" ];
+
       };
       "commonty-app-updater" = rec {
         crateName = "commonty-app-updater";

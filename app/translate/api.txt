@@ -13,7 +13,6 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub told: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub yours: Lang
 crate: impl Default for Choices
-crate: impl Download
 crate: impl Drop for Mine
 crate: impl Drop for Unbegun
 crate: impl OfSitting for Mine
@@ -32,6 +31,7 @@ crate: impl Translate :: pub fn playing(&self, out: Out, on: bool)
 crate: impl Translate :: pub fn running(&self) -> bool
 crate: impl Translate :: pub fn said(&self, id: u64)
 crate: impl Translate :: pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String>
+crate: impl Translate :: pub fn sharing(mut self, (engine, download): (Arc<One>, Arc<Download>)) -> Translate
 crate: impl Translate :: pub fn start(self: &Arc<Self>) -> Result<(), String>
 crate: impl Translate :: pub fn stop(&self)
 crate: impl Translate :: pub fn text(&self) -> Option<String>
@@ -40,7 +40,6 @@ crate: pub const MEMORY: u64
 crate: pub const TEXT_SIZES: u8
 crate: pub fn of(sitting: &Sitting, make: impl FnOnce() -> Arc<Translate>) -> Option<Arc<Translate>>
 crate: pub fn register()
-crate: pub mod models
 crate: pub mod talk
 crate: pub mod voice
 crate: pub struct Translate
@@ -56,40 +55,11 @@ crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commo
 crate: pub trait Host: Send + Sync :: fn used(&self)
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
+crate: pub use commonty_app_translation::files as models
 crate::mic: impl Host for Phone
 crate::mic: impl Told for Translate
 crate::mic: impl Voice for Phone
-crate::mic: pub fn translator(dir: PathBuf, device: Device) -> Arc<Translate>
-crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest
-crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub address: String
-crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub files: Vec<File>
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Asked
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Failed(String)
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Full(u64)
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Metered
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Offline
-crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Wrong
-crate::models: impl Fetch<'_>
-crate::models: impl Fetch<'_> :: pub fn run(&self) -> Result<(), Stopped>
-crate::models: impl Manifest
-crate::models: impl Manifest :: pub fn here(&self, dir: &Path) -> u64
-crate::models: impl Manifest :: pub fn listed(&self) -> bool
-crate::models: impl Manifest :: pub fn published(&self) -> bool
-crate::models: impl Manifest :: pub fn ready(&self, dir: &Path) -> bool
-crate::models: impl Manifest :: pub fn size(&self) -> u64
-crate::models: impl Stopped
-crate::models: impl Stopped :: pub fn waits(&self) -> bool
-crate::models: impl Stopped :: pub fn words(&self) -> Option<String>
-crate::models: pub const ADDRESS: &str
-crate::models: pub fn shipped() -> Manifest
-crate::models: pub fn take(manifest: &Manifest, dir: &Path) -> Result<(), String>
-crate::models: pub struct Fetch<'a>
-crate::models: pub struct Fetch<'a> :: pub cancel: &'a AtomicBool
-crate::models: pub struct Fetch<'a> :: pub dir: &'a Path
-crate::models: pub struct Fetch<'a> :: pub got: &'a AtomicU64
-crate::models: pub struct Fetch<'a> :: pub manifest: &'a Manifest
-crate::models: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
+crate::mic: pub fn translator(dir: PathBuf, device: Device, shared: Shared) -> Arc<Translate>
 crate::selftest: pub fn run(dir: PathBuf)
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side
 crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side :: Theirs
@@ -115,26 +85,6 @@ crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
 crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
 crate::talk: impl Talk :: pub fn text(&self) -> String
 crate::talk: pub const MOST: usize
-crate::typed: #[derive(Default)] pub struct Typed
-crate::typed: #[derive(Default)] pub struct Typed :: pub error: Option<String>
-crate::typed: #[derive(Default)] pub struct Typed :: pub working: bool
-crate::typed: impl Drop for Next
-crate::typed: impl Typed
-crate::typed: impl Typed :: pub fn clear(&mut self)
-crate::typed: impl Typed :: pub fn drafted(&mut self, of: u64, made: &str) -> bool
-crate::typed: impl Typed :: pub fn failed(&mut self, of: u64, why: String)
-crate::typed: impl Typed :: pub fn made(&mut self, next: &Next, made: String)
-crate::typed: impl Typed :: pub fn next(&mut self) -> Option<Next>
-crate::typed: impl Typed :: pub fn said(&self) -> (String, String)
-crate::typed: impl Typed :: pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool
-crate::typed: impl Typed :: pub fn text(&self) -> &str
-crate::typed: impl Typed :: pub fn to(&self) -> Option<&'static Tongue>
-crate::typed: pub const MOST: usize
-crate::typed: pub struct Next
-crate::typed: pub struct Next :: pub at: usize
-crate::typed: pub struct Next :: pub of: u64
-crate::typed: pub struct Next :: pub text: String
-crate::typed: pub struct Next :: pub to: &'static Tongue
 crate::unsaid: pub fn said(text: &str, lang: Lang) -> String
 crate::unsaid: pub fn something(text: &str) -> bool
 crate::voice: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Out

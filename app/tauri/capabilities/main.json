@@ -63,6 +63,7 @@
     "allow-files",
     "allow-tv",
     "allow-translate",
+    "allow-translation",
     "allow-here"
   ]
 }

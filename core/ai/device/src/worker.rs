@@ -36,7 +36,8 @@ const MOST_START: usize = 512 << 20;
 #[derive(Serialize, Deserialize)]
 enum Ask {
     Hardware,
-    Load { sha256: String, path: PathBuf, gpu: bool },
+    /// `context`: its memory in tokens; 0: a chat's
+    Load { sha256: String, path: PathBuf, gpu: bool, context: u32 },
     /// what was read of a start, in as many bytes after this line
     Start(usize),
     Run(Job),
@@ -121,8 +122,8 @@ fn next<T: serde::de::DeserializeOwned>(r: &mut impl BufRead, start: impl Fn(&T)
     Some((m, bytes))
 }
 
-fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool) -> Result<bool, String> {
-    let spec = |layers, context| LoadSpec { sha256: sha256.clone(), context, slots: 1, gpu_layers: Some(layers), cpu_moe: 0, threads: models::cores() };
+fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool, most: u32) -> Result<bool, String> {
+    let spec = |layers, context| LoadSpec { sha256: sha256.clone(), context: if most > 0 { most } else { context }, slots: 1, gpu_layers: Some(layers), cpu_moe: 0, threads: models::cores() };
     // a card whose memory something else took: the processor answers instead
     if gpu && engine.load(&spec(999, 16_384), path, None).is_ok() {
         return Ok(true);
@@ -211,7 +212,7 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
     for (ask, bytes) in asks {
         let answer = match ask {
             Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
-            Ask::Load { sha256, path, gpu } => load(&engine, sha256, &path, gpu).map_or_else(Answer::Failed, Answer::Loaded),
+            Ask::Load { sha256, path, gpu, context } => load(&engine, sha256, &path, gpu, context).map_or_else(Answer::Failed, Answer::Loaded),
             Ask::Run(job) => {
                 let done = engine.run(&job, &mut |e| {
                     let told = send(out, &Answer::Event(e)).is_ok();
@@ -433,12 +434,17 @@ impl Turn<'_> {
     /// The model `sha256` at `path` (a checked file), loaded unless it is
     /// already; whether it is on the GPU
     pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String> {
+        self.load_for(sha256, path, gpu, 0)
+    }
+
+    /// `load` with a memory of `context` tokens, for a model that is no chat; 0: a chat's
+    pub fn load_for(&self, sha256: &str, path: &Path, gpu: bool, context: u32) -> Result<bool, String> {
         self.with(|l| {
             if let Some((_, on)) = l.model.as_ref().filter(|m| m.0 == sha256) {
                 return Ok(*on);
             }
             l.model = None;
-            send(&mut l.stdin, &Ask::Load { sha256: sha256.into(), path: path.into(), gpu }).map_err(|e| e.to_string())?;
+            send(&mut l.stdin, &Ask::Load { sha256: sha256.into(), path: path.into(), gpu, context }).map_err(|e| e.to_string())?;
             match l.wait(LOADING)? {
                 Answer::Loaded(on) => {
                     if let Some(s) = self.worker.start.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.sha256 == sha256 && s.gpu == on) {
