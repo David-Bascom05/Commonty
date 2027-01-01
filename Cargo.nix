@@ -12478,6 +12478,10 @@ rec {
             name = "rustybuzz";
             packageId = "rustybuzz";
           }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
         ];
         devDependencies = [
           {
@@ -12493,10 +12497,6 @@ rec {
           {
             name = "jpeg-encoder";
             packageId = "jpeg-encoder";
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
           }
           {
             name = "sha2";

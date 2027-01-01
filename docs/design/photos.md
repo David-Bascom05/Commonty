@@ -655,6 +655,39 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
+### Saving an edit: the spec
+
+Decided with David 2027-01-01, not built. It goes before what Editing says of an edit being
+kept on the photo itself.
+
+- **An edit always saves a copy.** The photo that was opened stays as it was, in the
+  library and wherever it is shared. Save makes a new photo beside it, with its date, place,
+  caption and people.
+- The copy and its original show as one in the timeline, the copy on top (Similar photos); opened,
+  both are there.
+- **The copy can be opened and changed again**: it keeps what was done (the recipe) and which
+  original it came from. Editing a copy again changes that copy, as its original is safe
+  beside it; "Save as another" makes one more.
+- In the library a copy costs almost nothing: the recipe and its small pictures, the original's
+  bytes used and not copied. Deleting the original for good while a copy needs it writes the
+  copy out as a file of its own first.
+- **What is shared of a copy is a picture drawn with the edit**, a file of its own, full size.
+  Neither the original, nor the recipe, nor anything cut away or covered is in it or within
+  reach of who gets it.
+- **Where to save is asked before saving, when the photo is in an album or shared**, in the save
+  button's own menu, with what is likely chosen already:
+  - **To the album** (named; each, when it is in more than one), and so **to the same people**,
+    who are shown.
+  - **Only to my library.** Nobody else sees that there is a copy.
+  For a photo in no album and shared with nobody, Save just saves.
+- The same for many photos at once: asked once, for all of them.
+- For agents: `photos.edit` gives back the new photo's id; `to: library | album:<id>`, which is the
+  library when not said. A program saves to a shared album only if it may add there.
+
+Threats, each with a test: a member with everything their device holds gets neither the original
+nor what is under a cover, a blur or a crop; a save to the library tells no album; a crash while
+saving leaves the original and either a whole copy or none.
+
 ### Crop: the spec
 
 Decided with David 2027-01-01, not built. What Crop does today (above) stays;
@@ -1141,6 +1174,116 @@ Threats, each with a test: a place the album does not show is in nothing that le
 device, the file's own details included; two devices correcting one photo apart
 give the same date on both, and neither the original nor the earlier date is lost.
 
+## Live Photos and motion photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **One photo, never two.** An iPhone's picture and its film are joined when they come in,
+  by the mark Apple puts in both, from phone backup and every import; those already
+  in the library are joined too. A Pixel's and a Samsung's film inside the picture is
+  found. Sharing, hiding, Trash, restoring, albums, dates and export take both.
+- **It plays** under the pointer on a computer and while held on a phone, without sound. In the
+  full-size view there is a button to play it and one for its sound, which begins off.
+- **Another moment as the photo**: any frame of the film. The page says when it is smaller
+  than the picture, which stays and can be had back.
+- **Loop, bounce, long exposure** are edits, kept as settings; trimming the film too.
+- **Saved as** a video, a GIF, a still, or the originals as they came.
+- **When it is shared** the person chooses: with sound, without, or the still alone. What was
+  left out is not in the file that goes, nor within reach of who gets it.
+- An edit of the picture (crop, light, a cover or a blur) holds for the film as well; what can't
+  be done to the film leaves it out of what is shared, and that is said.
+- It plays in collages and on the TV.
+- For agents: `photos.edit { motion: { frame, effect, trim, sound } }`, and `as` in
+  `photos.export`.
+
+Threats, each with a test: a cover on the picture never leaves what is under it in the film;
+a shared still has no film inside; two files with one mark that don't belong together
+stay two; a film that can't be read leaves the picture as it was.
+
+Done when a hundred real pairs from iPhones, Pixels and Samsungs come in as one each, and
+what is exported opens as a Live Photo or motion photo on the phone it came from.
+
+## Memories: the spec
+
+Decided with David 2027-01-01, not built.
+
+- A row at the top of Photos, there only on a day that has something worth seeing. **Only
+  inside Photos**: no notification, no badge, nothing on Home, and no setting for one.
+- Kinds: **on this day**; **trips** (days away from where the person mostly is); **events** (many
+  photos in few hours); **the best of** a month and a year; **then and now** (one place, years
+  apart). A trip shows its best twenty, not all four hundred.
+- Picked well: sharp, eyes open, different from each other; no screenshots, receipts or
+  documents; never Hidden or Trash, nor what others put in shared albums.
+- Opened, it is a quiet slideshow that stops at a touch. It can become an album, a collage
+  or a short video, with music of the person's own or from a small free set.
+- **Never again**: a day, a stretch of time or a place, in one press, for good and on all
+  devices; the list of these is in Settings, to take back. A person too, once there are people.
+- Made on the device and simply on; seen on one device is seen on all.
+- For agents and Monty: `photos.memories`, `commonty photos memories`; "make a video of our
+  summer".
+
+Threats, each with a test: a day or place put away comes back in no kind, on no device; a
+photo hidden or deleted leaves a memory at once, and a video is not made with it.
+
+## Settings of Photos: the spec
+
+Decided with David 2027-01-01, not built: whatever Photos does by itself has a switch.
+
+- In Photos' own settings, each a line with a switch and no explanation beyond its name:
+  each kind of memory and the row as a whole, search by what is in photos, Live Photos
+  playing by themselves, Check dates, similar photos as one. What is added later and works by
+  itself comes with its switch.
+- All are on at first. Off means it is gone from the pages and does no work, and what it had
+  worked out is deleted; on again makes it anew. They hold for all the person's devices.
+
+## Similar photos and comparing: the spec
+
+Decided with David 2027-01-01, not built. The rule of Duplicates stands: **nothing is ever
+deleted, merged or put in Trash by itself.** The person approves, one by one or many at once.
+
+**In the timeline**
+- Shots of one moment show as one with a small count, from the start; a switch in Photos'
+  settings shows them all. Opened, they are all there, and another can be put on top.
+- Only real series: taken within seconds of each other and alike. Two photos of one beach are
+  two. A photo can be taken out of a series or put in by hand, and that stays.
+- The best is on top: sharp, eyes open, faces turned here, nobody cut. A favourite or an
+  edited one always wins.
+- A series is a way of showing. Albums, sharing, search and export deal with each photo; what
+  is done to a closed series asks nothing and does it to all, and its count says so.
+
+**Comparing** is a page of its own, for any photos: from a series, from Clean up, or from two or
+more that are selected.
+- Two to four side by side, or one large with the rest in a strip. **Zoom and moving go together**,
+  so that the same face is seen in each at 100%; one can be moved by itself.
+- A press blinks between two in the same place. What differs is said: time, size, sharpness,
+  camera, edited, in which albums. Faces of each in a row, large, to see eyes and smiles.
+- **Keep or not by one key or a swipe**, then the next; undo goes back step by step. Keep all,
+  keep the best, decide later. Hundreds can be gone through without the mouse, and by thumb.
+
+**Clean up**: copies (the same picture smaller or saved again), series, blurred ones, screenshots,
+very large videos. Each with how much space it takes.
+- **In batches**: a long list of groups, the one to keep marked in each and everything else
+  faded; any can be changed by a press. "Approve 48 groups" says how many photos and how much
+  space, and does it in one step to undo. Groups the app is less sure of are kept apart and are
+  not in an approval of all until they are looked at.
+- What is not kept goes to **Trash**, with its usual days. Favourites, edited ones, those in an
+  album, and those shared are never marked to go, only by hand. What the kept one lacks (a date, a
+  place, a caption, albums) is offered to it first.
+- A copy is the kept one's twin only when the picture is the same. The better original is kept:
+  more pixels, less pressed, its own details inside.
+
+**For agents and Monty**: `photos.similar` lists the groups and why; `commonty photos similar`,
+`commonty photos compare`. A program can propose what to keep; the approval is the person's, in
+Photos. A program's own move to Trash stays risky as it is.
+
+Threats, each with a test: no path puts a photo in Trash without an approval that showed it; a
+group that changed since it was shown is not in the approval; an approval on two devices at
+once never takes every photo of a group; Hidden ones are in no group.
+
+**Done when** 100 series are gone through in five minutes by keys, moving between shots answers
+within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
+by hand the best is one the person would have kept in nine of ten.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
@@ -1310,10 +1453,12 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
+photos.edit    { id, was?, preview?, <tool>: {...} }                       its tools by name; preview gives the picture and saves nothing
 photos.exportAll                                                           asks every time
 ```
 
-- Scope, chosen in the question: "Read" or "Read and add", over "Whole
+- Scope, chosen in the question: "Read" or "Read and add", with "Edit photos"
+  or without, over "Whole
   library" or "These albums" (picked in the question). A program given
   albums sees only those albums' photos, in list, get and export; one given
   Read never imports, adds or removes. Hidden is never reachable by a
