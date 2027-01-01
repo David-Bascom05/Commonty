@@ -25,6 +25,7 @@ import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { memoriesRow, photoMemory } from "./memories.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -479,6 +480,7 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
+  settings: "photosSettings",
   ...searched,
   render(p) {
     if (inOrg()) {
@@ -574,7 +576,8 @@ export const photos = {
       cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
       tile = Math.floor((w - GAP * (cols - 1)) / cols);
       layout = [];
-      let y = 0;
+      let y = memories?.high() ?? 0;
+      if (y) sizer.prepend(memories.el); else memories?.el.remove();
       for (const m of summary) {
         layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
         y += HEAD;
@@ -595,6 +598,13 @@ export const photos = {
       anew = true;
       draw();
     }
+    // above the newest month (memories.js); what the person looks at stays
+    // where it is when the row comes or goes
+    const memories = view === "timeline" ? memoriesRow((by) => {
+      if (left || !layout.length) return;
+      goTo = scroller.scrollTop ? Math.max(0, scroller.scrollTop + by) : 0;
+      build();
+    }) : null;
     const phoneish = () => scroller.clientWidth < 600;
 
     function find(y) {
@@ -920,11 +930,13 @@ export const photos = {
     function choose(search) { field().value = search; field().focus(); look(search); }
     header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
+    memories?.read();
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
     photos.changed = (services) => {
       if (!services.includes("photos") || left) return;
       forgetMonths();
+      memories?.read();
       const top = scroller.scrollTop;
       again = setTimeout(() => {
         invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
@@ -1274,4 +1286,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap, photoMemory };

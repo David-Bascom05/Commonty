@@ -15,11 +15,13 @@ crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_locked
+crate: pub mod photos_memories
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_switches
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -231,6 +233,21 @@ crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<V
 crate::photos_locked: pub trait PhotosLockedExt
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
+crate::photos_memories: #[derive(Default)] pub struct Looking(AtomicBool)
+crate::photos_memories: impl Drop for Done<'_>
+crate::photos_memories: pub const MOST: usize
+crate::photos_memories: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_memories: pub fn between(device: &Device, from: i64, to: i64, most: usize) -> Result<Vec<[u8; 32]>, String>
+crate::photos_memories: pub fn day(text: &str) -> Result<i64, String>
+crate::photos_memories: pub fn day_text(day: i64) -> String
+crate::photos_memories: pub fn days_named(from: i64, to: i64) -> String
+crate::photos_memories: pub fn forget(device: &Device) -> Result<(), String>
+crate::photos_memories: pub fn gone(lib: &Photos, id: &[u8; 32]) -> Result<(), String>
+crate::photos_memories: pub fn look(shared: &Shared, go: impl Fn() -> bool) -> Result<(), String>
+crate::photos_memories: pub fn named(m: &Memory, today: i64) -> (String, String)
+crate::photos_memories: pub fn pass(device: &Device, lib: &Shared, one: &Looking)
+crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Memory>, String>
+crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -286,6 +303,9 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
+crate::photos_switches: pub fn tidy(device: &Device)
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
