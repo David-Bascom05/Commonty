@@ -1,4 +1,4 @@
-//! An edited photo in a shared album (photos.md), on the test family: what its
+//! An edited photo in a shared album (photos-shared-albums.md), on the test family: what its
 //! members get, what they never can, and a save that stops half way.
 use crate::e2e_family::Family;
 use crate::photos_albums::{parse, PhotosAlbumsExt};

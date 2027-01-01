@@ -1,4 +1,4 @@
-//! Edited photos in shared albums (docs/design/photos.md, An edited photo in
+//! Edited photos in shared albums (docs/design/photos-shared-albums.md, An edited photo in
 //! an album): an album takes a picture drawn with the edit, a file of its own,
 //! and nothing of the original is in it or within its members' reach. The
 //! record is commonty_photos_store::drawn.
