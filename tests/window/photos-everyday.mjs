@@ -765,6 +765,7 @@ parts.facts = async () => {
     const cols = await p.run("new Set([...document.querySelectorAll('.ph-facts-part')].map((c) => Math.round(c.getBoundingClientRect().left))).size");
     hold(cols === (size.coarse ? 1 : 3), `${cols} columns`);
     hold(await p.run("document.querySelector('.ph-viewer').scrollWidth <= innerWidth"), "as wide as the window");
+    await p.settles("document.querySelector('.ph-little[data-drawn] canvas')?.clientHeight > 100", "the small map has its room");
     await p.picture("facts");
     await p.run("[...document.querySelectorAll('.ph-in button')].find((b) => b.textContent === 'On the hills').click()");
     await p.settles("!document.querySelector('.ph-viewer')", "to the album");

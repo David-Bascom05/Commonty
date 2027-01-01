@@ -102,7 +102,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return changed({ changed: did, error: null, undo: word });
     },
     undo: (a) => { const { back: [what, on = true], ids } = undos.get(a.of); undos.delete(a.of); return changed({ changed: ids.filter((i) => DO[what](byId.get(i), on)), error: null, undo: null }); },
-    places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
+    places: () => [], mapStatus: () => ({ planet: false }), emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
