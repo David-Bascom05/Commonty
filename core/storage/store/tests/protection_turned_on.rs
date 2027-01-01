@@ -1,6 +1,7 @@
 //! Home-loss protection turned on (src/protection.rs) for boxes that stored
 //! without it: what they hold is taken into retention where it lies, the
-//! account becomes protected, and every file from before still opens
+//! account becomes protected, every file from before still opens, and what
+//! waited to be sent is sent
 #![cfg(all(unix, feature = "home-loss-protection"))]
 use commonty_storage::boxes::{atomic_write, DirStore, MemStore, PieceStore};
 use commonty_storage::client::Client;
@@ -48,6 +49,9 @@ fn boxes_with_data_from_before_become_protected() {
     c.delete("f1").unwrap();
     c.sync().unwrap();
     assert!(!c.protection_status().established && !c.account().protected());
+    // a change made on the way that no box has yet
+    c.put("f2", b"unsent").unwrap();
+    c.put("unsent", &data(20_000, 50)).unwrap();
     // the same files on a disk, as the release without it left them
     let mut boxes = Vec::new();
     for (i, b) in plain.iter().enumerate() {
@@ -85,7 +89,9 @@ fn boxes_with_data_from_before_become_protected() {
         }
     }
     assert_eq!(c.get("f0").unwrap(), b"replaced");
-    for i in 2..8 {
+    assert_eq!(c.get("f2").unwrap(), b"unsent");
+    assert_eq!(c.get("unsent").unwrap(), data(20_000, 50));
+    for i in 3..8 {
         assert_eq!(c.get(&format!("f{i}")).unwrap(), data(20_000, i));
     }
     assert_eq!(c.get("after").unwrap(), data(20_000, 99));

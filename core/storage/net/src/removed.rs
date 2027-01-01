@@ -173,13 +173,12 @@ impl Removed {
 /// noted as erased only once nothing is left.
 pub fn erase_space(store: &dyn PieceStore, owner: &Key) -> io::Result<usize> {
     if commonty_storage::protection::ON {
-        // An account removal or elapsed local grace is not evidence that every
-        // recovery dependency has completed the mandatory retention period.
-        // Until the independently verified expiry protocol is implemented,
-        // retain the files and report blocked reclamation, never bytes freed.
+        // The retention service holds the files and erases them itself, once it
+        // has seen the account's end and 90 signed days (closed.rs,
+        // erase_ended): never on this process's word.
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "retention blocks account erasure: no verified retirement/expiry evidence",
+            "an account's space is the retention service's to erase",
         ));
     }
     let space = owner_prefix(owner);
@@ -631,6 +630,14 @@ impl UsersLog {
             let i = commonty_accounts_core::signin::find(&st.signin, &c.account)?;
             Some(crate::closed::Closed { storage: st.signin.accounts[i].storage, index, expired })
         }).collect())
+    }
+
+    /// Every account that ended for good or may: the closed, and the removed
+    /// whose purge the log holds, which count from when they are first seen
+    pub fn ended(&self) -> Result<Vec<crate::closed::Closed>, String> {
+        let mut all = self.closures()?;
+        all.extend(self.purges()?.into_iter().map(|p| crate::closed::Closed { storage: p.storage, index: u64::MAX, expired: true }));
+        Ok(all)
     }
 
     pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {

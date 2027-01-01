@@ -15,11 +15,11 @@
 //! erase nothing: the space waits. A restore before the expiry leaves the
 //! close's note inert; a later close starts its own.
 //!
-//! With home-loss protection (storage-retention-protocol.md, storage's
-//! protection.rs) both holding is still not
-//! enough: the retention authority holds the files, and erasing an account
-//! waits for verified retirement evidence, as a removed member's does
-//! (removed.rs). Until then a due close is reported, never erased.
+//! With home-loss protection (storage's protection.rs) the retention service
+//! holds the files and its root custodian the snapshots. Each goes by both by
+//! itself, with its own copy of the log and its own 90 days, and takes away
+//! what is its own (`watch`; storage's closing.rs, retention/custodian.rs): the
+//! piece server erases nothing, and neither takes another's word.
 use crate::wire::{hex, unhex32, Key};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::time_evidence::{self as time, Evidence, Policy};
@@ -133,9 +133,15 @@ impl Closures {
 
     /// One pass over what the checked log says is closed (`closed`, the
     /// whole list): new closes noted and their start asked for; an expired
-    /// one erased from `store` once its signed 90 days are over, or refused
-    /// erasure while retention holds it (the module's note). How many files went.
+    /// one erased from `store` once its signed 90 days are over. With
+    /// home-loss protection that is refused: it is the retention service's
+    /// (the module's note). How many files went.
     pub fn pass(&self, store: &dyn PieceStore, closed: &[Closed]) -> io::Result<usize> {
+        self.pass_with(closed, &mut |owner| crate::removed::erase_space(store, owner))
+    }
+
+    /// The same, and `erase` takes the space away
+    pub fn pass_with(&self, closed: &[Closed], erase: &mut dyn FnMut(&Key) -> io::Result<usize>) -> io::Result<usize> {
         let mut notes = self.notes.lock().unwrap_or_else(|e| e.into_inner());
         // a close no longer in the log as closed or expired was restored:
         // its note goes (a later close is a new one)
@@ -199,7 +205,7 @@ impl Closures {
             if now.lower < from.saturating_add(CLOSE_SECONDS) {
                 continue;
             }
-            gone += crate::removed::erase_space(store, &c.storage)?;
+            gone += erase(&c.storage)?;
             if let Some(n) = notes.get_mut(&k) {
                 n.erased = true;
             }
@@ -207,6 +213,35 @@ impl Closures {
         }
         Ok(gone)
     }
+}
+
+/// Erases what ended by the log from one disk of the retention service, once
+/// signed time says that its 90 days are over here. Counted among its own
+/// records, where the piece server cannot write.
+#[cfg(target_os = "linux")]
+pub fn erase_ended(store: &commonty_storage::boxes::DirStore, ended: &[Closed], policy: Policy, time: Box<dyn TimeSource>) -> io::Result<usize> {
+    let closures = Closures::load(&store.root().join(".retained-v1"), policy, time)?;
+    // between turns whoever is served goes first
+    let gone = closures.pass_with(ended, &mut |owner| commonty_storage::closing::erase(store, owner, &mut || std::thread::sleep(std::time::Duration::from_millis(5))))?;
+    if gone > 0 {
+        eprintln!("closed: a closed account's space erased, {gone} files");
+    }
+    Ok(gone)
+}
+
+/// How often the retention service and its custodian read the log for this
+const WATCH: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// Every account that ended, by the log read through `log`, given to `pass`
+/// for as long as the process runs
+pub fn watch(log: crate::removed::UsersLog, pass: impl Fn(&[Closed]) + Send + 'static) {
+    std::thread::spawn(move || loop {
+        match log.ended() {
+            Ok(ended) => pass(&ended),
+            Err(e) => eprintln!("closed: the users log, not read: {e}"),
+        }
+        std::thread::sleep(WATCH);
+    });
 }
 
 #[cfg(test)]
@@ -260,11 +295,25 @@ mod tests {
         let r = c.pass(&disk, &[expired]);
         assert!(dir.path().join(owner_prefix(&KEPT)).join("pieces/ab/x.2-1.0").exists());
         if protection::ON {
-            // retention still keeps every byte until verified retirement
-            // evidence exists (as for a removed member)
-            assert!(r.unwrap_err().to_string().contains("retention blocks"));
+            // the piece server erases nothing; the retention service does,
+            // after the same log and 90 days of its own
+            assert!(r.unwrap_err().to_string().contains("retention service"));
             assert!(dir.path().join(owner_prefix(&GONE)).join("pieces/ab/x.2-1.0").exists());
             assert_eq!(fs::read_dir(dir.path().join("incoming")).unwrap().count(), 2);
+            #[cfg(target_os = "linux")]
+            {
+                let pass = |ended: &[Closed]| erase_ended(&disk, ended, fake::policy(40), Box::new(Clock(t.clone(), 40))).unwrap();
+                let there = || dir.path().join(owner_prefix(&GONE)).exists();
+                assert_eq!(pass(&[expired]), 0, "its own ninety days start now");
+                t.store(1_000_003 + 2 * CLOSE_SECONDS, Ordering::SeqCst);
+                assert!(pass(&[expired]) == 0 && there());
+                t.store(1_000_005 + 2 * CLOSE_SECONDS, Ordering::SeqCst);
+                assert!(pass(&[closed]) == 0 && there(), "still to be restored");
+                assert!(pass(&[expired]) >= 2 && !there());
+                assert_eq!(disk.list("incoming/").unwrap().len(), 1, "the other owner's waits on");
+                assert!(dir.path().join(owner_prefix(&KEPT)).join("pieces/ab/x.2-1.0").exists());
+                assert_eq!(pass(&[expired]), 0, "once");
+            }
         } else {
             assert_eq!(r.unwrap(), 2, "its piece, and the one that waited for a record");
             assert_eq!(disk.list(&owner_prefix(&GONE)).unwrap(), Vec::<String>::new());
@@ -322,6 +371,6 @@ mod tests {
         t.store(5_000_000 + CLOSE_SECONDS, Ordering::SeqCst);
         assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0);
         t.store(5_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert_eq!(c.pass(&disk, &[expired]).is_err(), protection::ON, "due now (and kept by retention)");
+        assert_eq!(c.pass(&disk, &[expired]).is_err(), protection::ON, "due now (and left to the retention service)");
     }
 }

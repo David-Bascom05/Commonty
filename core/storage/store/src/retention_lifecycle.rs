@@ -91,6 +91,9 @@ fn ensure_successor_index(root:&Path)->io::Result<()> {
     retention::sync_parents(root,&root.join(".retained-v1"))
 }
 fn intent(name:&str,digest:&str)->String {format!(".retained-v1/delete-intents/{}/{digest}",key(name))}
+// the folder of a name's delete intents
+#[cfg(target_os="linux")]
+pub(crate) fn intent_key(name:&str)->String {key(name)}
 fn validate_digest(digest:&str)->io::Result<[u8;32]> {
     hex::decode(digest).map_err(bad)?.try_into().map_err(|_|bad("invalid retained digest"))
 }
@@ -752,9 +755,13 @@ pub trait SnapshotMemo {
     fn flush(&mut self)->io::Result<()>{Ok(())}
 }
 #[derive(Default)]
-pub struct SnapshotVerifier {verified:std::collections::BTreeSet<(std::path::PathBuf,String)>,bytes:usize,memo:Option<Box<dyn SnapshotMemo>>}
+pub struct SnapshotVerifier {closed:std::collections::BTreeSet<[u8;32]>,verified:std::collections::BTreeSet<(std::path::PathBuf,String)>,bytes:usize,memo:Option<Box<dyn SnapshotMemo>>}
 impl SnapshotVerifier {
     fn audit_pins(&mut self,root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<retention::PinEvidence>{if let Some(memo)=&mut self.memo{if let Some(evidence)=memo.audit_pins(root,names,pace)?{return Ok(evidence);}}retention::audit_pins(root,names,pace)}
+    /// Accounts the caller itself saw end and wait out their 90 days: nothing of
+    /// theirs holds a snapshot back.
+    pub fn with_closed(mut self,closed:std::collections::BTreeSet<[u8;32]>)->Self {self.closed=closed;self}
+    fn ended(&self,name:&str)->bool {self.closed.iter().any(|owner|crate::boxes::belongs(name,owner))}
     pub fn with_memo(memo:Box<dyn SnapshotMemo>)->Self{Self{memo:Some(memo),..Self::default()}}
     pub fn remember_verified(&mut self,path:&Path,digest:&str)->io::Result<()>{if let Some(memo)=&mut self.memo{memo.remember(path,digest)?;}Ok(())}
     pub fn flush(&mut self)->io::Result<()>{if let Some(memo)=&mut self.memo{memo.flush()?;}Ok(())}
@@ -821,9 +828,10 @@ pub fn snapshot_release_safe_paced(old:&Path,new:&Path,trusted_policies:&[time::
             if time::expired(&r,&nonce,&evidence)? {expired.insert((name.clone(),digest.clone()));}
         }
     }
-    let missing_names=old_versions.iter().filter(|v|!new_versions.contains(&(v.name.clone(),v.digest.clone()))).map(|v|v.name.clone()).collect();
+    let missing_names=old_versions.iter().filter(|v|!verifier.ended(&v.name) && !new_versions.contains(&(v.name.clone(),v.digest.clone()))).map(|v|v.name.clone()).collect();
     let pins=verifier.audit_pins(new,&missing_names,pace)?;
     for v in old_versions {
+        if verifier.ended(&v.name) {continue;}
         if new_versions.contains(&(v.name.clone(),v.digest.clone())) {
             // One valid immutable replacement is sufficient; rereading the
             // superseded archive cannot add protection once this is verified.
