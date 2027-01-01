@@ -180,3 +180,34 @@ fn a_tap_is_quick_once_the_photo_is_read() {
     println!("read {reading:?}, tap {:?}", t.elapsed());
     assert!(t.elapsed().as_secs() < 5);
 }
+
+// a finder that knows a thing is one tap wider than it first said
+struct Mends;
+impl commonty_photos_select::Reading for Mends {
+    fn find(&self, _: &Ask) -> Result<Vec<commonty_photos_select::Found>, Why> {
+        let mask = Mask::outline(100, 100, &square(0.1, 0.5))?;
+        Ok(vec![commonty_photos_select::Found { name: String::new(), sure: 1.0, mask }])
+    }
+    fn mend(&self, _: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why> {
+        // right of the middle it answers with another thing altogether
+        let (from, to) = match places { [_, (p, true)] if p.x < 0.7 => (0.1, 0.7), [.., (_, false)] => (0.1, 0.4), _ => (0.8, 0.9) };
+        Mask::outline(100, 100, &square(from, to)).map(Some)
+    }
+}
+fn square(a: f32, b: f32) -> Vec<Point> { [(a, a), (b, a), (b, b), (a, b)].map(|(x, y)| Point { x, y }).to_vec() }
+
+#[test]
+fn a_further_tap_puts_the_thing_right_and_never_changes_it_for_another() {
+    let wide = |s: &Selecting| (s.mask().part().sqrt() * 10.0).round();
+    let start = || { let mut s = Selecting::new("one", Picture::new(100, 100, vec![[0.5; 3]; 10_000]).unwrap()).unwrap(); s.ask(&Mends, Ask::Point(Point { x: 0.3, y: 0.3 }), How::New).unwrap(); s };
+    let mut s = start();
+    assert_eq!(wide(&s), 4.0);
+    s.ask(&Mends, Ask::Point(Point { x: 0.6, y: 0.6 }), How::Add).unwrap();
+    assert_eq!(wide(&s), 6.0);
+    s.ask(&Mends, Ask::Point(Point { x: 0.5, y: 0.5 }), How::Take).unwrap();
+    assert_eq!(wide(&s), 3.0);
+    // the finder left the thing for another: what is at the tap is added to it instead
+    let mut s = start();
+    s.ask(&Mends, Ask::Point(Point { x: 0.85, y: 0.85 }), How::Add).unwrap();
+    assert_eq!(wide(&s), 4.0);
+}

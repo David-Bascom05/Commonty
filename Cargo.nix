@@ -1083,6 +1083,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-look" = rec {
+      packageId = "commonty-photos-look";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-look";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-monty" = rec {
       packageId = "commonty-photos-monty";
       build = internal.buildRustCrateWithFeatures {
@@ -12383,6 +12393,40 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-photos-look" = rec {
+        crateName = "commonty-photos-look";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/look; };
+        libName = "commonty_photos_look";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 

@@ -49,6 +49,11 @@ pub fn vad_model() -> PathBuf {
     pinned("COMMONTY_TEST_VAD_MODEL", "ggml-silero-v5.1.2.bin", VAD_URL, VAD_SHA)
 }
 
+pub fn sam_model() -> PathBuf {
+    use commonty_ai_engine::sam;
+    pinned("COMMONTY_TEST_SAM_MODEL", "sam2.1_hiera_tiny.pt", sam::URL, sam::SHA256)
+}
+
 pub fn whisper_model() -> PathBuf {
     pinned("COMMONTY_TEST_WHISPER_MODEL", "ggml-tiny.en.bin", WHISPER_URL, WHISPER_SHA)
 }

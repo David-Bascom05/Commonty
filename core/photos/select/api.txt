@@ -43,6 +43,7 @@ crate::find: pub trait Finder: Send + Sync
 crate::find: pub trait Finder: Send + Sync :: fn read(&self, picture: &Picture) -> Result<Box<dyn Reading>, Why>
 crate::find: pub trait Reading: Send + Sync
 crate::find: pub trait Reading: Send + Sync :: fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why>
+crate::find: pub trait Reading: Send + Sync :: fn mend(&self, now: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why>
 crate::mask: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mask
 crate::mask: impl Mask
 crate::mask: impl Mask :: pub fn add(&mut self, other: &Mask) -> Result<(), Why>

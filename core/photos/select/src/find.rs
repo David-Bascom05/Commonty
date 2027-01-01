@@ -131,4 +131,9 @@ pub trait Reading: Send + Sync {
     /// The masks are as large as the picture that was read. For a point: the
     /// whole thing first, then smaller parts of it. For all else: each thing.
     fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why>;
+
+    /// What was selected (`now`), put right by all the places tapped for it so
+    /// far: each is in the thing (true) or not. None where this finder cannot
+    /// tell: then only what is at the last place is added or taken away.
+    fn mend(&self, now: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why> { let _ = (now, places); Ok(None) }
 }

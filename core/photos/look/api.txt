@@ -1,0 +1,8 @@
+# commonty-photos-look: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Finder for Model
+crate: impl Model
+crate: impl Model :: pub fn open(path: &Path, threads: usize) -> Result<Model, Why>
+crate: impl Read
+crate: impl Reading for Read
+crate: pub struct Model(Sam)
+crate: pub use commonty_ai_engine::sam::
