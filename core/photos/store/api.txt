@@ -3,6 +3,7 @@ crate: pub mod album
 crate: pub mod colours
 crate: pub mod joined
 crate: pub mod library
+crate: pub mod looked
 crate: pub mod marks
 crate: pub mod news
 crate: pub mod pmtiles
@@ -245,6 +246,8 @@ crate::library::here: impl Kept
 crate::library::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
 crate::library::here: impl Photos
 crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
+crate::looked: pub fn add(b: &dyn Blobs, album: &str, new: &BTreeSet<String>, there: &BTreeSet<String>) -> Result<(), String>
+crate::looked: pub fn read(b: &dyn Blobs, album: &str) -> Result<Option<BTreeSet<String>>, String>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>
