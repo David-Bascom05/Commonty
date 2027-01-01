@@ -801,3 +801,83 @@ fn a_photo_deleted_for_good_does_not_come_back_with_the_others_pack() {
         }
     }
 }
+
+// One photo's date and place corrected on two devices that had not seen each
+// other: the same on both, the later date; the other date, what the file says
+// and the original stay
+#[test]
+fn dates_corrected_apart_are_one_date_and_nothing_is_lost() {
+    use commonty_photos_core::dates::{self, Change};
+    use commonty_photos_core::library::Place;
+    for later in [0, 1] {
+        let mut w = world();
+        let id = w.id;
+        let at = |t: &str| Change::At(dates::read(t).unwrap());
+        let originals = |w: &World| { let b = &w.devices[0].0; b.list("photos/o/").unwrap().into_iter().map(|(n, v)| (b.get(&n).unwrap(), n, v)).collect::<Vec<_>>() };
+        let (before, file) = (originals(&w), dates::date(w.devices[0].1.library().get(&id).unwrap()));
+        let when = |d: usize| if d == later { T + 9 } else { T + 5 };
+        w.change(0, when(0), |l, id| l.correct(id, &at("about 1974"), when(0))).unwrap();
+        w.change(1, when(1), |l, id| l.correct(id, &at("June 1975"), when(1))).unwrap();
+        w.change(1, when(1), |l, id| l.correct(id, &Change::Place(Place { lat: 48.0, lon: 11.0 }), when(1))).unwrap();
+        w.change(0, T + 20, |l, id| l.favourite(id, true)).unwrap();
+        w.sync();
+        let said = ["about 1974", "June 1975"];
+        w.both(|l| {
+            let i = l.get(&id).unwrap();
+            assert_eq!(dates::words(&dates::date(i)), said[later]);
+            assert_eq!(i.dates.earlier.iter().filter_map(|b| b.date).map(|d| dates::words(&d)).collect::<Vec<_>>(), [said[1 - later]]);
+            assert_eq!(dates::file_date(i), file);
+            assert!(i.favourite && i.place == Some(Place { lat: 48.0, lon: 11.0 }), "{i:?}");
+        });
+        assert_eq!(w.devices[0].1.library().get(&id), w.devices[1].1.library().get(&id));
+        assert_eq!(originals(&w), before, "no original is written again");
+        // it stands under a heading of its own
+        assert!(w.devices[0].1.summary(commonty_photos_core::library::View::Timeline, false).iter().any(|m| m.month == [197400, 197506][later]));
+    }
+}
+
+// A version that keeps no field it does not know (0.49 and before) writes the
+// entry again without what was said: the corrected date is still the one shown,
+// and can be corrected anew. How sure it was and what the file says are gone
+// from the entry; the file itself still has its date
+#[test]
+fn a_corrected_date_is_still_shown_after_an_older_version_wrote_the_entry() {
+    use commonty_photos_core::dates::{self, Change};
+    let mut w = world();
+    let (id, name) = (w.id, format!("photos/e/{}", hex::encode(w.id)));
+    w.change(0, T + 5, |l, id| l.correct(id, &Change::At(dates::read("about 1974").unwrap()), T + 5)).unwrap();
+    w.sync();
+    let b = &w.devices[1].0;
+    let seen = b.list(&name).unwrap()[0].1.clone();
+    let mut old: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+    assert!(old.as_object_mut().unwrap().remove("dates").is_some());
+    let before = serde_json::to_vec(&old).unwrap();
+    old["favourite"] = true.into();
+    old["changed"] = (T + 30).into();
+    b.change(&name, joined::entry, Some(&seen), &before, &serde_json::to_vec(&old).unwrap()).unwrap();
+    w.sync();
+    w.both(|l| {
+        let i = l.get(&id).unwrap();
+        assert!(i.favourite && i.dates.is_empty());
+        assert_eq!(dates::words(&dates::date(i)), "1 January 1974, 00:00");
+    });
+    w.change(1, T + 40, |l, id| l.correct(id, &Change::At(dates::read("about 1974").unwrap()), T + 40)).unwrap();
+    w.sync();
+    w.both(|l| assert_eq!(dates::words(&dates::date(l.get(&id).unwrap())), "about 1974"));
+}
+
+// Undone on one device, it is undone on the other, which had it
+#[test]
+fn an_undone_date_is_undone_on_every_device() {
+    use commonty_photos_core::dates::{self, Change};
+    let mut w = world();
+    let id = w.id;
+    let was = w.devices[0].1.library().get(&id).unwrap().clone();
+    w.change(0, T + 5, |l, id| l.correct(id, &Change::At(dates::read("1974").unwrap()), T + 5)).unwrap();
+    w.sync();
+    let made = w.devices[0].1.library().get(&id).unwrap().dates.clone();
+    // by a clock that runs behind
+    w.change(0, T + 1, |l, id| l.correct_undo(id, &was.dates, &made, T + 1).map(drop)).unwrap();
+    w.sync();
+    w.both(|l| assert_eq!(l.get(&id).unwrap().taken, was.taken));
+}

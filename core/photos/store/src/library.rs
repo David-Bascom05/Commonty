@@ -589,7 +589,9 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
-        dated: true, other: Default::default(),
+        dated: true,
+        dates: commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() },
+        other: Default::default(),
     };
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
@@ -1538,7 +1540,7 @@ impl Photos {
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
         let mut all = self.visible(view, open);
-        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.sort_by(index::newest);
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
 

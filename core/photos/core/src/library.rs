@@ -8,6 +8,7 @@
 //! were compared and found identical; anything unsure stores a new copy.
 //! Stored bytes are freed only when no entry refers to them, counted again
 //! from the entries just before freeing.
+use crate::dates::{self, Dates};
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, Entry, Media};
 use crate::recipe::Recipe;
@@ -77,6 +78,10 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
+    // what the person said of when and where, and what the file says: the
+    // three fields above are worked out from it (dates.rs)
+    #[serde(default, skip_serializing_if = "Dates::is_empty")]
+    pub dates: Dates,
     // what a later version keeps here
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -181,7 +186,10 @@ impl Library {
     }
 
     /// Put in an entry as stored, replacing this device's copy of it.
-    pub fn take(&mut self, item: Item) { self.items.insert(key(&item.id), item); }
+    pub fn take(&mut self, mut item: Item) {
+        dates::settle(&mut item);
+        self.items.insert(key(&item.id), item);
+    }
     /// Drop this device's copy of an entry (it left storage).
     pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item> { self.items.remove(&key(id)) }
 
@@ -229,12 +237,20 @@ impl Library {
         self.with(id, |i| {
             i.dated = true;
             if let Some((taken, offset)) = own {
-                if i.taken > taken.saturating_add(86_400) {
+                i.dates.file_only = false;
+                // what the person said stays over it
+                if let Some(file) = &mut i.dates.own {
+                    if file.taken > taken.saturating_add(86_400) { (file.taken, file.offset) = (taken, offset.unwrap_or(file.offset)); }
+                }
+                if i.dates.own.is_none() && i.taken > taken.saturating_add(86_400) {
                     i.taken = taken;
                     if let Some(o) = offset { i.offset_minutes = o; }
                     moved = true;
                 }
             }
+            let before = i.taken;
+            dates::settle(i);
+            moved |= i.taken != before;
         })?;
         Ok(moved)
     }
@@ -251,6 +267,19 @@ impl Library {
             if i.camera.is_none() { i.camera = camera; }
         })?;
         self.redate(id, own)
+    }
+
+    /// Correct its date or its place (dates.rs).
+    pub fn correct(&mut self, id: &[u8; 32], change: &dates::Change, now: i64) -> Result<(), String> {
+        let mut done = Ok(());
+        self.with(id, |i| done = dates::make(i, change, now))?;
+        done
+    }
+    /// A correction undone: whether anything was put back.
+    pub fn correct_undo(&mut self, id: &[u8; 32], was: &Dates, made: &Dates, now: i64) -> Result<bool, String> {
+        let mut back = false;
+        self.with(id, |i| back = dates::undo(i, was, made, now))?;
+        Ok(back)
     }
 
     pub fn set_trash_days(&mut self, days: u32) -> Result<(), String> {
@@ -342,7 +371,7 @@ pub fn entry(i: &Item) -> Entry {
     if i.place.is_some() { flags |= index::HAS_PLACE; }
     if i.edits.is_some() { flags |= index::EDITED; }
     let media = match i.media { 1 => Media::Video, 2 => Media::Raw, 3 => Media::Animated, 4 => Media::MotionPhoto, _ => Media::Photo };
-    Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, duration_ms: i.duration_ms }
+    Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, sure: dates::date(i).sure, duration_ms: i.duration_ms }
 }
 
 mod hex32 {
@@ -367,7 +396,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, other: Default::default() }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, dates: Dates::default(), other: Default::default() }
 }
 
 #[cfg(test)]

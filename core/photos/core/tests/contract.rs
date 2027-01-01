@@ -36,7 +36,7 @@ fn item(i: u8, taken: i64) -> Item {
     Item {
         id: [i; 32], fp: [i; 32], content: fingerprint::text(&[i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3,
         media: 0, duration_ms: 0, name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None,
-        screenshot: false, favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, other: Default::default(),
+        screenshot: false, favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, dates: Default::default(), other: Default::default(),
     }
 }
 
@@ -82,7 +82,7 @@ fn fingerprints_are_per_account_and_the_same_read_in_parts() {
 
 #[test]
 fn the_timeline_index_reads_back_newest_first_and_refuses_damage() {
-    let e = |i: u8, taken: i64| Entry { id: [i; 32], taken, offset_minutes: 0, bytes: 1, width: 2, height: 3, media: Media::Photo, flags: index::FAVOURITE, duration_ms: 0 };
+    let e = |i: u8, taken: i64| Entry { id: [i; 32], taken, offset_minutes: 0, bytes: 1, width: 2, height: 3, media: Media::Photo, flags: index::FAVOURITE, sure: Default::default(), duration_ms: 0 };
     // 2026-12-01 and 2026-11-15, UTC
     let (dec, nov) = (1_796_083_200, 1_794_700_800);
     let entries = [e(1, nov), e(2, dec), e(3, dec + 60)];
@@ -100,7 +100,7 @@ fn the_timeline_index_reads_back_newest_first_and_refuses_damage() {
 #[test]
 fn a_month_is_where_the_photo_was_taken_not_utc() {
     // 2026-12-01 00:30 UTC is still November five hours west
-    let e = Entry { id: [0; 32], taken: 1_796_085_000, offset_minutes: -300, bytes: 0, width: 0, height: 0, media: Media::Photo, flags: 0, duration_ms: 0 };
+    let e = Entry { id: [0; 32], taken: 1_796_085_000, offset_minutes: -300, bytes: 0, width: 0, height: 0, media: Media::Photo, flags: 0, sure: Default::default(), duration_ms: 0 };
     assert_eq!(e.month(), 202611);
     assert_eq!(Entry { offset_minutes: 0, ..e }.month(), 202612);
 }
