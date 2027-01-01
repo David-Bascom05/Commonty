@@ -130,7 +130,8 @@ impl Home {
     pub fn heard(&self, boxes: &[&dyn PieceStore]) -> Result<bool, Error> {
         let syncer = self.with(Db::syncer)??;
         let heard = syncer.heard(boxes);
-        self.with_mut(Db::refresh_told)?;
+        // whose it was is told by the next sync
+        self.with_mut(Db::refresh)?;
         Ok(heard)
     }
 

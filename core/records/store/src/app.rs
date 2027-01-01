@@ -204,6 +204,17 @@ impl Edit<'_> {
         self.push(id, counter.0, Kind::Counter, &log, Some(&total.to_le_bytes()));
     }
 
+    /// Whether `member` is in the set as the store is now, what another device
+    /// did and no screen showed yet included; not what this change does to it
+    pub fn holds(&self, id: RecordId, set: Set, member: &str) -> bool {
+        cell(self.cells, self.table, &id, set.0, Kind::Member, member.as_bytes()).is_ok_and(|v| v.is_some())
+    }
+
+    /// Every value a [`Kept`] field holds, the same way: what a `put` replaces
+    pub fn kept(&self, id: RecordId, field: Kept) -> Vec<String> {
+        kept(self.cells, self.table, &id, field)
+    }
+
     /// Takes the record out of the lists. Edits made elsewhere without knowing
     /// stay on it, and [`Edit::restore`] brings it back.
     pub fn delete(&mut self, id: RecordId) {
@@ -253,6 +264,13 @@ fn cell(cells: &Cells, table: &str, record: &RecordId, field: &str, kind: Kind, 
     }
     // an empty value reads as none, but for a set, whose members are all empty
     Ok(commonty_records::state::shown(kind, &values).map(|v| v.bytes.clone()).filter(|b| kind == Kind::Member || !b.is_empty()))
+}
+
+/// Every value a [`Kept`] field holds
+fn kept(cells: &Cells, table: &str, id: &RecordId, field: Kept) -> Vec<String> {
+    let of_it = cells.record(table, id);
+    let values = of_it.iter().filter(|(k, _)| &*k.field == field.0).flat_map(|(_, v)| v.iter());
+    values.filter(|v| !v.bytes.is_empty()).map(|v| String::from_utf8_lossy(&v.bytes).into_owned()).collect()
 }
 
 /// Seals the read copy's pages with the device's local key
@@ -375,6 +393,9 @@ pub struct Db {
     /// the records whose change the copy kept on the device missed, as when the
     /// disk was full: it is given none after them without them
     missed: BTreeSet<(String, RecordId)>,
+    /// the tables others changed since [`Db::refresh_told`] last said so; none: any
+    news: Option<BTreeSet<String>>,
+    turn: u64,
     dir: PathBuf,
 }
 
@@ -399,7 +420,7 @@ impl Db {
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: 0, dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -413,7 +434,7 @@ impl Db {
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
-        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() }, recovered))
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: 0, dir: dir.to_path_buf() }, recovered))
     }
 
     fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
@@ -444,7 +465,9 @@ impl Db {
 
     /// Reads from here on what a [`Syncer`] brought
     pub fn refresh(&mut self) -> Result<(), Error> {
-        self.refresh_told().map(drop)
+        let shared = self.shared()?.clone();
+        let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.hear(&mut store, MOST_LAID)
     }
 
     /// The same, and the tables in which something may differ since it last
@@ -452,7 +475,18 @@ impl Db {
     pub fn refresh_told(&mut self) -> Result<Option<BTreeSet<String>>, Error> {
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
-        self.follow(&mut store, BTreeSet::new(), MOST_LAID)
+        self.hear(&mut store, MOST_LAID)?;
+        Ok(self.news.replace(BTreeSet::new()))
+    }
+
+    /// Follows what a sync brought, and notes whose it was until that is told
+    fn hear(&mut self, store: &mut Store, most: usize) -> Result<(), Error> {
+        let told = self.follow(store, BTreeSet::new(), most)?;
+        self.news = self.news.take().zip(told).map(|(mut all, more)| {
+            all.extend(more);
+            all
+        });
+        Ok(())
     }
 
     fn table_id(table: &Table) -> RecordId {
@@ -519,6 +553,10 @@ impl Db {
     fn edit_with<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T, undo: Option<&mut Undo>) -> Result<T, Error> {
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        // what a sync brought that nobody was told of yet: told as its own
+        if self.touched(&store).is_none_or(|t| !t.is_empty()) {
+            self.hear(&mut store, MOST_LAID_EDITING)?;
+        }
         // a sync may have gone on to a new log since this copy last followed
         let log = store.log();
         let needed = Self::needed(store.replica.cells(), table);
@@ -553,14 +591,21 @@ impl Db {
         Ok(out)
     }
 
+    /// The records that may differ since this copy last followed; none: any
+    fn touched(&self, store: &Store) -> Option<BTreeSet<(String, RecordId)>> {
+        // a device that joined again writes under its new log
+        let log = store.log();
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.as_ref().filter(|s| s.log == log && s.own == store.replica.shows_own() && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled))
+    }
+
     /// Lays what changed over the read copy, keeping both on the device: the
     /// records `wrote` names and those that arrived since it last followed.
     /// With no saying what changed, or too long a list, the copy is built again
     fn follow(&mut self, store: &mut Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<Option<BTreeSet<String>>, Error> {
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        // a device that joined again writes under its new log
+        let touched = self.touched(store);
         let log = store.log();
-        let touched = seen.as_ref().filter(|s| s.log == log && s.own == store.replica.shows_own() && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled));
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let missed = std::mem::take(&mut self.missed);
         let touched = touched.map(|mut t| {
             t.extend(missed);
@@ -568,6 +613,9 @@ impl Db {
             t
         });
         self.log = log;
+        if touched.as_ref().is_none_or(|t| !t.is_empty()) {
+            self.turn += 1;
+        }
         let tables = touched.as_ref().map(|t| t.iter().map(|(table, _)| table.clone()).collect());
         match touched {
             Some(touched) if self.view.laid() + touched.len() <= most && !self.view.damaged() => {
@@ -653,15 +701,7 @@ impl Db {
     /// Every value a [`Kept`] field holds; more than one when devices changed
     /// it apart, until one is written over them
     pub fn kept(&self, table: &Table, id: RecordId, field: Kept) -> Vec<String> {
-        let Ok(store) = self.store() else { return Vec::new() };
-        store
-            .replica
-            .cells()
-            .record(table.name, &id)
-            .iter()
-            .filter(|(k, _)| &*k.field == field.0)
-            .flat_map(|(_, v)| v.iter().map(|v| String::from_utf8_lossy(&v.bytes).into_owned()))
-            .collect()
+        self.store().map_or_else(|_| Vec::new(), |store| kept(store.replica.cells(), table.name, &id, field))
     }
 
     pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String> {
@@ -682,6 +722,38 @@ impl Db {
     /// The records whose field passes `keep`; reads that column of the table
     pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
         self.read(|v| v.scan(table.name, field.spec().0, &keep))
+    }
+
+    /// What `read` makes of every value of the field, with its record, in the
+    /// records' order; reads that column of the table, on every core. None
+    /// leaves a record out, as one without a value is
+    pub fn column<T: Send>(&self, table: &Table, field: impl Single, read: impl Fn(&[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        self.column_by(table, field, |_, v| read(v))
+    }
+
+    /// The same, `read` told whose value it is
+    pub fn column_by<T: Send>(&self, table: &Table, field: impl Single, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        self.read(|v| v.column(table.name, field.spec().0, &read))
+    }
+
+    /// The same of a set: `read` is given the members of one record
+    pub fn column_of<T: Send>(&self, table: &Table, set: Set, read: impl Fn(&mut dyn Iterator<Item = &[u8]>) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        self.read(|v| {
+            v.column(table.name, set.0, |_, held| {
+                let mut r = Reader(held);
+                read(&mut std::iter::from_fn(|| r.bytes()))
+            })
+        })
+    }
+
+    /// This device, as the others know it
+    pub fn device(&self) -> [u8; 32] {
+        self.keys.device.public()
+    }
+
+    /// Another number whenever what is read here may differ, whoever changed it
+    pub fn turn(&self) -> u64 {
+        self.turn
     }
 
     /// The records holding every word of `text` in an indexed field

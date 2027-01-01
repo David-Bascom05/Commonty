@@ -15,6 +15,10 @@ crate::app: #[derive(Clone, Default)] pub struct Indexes(Declared)
 crate::app: impl Db
 crate::app: impl Db :: pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>>
 crate::app: impl Db :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Db :: pub fn column<T: Send>(&self, table: &Table, field: impl Single, read: impl Fn(&[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
+crate::app: impl Db :: pub fn column_by<T: Send>(&self, table: &Table, field: impl Single, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
+crate::app: impl Db :: pub fn column_of<T: Send>(&self, table: &Table, set: Set, read: impl Fn(&mut dyn Iterator<Item = &[u8]>) -> Option<T> + Sync) -> Vec<(RecordId, T)>
+crate::app: impl Db :: pub fn device(&self) -> [u8; 32]
 crate::app: impl Db :: pub fn dismiss_unsent(&mut self) -> Result<(), Error>
 crate::app: impl Db :: pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error>
 crate::app: impl Db :: pub fn edit_undo<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<(T, Undo), Error>
@@ -34,6 +38,7 @@ crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Resu
 crate::app: impl Db :: pub fn syncer(&self) -> Result<Syncer, Error>
 crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
+crate::app: impl Db :: pub fn turn(&self) -> u64
 crate::app: impl Db :: pub fn undo(&mut self, undo: &Undo) -> Result<Undo, Error>
 crate::app: impl Db :: pub fn unsent(&self) -> Vec<crate::rejoin::Unsent>
 crate::app: impl Db :: pub fn withheld(&self) -> Option<crate::Withheld>
@@ -43,6 +48,8 @@ crate::app: impl Edit<'_>
 crate::app: impl Edit<'_> :: pub fn add(&mut self, id: RecordId, set: Set, member: &str)
 crate::app: impl Edit<'_> :: pub fn count(&mut self, id: RecordId, counter: Counter, more: u64)
 crate::app: impl Edit<'_> :: pub fn delete(&mut self, id: RecordId)
+crate::app: impl Edit<'_> :: pub fn holds(&self, id: RecordId, set: Set, member: &str) -> bool
+crate::app: impl Edit<'_> :: pub fn kept(&self, id: RecordId, field: Kept) -> Vec<String>
 crate::app: impl Edit<'_> :: pub fn new_record(&mut self) -> RecordId
 crate::app: impl Edit<'_> :: pub fn put(&mut self, id: RecordId, field: impl Single, value: impl AsRef<[u8]>)
 crate::app: impl Edit<'_> :: pub fn remove(&mut self, id: RecordId, set: Set, member: &str)

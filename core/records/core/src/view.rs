@@ -442,11 +442,17 @@ impl<S: Seal + Sync> View<S> {
     /// Every record whose `field` passes `keep`, without an index: one column
     /// of each page, on every core
     pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
-        let mut out: Vec<RecordId> = Vec::new();
+        self.column(table, field, |_, v| keep(v).then_some(())).into_iter().map(|(id, ())| id).collect()
+    }
+
+    /// What `read` makes of every value of `field`, with its record, in the
+    /// records' order; the same way
+    pub fn column<T: Send>(&self, table: &str, field: &str, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        let mut out: Vec<(RecordId, T)> = Vec::new();
         if let Some((t, column)) = self.tables.get(table).and_then(|t| Some((t, t.fields.iter().position(|f| f == field)?))) {
             let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
             let each = t.pages.len().div_ceil(cores).max(1);
-            let keep = &keep;
+            let read = &read;
             std::thread::scope(|s| {
                 let threads: Vec<_> = t
                     .pages
@@ -460,10 +466,11 @@ impl<S: Seal + Sync> View<S> {
                                 let mut ids = None;
                                 for row in 0..page.rows {
                                     let v = values.get(row);
-                                    if !v.is_empty() && keep(v) {
-                                        let ids = ids.get_or_insert_with(|| self.bytes(&page.ids));
-                                        found.extend(Self::id(ids, row));
+                                    if v.is_empty() {
+                                        continue;
                                     }
+                                    let Some(id) = Self::id(ids.get_or_insert_with(|| self.bytes(&page.ids)), row) else { continue };
+                                    found.extend(read(&id, v).map(|made| (id, made)));
                                 }
                             }
                             found
@@ -471,15 +478,21 @@ impl<S: Seal + Sync> View<S> {
                     })
                     .collect();
                 for t in threads {
-                    out.extend(t.join().unwrap_or_default());
+                    match t.join() {
+                        Ok(found) => out.extend(found),
+                        // `read` failed: no short list passes for the whole
+                        Err(e) => std::panic::resume_unwind(e),
+                    }
                 }
             });
         }
         if !self.over.is_empty() {
-            out.retain(|id| !self.over.contains_key(&(table.to_string(), *id)));
-            let now = self.over.iter().filter(|(k, v)| k.0 == table && v.as_ref().and_then(|v| v.get(field)).is_some_and(|v| !v.is_empty() && keep(v)));
-            out.extend(now.map(|(k, _)| k.1));
-            out.sort_unstable();
+            let table = table.to_string();
+            let laid: std::collections::BTreeSet<RecordId> = self.over.keys().filter(|k| k.0 == table).map(|k| k.1).collect();
+            out.retain(|(id, _)| !laid.contains(id));
+            let now = self.over.iter().filter(|(k, _)| k.0 == table);
+            out.extend(now.filter_map(|(k, v)| v.as_ref()?.get(field).filter(|v| !v.is_empty()).and_then(|v| read(&k.1, v)).map(|made| (k.1, made))));
+            out.sort_unstable_by_key(|(id, _)| *id);
         }
         out
     }

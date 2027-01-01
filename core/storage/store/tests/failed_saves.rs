@@ -215,7 +215,7 @@ fn a_folders_history_told_as_failed_is_not_set() {
 
 #[test]
 fn thinning_and_retiring_told_as_failed_never_happen() {
-    at_every_step(|c| c.thin_history().map(|n| assert_eq!(n, 1)));
+    at_every_step(|c| c.thin_history(true).map(|n| assert_eq!(n, 1)));
     at_every_step(|c| c.retire("phone").map(drop));
 }
 

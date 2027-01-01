@@ -297,6 +297,7 @@ crate::view: impl Image for Vec<u8>
 crate::view: impl<'a> Column<'a>
 crate::view: impl<S: Seal + Sync> View<S>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn changed(&mut self, cells: &Cells, table: &str, id: RecordId)
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn column<T: Send>(&self, table: &str, field: &str, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn damaged(&self) -> bool
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn find(&self, table: &str, field: &str, value: &[u8]) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn get(&self, table: &str, id: &RecordId, field: &str) -> Option<Vec<u8>>

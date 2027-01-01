@@ -25,6 +25,8 @@ pub const SESSION_LAPSE: u64 = 14 * 86_400;
 const SESSIONS: &str = "backup-sessions";
 // how long this device has watched each deletion wait; its own, never synced
 const WATCHED: &str = "backup-deletions";
+// the same of deleted files whose history would be thinned
+const WATCHED_FILES: &str = "file-deletions";
 const WATCHED_MAGIC: &[u8; 8] = b"CTYBDEL1";
 const SESSION_MAGIC: &[u8; 8] = b"CTYBSES1";
 const LIST_MAGIC: &[u8; 8] = b"CTYBLST1";
@@ -774,8 +776,25 @@ impl Client {
 
     // the deletions this device has watched, and for how long. A file that does
     // not check is as none: the days are counted anew, so nothing goes sooner
-    fn watched(&self) -> Result<BTreeMap<VersionId, Watch>, Error> {
-        Ok(crate::kept::read(&self.dir.join(WATCHED))?.and_then(|b| decode_watched(&b)).unwrap_or_default())
+    fn watched(&self, file: &str) -> Result<BTreeMap<VersionId, Watch>, Error> {
+        Ok(crate::kept::read(&self.dir.join(file))?.and_then(|b| decode_watched(&b)).unwrap_or_default())
+    }
+
+    // one more look at these deletions, and which may go (held.rs)
+    fn look_at(&self, file: &str, waiting: &BTreeMap<VersionId, u64>, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
+        if waiting.is_empty() && !self.dir.join(file).exists() {
+            return Ok(BTreeSet::new());
+        }
+        let look = held::look(&self.watched(file)?, waiting, self.now());
+        if look.news && !self.copy {
+            crate::boxes::atomic_write(&self.dir, file, &encode_watched(&look.watched), None)?;
+        }
+        Ok(look.goes(heard))
+    }
+
+    /// Which of these deleted files may lose old versions
+    pub(super) fn may_thin(&self, waiting: &BTreeMap<VersionId, u64>, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
+        self.look_at(WATCHED_FILES, waiting, heard)
     }
 
     /// One more look at the backups that wait in "Recently deleted"; each sync
@@ -787,13 +806,7 @@ impl Client {
     // which deletions may go for good (held.rs)
     fn look_at_deleted(&self, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
         let waiting: BTreeMap<VersionId, u64> = self.backup_heads().into_iter().filter(|(_, head, _)| head.deleted).map(|(_, head, _)| (head.id, head.time)).collect();
-        let before = if waiting.is_empty() && !self.dir.join(WATCHED).exists() { return Ok(BTreeSet::new()) } else { self.watched()? };
-        let now = self.now();
-        let look = held::look(&before, &waiting, now);
-        if look.news && !self.copy {
-            crate::boxes::atomic_write(&self.dir, WATCHED, &encode_watched(&look.watched), None)?;
-        }
-        Ok(look.goes(heard))
+        self.look_at(WATCHED, &waiting, heard)
     }
 
     // Forgets backups that waited in "Recently deleted" for long enough, and

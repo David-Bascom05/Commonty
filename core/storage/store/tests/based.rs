@@ -195,7 +195,7 @@ fn a_version_the_history_let_go_is_no_answer_to_a_save() {
     let on = saved[saved.len() - 3];
     let y = saved[saved.len() - 2];
     w.c.clock = Some(10_060 * day);
-    w.c.thin_history().unwrap();
+    w.c.thin_history(true).unwrap();
     assert!(w.c.is_forgotten(y), "nothing tested: Y was not let go");
     let again = w.c.put_on("big.bin", &text(b'Y'), Some(on)).unwrap();
     assert_ne!(again, y);

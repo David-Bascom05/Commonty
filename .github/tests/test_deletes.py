@@ -88,6 +88,7 @@ MAY = {
         "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
     },
+    "app/device/src/records.rs": {CARRIES: "delete"},
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
@@ -306,7 +307,7 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
-    "core/records/store/src/app.rs": {OWN: "save"},
+    "core/records/store/src/app.rs": {OWN: "save", "a person takes back a change that made the record; kept where another wrote in it since": "undo"},
     "core/records/store/src/files.rs": {OWN: "doubt"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",

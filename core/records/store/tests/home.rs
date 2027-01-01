@@ -172,3 +172,77 @@ fn a_damaged_journal_is_recovered_when_asked() {
     let shown = home.app("photos").read(|db| ids.iter().filter(|id| db.text(&PHOTOS, **id, A).is_some()).count()).unwrap();
     assert!(shown >= 2, "{shown} of 3, one batch was damaged");
 }
+
+/// What a sync brought is told though an edit, or a question to the boxes, came
+/// between its bringing and its telling
+#[test]
+fn what_came_is_told_whoever_saw_it_first() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = MemStore::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let other = open(&d.path().join("other"), 12);
+    let mut db = Db::open(&d.path().join("one"), keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    for _ in 0..2 {
+        db.sync(&boxes).unwrap();
+        other.sync(&boxes).unwrap().ended.unwrap();
+    }
+    db.refresh_told().unwrap();
+    let photo = put(&other.app("photos"), &PHOTOS, "sea");
+    other.sync(&boxes).unwrap().ended.unwrap();
+    let before = db.turn();
+    db.syncer().unwrap().sync(&boxes).unwrap();
+    db.edit(&MAIL, |e| e.put([1; 16], A, "mine")).unwrap();
+    assert!(db.turn() > before);
+    assert_eq!(db.text(&PHOTOS, photo, A).as_deref(), Some("sea"), "shown with the edit");
+    let told = db.refresh_told().unwrap();
+    assert!(told.as_ref().is_none_or(|t| t.contains(PHOTOS.name())), "{told:?}");
+    let (told, turn) = (db.refresh_told().unwrap(), db.turn());
+    assert_eq!(told, Some(Default::default()), "told once");
+    db.refresh().unwrap();
+    assert_eq!(db.turn(), turn, "nothing changed");
+
+    // and by the home, asked whether all was heard
+    let one = open(&d.path().join("three"), 13);
+    for _ in 0..2 {
+        one.sync(&boxes).unwrap().ended.unwrap();
+        other.sync(&boxes).unwrap().ended.unwrap();
+    }
+    one.sync(&boxes).unwrap();
+    other.app("photos").edit(&PHOTOS, |e| e.put(photo, B, "blue")).unwrap();
+    other.sync(&boxes).unwrap().ended.unwrap();
+    one.app("mail").read(|db| db.syncer().unwrap().sync(&boxes)).unwrap().unwrap();
+    assert!(one.heard(&boxes).unwrap());
+    assert!(one.sync(&boxes).unwrap().of("photos"), "swallowed by the question");
+}
+
+/// A change sees what another device did that no screen showed yet, and can
+/// leave it alone; and a column read whole is every record's own value
+#[test]
+fn an_edit_looks_before_it_writes_and_columns_are_whole() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = MemStore::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let other = open(&d.path().join("other"), 12);
+    let mut db = Db::open(&d.path().join("one"), keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    let id = db.edit(&PHOTOS, |e| { let id = e.new_record(); e.put(id, A, "x"); id }).unwrap();
+    for _ in 0..2 {
+        db.sync(&boxes).unwrap();
+        other.sync(&boxes).unwrap().ended.unwrap();
+    }
+    other.app("photos").edit(&PHOTOS, |e| e.add(id, TAGS, "kept")).unwrap();
+    other.sync(&boxes).unwrap().ended.unwrap();
+    db.syncer().unwrap().sync(&boxes).unwrap();
+    assert!(db.edit(&PHOTOS, |e| e.holds(id, TAGS, "kept") && !e.holds(id, TAGS, "other")).unwrap());
+
+    // in the pages, over them, changed and without a value
+    let ids: Vec<[u8; 16]> = db.edit(&PHOTOS, |e| (0..6000u32).map(|n| { let id = e.new_record(); e.put(id, A, n.to_string()); if n % 3 == 0 { e.add(id, TAGS, "three"); } id }).collect()).unwrap();
+    db.refresh().unwrap();
+    db.edit(&PHOTOS, |e| { e.put(ids[5], A, "changed"); e.put(ids[6], A, ""); e.delete(ids[7]); e.add(ids[8], TAGS, "late"); }).unwrap();
+    let mut want: Vec<([u8; 16], String)> = ids.iter().enumerate().filter(|(n, _)| ![6, 7].contains(n)).map(|(n, id)| (*id, if n == 5 { "changed".into() } else { n.to_string() })).collect();
+    want.push((id, "x".into()));
+    want.sort();
+    assert_eq!(db.column(&PHOTOS, A, |v| Some(String::from_utf8(v.to_vec()).unwrap())), want);
+    let sets = db.column_of(&PHOTOS, TAGS, |m| Some(m.map(|m| m.to_vec()).collect::<Vec<_>>()));
+    assert_eq!(sets.len(), 2000 + 2);
+    assert!(sets.contains(&(ids[8], vec![b"late".to_vec()])) && sets.contains(&(id, vec![b"kept".to_vec()])));
+}

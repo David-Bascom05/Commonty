@@ -896,7 +896,8 @@ pub fn run(
             )?;
         }
         Command::Clean => {
-            let thinned = c.thin_history()?;
+            let heard = c.sync()?.whole;
+            let thinned = c.thin_history(heard)?;
             let g = c.gc()?;
             w(
                 &mut out,
