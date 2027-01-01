@@ -19,7 +19,7 @@ pub struct Seen {
     /// whether everybody's eyes are open, where that can be told
     pub eyes: Option<bool>,
 }
-/// Of eight openly licensed photos (scikit-image's), the sharp ones have 380 and
+/// Of seven openly licensed pictures (scikit-image's), the sharp ones have 380 and
 /// more; blurred by half a percent of their width and more, most are under this
 pub const BLURRED: f32 = 40.0;
 
