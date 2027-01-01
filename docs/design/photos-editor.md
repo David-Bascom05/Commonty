@@ -115,7 +115,7 @@ between two steps, at about 280 MB for one photo: too much for a phone. Auto's 1
 
 **Detail.** Noise of 4 levels, slider at 40: 0.2 are left, and 1.3 of the detail is lost. A blur
 that loses as much leaves 3.7. At 100 nothing is left, and 3.8 of the detail is lost. Of 8
-levels, 3.7 are left at 40. Sharpen at 60 takes the differences of neighbours from 4.1 to 6.5
+levels, 3.7 are left at 40. Sharpen at 100 takes the differences of neighbours from 4.1 to 6.5
 levels, and noise of 1 level to 1.4.
 
 **Not as the spec says, or not done**
