@@ -812,7 +812,7 @@ fn photos(args: &[String]) -> Result<(), String> {
     match what {
         "list" => {
             let req = Request::PhotosList {
-                view: named.contains_key("favourites").then(|| "favourites".into()),
+                view: ["favourites", "archived"].into_iter().find(|v| named.contains_key(*v)).map(|v| if v == "archived" { "archive" } else { v }.into()),
                 album: named.get("album").cloned(),
                 from: opt_date("from")?,
                 to: to_end(opt_date("to")?),
@@ -934,6 +934,19 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "restore" | "favourite" | "archive" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                "archive" => (Request::PhotosArchive { ids, on: !named.contains_key("off") }, "changed"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),

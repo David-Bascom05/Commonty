@@ -9,8 +9,10 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
-import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths } from "./photos.js";
+import { ARCHIVED } from "./leaves.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
+import { many, saver } from "./many.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
@@ -245,36 +247,6 @@ export async function picker(main, there, { cancel, add }) {
   new IntersectionObserver((s, o) => { if (!end.isConnected) o.disconnect(); else if (s.some((x) => x.isIntersecting)) fill(); }, { rootMargin: "100%" }).observe(end);
 }
 
-// A download of several goes on behind the window: how far it is, a way to
-// stop it, and at its end the files that were not saved. Followed again on
-// coming back to an album
-let downloading = false;
-function progress(box) {
-  let shown = false;
-  const end = () => { downloading = false; shown = false; };
-  const look = async () => {
-    let s;
-    try { s = await ask({ do: "downloadState" }); } catch { end(); box.replaceChildren(); return; }
-    if (!box.isConnected) { shown = false; return; }
-    if (s.running) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { text: `Saving ${s.done} of ${s.total}` }), button("Stop", () => ask({ do: "downloadStop" }).catch(fail), { variant: "secondary" }));
-      setTimeout(look, 500);
-      return;
-    }
-    end();
-    if (s.failed?.length) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { className: "names", text: `Not saved: ${s.failed.join(", ")}` }), act("Close", "x", () => { box.hidden = true; }));
-    } else {
-      box.hidden = true;
-      box.replaceChildren();
-      toast(s.stopped ? `Stopped, ${s.saved} saved` : "Saved");
-    }
-  };
-  return () => { if (downloading && !shown) { shown = true; look(); } };
-}
-
 export const photoAlbum = {
   frame: "app",
   service: "Photos",
@@ -290,9 +262,7 @@ export const photoAlbum = {
     const change = (action) => { fresh = false; return ask(action); };
     const opened = async () => { const now = await ask({ do: "album", album: id }); noted(now.entries); return now; };
     const main = el("main", { className: "ph-main ph-album-page" });
-    const saving = el("div", { className: "ph-undo ph-saving", role: "status" });
-    saving.hidden = true;
-    const follow = progress(saving);
+    const saving = saver();
 
     // taken as done at once, so leaving meanwhile neither loses nor repeats it
     const edit = async (to) => {
@@ -329,19 +299,26 @@ export const photoAlbum = {
       let tools;
       if (selecting) {
         const n = el("h2", { text: "0 selected" });
-        const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
+        const items = [{ value: "cover", label: "Set as cover" }, { value: "archive", label: "Archive" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
           try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
-          if (v === "download") download([...pick.chosen]);
+          if (v === "download") saving.save([...pick.chosen]);
+          else if (v === "archive") {
+            const to = !archived(), flag = (ids, on) => { const of = new Set(ids); for (const e of entries) if (of.has(e.id)) e.flags = on ? e.flags | ARCHIVED : e.flags & ~ARCHIVED; forgetMonths(); };
+            flag(await many("archive", [...pick.chosen], { on: to, undone: (ids) => flag(ids, !to) }), to);
+            drawAlbum();
+          }
           else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
         } });
+        const archived = () => pick.chosen.size > 0 && entries.every((e) => !pick.chosen.has(e.id) || e.flags & ARCHIVED);
         const pick = picking(grid, (size) => {
           n.textContent = `${size} selected`;
           remove.disabled = !size;
           items[0].disabled = size !== 1;
-          if (items[1]) items[1].disabled = !size;
+          for (const i of items.slice(1)) i.disabled = !size;
+          items[1].label = archived() ? "Put back in the timeline" : "Archive";
         });
         grid.append(...entries.map(pickTile));
         pick.ordered(entries.map((e) => e.id));
@@ -376,14 +353,13 @@ export const photoAlbum = {
         share,
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
-          else if (v === "download") download(entries.map((e) => e.id));
+          else if (v === "download") saving.save(entries.map((e) => e.id));
           else remove();
         } }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
     }
 
     const phone = () => Boolean(status?.canScan);
-    const download = (ids) => ask({ do: "download", ids }).then((r) => { if (r?.saved) { downloading = true; follow(); } }, fail);
     const remove = async () => {
       try {
         const name = a.name;
@@ -485,9 +461,9 @@ export const photoAlbum = {
       // the device checks again that it is empty and untouched
       if (fresh && !a.entries.length && a.name === UNTITLED) ask({ do: "albumDiscard", album: id, name: UNTITLED }).catch(() => {}); // left as an empty album, which the person can delete
     };
-    const root = el("div", { className: "ph-page" }, side("albums"), main, saving);
+    const root = el("div", { className: "ph-page" }, side("albums"), main, saving.box);
     // once it is on screen
-    ready().then(follow).catch(fail);
+    ready().then(saving.follow).catch(fail);
     return root;
   },
 };
