@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# The outside crates of the flake's checks (nixchecks.py), each its own derivation
+# The outside crates of the flake's checks (nixchecks.py) and of the programs in
+# the VM tests' machines, each its own derivation
 # (core/rust.nix) that only a lock file changes: main keeps them for every
 # run, as a folder Nix takes them from by store path (kept.yml).
 #   nix-crates.py key          what it would hold, as the cache's key
@@ -22,7 +23,9 @@ READS = ["Cargo.nix", "flake.lock", "core/rust.nix", ".github/nix-crates.py", ".
 
 
 def checks():
-    return [f"checks.x86_64-linux.{n}" for n in sorted(nixchecks.CHECKS)]
+    # a box's Git server has crates no check has; the machines' other programs
+    # need next to none beyond those
+    return [f"checks.x86_64-linux.{n}" for n in sorted(nixchecks.CHECKS)] + ["packages.x86_64-linux.git-box"]
 
 
 def key():

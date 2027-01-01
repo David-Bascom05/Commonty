@@ -1327,9 +1327,11 @@ neighbours do. A test whose cases need nothing of each other lists them
 
 No job takes anything another one built, but three slow parts that only
 `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
-`tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
-it does the outside crates of the flake's checks, each a derivation of its own.
-All on GitHub's own runners; what they need of one is in
+`tests/kept.nix`), and the outside crates, each a derivation of its own: main
+keeps both in its cache by store path (`kept.yml`). The crates are those of the
+flake's checks and of a box's Git server (`.github/nix-crates.py`), nearly all
+that the programs in the machines need. All on GitHub's own runners; what they
+need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises

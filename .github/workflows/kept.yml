@@ -1,7 +1,7 @@
 # What takes minutes to build and changes only with a lock file, kept in
 # main's cache for every run: the few parts of the VM tests' machines
-# (tests/kept.nix) and the outside crates of os.yml's checks. GitHub lets no
-# branch write what main's runs saved
+# (tests/kept.nix) and the outside crates of os.yml's checks and of the machines.
+# GitHub lets no branch write what main's runs saved
 name: kept
 on:
   push:
