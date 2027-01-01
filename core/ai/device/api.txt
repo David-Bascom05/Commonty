@@ -31,6 +31,10 @@ crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub st
 crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct FaceFiles :: pub known: Option<(Wants, Likeness)>
 crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct FaceFiles :: pub numbers: PathBuf
 crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct FaceFiles :: pub points: PathBuf
+crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TextFiles
+crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TextFiles :: pub finds: PathBuf
+crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TextFiles :: pub letters: PathBuf
+crate::worker: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TextFiles :: pub reads: PathBuf
 crate::worker: impl Ask
 crate::worker: impl Drop for Live
 crate::worker: impl Live
@@ -39,6 +43,8 @@ crate::worker: impl Turn<'_> :: pub fn faces(&self, files: &FaceFiles) -> Result
 crate::worker: impl Turn<'_> :: pub fn hardware(&self) -> Result<Hardware, String>
 crate::worker: impl Turn<'_> :: pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String>
 crate::worker: impl Turn<'_> :: pub fn look(&self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String>
+crate::worker: impl Turn<'_> :: pub fn read(&self, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, String>
+crate::worker: impl Turn<'_> :: pub fn reader(&self, files: &TextFiles) -> Result<(), String>
 crate::worker: impl Turn<'_> :: pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate::worker: impl Worker
 crate::worker: impl Worker :: pub fn end(&self)

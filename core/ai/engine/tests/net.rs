@@ -3,10 +3,11 @@
 //! and files made to do harm.
 use commonty_ai_engine::net::Net;
 use commonty_ai_engine::onnx;
+use std::sync::Arc;
 mod common;
 
 fn open(f: &[u8], shape: [usize; 4], threads: u32) -> Result<Net, String> {
-    Net::open(&onnx::read(f)?, shape, threads)
+    Net::open(onnx::read(f)?, shape, threads, Arc::default())
 }
 
 fn varint(mut v: u64) -> Vec<u8> {
@@ -52,7 +53,7 @@ fn file(shape: &[i64], parts: &[Vec<u8>]) -> Vec<u8> {
     bytes(7, &[parts.concat(), value(11, "x", shape), value(12, "y", &[])].concat())
 }
 fn run(shape: [usize; 4], f: &[u8], x: &[f32]) -> (Vec<usize>, Vec<f32>) {
-    let mut out = open(f, shape, 2).unwrap().run(x).unwrap();
+    let mut out = open(f, shape, 2).unwrap().run(x).unwrap().expect("nobody stopped it");
     let (name, shape, v) = out.remove(0);
     assert_eq!((name.as_str(), out.len()), ("y", 0));
     (shape, v)
@@ -259,12 +260,38 @@ fn a_file_cut_short_or_with_bytes_changed_is_refused_or_still_ends() {
             let mut f = good.clone();
             f[i] ^= by;
             if let Ok(mut net) = open(&f, [1, 2, 8, 8], 1) {
-                net.run(&x).unwrap();
+                net.run(&x).unwrap().expect("nobody stopped it");
                 ran += 1;
             }
         }
     }
     assert!(ran > 0, "a weight changed is another weight");
+}
+
+#[test]
+fn a_change_in_how_it_is_cut_apart_or_looked_over_is_refused_or_still_ends() {
+    let pool = file(&[1, 1, 12, 6], &[
+        step("MaxPool", &["x"], "a", &[wholes("kernel_shape", &[3, 2]), wholes("strides", &[2, 1]), wholes("pads", &[1, 1, 1, 0])]),
+        step("AveragePool", &["a"], "b", &[wholes("kernel_shape", &[2, 2])]), step("ReduceMean", &["b"], "c", &[wholes("axes", &[1, -1])]), step("HardSigmoid", &["c"], "y", &[]),
+    ]);
+    let x = some(72);
+    for good in [looks(), pool] {
+        run([1, 1, 12, 6], &good, &x);
+        let mut ran = 0;
+        for (i, by) in (0..good.len()).flat_map(|i| [1u8, 0x80, 0xff].map(|by| (i, by))) {
+            let mut f = good.clone();
+            f[i] ^= by;
+            if let Ok(mut net) = open(&f, [1, 1, 12, 6], 1) {
+                net.run(&x).unwrap().expect("nobody stopped it");
+                // and made ready again, for a smaller picture
+                if net.shape([1, 1, 6, 6]).is_ok() {
+                    net.run(&x[..36]).unwrap().expect("nobody stopped it");
+                }
+                ran += 1;
+            }
+        }
+        assert!(ran > 0);
+    }
 }
 
 #[test]
@@ -322,7 +349,7 @@ fn a_makers_own_file_gives_what_the_makers_runtime_gives() {
         ("sface", common::sface(), [1, 3, 112, 112], -1.0, 1.0 / 127.5), ("auraface", common::auraface(), [1, 3, 112, 112], 0.0, 1.0),
     ] {
         let input: Vec<f32> = (0..shape.iter().product()).map(|i: usize| (((i * 7919 + 13) % 101) as f32 / 50.0 - 1.0 - less) / over).collect();
-        let out = open(&std::fs::read(path).unwrap(), shape, 4).unwrap().run(&input).unwrap();
+        let out = open(&std::fs::read(path).unwrap(), shape, 4).unwrap().run(&input).unwrap().expect("nobody stopped it");
         let mut told = 0;
         for line in include_str!("data/nets.txt").lines().filter(|l| l.split(' ').next() == Some(name)) {
             let p: Vec<&str> = line.split(' ').collect();
@@ -337,4 +364,166 @@ fn a_makers_own_file_gives_what_the_makers_runtime_gives() {
         }
         assert_eq!(told, out.len(), "{name}");
     }
+}
+
+/// The same of the two that read text (data/textnets.txt: the network, a place in its answer, the number there), which take
+/// a picture of any size: also after one of another
+#[test]
+fn the_readers_of_text_give_what_the_makers_runtime_gives_at_any_size() {
+    for (name, path, shape, before) in [("det", common::text_finder(), [1, 3, 320, 480], [1, 3, 64, 96]), ("rec", common::text_reader(), [1, 3, 48, 416], [1, 3, 48, 320])] {
+        let input: Vec<f32> = (0..shape.iter().product()).map(|i: usize| ((i * 7919) % 257) as f32 / 128.0 - 1.0).collect();
+        let mut net = open(&std::fs::read(path).unwrap(), before, 4).unwrap();
+        net.run(&input[..before.iter().product()]).unwrap();
+        net.shape(shape).unwrap();
+        for _ in 0..2 {
+            let out = net.run(&input).unwrap().expect("nobody stopped it").remove(0).2;
+            let said = include_str!("data/textnets.txt").lines().filter_map(|l| l.strip_prefix(name)).map(|l| l.trim().split_once(' ').unwrap());
+            let off = said.map(|(at, v)| (out[at.parse::<usize>().unwrap()] - v.parse::<f32>().unwrap()).abs()).collect::<Vec<_>>();
+            assert!(off.len() > 100 && off.iter().all(|o| *o < 2e-4), "{name}: {off:?}");
+        }
+    }
+}
+
+#[test]
+fn what_a_reader_of_text_asks_for_does_what_it_says() {
+    let x = some(2 * 4 * 6);
+    let f = |parts: &[Vec<u8>]| run([1, 2, 4, 6], &file(&[1, 2, 4, 6], parts), &x);
+    let all = |g: &dyn Fn(f32) -> f32| x.iter().map(|v| g(*v)).collect::<Vec<_>>();
+    let num = |n: &str, v: f32| given(n, &[], &[v]);
+    // one thing with another: taken from it, divided by it; a smaller one goes over the larger
+    let abs = [step("Mul", &["x", "x"], "q", &[]), num("t", 1.0), step("Add", &["q", "t"], "p", &[])].concat();
+    near(&f(&[abs.clone(), step("Sub", &["x", "p"], "y", &[])]).1, &all(&|v| v - v * v - 1.0));
+    near(&f(&[abs.clone(), step("Div", &["x", "p"], "y", &[])]).1, &all(&|v| v / (v * v + 1.0)));
+    near(&f(&[num("t", 4.0), step("Div", &["x", "t"], "y", &[])]).1, &all(&|v| v / 4.0));
+    near(&f(&[num("t", 2.0), step("Pow", &["x", "t"], "q", &[]), step("Sqrt", &["q"], "y", &[])]).1, &all(&f32::abs));
+    near(&f(&[step("HardSigmoid", &["x"], "y", &[])]).1, &all(&|v| (0.2 * v + 0.5).clamp(0.0, 1.0)));
+    // the makers' five steps of a GELU, known by what they do and not by their names
+    let gelu = |one: f32| [num("r", std::f32::consts::SQRT_2), num("o", one), num("h", 0.5), step("Div", &["x", "r"], "a", &[]), step("Erf", &["a"], "b", &[]), step("Add", &["b", "o"], "c", &[]), step("Mul", &["x", "c"], "d", &[]), step("Mul", &["d", "h"], "y", &[])].concat();
+    let y = f(&[gelu(1.0)]).1;
+    // (the normal distribution's own numbers at these places)
+    for (v, want) in [(-1.0, -0.158655), (0.0, 0.0), (0.5, 0.345731), (1.0, 0.841345)] {
+        for (at, _) in x.iter().enumerate().filter(|(_, x)| (**x - v).abs() < 1e-6) {
+            assert!((y[at] - want).abs() < 1e-5, "{v}: {}", y[at]);
+        }
+    }
+    assert!(refused([1, 2, 4, 6], &file(&[1, 2, 4, 6], &[gelu(2.0)])).contains("Erf"), "another sum is no GELU");
+    // the middle of some dimensions, each staying as one
+    let mid = |v: &[usize]| v.iter().map(|i| x[*i]).sum::<f32>() / v.len() as f32;
+    let (shape, y) = f(&[step("ReduceMean", &["x"], "y", &[wholes("axes", &[2, 3])])]);
+    assert_eq!(shape, [1, 2, 1, 1]);
+    near(&y, &[mid(&(0..24).collect::<Vec<_>>()), mid(&(24..48).collect::<Vec<_>>())]);
+    let (shape, y) = f(&[step("ReduceMean", &["x"], "y", &[wholes("axes", &[-2])])]);
+    assert_eq!(shape, [1, 2, 1, 6]);
+    near(&y[1..2], &[mid(&[1, 7, 13, 19])]);
+}
+
+#[test]
+fn a_kernel_past_the_edge_counts_only_what_is_there() {
+    let x = some(5 * 7);
+    for (op, name) in [(0, "MaxPool"), (1, "AveragePool")] {
+        for (pads, stride) in [([1, 1, 1, 1], 1), ([0, 1, 1, 0], 2), ([0, 0, 0, 0], 3)] {
+            let f = file(&[1, 1, 5, 7], &[step(name, &["x"], "y", &[wholes("kernel_shape", &[3, 2]), wholes("strides", &[stride as i64; 2]), wholes("pads", &pads)])]);
+            let [top, left, bottom, right] = pads.map(|p| p as usize);
+            let (high, wide) = ((5 + top + bottom - 3) / stride + 1, (7 + left + right - 2) / stride + 1);
+            let mut want = Vec::new();
+            for (j, i) in (0..high).flat_map(|j| (0..wide).map(move |i| (j, i))) {
+                let seen: Vec<f32> = (0..3).flat_map(|a| (0..2).map(move |b| ((j * stride + a).wrapping_sub(top), (i * stride + b).wrapping_sub(left)))).filter(|(y, z)| *y < 5 && *z < 7).map(|(y, z)| x[y * 7 + z]).collect();
+                want.push(if op == 0 { seen.iter().copied().fold(f32::MIN, f32::max) } else { seen.iter().sum::<f32>() / seen.len() as f32 });
+            }
+            let (shape, y) = run([1, 1, 5, 7], &f, &x);
+            assert_eq!(shape, [1, 1, high, wide]);
+            near(&y, &want);
+        }
+    }
+    // one that could see nothing of the picture
+    refused([1, 1, 5, 7], &file(&[1, 1, 5, 7], &[step("MaxPool", &["x"], "y", &[wholes("kernel_shape", &[2, 2]), wholes("pads", &[2, 0, 0, 0])])]));
+}
+
+/// Queries and keys as the makers lay them out: five dimensions, one of them one, cut apart and multiplied
+fn looks() -> Vec<u8> {
+    file(&[1, 1, 12, 6], &[
+        whole("s", &[1, 6, 3, 2, 2]), step("Reshape", &["x", "s"], "five", &[]), step("Transpose", &["five"], "t", &[wholes("perm", &[2, 0, 3, 1, 4])]),
+        whole("n0", &[0]), whole("n1", &[1]), whole("n2", &[2]), whole("a", &[0]),
+        step("Slice", &["t", "n0", "n1", "a"], "q5", &[]), step("Squeeze", &["q5", "a"], "q", &[]),
+        step("Slice", &["t", "n1", "n2", "a"], "k5", &[]), step("Squeeze", &["k5", "a"], "k", &[]),
+        step("Transpose", &["k"], "kt", &[wholes("perm", &[0, 1, 3, 2])]), step("MatMul", &["q", "kt"], "y", &[]),
+    ])
+}
+
+#[test]
+fn what_looks_at_every_place_of_a_line_at_once() {
+    let x = some(12 * 6);
+    let f = looks();
+    let (shape, y) = run([1, 1, 12, 6], &f, &x);
+    assert_eq!(shape, [1, 2, 6, 6]);
+    // [place, which of three, head, number]
+    let at = |p: usize, w: usize, h: usize, n: usize| x[((p * 3 + w) * 2 + h) * 2 + n];
+    let mut want = Vec::new();
+    for (h, i, j) in (0..2).flat_map(|h| (0..6).flat_map(move |i| (0..6).map(move |j| (h, i, j)))) {
+        want.push((0..2).map(|n| at(i, 0, h, n) * at(j, 1, h, n)).sum::<f32>());
+    }
+    near(&y, &want);
+    // one matrix for every row
+    let m = some(6 * 3);
+    let (shape, y) = run([1, 1, 12, 6], &file(&[1, 1, 12, 6], &[given("m", &[6, 3], &m), step("MatMul", &["x", "m"], "y", &[])]), &x);
+    assert_eq!(shape, [1, 1, 12, 3]);
+    near(&y, &(0..36).map(|i| (0..6).map(|n| x[i / 3 * 6 + n] * m[n * 3 + i % 3]).sum()).collect::<Vec<_>>());
+    for s in [[6i64, 3], [5, 6]] {
+        refused([1, 1, 12, 6], &file(&[1, 1, 12, 6], &[whole("s", &[1, 1, 72 / s[0].max(1), s[0]]), step("Reshape", &["x", "s"], "z", &[]), step("MatMul", &["x", "z"], "y", &[])]));
+    }
+}
+
+#[test]
+fn a_picture_of_another_size_uses_the_same_weights_and_the_same_bounds() {
+    let (k, norm) = (some(4 * 9), [given("s", &[4], &[1.0, 2.0, 3.0, 4.0]), given("b", &[4], &[0.5; 4]), given("m", &[4], &[0.1; 4]), given("v", &[4], &[1.0; 4])].concat());
+    // the size is left open, as the makers write it: no dimension of "x" is said
+    let parts = [given("k", &[4, 1, 3, 3], &k), norm, step("Conv", &["x", "k"], "c", &[wholes("pads", &[1; 4])]), step("BatchNormalization", &["c", "s", "b", "m", "v"], "n", &[]), step("GlobalAveragePool", &["n"], "g", &[]), step("Mul", &["n", "g"], "o", &[]), step("ReduceMean", &["o"], "h", &[wholes("axes", &[2, 3])]), step("Sub", &["o", "h"], "y", &[])].concat();
+    let dims: Vec<u8> = [bytes(1, &number(1, 1)), bytes(1, &number(1, 1)), bytes(1, &bytes(2, b"h")), bytes(1, &bytes(2, b"w"))].concat();
+    let open_size = bytes(11, &[bytes(1, b"x"), bytes(2, &bytes(1, &[number(1, 1), bytes(2, &dims)].concat()))].concat());
+    let f = bytes(7, &[parts, open_size, value(12, "y", &[])].concat());
+    let mut net = open(&f, [1, 1, 8, 8], 2).unwrap();
+    for (h, w) in [(8, 8), (16, 5), (3, 40), (8, 8)] {
+        let x = some(h * w);
+        net.shape([1, 1, h, w]).unwrap();
+        let out = net.run(&x).unwrap().unwrap().remove(0);
+        assert_eq!(out.1, [1, 4, h, w]);
+        near(&out.2, &run([1, 1, h, w], &f, &x).1);
+        assert!(net.run(&some(h * w + 1)).is_err(), "a picture of the size before");
+    }
+    // one number for every place, where the places are as many as the picture is wide
+    let wide = [given("t", &[], &[3.0]), step("Transpose", &["x"], "a", &[wholes("perm", &[0, 3, 1, 2])]), step("Mul", &["a", "t"], "y", &[])].concat();
+    let wide = bytes(7, &[wide, bytes(11, &[bytes(1, b"x"), bytes(2, &bytes(1, &[number(1, 1), bytes(2, &dims)].concat()))].concat()), value(12, "y", &[])].concat());
+    let mut other = open(&wide, [1, 1, 2, 3], 1).unwrap();
+    other.shape([1, 1, 2, 5]).unwrap();
+    assert_eq!(other.run(&some(10)).unwrap().unwrap()[0].2[1], some(10)[5] * 3.0);
+    // too large is refused as it is at first, and what was right before is right after
+    assert!(net.shape([1, 1, 1 << 15, 1 << 15]).unwrap_err().contains("memory"));
+    assert!(net.shape([1, 2, 8, 8]).is_err() && net.shape([1, 1, 0, 8]).is_err());
+    net.shape([1, 1, 5, 5]).unwrap();
+    assert!(net.run(&some(25)).unwrap().is_some());
+}
+
+#[test]
+fn it_stops_at_once_when_somebody_wants_the_processor() {
+    // a second's work and more, in steps of a few thousandths
+    let mut parts = vec![given("k", &[32, 32, 3, 3], &[0.01; 32 * 32 * 9]), given("first", &[32, 1, 1, 1], &[1.0; 32]), step("Conv", &["x", "first"], "t0", &[])];
+    for i in 0..60 {
+        parts.push(step("Conv", &[&format!("t{i}"), "k"], &if i == 59 { "y".into() } else { format!("t{}", i + 1) }, &[wholes("pads", &[1; 4])]));
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut net = Net::open(onnx::read(&file(&[1, 1, 256, 256], &parts)).unwrap(), [1, 1, 256, 256], 2, stop.clone()).unwrap();
+    let x = some(256 * 256);
+    let t = std::time::Instant::now();
+    assert!(net.run(&x).unwrap().is_some());
+    let whole = t.elapsed();
+    let asked = std::thread::scope(|s| {
+        s.spawn(|| { std::thread::sleep(whole / 10); stop.store(true, std::sync::atomic::Ordering::Relaxed); });
+        let t = std::time::Instant::now();
+        assert!(net.run(&x).unwrap().is_none(), "stopped, and it does not say that it failed");
+        t.elapsed()
+    });
+    assert!(asked < whole / 2, "{asked:?} of {whole:?}");
+    assert!(net.run(&x).unwrap().is_none(), "none begins while it is asked to stop");
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(net.run(&x).unwrap().is_some());
 }

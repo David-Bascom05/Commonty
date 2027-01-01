@@ -6,7 +6,7 @@ The spec is [Text in photos](photos.md). This page says what the code does, what
 
 `core/ai/reading` takes a picture and gives lines: the text, its four corners, where each character ends, and how sure the
 model is, in the order a person reads them. It knows nothing of Photos and nothing of an engine: a model is two networks
-behind one small trait (`reader::Net`) and its list of characters. The engine's side comes in a part of its own.
+behind one small trait (`reader::Net`) and its list of characters. The engine's side is `core/ai/engine/src/reading.rs`.
 
 1. The picture is made 1280 points long at most, and the first network says of each point how likely it is a line's.
 2. Patches of such points become boxes, which may be turned.
@@ -50,18 +50,30 @@ still to be read, `picture` for one of them, `keep` for what was read, `forget` 
 | Training data | PaddleOCR's own collection, made and gathered pictures. Its makers give the weights out under Apache-2.0; they publish no full list of the sources, so none can be checked here |
 | Size | 9.9 MB and 21.2 MB, and 0.2 MB of characters |
 
-It is meant for the engine that AI and Dictation use (ggml), straight from the published ONNX files: no file is made from
-them beforehand, and no runtime is added. The runner of small networks is shared with People; it lacks some steps this model
-takes, and until it has them no app reads text.
+It runs in the engine that AI and Dictation use (ggml), by the one runner of small networks (`net.rs`, shared with People),
+straight from the published ONNX files: no file is made from them beforehand, and no runtime is added. `reading.rs` in
+`core/ai/engine` puts the two together: one network finds lines with all the threads, and each thread reads lines of its own.
+
+It reads in the models' own process (`core/ai/device`, `Turn::reader` and `Turn::read`): the files are read, the process is
+shut off from files, the net and other programs, and only then is a byte of a model or a picture taken apart. While it reads,
+whoever asked is asked every 10 ms whether it still wants the text. If not, it ends within half a second, and the process is
+ready for the next picture. Another model is another process.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A broken or changed model file | said as an error; the next model works | `a_broken_file_is_said_and_the_next_model_works` (`core/ai/device/tests/reading.rs`) |
+| A picture or a model that breaks the reader reaches files, the net or another program | the process is shut in first | `with_a_model_in_it_the_process_reaches_no_file_no_net_and_no_other_program` (`tests/faces.rs`; the same call for both) |
+| Reading holds the computer up | it gives way when asked | `reading_gives_way_at_once_and_the_next_picture_is_read_whole` |
 
 ### Measured
 
-With a runner of our own on ggml, made to prove the model, on 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the original:
+On 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the original:
 
 - The same numbers in, the networks' answers differ by 0.00003 at most.
 - 24 made-up pictures (sign, receipt, letter, screen; English and Chinese; straight, and turned with perspective, blur,
   shade and noise), 1161 words, a Chinese character counted as a word: 1159 right here, 1158 with the original.
-- Time for one 1600 × 1200 picture: 0.5 to 0.9 s here, 0.4 to 0.7 s with the original. A shelf with 60 small lines: 2.5 s.
+- Time for one 1600 × 1200 picture: 0.5 to 1.0 s here on the shared runner, with other work on the computer; 0.4 to 0.7 s with
+  the original. A shelf with 60 small lines: 2.5 s.
 - Eight CC0 photos from Wikimedia Commons (park signs, street signs, shop shelves): the large words on flat signs are right
   in both. Both miss the same kinds: lines on bent paper, letters set far apart round a drawing, packets on a shelf.
 
@@ -70,7 +82,7 @@ With a runner of our own on ggml, made to prove the model, on 4 cores of a share
 - Curved lines, handwriting, letters under about 10 points high, and spaces between words that stand close.
 - The test set of real receipts, letters and screens, and of Chinese photos, is still to be gathered: the 19 of 20 of the
   spec is shown on made-up pictures only.
-- Phones: the engine is not built for Android yet, so nothing is read there.
+- Phones: the runner is built for Android, but nothing there calls the reader yet, and its speed on a phone is not known.
 
 ## Taken in the photo
 

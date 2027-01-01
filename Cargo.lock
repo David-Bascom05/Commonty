@@ -1509,6 +1509,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
  "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "image",
  "libc",
@@ -1524,7 +1525,9 @@ dependencies = [
 name = "commonty-ai-engine"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-reading",
  "commonty-ai-runtime",
+ "png",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
@@ -1540,6 +1543,14 @@ dependencies = [
  "serde",
  "sha2 0.10.9",
  "ureq",
+]
+
+[[package]]
+name = "commonty-ai-reading"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1592,6 +1603,7 @@ dependencies = [
  "commonty-app-projects",
  "commonty-app-translate",
  "commonty-app-updater",
+ "commonty-calendar",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
@@ -1632,6 +1644,7 @@ dependencies = [
  "gtk",
  "hex",
  "image",
+ "jiff 1.1.0",
  "minisign",
  "num-bigint 0.5.1",
  "objc2-app-kit",
@@ -2160,6 +2173,7 @@ dependencies = [
  "commonty-agent",
  "commonty-ai-device",
  "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
@@ -3203,6 +3217,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-testing",
  "commonty-accounts-worker",
+ "commonty-ai-reading",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-people",
