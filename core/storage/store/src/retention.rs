@@ -382,6 +382,15 @@ impl Dependencies<'_> {
     }
 }
 
+// a version retained under its name and digest: the authority made the link
+// when it had the bytes, and takes it away only when the version retires
+fn kept(root:&Path,dep:&crate::pin_ledger::Dep)->io::Result<bool> {
+    let path=format!("{DIRECTORY}/names/{}/{}",blake3::hash(dep.0.as_bytes()).to_hex(),hex::encode(dep.1));
+    Ok(crate::nofollow::exists(checked(root,&path)?).unwrap_or(false))
+}
+// how many of the commits before a new one are looked through
+const LOOKED_BEFORE:usize=4;
+
 pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut dependencies: Dependencies<'_>) -> io::Result<()> {
     use crate::pin_ledger::{self as ledgers, Dep, Stored};
     let root = store.root();
@@ -389,9 +398,11 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
     commit_shape(root, name, bytes)?;
     let mut required=std::collections::BTreeSet::new();
     let mut shared_namespace=None;
+    let predecessors;
     if name.starts_with("s/") {
         let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
         shared_namespace=Some(format!("{}pieces/",envelope.namespace));
+        predecessors=envelope.predecessors.clone();
         crate::shared_authority::admit(store,bytes,&envelope)?;
     } else {
         let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
@@ -404,6 +415,7 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
                 if old.iter().any(|anchor|!envelope.bootstrap_anchors.iter().any(|a|a.same_box(anchor))){return Err(io::Error::new(io::ErrorKind::PermissionDenied,"bootstrap anchors cannot be dropped"));}
             },Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
         }
+        predecessors=envelope.predecessors.iter().map(|p|format!("{prefix}{p}")).collect::<Vec<_>>();
         observe_account(root, &account, true)?;
         atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
         sync_parents(root,root.join(path).parent().unwrap())?;
@@ -421,9 +433,23 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
         let generation=hex::encode(crate::crypto::random_bytes::<16>().map_err(|_|io::Error::other("no generation randomness"))?);
         let mut pages=crate::paged::PageDir::new(ledgers::pages_dir(root,&generation_key).join(&generation),store.faults.as_deref());
         let mut builder=crate::paged::Builder::new(&mut pages);
+        let mut earlier=Vec::new();
+        for predecessor in &predecessors {
+            if earlier.len()==LOOKED_BEFORE {break;}
+            if let Ok(Some(Stored::Paged{ledger,pages,..}))=ledgers::open(root,&checked(root,&pin_path(predecessor))?) {earlier.push((ledger.dependencies,crate::paged::PageDir::new(pages,None)));}
+        }
+        let mut earlier:Vec<_>=earlier.iter().filter_map(|(tree,src)|Some(crate::paged::Cursor::start(src,tree).ok()?.peekable())).collect();
         let mut check=|dep:Dep|->io::Result<()>{
             if let Some(scope)=&shared_namespace { if !dep.0.starts_with(scope.as_str()) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared dependency outside its namespace"));} }
-            let valid = store.get(&dep.0).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == &dep.1)
+            // what a commit before this one pins was read when it was admitted
+            // and cannot have gone since: only what is new is read, so a save
+            // does not have the box read the whole library. Rot is the scrub's
+            let pinned=earlier.iter_mut().any(|ledger|{
+                while ledger.peek().is_some_and(|p|p.as_ref().is_ok_and(|p|*p<dep)) {ledger.next();}
+                ledger.peek().is_some_and(|p|p.as_ref().is_ok_and(|p|*p==dep))
+            });
+            let valid = pinned && kept(root,&dep)?
+                || store.get(&dep.0).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == &dep.1)
                 || store.read_retained(&dep.0, &hex::encode(dep.1)).is_ok();
             if !valid { return Err(io::Error::new(io::ErrorKind::NotFound, format!("recovery dependency is absent or corrupt: {}",dep.0))); }
             required.remove(&dep);
@@ -487,8 +513,45 @@ fn pin_epoch(root:&Path)->io::Result<Vec<u8>> {
     serde_json::to_vec(&(marker,crate::reference_index::stamp(&root.join(".retained-v1/pins"))?)).map_err(io::Error::other)
 }
 #[derive(Clone)]
-pub struct PinEvidence {epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>}
+pub struct PinEvidence {epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,seen:Option<Seen>}
+/// The ledger files an audit has read, each as it was.
+type Identity=(u64,u64,i64,i64,u64);
+type Seen=std::collections::BTreeMap<std::ffi::OsString,Identity>;
+fn ledger_file(entry:&Path)->std::ffi::OsString{entry.file_name().unwrap_or_default().to_owned()}
+/// Changes whenever the ledger is written or replaced. None: it is gone.
+fn ledger_identity(entry:&Path)->io::Result<Option<Identity>>{
+    #[cfg(unix)]
+    {use std::os::unix::fs::MetadataExt;match fs::symlink_metadata(entry){Ok(m)=>Ok(Some((m.dev(),m.ino(),m.ctime(),m.ctime_nsec(),m.len()))),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e)}}
+    // none to compare: every catch-up reads every ledger
+    #[cfg(not(unix))]
+    {let _=entry;Ok(None)}
+}
 impl PinEvidence {
+    pub(crate) fn covers(&self,name:&str)->bool{self.names.contains(name)}
+    /// Under the mutation lock, before deciding by it: every ledger written or
+    /// replaced since the audit read it is read now, so the evidence holds all
+    /// there is pinned. One removed since only makes it keep more. Returns the
+    /// bytes read.
+    pub(crate) fn catch_up(&mut self,root:&Path,pace:&mut dyn FnMut(usize))->io::Result<usize>{
+        let now=pin_epoch(root)?;
+        if now==self.epoch || self.seen.is_none(){return Ok(0);}
+        let mut audit=PinAudit{pin_bytes:self.pins.iter().map(|(n,d)|n.len()+128+d.len()*64).sum(),epoch:now,names:std::mem::take(&mut self.names),pins:std::mem::take(&mut self.pins),entries:None,seen:self.seen.take()};
+        let mut bytes=0usize;
+        let read=(||->io::Result<()>{
+            let entries=match crate::nofollow::read_dir(checked(root,".retained-v1/pins")?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+            for entry in entries {
+                let path=entry?.path();
+                let identity=ledger_identity(&path)?;
+                if identity.is_some() && audit.seen.as_ref().and_then(|s|s.get(&ledger_file(&path)))==identity.as_ref(){continue;}
+                bytes=bytes.saturating_add(audit.ledger(root,&path,pace)?);
+            }
+            Ok(())
+        })();
+        // a failed catch-up leaves the old epoch, so nothing is decided by it
+        if read.is_ok(){self.epoch=audit.epoch;}
+        self.names=audit.names;self.pins=audit.pins;self.seen=audit.seen;
+        read.map(|()|bytes)
+    }
     pub fn pinned(&self,root:&Path,name:&str,digest:&[u8;32])->io::Result<bool>{
         if !self.names.contains(name){return Err(io::Error::new(io::ErrorKind::WouldBlock,"name not covered by independent pin audit"));}
         if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"authoritative pin ledgers changed during audit"));}
@@ -517,13 +580,12 @@ impl PinCursor{fn open(directory:&Path)->io::Result<Self>{crate::nofollow::read_
 pub struct PinAuditCheckpoint {epoch:Vec<u8>,names_hash:[u8;32],pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,cursor:Option<(u64,u64,i64)>}
 fn pin_names_hash(names:&std::collections::BTreeSet<String>)->[u8;32]{let mut hash=blake3::Hasher::new();for name in names{hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());}*hash.finalize().as_bytes()}
 static AUDIT_READER:std::sync::Mutex<()>=std::sync::Mutex::new(());
-pub struct PinAudit {pin_bytes:usize,epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,entries:Option<PinCursor>}
+pub struct PinAudit {pin_bytes:usize,epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,entries:Option<PinCursor>,seen:Option<Seen>}
 impl PinAudit {
-    pub(crate) fn completed(evidence:PinEvidence)->Self{Self{pin_bytes:evidence.pins.iter().map(|(n,d)|n.len()+128+d.len()*64).sum(),epoch:evidence.epoch,names:evidence.names,pins:evidence.pins,entries:None}}
     pub fn begin(root:&Path,names:std::collections::BTreeSet<String>)->io::Result<Self>{
         let epoch=pin_epoch(root)?;
         let entries=if names.is_empty(){None}else{match PinCursor::open(&checked(root,".retained-v1/pins")?){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)}};
-        Ok(Self{pin_bytes:0,epoch,names,pins:Default::default(),entries})
+        Ok(Self{pin_bytes:0,epoch,names,pins:Default::default(),entries,seen:None})
     }
     #[cfg(all(target_os="linux",target_pointer_width="64"))]
     pub fn checkpoint(&self)->io::Result<PinAuditCheckpoint>{Ok(PinAuditCheckpoint{epoch:self.epoch.clone(),names_hash:pin_names_hash(&self.names),pins:self.pins.clone(),cursor:self.entries.as_ref().map(|cursor|(cursor.device,cursor.inode,cursor.cookie))})}
@@ -546,36 +608,50 @@ impl PinAudit {
         if charge>16*1024*1024usize-self.pin_bytes{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"independent pin evidence exceeds16MiB budget"));}
         self.pin_bytes+=charge;self.pins.entry(name).or_default().insert(digest);Ok(())
     }
+    /// What one ledger pins of the names audited; the bytes read.
+    fn ledger(&mut self,root:&Path,entry:&Path,pace:&mut dyn FnMut(usize))->io::Result<usize>{
+        // noted before the read: one replaced meanwhile is read again
+        let identity=if self.seen.is_some(){ledger_identity(entry)?}else{None};
+        // Only one background source-ledger buffer/parser is resident in
+        // this process, even when many disks reconcile concurrently.
+        let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());
+        let Some(stored)=crate::pin_ledger::open(root,entry)? else{return Ok(0)};
+        let mut read=0usize;
+        if self.names.contains(stored.name()){let digest=hex::decode(stored.digest()).map_err(io::Error::other)?.try_into().map_err(|_|io::Error::other("invalid pin digest"))?;self.remember(stored.name().to_string(),digest)?;}
+        // few names: a lookup each; many: one pass over the ledger
+        if stored.count().is_some_and(|n|(self.names.len() as u64).saturating_mul(64)<=n.max(64)) {
+            let names:Vec<String>=self.names.iter().cloned().collect();
+            for name in names {for digest in stored.lookup_paced(&name,&mut |n|{read+=n;pace(n)})?{if stored.name()!=name || hex::encode(digest)!=stored.digest(){self.remember(name.clone(),digest)?;}}}
+        } else {
+            let mut found=Vec::new();
+            stored.each_paced(&mut |d|{if self.names.contains(&d.0){found.push((d.0,d.1));}Ok(())},&mut |n|{read+=n;pace(n)})?;
+            for (name,digest) in found{self.remember(name,digest)?;}
+        }
+        if let (Some(seen),Some(identity))=(&mut self.seen,identity){seen.insert(ledger_file(entry),identity);}
+        Ok(read)
+    }
     /// At most eight ledgers /4MiB per slice (one existing bounded ledger may
-    /// exceed the byte target). Every completed slice checks publication epoch.
+    /// exceed the byte target). Every completed slice checks publication epoch,
+    /// unless the audit follows the ledgers (`begin_following`).
     pub fn advance(&mut self,root:&Path,pace:&mut dyn FnMut(usize))->io::Result<bool>{
-        if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
+        let strict=self.seen.is_none();
+        if strict && pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
         let mut bytes=0usize;
         for _ in 0..8 {
             let next=self.entries.as_mut().and_then(|entries|entries.next());
-            let Some(entry)=next else{self.entries=None;break;};let entry=entry?;
-            // Only one background source-ledger buffer/parser is resident in
-            // this process, even when many disks reconcile concurrently.
-            let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());
-            let Some(stored)=crate::pin_ledger::open(root,&entry)? else{continue};
-            let mut read=0usize;
-            if self.names.contains(stored.name()){let digest=hex::decode(stored.digest()).map_err(io::Error::other)?.try_into().map_err(|_|io::Error::other("invalid pin digest"))?;self.remember(stored.name().to_string(),digest)?;}
-            // few names: a lookup each; many: one pass over the ledger
-            if stored.count().is_some_and(|n|(self.names.len() as u64).saturating_mul(64)<=n.max(64)) {
-                let names:Vec<String>=self.names.iter().cloned().collect();
-                for name in names {for digest in stored.lookup_paced(&name,&mut |n|{read+=n;pace(n)})?{if stored.name()!=name || hex::encode(digest)!=stored.digest(){self.remember(name.clone(),digest)?;}}}
-            } else {
-                let mut found=Vec::new();
-                stored.each_paced(&mut |d|{if self.names.contains(&d.0){found.push((d.0,d.1));}Ok(())},&mut |n|{read+=n;pace(n)})?;
-                for (name,digest) in found{self.remember(name,digest)?;}
-            }
-            bytes=bytes.saturating_add(read);
+            let Some(entry)=next else{self.entries=None;break;};
+            bytes=bytes.saturating_add(self.ledger(root,&entry?,pace)?);
             if bytes>=4*1024*1024{break;}
         }
-        if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
+        if strict && pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
         Ok(self.entries.is_none())
     }
-    pub fn finish(self)->io::Result<PinEvidence>{if self.entries.is_some(){return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin audit incomplete"));}Ok(PinEvidence{epoch:self.epoch,names:self.names,pins:self.pins})}
+    pub fn finish(self)->io::Result<PinEvidence>{if self.entries.is_some(){return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin audit incomplete"));}Ok(PinEvidence{epoch:self.epoch,names:self.names,pins:self.pins,seen:self.seen})}
+    /// An audit that saves do not start again: it notes what it has read, and
+    /// `PinEvidence::catch_up` reads what was written since.
+    pub fn begin_following(root:&Path,names:std::collections::BTreeSet<String>)->io::Result<Self>{
+        let mut audit=Self::begin(root,names)?;audit.seen=Some(Default::default());Ok(audit)
+    }
 }
 pub fn audit_pins(root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<PinEvidence>{
     let mut audit=PinAudit::begin(root,names.clone())?;while !audit.advance(root,pace)?{}audit.finish()
@@ -880,6 +956,18 @@ pub(crate) fn versions_for_name(root: &Path, name: &str) -> io::Result<Vec<Versi
 /// Remove only an unreferenced canonical object, under the authority mutation
 /// lock. Retained names are checked too: a repaired canonical inode may differ
 /// from an older corrupt name link, and remains its recovery fallback.
+#[cfg(target_os="linux")]
+struct Sweep {epoch:(u64,u64,u64),pass:u64,entries:Option<crate::nofollow::ReadDir>}
+#[cfg(target_os="linux")]
+thread_local!{static SWEEPS:std::cell::RefCell<std::collections::BTreeMap<(PathBuf,String),Sweep>>=Default::default();}
+/// Audits left open for digests no longer in hand are dropped, so they do not
+/// use up the places of those that are.
+pub(crate) fn keep_sweeps(root:&Path,digests:&std::collections::BTreeSet<String>) {
+    #[cfg(target_os="linux")]
+    SWEEPS.with(|sweeps|sweeps.borrow_mut().retain(|(of,digest),_|of!=root || digests.contains(digest)));
+    #[cfg(not(target_os="linux"))]
+    let _=(root,digests);
+}
 pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
     if digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid canonical digest"));}
     let object=checked(root,&format!("{DIRECTORY}/objects/{digest}"))?;
@@ -890,8 +978,6 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
     {
         // A sweep also waits for a full accounting pass begun after it started:
         // the store notes its own captures, the pass catches any other alias.
-        struct Sweep {epoch:(u64,u64,u64),pass:u64,entries:Option<crate::nofollow::ReadDir>}
-        thread_local!{static SWEEPS:std::cell::RefCell<std::collections::BTreeMap<(PathBuf,String),Sweep>>=Default::default();}
         let epoch=crate::usage_index::capture_epoch(root,digest)?;let key=(root.to_path_buf(),digest.to_string());
         let done=SWEEPS.with(|sweeps|->io::Result<bool>{let mut sweeps=sweeps.borrow_mut();
             if sweeps.get(&key).is_some_and(|s|s.epoch!=epoch){sweeps.remove(&key);return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed during canonical reference audit"));}

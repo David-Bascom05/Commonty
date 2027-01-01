@@ -4,7 +4,7 @@ use crate::{account::Account, boxes::DirStore, catalog::Catalog, codec::{Reader,
     crypto, erasure, keys::{self, DeviceKey, Keys, Ring}, piece, shared, stripe::{piece_name, Stripe}, Error};
 use commonty_storage_core::index::{Version, VersionId};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, fs::{self, OpenOptions}, io::Write, path::{Component, Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, fs::{self, OpenOptions}, io::Write, path::{Component, Path, PathBuf}};
 
 /// Obtain an authority's real namespace grant before adding charged bytes.
 /// Unsupported stores remain best effort; capable authorities must not silently
@@ -24,6 +24,11 @@ pub fn reserve_write(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8])-
 /// then a request carrying only their index, so a commit of any size fits a
 /// frame. Its packing is the receipt's, so the same chunk objects serve both.
 pub fn send_commit(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8],pins:&[(String,[u8;32])])->Result<(),Error> {
+    send_commit_knowing(store,name,bytes,pins,&mut HashSet::new())
+}
+/// The same, not asking for or sending the chunks `known` names, which the box
+/// has answered for; those stored now are added.
+pub fn send_commit_knowing(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8],pins:&[(String,[u8;32])],known:&mut HashSet<[u8;32]>)->Result<(),Error> {
     // sorted by reference: the list itself is never copied
     let mut sorted:Vec<&(String,[u8;32])>=pins.iter().collect();sorted.sort();sorted.dedup();
     if crate::recovery_list::fits_inline(&sorted) {return Ok(store.commit_recovery(name,bytes,&sorted.into_iter().cloned().collect::<Vec<_>>())?);}
@@ -32,6 +37,8 @@ pub fn send_commit(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8],pin
     // listed names are relative to the commit's namespace, as the receipt's are
     let relative=sorted.iter().map(|(n,d)|(&n[prefix.len()..],d));
     let list=crate::recovery_list::split_iter(relative,&mut |chunk_name,chunk|{
+        let digest=*blake3::hash(chunk).as_bytes();
+        if !known.insert(digest){return Ok(());}
         let at=format!("{prefix}{chunk_name}");
         if store.get_range(&at,0,chunk.len() as u64+1).ok().as_deref()==Some(chunk){return Ok(());}
         reserve_write(store,&at,chunk)?;Ok(store.put(&at,chunk)?)
@@ -43,13 +50,31 @@ pub const PREFIX: &str = "recovery/commits/";
 const DOMAIN: &[u8] = b"commonty immutable recovery commit v1\0";
 pub const MAX_ENVELOPE: usize = 8 << 20;
 /// Bound the decoded catalog operation independently from each wire object.
-pub const MAX_METADATA: usize = 32 << 20;
+pub const MAX_METADATA: usize = 512 << 20;
+/// Versions an emergency restore lists: some GB of memory at most.
+const MOST_VERSIONS: usize = 1 << 23;
 pub const METADATA_CHUNK: usize = 256 << 10;
 pub const METADATA_PREFIX: &str = "recovery/metadata/";
-const METADATA_DOMAIN: &[u8] = b"commonty recovery metadata chunk v1\0";
+const METADATA_DOMAIN: &[u8] = b"commonty recovery metadata chunk v2\0";
+/// A snapshot longer than this is cut into chunks by its content, so that a
+/// commit writes the few that changed
+const METADATA_INLINE: usize = 4 << 10;
+const CUT: (u32,u32,u32) = (4<<10,16<<10,64<<10);
+// larger chunks for a snapshot whose index would grow too long
+const LONG_SNAPSHOT: usize = 32 << 20;
+const MOST_METADATA_CHUNKS: usize = 1 << 16;
+mod hex_digest {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(digest: &[u8; 32], s: S) -> Result<S::Ok, S::Error> { s.serialize_str(&hex::encode(digest)) }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
+        let mut digest = [0; 32];
+        hex::decode_to_slice(String::deserialize(d)?, &mut digest).map_err(D::Error::custom)?;
+        Ok(digest)
+    }
+}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
-pub struct MetadataChunk {pub digest:[u8;32],pub len:u32}
+pub struct MetadataChunk {#[serde(with="hex_digest")] pub digest:[u8;32],pub len:u32}
 impl MetadataChunk {pub fn name(&self)->String {format!("{METADATA_PREFIX}{}",hex::encode(self.digest))}}
 
 
@@ -210,12 +235,16 @@ impl Envelope {
         let mut plain=plain.finish()?;
         let mut metadata_chunks=Vec::new();
         let mut sink=sink;
-        if plain.len()>MAX_ENVELOPE/8 {
+        if plain.len()>METADATA_INLINE && sink.is_some() || plain.len()>MAX_ENVELOPE/8 {
             let sink=sink.as_mut().ok_or(Error::Refused("large metadata needs chunk storage".into()))?;
-            let key=crypto::random_bytes::<32>()?;
-            for (ordinal,chunk) in plain.chunks(METADATA_CHUNK).enumerate() {
-                let mut aad=METADATA_DOMAIN.to_vec();aad.extend((ordinal as u64).to_le_bytes());
-                let sealed=crypto::seal(&key,&aad,chunk)?;
+            // the key follows the account's newest keys: a removed device
+            // opens nothing sealed after it. Which chunk stands where is
+            // signed in the envelope's list, so a chunk does not carry it
+            let key=blake3::derive_key("commonty recovery metadata key v1",&ring.current().1.index);
+            let wide=if plain.len()>LONG_SNAPSHOT {4} else {1};
+            // the longest chunk, sealed, is METADATA_CHUNK and a seal's bytes
+            for cut in fastcdc::v2020::FastCDC::new(&plain,CUT.0*wide,CUT.1*wide,CUT.2*wide) {
+                let sealed=crypto::seal_same(&key,METADATA_DOMAIN,&plain[cut.offset..cut.offset+cut.length])?;
                 let part=MetadataChunk{digest:*blake3::hash(&sealed).as_bytes(),len:sealed.len() as u32};
                 sink(&part.name(),&sealed)?;metadata_chunks.push(part);
             }
@@ -247,8 +276,8 @@ impl Envelope {
         let account = Account::decode(&unhex(&e.account)?)?;
         let signer: [u8;32] = unhex(&e.signer)?.try_into().map_err(|_| Error::Corrupt("recovery signer"))?;
         let sig: [u8;64] = unhex(&e.signature)?.try_into().map_err(|_| Error::Corrupt("recovery signature"))?;
-        if !matches!(e.schema,1|2) || (e.schema==1)!=e.metadata_chunks.is_empty() || e.metadata_chunks.len()>MAX_METADATA/METADATA_CHUNK
-            || e.metadata_chunks.iter().enumerate().any(|(i,c)|c.len as usize>METADATA_CHUNK+crypto::OVERHEAD || c.len as usize<=crypto::OVERHEAD || (i+1<e.metadata_chunks.len() && c.len as usize!=METADATA_CHUNK+crypto::OVERHEAD)) || e.sequence==0 || !account.valid() || !account.signers().accepts(&signer)
+        if !matches!(e.schema,1|2) || (e.schema==1)!=e.metadata_chunks.is_empty() || e.metadata_chunks.len()>MOST_METADATA_CHUNKS
+            || e.metadata_chunks.iter().any(|c|c.len as usize>METADATA_CHUNK+crypto::OVERHEAD || c.len as usize<=crypto::OVERHEAD ) || e.sequence==0 || !account.valid() || !account.signers().accepts(&signer)
             || !keys::verify(&signer, &e.signed()?, &sig) {
             return Err(Error::Tampered("recovery commit signature"));
         }
@@ -300,11 +329,10 @@ impl Envelope {
         if plain.len()!=40 || &plain[..8]!=b"CTYREF01"{return Err(Error::Corrupt("chunked recovery key"));}
         let key:[u8;32]=plain[8..].try_into().unwrap();
         let mut decoded=Vec::new();
-        for (ordinal,part) in self.metadata_chunks.iter().enumerate() {
+        for part in &self.metadata_chunks {
             let sealed=fetch(part)?;
             if sealed.len()!=part.len as usize || blake3::hash(&sealed).as_bytes()!=&part.digest{return Err(Error::Tampered("recovery metadata chunk"));}
-            let mut aad=METADATA_DOMAIN.to_vec();aad.extend((ordinal as u64).to_le_bytes());
-            let chunk=crypto::open(&key,&aad,&sealed)?;
+            let chunk=crypto::open(&key,METADATA_DOMAIN,&sealed)?;
             if decoded.len().saturating_add(chunk.len())>MAX_METADATA{return Err(Error::Refused("decoded metadata exceeds operation budget".into()));}
             decoded.extend_from_slice(&chunk);
         }
@@ -396,16 +424,23 @@ impl Snapshot {
                 *cached = None;
                 *cached = Some((loc.bundle, rebuild(bundle.stripe.as_ref().ok_or(Error::Corrupt("recovery stripe"))?, read)?));
             }
-            let bytes = &cached.as_ref().unwrap().1;
-            let end = loc.offset.checked_add(loc.sealed as u64).ok_or(Error::Corrupt("recovery chunk range"))?;
-            let mut sealed = bytes.get(loc.offset as usize..usize::try_from(end).map_err(|_| Error::Corrupt("recovery offset"))?)
-                .ok_or(Error::Corrupt("recovery chunk range"))?.to_vec();
-            let mut plain = vec![0u8; chunk.len as usize];
-            let key = match &loc.key { Some(k) => k, None => &self.ring.gen(bundle.gen)?.data };
-            crypto::open_chunk(key, self.ring.naming(), &chunk.id, &mut sealed, &mut plain)?;
-            output.write_all(&plain)?;
+            output.write_all(&self.open_from(&cached.as_ref().unwrap().1,&chunk.id,chunk.len)?)?;
         }
         Ok(())
+    }
+    /// A chunk of `len` bytes out of its whole bundle, opened and checked
+    /// against its name.
+    pub(crate) fn open_from(&self,bundle:&[u8],id:&[u8;32],len:u64)->Result<Vec<u8>,Error> {
+        let loc = self.catalog.chunks.get(id).ok_or(Error::Corrupt("recovery chunk"))?;
+        if len > crate::pipeline::MAX_CHUNK as u64 { return Err(Error::Corrupt("recovery chunk size")); }
+        let end = loc.offset.checked_add(loc.sealed as u64).ok_or(Error::Corrupt("recovery chunk range"))?;
+        let mut sealed = bundle.get(loc.offset as usize..usize::try_from(end).map_err(|_| Error::Corrupt("recovery offset"))?)
+            .ok_or(Error::Corrupt("recovery chunk range"))?.to_vec();
+        let mut plain = vec![0u8; len as usize];
+        let gen = self.catalog.bundles.get(&loc.bundle).ok_or(Error::Corrupt("recovery bundle"))?.gen;
+        let key = match &loc.key { Some(k) => k, None => &self.ring.gen(gen)?.data };
+        crypto::open_chunk(key, self.ring.naming(), id, &mut sealed, &mut plain)?;
+        Ok(plain)
     }
 }
 
@@ -642,7 +677,7 @@ pub fn export_with_policy(paths: &[PathBuf], keys: &Keys, destination: &Path,pol
                 if *old!=digest{return Err(Error::Tampered("conflicting recovery version identity"));}
                 if *done{continue;}
             }
-            if versions.len()>=262144 && !versions.contains_key(&version.id) {return Err(Error::Refused("offline version index exceeds 262144 entries".into()));}
+            if versions.len()>=MOST_VERSIONS && !versions.contains_key(&version.id) {return Err(Error::Refused("offline version index exceeds its entries".into()));}
             let path=std::str::from_utf8(&version.path).map_err(|_|Error::Corrupt("recovery filename"))?;
             let relative=Path::new(path);
             if relative.as_os_str().is_empty() || relative.components().any(|c|!matches!(c,Component::Normal(_))) {return Err(Error::Corrupt("unsafe recovery filename"));}

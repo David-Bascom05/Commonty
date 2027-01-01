@@ -85,19 +85,103 @@ fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
 
 #[derive(Default)]
 pub(super) struct RecoveryFacts {
-    pieces: HashMap<Hash,PieceFact>,
+    /// per stripe as signed: the copies read and found right
+    pieces: HashMap<Hash,Vec<PieceFact>>,
     requirements: HashMap<Hash,RequiredGroup>,
     plaintext: HashSet<Hash>,
-    admitted: HashSet<(String,Hash)>,
-    piece_bytes: usize,
-    requirement_bytes: usize,
+    /// metadata chunks a box (by its key) has answered for
+    chunks: HashSet<(Hash,Hash)>,
+    /// certificates looked through for protection witnesses
+    certificates: HashSet<String>,
+    records: BTreeMap<String,Arc<Record>>,
+    /// every metadata chunk a record of this session has needed
+    required: HashSet<Hash>,
+    bytes: usize,
     key_state:Option<Hash>,
+    /// what this device's last commit proved has been taken up
+    primed: bool,
 }
-const FACT_LIMIT:usize=4096;
+// The facts are a cache: past this many bytes they start again
+const FACT_BYTES:usize=if cfg!(test) {1<<20} else {128<<20};
+/// A copy read and found right: which piece, where, by whose key, its digest
+#[derive(Clone)]
+struct PieceFact {piece:u64,place:u64,authority:Hash,digest:Hash}
+impl RecoveryFacts {
+    fn charge(&mut self,bytes:usize) {
+        if self.bytes.saturating_add(bytes)>FACT_BYTES {
+            self.pieces=HashMap::new();self.requirements=HashMap::new();self.plaintext=HashSet::new();self.chunks=HashSet::new();self.bytes=0;
+        }
+        self.bytes+=bytes;
+    }
+    fn note_piece(&mut self,key:Hash,fact:PieceFact) {
+        self.charge(size_of::<PieceFact>()+48);
+        let known=self.pieces.entry(key).or_default();
+        known.retain(|f|(f.piece,f.place)!=(fact.piece,fact.place));
+        known.push(fact);
+    }
+    fn note_group(&mut self,key:Hash,group:RequiredGroup) {
+        self.charge(group.digests.len()*32+160);
+        self.requirements.insert(key,group);
+    }
+}
+
+// Old saves brought under the protection, kept over restarts: each with the
+// boxes it was brought under. It stands while those boxes are there, so a box
+// off for an hour does not have every old save gone through again
+#[derive(Clone,Default,Serialize,Deserialize)]
+struct Brought {
+    key_state:Option<Hash>,
+    seen:BTreeMap<u64,(LivePlace,u64)>,
+    sets:Vec<Vec<LivePlace>>,
+    // final certificates are out
+    done:BTreeMap<String,usize>,
+    // pinned and certified; the final certificate waits for the others
+    staged:BTreeMap<String,(usize,String)>,
+}
+#[derive(Clone,PartialEq,Eq,Serialize,Deserialize)]
+struct LivePlace {place:u64,home:u64,region:u64,authority:Hash}
+const BROUGHT:&str="recovery-brought";
+const STAGED:&str="recovery-staged";
+// the last commit's certificate, for what it proved (take_up_last_commit)
+const LAST_CERTIFICATE:&str="recovery-last-certificate";
+// a box that has not answered for this long no longer counts
+const AWAY:u64=24*3600;
+impl Brought {
+    // the boxes that count now, and their index in `sets`
+    fn live(&mut self,client:&Client,places:&[Place],now:u64)->usize {
+        for p in places.iter().filter(|p|p.up) {
+            let Some(authority)=client.stores.get(&p.id).and_then(|s|s.authority_key().ok()) else {continue};
+            self.seen.insert(p.id,(LivePlace{place:p.id,home:p.home,region:p.region,authority},now));
+        }
+        self.seen.retain(|id,(was,at)|places.iter().any(|p|p.id==*id && p.home==was.home && p.region==was.region) && now.saturating_sub(*at)<AWAY);
+        let set:Vec<_>=self.seen.values().map(|(p,_)|p.clone()).collect();
+        self.sets.iter().position(|s|*s==set).unwrap_or_else(||{self.sets.push(set);self.sets.len()-1})
+    }
+    fn stands(&self,under:usize,live:usize)->bool {
+        under==live || self.sets.get(under).zip(self.sets.get(live)).is_some_and(|(was,is)|was.iter().all(|p|is.contains(p)))
+    }
+    fn is_done(&self,name:&str,live:usize)->bool {self.done.get(name).is_some_and(|u|self.stands(*u,live))}
+    fn is_staged(&self,name:&str,live:usize)->Option<&str> {
+        self.staged.get(name).filter(|(u,_)|self.stands(*u,live)).map(|(_,c)|c.as_str())
+    }
+    // only what is still there, and only the sets still named
+    fn tidy(&mut self,names:&BTreeSet<String>,live:usize) {
+        self.done.retain(|n,_|names.contains(n));
+        self.staged.retain(|n,_|names.contains(n));
+        let used:BTreeSet<usize>=self.done.values().copied().chain(self.staged.values().map(|s|s.0)).chain([live]).collect();
+        let new:BTreeMap<usize,usize>=used.iter().enumerate().map(|(i,u)|(*u,i)).collect();
+        self.sets=used.iter().map(|u|self.sets[*u].clone()).collect();
+        for u in self.done.values_mut() {*u=new[u];}
+        for (u,_) in self.staged.values_mut() {*u=new[u];}
+    }
+}
+// how many older saves one plaintext sample draws from, and about how many
+// versions it lists
+const SAMPLED:usize=32;
+const SAMPLED_VERSIONS:usize=1<<18;
 // how long a sync spends on a ciphertext verification batch before it
 // leaves the rest for the next
 const VERIFY_SLICE:std::time::Duration=std::time::Duration::from_secs(1);
-type PieceFact=(Vec<Holder>,Vec<(u64,String,Hash)>);
 const AUX_MANIFEST_SUFFIX:&str=".manifest";
 const AUX_MANIFEST_DOMAIN:&[u8]=b"commonty recovery auxiliary manifest v1\0";
 fn aux_manifest_name(device:&[u8;32])->String{format!("shared-keys/{}{AUX_MANIFEST_SUFFIX}",hex::encode(device))}
@@ -164,6 +248,24 @@ impl Record {
         Envelope::open_member_with(&bytes,&client.ring,&|part|client.recovery_metadata_chunk(part))
             .or_else(|_|Envelope::open_device_with(&bytes,client.device.as_ref(),&|part|client.recovery_metadata_chunk(part)))
     }
+}
+
+// what a stripe's facts are kept under: what its pieces are, not where they
+// are listed to be (each fact names its own place)
+fn stripe_fact(st:&Stripe)->Hash {
+    let mut hash=blake3::Hasher::new();hash.update(&st.bundle);hash.update(&st.k.to_le_bytes());hash.update(&st.m.to_le_bytes());
+    for f in &st.fingerprints {hash.update(f.as_ref());}
+    for r in &st.roots {hash.update(r.as_ref());}
+    *hash.finalize().as_bytes()
+}
+// a version as restored and found right: its content, and all it is opened by
+fn version_fact(snapshot:&Snapshot,ring:&[u8],v:&Version)->Hash {
+    let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(ring);
+    if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs.iter() {
+        hash.update(&r.id);hash.update(&r.len.to_le_bytes());
+        if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
+    }}
+    *hash.finalize().as_bytes()
 }
 
 // whether assignment `old` says all that `new` would: the same boxes in the
@@ -290,7 +392,7 @@ impl Client {
     /// Bootstrap is witnessed by a fixed authority set, not inferred from
     /// missing remote policy. Its exact-commit receipts serialize every early
     /// admission against the permanent transition, even for a stale creator.
-    fn bootstrap_policy(&self,places:&[Place],protected:bool,stage_only:bool,records:&[Record])->Result<(Vec<Binding>,Vec<ProtectionLatchReceipt>),Error> {
+    fn bootstrap_policy(&self,places:&[Place],protected:bool,stage_only:bool,records:&[Arc<Record>])->Result<(Vec<Binding>,Vec<ProtectionLatchReceipt>),Error> {
         let path=self.dir.join("recovery-bootstrap-anchors");
         let previous:Option<Assignment>=match fs::read(&path) {
             Ok(bytes)=>Some(serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("bootstrap authority pins"))?),
@@ -319,7 +421,9 @@ impl Client {
         if anchors.iter().any(|anchor|!witnesses.iter().any(|w|w.authority==anchor.authority)) {
         for store in self.stores.values() {
             for name in store.list("recovery/certificates/").unwrap_or_default() {
+                if self.recovery_facts.lock().unwrap().certificates.contains(&name) {continue;}
                 let Some(certificate)=store.get(&name).ok().and_then(|bytes|serde_json::from_slice::<Certificate>(&bytes).ok())else{continue};
+                self.recovery_facts.lock().unwrap().certificates.insert(name);
                 if certificate.owner!=self.owner() || certificate.verify().is_err(){continue;}
                 for witness in certificate.protection_witnesses {
                     if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness);}
@@ -365,13 +469,6 @@ impl Client {
         Ok((anchors,witnesses))
     }
 
-    fn recovery_topology_hash(&self,places:&[Place])->Hash {
-        let mut topology:Vec<_>=places.iter().map(|p|(p.id,p.home,p.region,p.up,
-            self.stores.get(&p.id).and_then(|s|s.authority_key().ok()).unwrap_or([0;32]))).collect();
-        topology.sort();
-        *blake3::hash(&serde_json::to_vec(&topology).unwrap()).as_bytes()
-    }
-
     fn recovery_piece(&self,stripe:&Stripe,name:&str,budget:Option<&std::cell::Cell<u64>>)->Vec<Vec<u8>> {
         let Some(index)=name.rsplit('.').next().and_then(|i|i.parse::<usize>().ok())else{return vec![]};
         if index>=stripe.n() as usize || name!=piece_name(&stripe.bundle,stripe.k,stripe.m,index as u32)
@@ -400,26 +497,43 @@ impl Client {
         snapshot.piece_stripe(name).map_or_else(Vec::new,|(stripe,_)|self.recovery_piece(stripe,name,budget))
     }
 
+    /// What the commit asks of each bundle, and that every version restores: a
+    /// bundle not checked before is rebuilt once, as an emergency restore
+    /// would, its encoding recomputed and each chunk wanted of it opened.
     fn recovery_requirements(&self,snapshot:&Snapshot,checked:&Checked)->Result<Vec<RequiredGroup>,Error> {
+        let ring=snapshot.ring.encode();
+        let mut fresh=Vec::new();let mut wanted:BTreeMap<Hash,BTreeMap<Hash,u64>>=BTreeMap::new();
+        for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
+            let fact=version_fact(snapshot,&ring,v);
+            if self.recovery_facts.lock().unwrap().plaintext.contains(&fact) {continue;}
+            for r in snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest"))?.iter() {
+                let loc=snapshot.catalog.chunks.get(&r.id).ok_or(Error::Corrupt("recovery chunk"))?;
+                if wanted.entry(loc.bundle).or_default().insert(r.id,r.len).is_some_and(|l|l!=r.len) {return Err(Error::Corrupt("recovery chunk size"));}
+            }
+            fresh.push(fact);
+        }
         let mut required=Vec::new();
         for id in checked.holders.keys() {
             let st=snapshot.catalog.bundles[id].stripe.as_ref().unwrap();
-            let key=*blake3::hash(&st.encode()).as_bytes();
-            if let Some(known)=self.recovery_facts.lock().unwrap().requirements.get(&key).cloned() {required.push(known);continue;}
+            let key=stripe_fact(st);
+            let chunks=wanted.remove(id);
+            let known=self.recovery_facts.lock().unwrap().requirements.get(&key).cloned();
+            if let (Some(known),None)=(&known,&chunks) {required.push(known.clone());continue;}
             let bytes=recovery::rebuild(st,&|name|self.recovery_piece(st,name,None))?;
+            for (chunk,len) in chunks.iter().flatten() {snapshot.open_from(&bytes,chunk,*len)?;}
+            if let Some(known)=known {required.push(known);continue;}
             let (_,files)=pipeline::pieces(id,&bytes,st.k as usize,st.m as usize)?;
             if files.iter().map(|f|f.fingerprint).collect::<Vec<_>>()!=st.fingerprints {
                 return Err(Error::Tampered("reconstructed immutable piece manifest"));
             }
             let group=RequiredGroup{bundle:*id,k:st.k,m:st.m,digests:files.iter().map(|f|*blake3::hash(&f.file).as_bytes()).collect()};
-            let mut facts=self.recovery_facts.lock().unwrap();
-            let size=group.digests.len().saturating_mul(32).saturating_add(256);
-            if facts.requirements.len()>=FACT_LIMIT || facts.requirement_bytes.saturating_add(size)>4<<20 {
-                facts.requirements.clear();facts.requirement_bytes=0;
-            }
-            if size<=4<<20 {facts.requirement_bytes+=size;facts.requirements.insert(key,group.clone());}
+            self.recovery_facts.lock().unwrap().note_group(key,group.clone());
             required.push(group);
         }
+        // every version's chunks are in the bundles the check went through
+        if !wanted.is_empty() {return Err(Error::Corrupt("recovery bundle missing"));}
+        let mut facts=self.recovery_facts.lock().unwrap();
+        for fact in fresh {facts.charge(48);facts.plaintext.insert(fact);}
         Ok(required)
     }
     /// Pin the owner's physical-home assignment. Worker claims are never a
@@ -851,7 +965,7 @@ impl Client {
         Ok(value.summary)
     }
 
-    fn recovery_records(&self) -> Result<Vec<Record>, Error> {
+    fn recovery_records(&self) -> Result<Vec<Arc<Record>>, Error> {
         // Spool immutable envelopes before discovering their children. Only
         // one encrypted catalog and one decoded catalog need be resident;
         // the inventory holds paths and bounded signed placement summaries.
@@ -867,10 +981,14 @@ impl Client {
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
             Err(e)=>return Err(e.into()),
         }
+        // what each box that listed all of its commits has; a retired commit
+        // leaves the list, so its box is asked for the proof only then
+        let mut listed=Vec::new();
         for store in self.stores.values() {
-            let mut cursor=String::new();
+            let mut cursor=String::new();let mut has=HashSet::new();
             while let Ok(names)=store.list_page(recovery::PREFIX,&cursor,256) {
-                if names.is_empty(){break;}
+                if names.is_empty(){listed.push((store.clone(),std::mem::take(&mut has)));break;}
+                has.extend(names.iter().cloned());
                 let next=names.last().unwrap().clone();
                 if next<=cursor {return Err(Error::Tampered("recovery inventory cursor"));}
                 cursor=next;
@@ -887,7 +1005,7 @@ impl Client {
                 }
             }
         }
-        let mut pending:Vec<_>=all.keys().cloned().collect();
+        let mut pending:Vec<_>=all.keys().filter(|n|!self.recovery_facts.lock().unwrap().records.contains_key(*n)).cloned().collect();
         while let Some(name)=pending.pop() {
             if self.load_summary(&name).is_some_and(|summary|summary.retained.iter().all(|n|all.contains_key(n))){continue;}
             let bytes=recovery::read_envelope(&all[&name])?;
@@ -907,11 +1025,10 @@ impl Client {
         let policy=self.recovery_time_policy()?;
         let bootstrap=!self.protection_established();
         let mut records=Vec::new();
-        let mut summary_bytes=0usize;
         let mut expired_paths=Vec::new();
         for (name,path) in &all {
-            let proofs=self.stores.values().filter_map(|s|s.retirement_proof(name).ok()).collect();
-            if recovery::expired_commit_mode(name,self.owner(),proofs,&policy,bootstrap,&|reference| {
+            let proofs:Vec<_>=listed.iter().filter(|(_,has)|!has.contains(name)).filter_map(|(s,_)|s.retirement_proof(name).ok()).collect();
+            if !proofs.is_empty() && recovery::expired_commit_mode(name,self.owner(),proofs,&policy,bootstrap,&|reference| {
                 let relative=reference.strip_prefix(&format!("o/{}/",hex(&self.owner()))).unwrap_or(reference);
                 // the journal's copy is the commit itself (named by its hash):
                 // the boxes are asked only for what it does not hold. Asking
@@ -921,17 +1038,23 @@ impl Client {
                 if !found.is_empty() {return found;}
                 self.stores.values().filter_map(|s|s.get(relative).ok()).collect()
             }) {expired_paths.push(path.clone());continue;}
+            if let Some(record)=self.recovery_facts.lock().unwrap().records.get(name).cloned() {records.push(record);continue;}
             let summary=match self.load_summary(name) {Some(summary)=>summary,None=>self.make_summary(name,&recovery::read_envelope(path)?)?};
-            summary_bytes=summary_bytes.saturating_add(serde_json::to_vec(&summary).map_err(|_|Error::Corrupt("recovery summary"))?.len());
-            if summary_bytes>16<<20 {return Err(Error::Refused("recovery inventory exceeds the 16 MiB admission work budget".into()));}
-            records.push(Record{name:name.clone(),path:path.clone(),envelope:summary.envelope,retained:summary.retained,state:summary.state});
+            let mut envelope=summary.envelope;
+            let chunks:BTreeSet<Hash>=std::mem::take(&mut envelope.metadata_chunks).iter().map(|part|part.digest).collect();
+            // read again from the commit itself where they are needed
+            (envelope.requirements,envelope.requirement_list)=(Vec::new(),None);
+            let record=Arc::new(Record{name:name.clone(),path:path.clone(),envelope,retained:summary.retained,state:summary.state});
+            let mut facts=self.recovery_facts.lock().unwrap();
+            facts.required.extend(chunks);facts.records.insert(name.clone(),record.clone());
+            records.push(record);
         }
         // All graph validation finishes before deleting any source envelope.
         // Only independently authenticated expiry permits this local compaction;
         // a crash can leave extra journal records, never remove an obligation.
         if !expired_paths.is_empty() {
             for path in expired_paths {
-                if let Some(digest)=path.file_name(){let _=self.dir.remove(self.dir.join("recovery-index").join(digest));}
+                if let Some(digest)=path.file_name(){self.recovery_facts.lock().unwrap().records.remove(&format!("{}{}",recovery::PREFIX,digest.to_string_lossy()));let _=self.dir.remove(self.dir.join("recovery-index").join(digest));}
                 self.dir.remove(path)?;
             }
             crate::boxes::sync_dir(&self.dir.join(JOURNAL))?;
@@ -939,7 +1062,6 @@ impl Client {
         // This is only a reconstructible client cache. Journal roots, including
         // every unexpired embedded original, remain the reference authority.
         // A complete validated inventory precedes any cache reclamation.
-        let required:BTreeSet<_>=records.iter().flat_map(|record|record.envelope.metadata_chunks.iter().map(|part|hex::encode(part.digest))).collect();
         let cache=self.dir.join(recovery::METADATA_PREFIX);
         let mut cursor=self.recovery_metadata_gc.lock().unwrap();
         if cursor.is_none() {match fs::read_dir(&cache){Ok(entries)=>*cursor=Some(entries),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(e.into())}}
@@ -947,7 +1069,7 @@ impl Client {
         for _ in 0..256 {
             let Some(entry)=cursor.as_mut().and_then(Iterator::next)else{*cursor=None;break;};let entry=entry?;
             let name=entry.file_name().to_string_lossy().into_owned();
-            if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) && !required.contains(&name) && entry.file_type()?.is_file() {
+            if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) && hex::decode(&name).ok().and_then(|n|Hash::try_from(n).ok()).is_some_and(|n|!self.recovery_facts.lock().unwrap().required.contains(&n)) && entry.file_type()?.is_file() {
                 self.dir.remove(entry.path())?;removed=true;
             }
         }
@@ -966,7 +1088,9 @@ impl Client {
                 needed.insert(loc.bundle);
             }
         }
-        let topology=self.recovery_topology_hash(places);
+        // whose key answers at each place now: a copy found right before stands
+        // for the box it was read from, no other, and only while it answers
+        let authorities:HashMap<u64,Hash>=self.stores.iter().filter_map(|(place,s)|Some((*place,s.authority_key().ok()?))).collect();
         for id in needed {
             let rec = snapshot.catalog.bundles.get(&id).ok_or(Error::Corrupt("recovery bundle missing"))?;
             let Some(st) = &rec.stripe else { checked.rebuildable = false; checked.home_safe = false; continue };
@@ -979,10 +1103,8 @@ impl Client {
             let let_go=|h:&Holder|keep.as_ref().filter(|kp|kp.seen.get(h.piece as usize).copied().unwrap_or(0)>=h.gen)
                 .and_then(|kp|commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place))
                 .is_some_and(|y|self.stores.get(&y).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,h.piece as u32).is_some()));
-            let mut key=blake3::Hasher::new();key.update(&topology);key.update(&st.encode());key.update(&[u8::from(require_authority)]);
-            if let Some(kp)=&keep {key.update(&kp.encode());}
-            let key=*key.finalize().as_bytes();
-            let cached=if reuse {self.recovery_facts.lock().unwrap().pieces.get(&key).cloned()}else{None};
+            let key=stripe_fact(st);
+            let cached=if reuse {self.recovery_facts.lock().unwrap().pieces.get(&key).cloned().unwrap_or_default()}else{Vec::new()};
             let mut holders = Vec::new();
             let mut dependencies=Vec::new();
             // A copy let go stands for the one kept in its place: that is the
@@ -995,27 +1117,25 @@ impl Client {
                 } else {*h};
                 if !candidates.iter().any(|c|c.piece==h.piece&&c.place==h.place) {candidates.push(h);}
             }
-            if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
             for h in &candidates {
                 let Some(store) = self.stores.get(&h.place) else { continue };
                 if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
                 let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+                // Facts certify immutable bytes checked before; fresh
+                // diagnostics bypass them. Authority admission still pins the
+                // exact digest for every new commitment.
+                let authority=authorities.get(&h.place);
+                if let Some(f)=cached.iter().find(|f|f.piece==h.piece&&f.place==h.place&&Some(&f.authority)==authority) {
+                    dependencies.push((h.place,name,f.digest));holders.push(*h);continue;
+                }
                 let Ok(bytes) = store.get(&name) else { continue };
                 if recovery::verified_piece(st, h.piece as usize, &bytes).is_err() { continue; }
-                dependencies.push((h.place,name,*blake3::hash(&bytes).as_bytes()));
-                holders.push(*h);
-            }
-            // Facts certify immutable bytes previously checked in this session;
-            // fresh diagnostics bypass this map. Authority admission still pins
-            // the exact dependency digest for every new commitment.
-            if reuse && holders.len()==candidates.len() {
-                let mut facts=self.recovery_facts.lock().unwrap();
-                let size=holders.len().saturating_mul(32).saturating_add(dependencies.iter().map(|(_,name,_)|name.len().saturating_add(96)).sum::<usize>()).saturating_add(128);
-                if facts.pieces.len()>=FACT_LIMIT || facts.piece_bytes.saturating_add(size)>4<<20 {
-                    facts.pieces.clear();facts.piece_bytes=0;
+                let digest=*blake3::hash(&bytes).as_bytes();
+                if let (true,Some(authority))=(reuse,authority) {
+                    self.recovery_facts.lock().unwrap().note_piece(key,PieceFact{piece:h.piece,place:h.place,authority:*authority,digest});
                 }
-                if size<=4<<20 {facts.piece_bytes+=size;facts.pieces.insert(key,(holders.clone(),dependencies.clone()));}
-            }
+                dependencies.push((h.place,name,digest));
+                holders.push(*h);
             }
             for (place,name,digest) in dependencies {checked.dependencies.entry(place).or_default().push((name,digest));}
             checked.rebuildable &= commonty_storage_core::durable::rebuildable(&holders, st.k as u64, st.m as u64, &[]);
@@ -1152,27 +1272,10 @@ impl Client {
         Ok(())
     }
 
-    fn publish_snapshot(&self, snapshot: &Snapshot, protected: bool, covers: Vec<String>, places: &[Place], existing: Option<&[u8]>,records:&[Record]) -> Result<(Vec<u8>,Certificate), Error> {
+    fn publish_snapshot(&self, snapshot: &Snapshot, protected: bool, covers: Vec<String>, places: &[Place], existing: Option<&[u8]>,records:&[Arc<Record>]) -> Result<(Vec<u8>,Certificate), Error> {
         let checked = self.check_recovery(snapshot, places, protected,true)?;
         if !checked.rebuildable || (protected && !checked.home_safe) {
             return Err(Error::Refused("recovery commitment is pending verified data placement".into()));
-        }
-        // Check the actual plaintext/key/dependency relationship through the
-        // same service-independent restore implementation used in emergencies.
-        let mut restored_bundle=None;
-        for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
-            let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(&snapshot.ring.encode());
-            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs.iter() {
-                hash.update(&r.id);hash.update(&r.len.to_le_bytes());
-                if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
-            }}
-            let fact=*hash.finalize().as_bytes();
-            if !self.recovery_facts.lock().unwrap().plaintext.contains(&fact) {
-                snapshot.restore_cached(v, &|name|self.recovery_snapshot_piece(snapshot,name,None), &mut std::io::sink(),&mut restored_bundle)?;
-                let mut facts=self.recovery_facts.lock().unwrap();
-                if facts.plaintext.len()>=FACT_LIMIT {facts.plaintext.clear();}
-                facts.plaintext.insert(fact);
-            }
         }
         let requirements=self.recovery_requirements(snapshot,&checked)?;
         let (anchors,witnesses)=self.bootstrap_policy(places,protected,true,records)?;
@@ -1193,16 +1296,29 @@ impl Client {
         for p in places.iter().filter(|p|p.up || !protected) {
             let Some(store) = self.stores.get(&p.id) else { continue };
             if !store.retention_capability().unwrap_or(false) { continue; }
+            let Ok(authority) = store.authority_key() else { continue };
             let mut deps = checked.dependencies.get(&p.id).cloned().unwrap_or_default();
-            let mut chunks_ready=true;
-            for part in &metadata {
-                let chunk=self.recovery_metadata_chunk(part)?;let chunk_name=part.name();
-                if recovery::reserve_write(store.as_ref(),&chunk_name,&chunk).and_then(|_|store.put(&chunk_name,&chunk).map_err(Error::from)).is_err(){chunks_ready=false;break;}
-                deps.push((chunk_name,part.digest));
-            }
-            if !chunks_ready {continue;}
-            if recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && recovery::send_commit(store.as_ref(),&name,&bytes,&deps).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
-                admitted.insert(p.id);sent.insert(p.id,deps);
+            deps.extend(metadata.iter().map(|part|(part.name(),part.digest)));
+            // the chunks this box has answered for are neither read nor sent
+            // again. It checks that it has them all; where it says no, all
+            // are sent once more
+            let mut known:HashSet<Hash>=self.recovery_facts.lock().unwrap().chunks.iter().filter(|(a,_)|*a==authority).map(|(_,d)|*d).collect();
+            for again in [false,true] {
+                if again {known.clear();}
+                let mut ready=true;
+                for part in &metadata {
+                    if known.contains(&part.digest) {continue;}
+                    let chunk=self.recovery_metadata_chunk(part)?;let chunk_name=part.name();
+                    if recovery::reserve_write(store.as_ref(),&chunk_name,&chunk).and_then(|_|store.put(&chunk_name,&chunk).map_err(Error::from)).is_err(){ready=false;break;}
+                    known.insert(part.digest);
+                }
+                if ready && recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && recovery::send_commit_knowing(store.as_ref(),&name,&bytes,&deps,&mut known).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
+                    admitted.insert(p.id);sent.insert(p.id,deps);
+                    self.note_chunks(authority,known);
+                    break;
+                }
+                // a box that cannot be reached is not asked twice
+                if store.free().is_err() {break;}
             }
         }
         if admitted.is_empty() { return Err(Error::Refused("no retention authority accepted the recovery metadata".into())); }
@@ -1263,10 +1379,13 @@ impl Client {
             for p in places.iter().filter(|p|admitted.contains(&p.id)) {
                 let store=&self.stores[&p.id];
                 let mut stored=true;
+                let authority=store.authority_key().unwrap_or_default();
                 for (chunk_name,part) in &lists {
+                    if self.recovery_facts.lock().unwrap().chunks.contains(&(authority,part.digest)) {continue;}
                     let chunk=self.recovery_metadata_chunk(part)?;
                     if store.get_range(chunk_name,0,chunk.len() as u64+1).ok().as_deref()==Some(chunk.as_slice()) {continue;}
                     if recovery::reserve_write(store.as_ref(),chunk_name,&chunk).and_then(|_|store.put(chunk_name,&chunk).map_err(Error::from)).is_err(){stored=false;break;}
+                    self.note_chunks(authority,[part.digest]);
                 }
                 if stored && store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
                     && store.get(&certificate_name).ok().as_deref()==Some(certificate_bytes.as_slice()) {
@@ -1385,15 +1504,13 @@ impl Client {
             && self.recovery_admission.as_ref() == Some(&(ack.clone(), topology.clone())) {
             return Ok(self.protection_status());
         }
-        if self.recovery_admission.as_ref().is_some_and(|(_,old)|old!=&topology) {
-            *self.recovery_facts.lock().unwrap()=RecoveryFacts::default();
-        }
         let mut key_state=blake3::Hasher::new();key_state.update(&self.ring.encode());key_state.update(&self.account.encode());
         let key_state=*key_state.finalize().as_bytes();
         {
             let mut facts=self.recovery_facts.lock().unwrap();
             if facts.key_state!=Some(key_state){*facts=RecoveryFacts::default();facts.key_state=Some(key_state);}
         }
+        self.take_up_last_commit();
         // failed checks run again for boxes or homes they did not run with
         let checked=self.recovery_checked.take();
         self.recovery_admission = None;
@@ -1443,39 +1560,116 @@ impl Client {
         let protect = established || eligible_homes.len()>=3;
 
         let records = self.recovery_records()?;
-        let topology=self.recovery_topology_hash(&places);
-        let mut staged=Vec::new();
-        let scratch=recovery::Scratch::new()?;
-        let journal=self.dir.join(JOURNAL);
-        let stage=|(bytes,certificate):(Vec<u8>,Certificate)|->Result<(PathBuf,PathBuf),Error> {
-            let certificate=serde_json::to_vec(&certificate).map_err(|_|Error::Corrupt("staged certificate"))?;
-            Ok((journal.join(blake3::hash(&bytes).to_hex().as_str()),scratch.put(&certificate)?))
-        };
+        let key_state=self.recovery_facts.lock().unwrap().key_state;
+        let mut brought:Brought=self.read_checkpoint(BROUGHT);
+        if brought.key_state!=key_state {brought=Brought{key_state,..Brought::default()};}
+        let live=brought.live(self,&places,self.now());
+        let bytes=self.commit_current(&places,protect,&records)?;
+        let current=recovery::name(&bytes.0);
         if protect {
+            self.stage(&mut brought,&current,live,&bytes.1)?;
+            let began=std::time::Instant::now();
             for record in &records {
-                if self.recovery_facts.lock().unwrap().admitted.contains(&(record.name.clone(),topology)){continue;}
+                if record.name==current || brought.is_done(&record.name,live)
+                    || brought.is_staged(&record.name,live).is_some_and(|c|self.dir.join(STAGED).join(c).exists()) {continue;}
                 // Only byte-exact signed coverage may replace an old obligation.
                 // Prepared candidates are processed below too, so a crash before
                 // final admission cannot turn this skip into an acknowledgement.
                 let covered=records.iter().any(|other|other.envelope.protected
                     && other.envelope.covers.contains(&record.name)
                     && other.retained.contains(&record.name)
-                    && crate::recovery_certificate::requirements_subset(&record.envelope,&other.envelope.requirements,other.envelope.requirement_list.as_ref(),&|part|self.recovery_metadata_chunk(part)).unwrap_or(false)
+                    && self.keeps_all_of(record,other).unwrap_or(false)
                     && record.envelope.bootstrap_anchors.iter().all(|a|other.envelope.bootstrap_anchors.contains(a)));
                 if covered {continue;}
+                // at least one a commit, then no longer than a flush's budget
+                if self.respread_began.is_some() && self.flush_budget.is_some_and(|b|began.elapsed()>=b) {
+                    self.respread_left=true;break;
+                }
+                self.respread_began.get_or_insert_with(std::time::Instant::now);
                 let original=record.snapshot(self)?;
                 let mut snapshot=Snapshot{catalog:original.catalog.clone(),ring:original.ring.clone(),
                     account:original.account.clone(),auxiliary:original.auxiliary.clone()};
                 snapshot.ring.gens.extend(self.ring.gens.clone());
                 self.repair_recovery(&mut snapshot,&places)?;
                 if !snapshot.covers(&original){return Err(Error::Tampered("recovery migration lost a version"));}
-                staged.push(stage(if record.envelope.protected {
+                let (bytes,certificate)=if record.envelope.protected {
                     self.publish_snapshot(&snapshot,true,Vec::new(),&places,Some(&record.bytes()?),&records)?
                 }else{
                     self.publish_snapshot(&snapshot,true,vec![record.name.clone()],&places,None,&records)?
-                })?);
+                };
+                self.stage(&mut brought,&recovery::name(&bytes),live,&certificate)?;
             }
+            if self.respread_left {
+                self.save()?;
+                return Err(Error::Refused("earlier saves are still being brought under the protection; the next flush goes on".into()));
+            }
+            self.finish_protection(&places,&records,&mut brought,live,&current)?;
         }
+        Ok(self.protection_status())
+    }
+
+    // whether `other` pins all that `record` does
+    fn keeps_all_of(&self,record:&Record,other:&Record)->Result<bool,Error> {
+        let (old,_)=Envelope::parse(&record.bytes()?)?;let (new,_)=Envelope::parse(&other.bytes()?)?;
+        crate::recovery_certificate::requirements_subset(&old,&new.requirements,new.requirement_list.as_ref(),&|part|self.recovery_metadata_chunk(part))
+    }
+
+    // pinned and certified under the boxes of set `live`: kept over a restart
+    // until its final certificate is out
+    fn stage(&self,brought:&mut Brought,name:&str,live:usize,certificate:&Certificate)->Result<(),Error> {
+        if brought.is_done(name,live) {return Ok(());}
+        let raw=serde_json::to_vec(certificate).map_err(|_|Error::Corrupt("staged certificate"))?;
+        let file=blake3::hash(&raw).to_hex().to_string();
+        atomic_write(&self.dir,&format!("{STAGED}/{file}"),&raw,self.faults.as_deref())?;
+        if let Some((_,old))=brought.staged.insert(name.to_string(),(live,file.clone())).filter(|(_,old)|*old!=file) {
+            let _=self.dir.remove(self.dir.join(STAGED).join(old));
+        }
+        self.write_checkpoint(BROUGHT,brought)
+    }
+
+    // Every old and current obligation now has home-safe placement. Each
+    // anchor independently checks its full retained inventory, then the final
+    // certificates go out and the boxes latch
+    fn finish_protection(&mut self,places:&[Place],records:&[Arc<Record>],brought:&mut Brought,live:usize,current:&str)->Result<(),Error> {
+        let (_,witnesses)=self.bootstrap_policy(places,true,false,records)?;
+        let mut names:BTreeSet<String>=records.iter().map(|r|r.name.clone()).collect();
+        names.extend(brought.staged.iter().filter(|(_,(under,_))|*under==live).map(|(n,_)|n.clone()));
+        brought.tidy(&names,live);
+        let waiting:Vec<(String,(usize,String))>=brought.staged.clone().into_iter().collect();
+        for (name,(under,file)) in waiting {
+            let envelope=recovery::read_envelope(&self.dir.join(JOURNAL).join(name.trim_start_matches(recovery::PREFIX)))?;
+            let mut certificate:Certificate=serde_json::from_slice(&fs::read(self.dir.join(STAGED).join(&file))?).map_err(|_|Error::Corrupt("staged certificate"))?;
+            certificate.upgrade=false;certificate.protection_witnesses=witnesses.clone();
+            let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+            certificate.sign_with(self.device.as_ref(),&fetch)?;certificate.verify_for_envelope_with(&envelope,&fetch)?;
+            let certificate_name=certificate.name()?;let raw=serde_json::to_vec(&certificate).unwrap();
+            let mut homes=BTreeSet::new();
+            for p in places.iter().filter(|p|p.up) {
+                let Some(store)=self.stores.get(&p.id)else{continue};
+                if store.admit_recovery_certificate(&certificate_name,&raw).is_ok()
+                    && store.get(&certificate_name).ok().as_deref()==Some(raw.as_slice()){homes.insert(p.home);}
+            }
+            if homes.len()<2{return Err(Error::Refused("final recovery admission is pending independent homes".into()));}
+            brought.staged.remove(&name);brought.done.insert(name,under);
+            self.write_checkpoint(BROUGHT,brought)?;
+            let _=self.dir.remove(self.dir.join(STAGED).join(&file));
+        }
+        let mut latched = BTreeSet::new();
+        for p in places.iter().filter(|p|p.up) {
+            let Some(store)=self.stores.get(&p.id) else {continue};
+            let on=||store.retention_protected("").unwrap_or(false);
+            // latching has the box go through all it retains: once is enough
+            if store.exists(current).unwrap_or(false) && (on() || (store.latch_protection("").is_ok() && on())) { latched.insert(p.home); }
+        }
+        if latched.len()<2 { return Err(Error::Refused("protected policy is pending durable home-diverse latches".into())); }
+        self.latch_local()?;
+        self.mark_account_protected()?;
+        atomic_write(&self.dir, ACK, self.recovery_ack_hash()?.as_bytes(),self.faults.as_deref())?;
+        Ok(())
+    }
+
+    // The newest state first: an old save's turn never leaves it unpinned
+    fn commit_current(&mut self,places:&[Place],protect:bool,records:&[Arc<Record>])->Result<(Vec<u8>,Certificate),Error> {
         let mut snapshot = Snapshot { catalog:(*self.cat).clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
         // a file listed by a device that has not finished sending it has
         // nothing here to hold on to yet: the rest is committed without it,
@@ -1487,46 +1681,68 @@ impl Client {
         snapshot.catalog.index.versions.retain(|v|!contains_id(&gone,&v.id));
         let waiting: BTreeSet<Hash> = snapshot.catalog.index.versions.iter().filter(|v| !v.deleted && coming(&snapshot.catalog, &v.content)).map(|v| v.content).collect();
         snapshot.catalog.index.versions.retain(|v| v.deleted || !waiting.contains(&v.content));
-        if protect { self.repair_recovery(&mut snapshot,&places)?; }
+        if protect { self.repair_recovery(&mut snapshot,places)?; }
         let current_state=snapshot_state(&snapshot)?;
-        let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;
-        let (bytes,certificate) = self.publish_snapshot(&snapshot,protect,Vec::new(),&places,existing.as_deref(),&records)?;
-        staged.push(stage((bytes.clone(),certificate))?);
+        let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(|r|r.bytes()).transpose()?;
+        let (bytes,certificate)=self.publish_snapshot(&snapshot,protect,Vec::new(),places,existing.as_deref(),records)?;
         atomic_write(&self.dir,"recovery-current",recovery::name(&bytes).as_bytes(),self.faults.as_deref())?;
-        if protect {
-            // Every old and current obligation now has home-safe placement.
-            // Each anchor independently checks its full retained inventory.
-            let (_,witnesses)=self.bootstrap_policy(&places,true,false,&records)?;
-            for (envelope_path,certificate_path) in staged {
-                let envelope=recovery::read_envelope(&envelope_path)?;
-                let mut certificate:Certificate=serde_json::from_slice(&fs::read(certificate_path)?).map_err(|_|Error::Corrupt("staged certificate"))?;
-                certificate.upgrade=false;certificate.protection_witnesses=witnesses.clone();
-                let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
-                certificate.sign_with(self.device.as_ref(),&fetch)?;certificate.verify_for_envelope_with(&envelope,&fetch)?;
-                let name=certificate.name()?;let raw=serde_json::to_vec(&certificate).unwrap();
-                let mut homes=BTreeSet::new();
-                for p in places.iter().filter(|p|p.up) {
-                    let Some(store)=self.stores.get(&p.id)else{continue};
-                    if store.admit_recovery_certificate(&name,&raw).is_ok()
-                        && store.get(&name).ok().as_deref()==Some(raw.as_slice()){homes.insert(p.home);}
-                }
-                if homes.len()<2{return Err(Error::Refused("final recovery admission is pending independent homes".into()));}
-                let mut facts=self.recovery_facts.lock().unwrap();
-                if facts.admitted.len()>=FACT_LIMIT {facts.admitted.clear();}
-                facts.admitted.insert((recovery::name(&envelope),topology));
-            }
-            let mut latched = BTreeSet::new();
-            for p in places.iter().filter(|p|p.up) {
-                let Some(store)=self.stores.get(&p.id) else {continue};
-                if store.get(&recovery::name(&bytes)).ok().as_deref()==Some(bytes.as_slice())
-                    && store.latch_protection("").is_ok() && store.retention_protected("").unwrap_or(false) { latched.insert(p.home); }
-            }
-            if latched.len()<2 { return Err(Error::Refused("protected policy is pending durable home-diverse latches".into())); }
-            self.latch_local()?;
-            self.mark_account_protected()?;
-            atomic_write(&self.dir, ACK, self.recovery_ack_hash()?.as_bytes(),self.faults.as_deref())?;
+        self.write_checkpoint(LAST_CERTIFICATE,&Some(certificate.clone()))?;
+        Ok((bytes,certificate))
+    }
+
+    fn note_chunks(&self,authority:Hash,chunks:impl IntoIterator<Item=Hash>) {
+        let mut facts=self.recovery_facts.lock().unwrap();
+        for digest in chunks {
+            if facts.chunks.contains(&(authority,digest)) {continue;}
+            facts.charge(96);facts.chunks.insert((authority,digest));
         }
-        Ok(self.protection_status())
+    }
+
+    // What this device's last commit proved holds after a restart: the boxes
+    // it names have pinned those pieces and chunks, and its versions were
+    // restored before it was signed. Only this device's own signed word counts.
+    // Anything amiss here only has the next commit read more
+    fn take_up_last_commit(&self) {
+        {
+            let mut facts=self.recovery_facts.lock().unwrap();
+            if std::mem::replace(&mut facts.primed,true) {return;}
+        }
+        let _=self.last_commit_facts();
+    }
+    fn last_commit_facts(&self)->Result<(),Error> {
+        let name=fs::read_to_string(self.dir.join("recovery-current"))?;
+        let digest=name.strip_prefix(recovery::PREFIX).ok_or(Error::Corrupt("last commit"))?;
+        let bytes=recovery::read_envelope(&self.dir.join(JOURNAL).join(digest))?;
+        if recovery::name(&bytes)!=name {return Err(Error::Corrupt("last commit"));}
+        let Some(certificate)=self.read_checkpoint::<Option<Certificate>>(LAST_CERTIFICATE) else {return Ok(())};
+        let (envelope,account)=Envelope::parse(&bytes)?;
+        if account.owner!=self.owner() || envelope.signer!=hex::encode(self.device.public()) || certificate.commit!=*blake3::hash(&bytes).as_bytes() {return Ok(());}
+        let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+        certificate.verify_placement_for_envelope_with(&bytes,&fetch)?;
+        let snapshot=Envelope::open_member_with(&bytes,&self.ring,&fetch)?;
+        let ring=snapshot.ring.encode();
+        let held=envelope.all_metadata_chunks();
+        for receipt in &certificate.receipts {self.note_chunks(receipt.authority,held.iter().map(|c|c.digest));}
+        let places:HashMap<Hash,u64>=certificate.assignment.bindings.iter().map(|b|(b.authority,b.place)).collect();
+        let mut facts=self.recovery_facts.lock().unwrap();
+        for v in snapshot.catalog.index.versions.iter().filter(|v|!v.deleted) {
+            facts.charge(48);facts.plaintext.insert(version_fact(&snapshot,&ring,v));
+        }
+        let mut groups=crate::recovery_list::Items::of(&certificate.groups,certificate.group_list.as_ref(),&fetch)?;
+        while let Some(group)=groups.read()? {
+            let Some(st)=snapshot.catalog.bundles.get(&group.bundle).and_then(|b|b.stripe.as_ref()) else {continue};
+            let key=stripe_fact(st);
+            for piece in group.pieces {
+                let Some(place)=places.get(&piece.authority) else {continue};
+                facts.note_piece(key,PieceFact{piece:piece.index,place:*place,authority:piece.authority,digest:piece.digest});
+            }
+        }
+        let mut required=envelope.requirement_items(&fetch)?;
+        while let Some(group)=required.read()? {
+            let Some(st)=snapshot.catalog.bundles.get(&group.bundle).and_then(|b|b.stripe.as_ref()) else {continue};
+            facts.note_group(stripe_fact(st),group);
+        }
+        Ok(())
     }
 
     /// Authorized unlocked-device sampling. Reports only counts and status;
@@ -1548,11 +1764,18 @@ impl Client {
         let records=self.recovery_records()?;
         // Store only identities and candidate record indices, never every
         // decoded catalog. The selected snapshot is decoded on demand.
+        // The newest save and a few of the others in turn: decoding all of a
+        // long history would take longer than the sample
         let mut unique=BTreeMap::new();
-        for (i,record) in records.iter().enumerate() {
-            let snapshot=record.snapshot(self)?;
+        let newest=(0..records.len()).max_by_key(|i|records[*i].envelope.sequence);
+        let turn=(previous.cursor/limit.max(1)).wrapping_mul(SAMPLED)%records.len().max(1);
+        let others=(0..records.len()).cycle().skip(turn).take(records.len()).filter(|i|Some(*i)!=newest).take(SAMPLED);
+        let mut entries=0usize;
+        for i in newest.into_iter().chain(others) {
+            if i!=newest.unwrap_or(i) && entries>=SAMPLED_VERSIONS {break;}
+            let snapshot=records[i].snapshot(self)?;
             for version in snapshot.catalog.index.versions.iter().filter(|v|!v.deleted) {
-                if unique.len()>=262144 && !unique.contains_key(&version.id) {return Err(Error::Refused("verification index exceeds 262144 versions".into()));}
+                entries+=1;
                 unique.entry(version.id).or_insert_with(Vec::new).push(i);
             }
         }
@@ -1568,6 +1791,7 @@ impl Client {
         }
         if cursor.remaining==0 {cursor.remaining=limit.min(versions.len());cursor.chunk=0;cursor.fingerprint.clear();cursor.started=self.now();}
         let budget=std::cell::Cell::new(256u64<<20);
+        // one pack at a time, kept from file to file: many lie in the same
         let mut chunks=0usize;let mut cached=None;
         while cursor.remaining>0 && chunks<32 && budget.get()>0 {
             let (id,candidates)=&versions[position];
@@ -1580,7 +1804,7 @@ impl Client {
                 let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
                 for r in refs.iter() {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
                 let fingerprint=identity.finalize().to_hex().to_string();
-                if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
+                if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;}
                 if cursor.chunk>refs.len(){cursor.chunk=0;}
                 let take=(32-chunks).min(refs.len()-cursor.chunk);
                 let mut failed=false;
@@ -1634,8 +1858,12 @@ impl Client {
     }
 
     fn verify_ciphertext_batch(&self,max_objects:usize)->Result<VerificationStatus,Error> {
+        // what was last found right, and the bytes read since this check began
         #[derive(Default,Serialize,Deserialize)]
-        struct Cursor {inventory:String,item:usize,store:usize,started:u64}
+        struct Cursor {after:String,store:usize,started:u64,read:u64}
+        // one check's share of the library: the next goes on from there, so a
+        // large one is gone through over days and no device reads it all daily
+        const SHARE:u64=256<<20;
         const MAX_OBJECT:u64=80<<20;
         const BATCH_BYTES:u64=128<<20;
         const BLOCK:u64=4<<20;
@@ -1645,77 +1873,86 @@ impl Client {
         let records=self.recovery_records()?;
         let mut stores:Vec<_>=self.stores.iter().collect();stores.sort_by_key(|(id,_)|**id);
         // Signed envelope requirements already bind exact ciphertext digests.
-        // The plan is streamed, never materialized: each pass walks the
-        // records' metadata in a fixed order, deduplicating shared bundles by
-        // id, and keeps only the objects of this batch's window. Memory is the
-        // window plus one id per bundle, however large the library.
+        // The next objects by name are picked out of the records' lists, read
+        // one chunk at a time and each chunk once: what a save adds is met in
+        // its turn and does not start the check over. Memory is the window
+        // plus one id per bundle, however large the library.
         type Item=(String,(Hash,Option<PathBuf>));
-        let plan=|from:usize|->Result<(String,usize,Vec<Item>),Error> {
-            let mut identity=blake3::Hasher::new();let mut index=0usize;let mut window=Vec::new();
+        let plan=|after:&str|->Result<Vec<Item>,Error> {
+            let mut window=BTreeMap::<String,(Hash,Option<PathBuf>)>::new();
             let mut push=|name:String,digest:Hash,local:Option<PathBuf>|{
-                identity.update(name.as_bytes());identity.update(&digest);
-                if index>=from && window.len()<max_objects {window.push((name,(digest,local)));}
-                index+=1;
+                if name.as_str()<=after || (window.len()>=max_objects && window.last_key_value().is_some_and(|(last,_)|name>*last)) {return;}
+                window.insert(name,(digest,local));
+                if window.len()>max_objects {window.pop_last();}
             };
-            let mut bundles=BTreeMap::<Hash,Hash>::new();let mut metadata=BTreeSet::<Hash>::new();
+            let mut bundles=HashMap::<Hash,Hash>::new();let mut seen=HashSet::<Hash>::new();
+            let mut group=|group:RequiredGroup,push:&mut dyn FnMut(String,Hash,Option<PathBuf>)|->Result<(),Error> {
+                let mut all=blake3::Hasher::new();for d in &group.digests{all.update(d);}
+                let all=*all.finalize().as_bytes();
+                match bundles.insert(group.bundle,all) {
+                    Some(old) if old!=all => return Err(Error::Tampered("conflicting ciphertext requirements")),
+                    Some(_) => return Ok(()),
+                    None => {}
+                }
+                for (piece,digest) in group.digests.iter().enumerate() {push(piece_name(&group.bundle,group.k,group.m,piece as u32),*digest,None);}
+                Ok(())
+            };
             for record in &records {
                 let digest:Hash=hex::decode(record.name.strip_prefix(recovery::PREFIX).unwrap()).map_err(|_|Error::Corrupt("commit digest"))?.try_into().map_err(|_|Error::Corrupt("commit digest"))?;
                 push(record.name.clone(),digest,Some(record.path.clone()));
-                for (name,digest) in record.envelope.metadata_dependencies() {if metadata.insert(digest){push(name,digest,None);}}
-                let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
-                let mut groups=record.envelope.requirement_items(&fetch)?;
-                while let Some(group)=groups.read()? {
-                    let mut all=blake3::Hasher::new();for d in &group.digests{all.update(d);}
-                    let all=*all.finalize().as_bytes();
-                    match bundles.get(&group.bundle) {
-                        Some(old) if *old!=all => return Err(Error::Tampered("conflicting ciphertext requirements")),
-                        Some(_) => continue,
-                        None => {bundles.insert(group.bundle,all);}
-                    }
-                    for (piece,digest) in group.digests.iter().enumerate() {push(piece_name(&group.bundle,group.k,group.m,piece as u32),*digest,None);}
+                // the lists are in the commit, not in the record kept of it
+                let (envelope,_)=Envelope::parse(&record.bytes()?)?;
+                for (name,digest) in envelope.metadata_dependencies() {push(name,digest,None);}
+                for g in envelope.requirements {group(g,&mut push)?;}
+                for part in envelope.requirement_list.iter().flat_map(|l|&l.chunks) {
+                    if !seen.insert(part.digest) {continue;}
+                    let groups:Vec<RequiredGroup>=serde_json::from_slice(&self.recovery_metadata_chunk(part)?).map_err(|_|Error::Corrupt("recovery list chunk"))?;
+                    for g in groups {group(g,&mut push)?;}
                 }
             }
-            for (id,_) in &stores {identity.update(&id.to_le_bytes());}
-            Ok((identity.finalize().to_hex().to_string(),index,window))
+            Ok(window.into_iter().collect())
         };
         let mut cursor:Cursor=self.read_checkpoint("recovery-ciphertext-cursor");
-        let (inventory,total,mut items)=plan(cursor.item)?;
-        if cursor.inventory!=inventory || previous.success || cursor.item>total {
-            cursor=Cursor{inventory,item:0,store:0,started:self.now()};
-            items=plan(0)?.2;
-        }
-        let first=cursor.item;
+        if cursor.started==0 || previous.success {(cursor.started,cursor.read,cursor.store)=(self.now(),0,0);}
+        let mut items=plan(&cursor.after)?;
+        let whole=items.len()<max_objects;
+        items.reverse();
         let mut spent=0u64;let mut objects=0usize;let mut failure=None;
         // a slice of a sync's time, the rest at the next (a sync is the
         // owner's catch-up first: storage-speed-net)
         let until=std::time::Instant::now()+VERIFY_SLICE;
-        while cursor.item<total && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20)
+        while !items.is_empty() && cursor.read<SHARE && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20)
             && (objects==0 || std::time::Instant::now()<until) {
-            let Some((name,(expected,local)))=items.get(cursor.item-first) else {break};
+            let Some((name,(expected,local)))=items.last() else {break};
             if local.is_none() && cursor.store>=stores.len() {failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));cursor.store=0;break;}
-            let mut hash=blake3::Hasher::new();let mut offset=0u64;let mut valid=false;
+            let mut hash=blake3::Hasher::new();let mut hashed=0u64;let mut valid=false;
             let read=(||->Result<(),Error>{
                 let mut file=local.as_ref().map(File::open).transpose()?;
                 loop {
                     let bytes=if let Some(file)=file.as_mut() {
                         let mut bytes=vec![0;BLOCK as usize];let n=file.read(&mut bytes)?;bytes.truncate(n);bytes
-                    } else {stores[cursor.store].1.get_range(name,offset,BLOCK)?};
+                    } else {stores[cursor.store].1.get_range(name,hashed,BLOCK)?};
                     spent=spent.saturating_add(bytes.len() as u64);
-                    if bytes.len() as u64>BLOCK || offset.saturating_add(bytes.len() as u64)>MAX_OBJECT {return Err(Error::Corrupt("ciphertext object exceeds work budget"));}
-                    hash.update(&bytes);offset+=bytes.len() as u64;
+                    if bytes.len() as u64>BLOCK || hashed.saturating_add(bytes.len() as u64)>MAX_OBJECT {return Err(Error::Corrupt("ciphertext object exceeds work budget"));}
+                    hash.update(&bytes);hashed+=bytes.len() as u64;
                     if bytes.is_empty(){valid=hash.finalize().as_bytes()==expected;break;}
                 }
                 Ok(())
             })();
             objects+=1;
-            if read.is_ok() && valid {cursor.item+=1;cursor.store=0;result.checked_versions+=1;}
+            if read.is_ok() && valid {
+                cursor.read=cursor.read.saturating_add(hashed);cursor.after=name.clone();cursor.store=0;items.pop();result.checked_versions+=1;
+            }
             else if local.is_some() {failure=Some(Error::Tampered("local recovery journal ciphertext"));break;}
             else {cursor.store+=1;}
         }
-        result.cursor=cursor.item;
-        result.pending=failure.is_none() && cursor.item<total;
-        result.skipped=total==0;
-        result.success=failure.is_none() && !result.pending && !result.skipped;
+        // the last of the library was read: the next check begins again at its
+        // first
+        let end=items.is_empty() && whole;
+        if end && failure.is_none() {cursor.after.clear();}
+        result.cursor=result.checked_versions;
+        result.pending=failure.is_none() && !end && cursor.read<SHARE;
+        result.success=failure.is_none() && !result.pending;
         if result.success {result.last_success=cursor.started;}
         if failure.is_some(){*self.recovery_facts.lock().unwrap()=RecoveryFacts::default();}
         self.write_checkpoint("recovery-ciphertext-cursor",&cursor)?;
@@ -1967,6 +2204,8 @@ mod resource_tests {
         value["summary"]["envelope"]["protected"]=serde_json::Value::Bool(false);
         fs::write(&path,serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(client.load_summary(&record.name).is_none());
+        // as after a restart: within a session the notes are not read again
+        *client.recovery_facts.lock().unwrap()=RecoveryFacts::default();
         client.recovery_records().unwrap();assert!(client.load_summary(&record.name).is_some());
         fs::write(&record.path,b"corrupt encrypted journal").unwrap();
         assert!(client.verify_recovery_ciphertext().is_err());
@@ -1994,7 +2233,7 @@ mod resource_tests {
         assert!(client.protection_status().current_protected);
         let path=dir.path().join("recovery-ciphertext-cursor");
         let mut corrupt:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        corrupt["value"]["item"]=serde_json::json!(u64::MAX);fs::write(path,serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        corrupt["value"]["after"]=serde_json::json!("~");fs::write(path,serde_json::to_vec(&corrupt).unwrap()).unwrap();
         assert!(client.verify_ciphertext_batch(1).unwrap().pending,"forged progress must not claim completion");
         let mut complete=false;
         for _ in 0..16 {let next=client.verify_ciphertext_batch(1).unwrap();if next.success {assert!(!next.pending);assert_eq!(next.last_success,100);complete=true;break;}}

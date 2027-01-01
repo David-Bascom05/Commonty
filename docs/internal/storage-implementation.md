@@ -352,20 +352,21 @@ turned on.
 | Deleted data stays 90 days of signed time, in one home too, whoever asks | Yes | `one_house.rs` `nothing_deleted_goes_before_ninety_days_and_then_it_goes` | |
 | After 90 days its space is free again | Mended here | the same test | purged and thinned versions were named again by every later commit, and a purge with no save after it made no commit: nothing was ever freed |
 | More homes come: what is there is protected by itself | Yes, within the hour | `one_house.rs` `two_more_homes_protect_what_was_there_before`; `protection_turned_on.rs` | |
+| Many earlier saves come under it a few at a time | Yes | `one_house.rs` `earlier_saves_come_under_the_protection_a_few_at_a_time` | |
 | Any one home lost with its boxes and devices: everything comes back | Yes | the same test (each home in turn, recovery key and disks alone); `recovery.rs` `offline_export_…`; core `home_loss.rs` | |
 | Never back to best effort | Yes | `recovery.rs` `a_device_that_saw_the_mark_stays_protected_…`, `stale_original_creator_cannot_bootstrap_again_…` | |
-| Saves are committed however many there were | **No** | measured: one device, files of 3 KB, saved one by one. After save 257 no commit is made, and the sync says nothing | a commit's own copy of every file's record is summed over all commits, up to 16 MiB |
-| What a save costs stays small | **No** | the same run, on a machine busy with other tests: save 100 took 1.9 s, save 240 7.8 s; 258 commits hold 370 MB on each box for 0.8 MB of files | a commit holds the whole catalog three times |
+| Saves are committed however many there were | Yes | `one_house.rs` `every_save_is_committed_however_many_came_before` (270 saves) | 65,536 commits in 90 days is the most |
+| What a save costs stays small | Half | `costs.rs`. 10,000 files: a save takes 1.5 s, 0.4 MB of it the recovery commit for each box | the live catalog goes up whole at each save, as without the protection, and is held 90 days when replaced: 3.3 MB a save on each box at 10,000 files |
 | Certificates and old commits go | Half | `one_house.rs`: commits go after 90 days | certificates, retirement records and time proofs stay for good |
-| A second device's saves are protected | **No** | `second_device.rs` (#700): red without it | #700 |
-| Homes learned after the first save | **No** | `second_device.rs` `homes_learned_after_the_first_save_protect` (#700) | #700 |
-| A second box in a home | **No** | `homes_change.rs` (#700) | #700 |
+| A second device's saves are protected | Yes | `second_device.rs` | |
+| Homes learned after the first save | Yes | `second_device.rs` `homes_learned_after_the_first_save_protect` | |
+| A second box in a home | Yes | `homes_change.rs` | |
 | A box opens quickly after years | not settled | | measured with the commit's new form |
 | A sync gives way at any call and loses nothing | Yes, without retention in the boxes it uses | `gives_way.rs`, both tests | the same over boxes that keep retention: needs #700, it has two devices |
-| A commit reads little | **No** | by the code: each start of the app reads every piece of every bundle again before the first commit | `check_recovery`, `publish_snapshot` |
+| A commit reads little | Yes | `costs.rs` (a restart reads no pack again); `recovery_metadata.rs` `a_box_reads_only_what_is_new_to_a_commit` | |
 | The note "already committed" goes before what it no longer covers, flushed | Mended here | `powercut_device.rs` | |
 | The owner hears that homes are missing, members do not | Yes | `listed.rs` `one_box_says_the_fleet_is_in_too_few_homes_until_it_is_not`; `worker.test.mjs` `too few homes is mailed …`; `boxes-list.sh` | |
-| The clean-up keeps up | **No** | #579 | #579 |
+| The clean-up keeps up | Yes | `retention_daemon.rs`, `powercut_purge.rs`; the VM test storage-retention | |
 
 ## Mechanisms
 

@@ -94,3 +94,40 @@ fn a_rejected_admission_leaves_no_pages() {
     let left=std::fs::read_dir(&pages).map(|d|d.count()).unwrap_or(0);
     assert_eq!(left,0,"refused admission stranded pages under {}",pages.display());
 }
+
+// A box reads a commit's dependencies once: what an earlier commit pins is not
+// read again, so a save does not have it read the whole library. What is new
+// is, and refused when it is not what was named
+#[cfg(target_os = "linux")]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn a_box_reads_only_what_is_new_to_a_commit() {
+    let read = || std::fs::read_to_string("/proc/thread-self/io").unwrap().lines().find_map(|l| l.strip_prefix("rchar:")).unwrap().trim().parse::<u64>().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (client, _) = Client::init(dir.path(), "owner").unwrap();
+    let commit = |before: Vec<String>, sequence| {
+        let bytes = Envelope::create_covering(&client.cat, client.ring(), client.account(), client.device_key().as_ref(), false, vec![], before, sequence, vec![]).unwrap();
+        (recovery::name(&bytes), bytes)
+    };
+    let disk = tempfile::tempdir().unwrap();
+    let authority = commonty_storage::boxes::DirStore::create(disk.path()).unwrap();
+    let (big, new) = (vec![7u8; 4 << 20], vec![8u8; 1 << 20]);
+    let dep = |name: &str, bytes: &[u8]| (name.to_string(), *blake3::hash(bytes).as_bytes());
+    authority.put("pieces/big", &big).unwrap();
+    let (first, bytes) = commit(vec![], 1);
+    authority.commit_recovery(&first, &bytes, &[dep("pieces/big", &big)]).unwrap();
+    authority.put("pieces/new", &new).unwrap();
+    let (second, bytes) = commit(vec![first.clone()], 2);
+    let wrong = [dep("pieces/big", &big), dep("pieces/new", &big)];
+    assert!(authority.commit_recovery(&second, &bytes, &wrong).is_err(), "what is new is read");
+    let began = read();
+    authority.commit_recovery(&second, &bytes, &[dep("pieces/big", &big), dep("pieces/new", &new)]).unwrap();
+    let took = read() - began;
+    assert!(took >= new.len() as u64 && took < big.len() as u64, "{took} bytes read for 1 MiB that is new");
+    // gone all the same (a disk's fault): refused, not taken on the old word
+    let held = disk.path().join(format!(".retained-v1/names/{}/{}", blake3::hash(b"pieces/big").to_hex(), blake3::hash(&big).to_hex()));
+    std::fs::remove_file(held).unwrap();
+    std::fs::remove_file(disk.path().join("pieces/big")).unwrap();
+    let (third, bytes) = commit(vec![second], 3);
+    assert!(authority.commit_recovery(&third, &bytes, &[dep("pieces/big", &big)]).is_err());
+}

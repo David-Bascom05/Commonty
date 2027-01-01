@@ -62,6 +62,7 @@ crate: pub mod repair
 crate: pub mod restore
 crate: pub mod retention
 crate: pub mod retention_lifecycle
+crate: pub mod retention_queue
 crate: pub mod retention_rpc
 crate: pub mod round
 crate: pub mod sending
@@ -1121,6 +1122,7 @@ crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, D
 crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub skipped: bool
 crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub success: bool
 crate::client::recovery_client: impl AuxiliaryManifest
+crate::client::recovery_client: impl Brought
 crate::client::recovery_client: impl Client
 crate::client::recovery_client: impl Client :: pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error>
 crate::client::recovery_client: impl Client :: pub fn holds_safely(&self) -> bool
@@ -1136,6 +1138,7 @@ crate::client::recovery_client: impl Client :: pub fn verify_recovery_ciphertext
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_sample(&self, limit:usize) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Client :: pub fn verify_recovery_synthetic(&self) -> Result<VerificationStatus, Error>
 crate::client::recovery_client: impl Record
+crate::client::recovery_client: impl RecoveryFacts
 crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove
 crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub from: String
 crate::client::seen: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FolderMove :: pub now: VersionId
@@ -1265,6 +1268,7 @@ crate::crypto: pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error>
 crate::crypto: pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn seal_chunk_with(key: &Key, id: &Hash, plain: &[u8], how: &Compression) -> Result<Vec<u8>, Error>
+crate::crypto: pub fn seal_same(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About
 crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub folder: String
 crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub kind: String
@@ -2096,6 +2100,7 @@ crate::recovery: pub fn name(bytes: &[u8]) -> String
 crate::recovery: pub fn rebuild(stripe: &Stripe, read: &dyn Fn(&str) -> Vec<Vec<u8>>) -> Result<Vec<u8>, Error>
 crate::recovery: pub fn reserve_write(store:&dyn crate::boxes::PieceStore, name:&str, bytes:&[u8]) -> Result<(), Error>
 crate::recovery: pub fn send_commit(store:&dyn crate::boxes::PieceStore, name:&str, bytes:&[u8], pins:&[(String, [u8;32])]) -> Result<(), Error>
+crate::recovery: pub fn send_commit_knowing(store:&dyn crate::boxes::PieceStore, name:&str, bytes:&[u8], pins:&[(String, [u8;32])], known:&mut HashSet<[u8;32]>) -> Result<(), Error>
 crate::recovery: pub fn verified_piece<'a>(stripe: &Stripe, index: usize, bytes: &'a[u8]) -> Result<&'a[u8], Error>
 crate::recovery: pub struct Disks
 crate::recovery: pub struct Scratch
@@ -2104,6 +2109,8 @@ crate::recovery: pub struct Snapshot :: pub account: Account
 crate::recovery: pub struct Snapshot :: pub auxiliary:BTreeMap<String, Vec<u8>>
 crate::recovery: pub struct Snapshot :: pub catalog: Catalog
 crate::recovery: pub struct Snapshot :: pub ring: Ring
+crate::recovery::hex_digest: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
+crate::recovery::hex_digest: pub fn serialize<S: Serializer>(digest: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub account:Vec<u8>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub bindings:Vec<Binding>
@@ -2207,7 +2214,7 @@ crate::recovery_list: impl<'a, T: DeserializeOwned> Cursor<'a, T> :: pub fn new(
 crate::recovery_list: impl<'a, T: DeserializeOwned> Cursor<'a, T> :: pub fn read(&mut self) -> Result<Option<T>, Error>
 crate::recovery_list: impl<'a> Splitter<'a>
 crate::recovery_list: impl<'a> Splitter<'a> :: pub fn finish(mut self) -> Result<ListRef, Error>
-crate::recovery_list: impl<'a> Splitter<'a> :: pub fn new(sink: Sink<'a>) -> Self
+crate::recovery_list: impl<'a> Splitter<'a> :: pub fn new(total: usize, sink: Sink<'a>) -> Self
 crate::recovery_list: impl<'a> Splitter<'a> :: pub fn push<T: Serialize>(&mut self, item: &T) -> Result<(), Error>
 crate::recovery_list: pub const INLINE_LIMIT: usize
 crate::recovery_list: pub const MOST_CHUNKS: usize
@@ -2217,11 +2224,12 @@ crate::recovery_list: pub enum Items<'a, T> :: Listed(Cursor<'a, T>)
 crate::recovery_list: pub fn each_pin(store: &dyn crate::boxes::PieceStore, prefix: &str, list: &ListRef, each: &mut dyn FnMut((String, [u8; 32])) -> Result<(), Error>) -> Result<(), Error>
 crate::recovery_list: pub fn fits_inline<T: Serialize>(items: &[T]) -> bool
 crate::recovery_list: pub fn inline_limit() -> usize
+crate::recovery_list: pub fn item_len<T: Serialize>(item: &T) -> Result<usize, Error>
 crate::recovery_list: pub fn no_chunks(_: &MetadataChunk) -> Result<Vec<u8>, Error>
 crate::recovery_list: pub fn read_pins(store: &dyn crate::boxes::PieceStore, prefix: &str, list: &ListRef) -> std::io::Result<Vec<(String, [u8; 32])>>
 crate::recovery_list: pub fn set_inline_limit_for_tests(limit: usize)
 crate::recovery_list: pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error>
-crate::recovery_list: pub fn split_iter<T: Serialize>(items: impl IntoIterator<Item = T>, sink: Sink) -> Result<ListRef, Error>
+crate::recovery_list: pub fn split_iter<T: Serialize>(items: impl Iterator<Item = T> + Clone, sink: Sink) -> Result<ListRef, Error>
 crate::recovery_list: pub struct Cursor<'a, T>
 crate::recovery_list: pub struct Splitter<'a>
 crate::recovery_list: pub type Fetch<'a> = &'a dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>
@@ -2502,6 +2510,7 @@ crate::retention: impl PinAudit :: #[cfg(not(all(target_os="linux", target_point
 crate::retention: impl PinAudit :: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] pub fn resume_authenticated(_root:&Path, _names:&std::collections::BTreeSet<String>, _checkpoint:PinAuditCheckpoint) -> io::Result<Self>
 crate::retention: impl PinAudit :: pub fn advance(&mut self, root:&Path, pace:&mut dyn FnMut(usize)) -> io::Result<bool>
 crate::retention: impl PinAudit :: pub fn begin(root:&Path, names:std::collections::BTreeSet<String>) -> io::Result<Self>
+crate::retention: impl PinAudit :: pub fn begin_following(root:&Path, names:std::collections::BTreeSet<String>) -> io::Result<Self>
 crate::retention: impl PinAudit :: pub fn finish(self) -> io::Result<PinEvidence>
 crate::retention: impl PinEvidence
 crate::retention: impl PinEvidence :: pub fn pinned(&self, root:&Path, name:&str, digest:&[u8;32]) -> io::Result<bool>
@@ -2534,24 +2543,29 @@ crate::retention_lifecycle: #[derive(Clone, Serialize, Deserialize)] pub struct 
 crate::retention_lifecycle: #[derive(Clone, Serialize, Deserialize)] pub struct ExpiryProof :: pub retirement:time::Retirement
 crate::retention_lifecycle: #[derive(Clone, Serialize, Deserialize)] pub struct ExpiryProof :: pub signature:Vec<u8>
 crate::retention_lifecycle: #[derive(Clone, Serialize, Deserialize)] pub struct ExpiryProof :: pub successor:String
+crate::retention_lifecycle: #[derive(Default)] pub struct Cleaner
 crate::retention_lifecycle: #[derive(Default)] pub struct SnapshotVerifier
+crate::retention_lifecycle: impl Cleaner
+crate::retention_lifecycle: impl Cleaner :: pub fn round(&mut self, store:&DirStore, budget:queue::Budget, collect:&mut dyn FnMut(&time::Policy, &[u8;32]) -> io::Result<time::Evidence>, clock:&dyn Fn() -> u64, between:&mut dyn FnMut()) -> io::Result<(queue::Round, Status)>
+crate::retention_lifecycle: impl Cleaner :: pub fn round_now(&mut self, store:&DirStore, between:&mut dyn FnMut()) -> io::Result<queue::Round>
 crate::retention_lifecycle: impl ExpiryProof
 crate::retention_lifecycle: impl ExpiryProof :: pub fn verify(&self, trusted_policy:&time::Policy) -> io::Result<()>
 crate::retention_lifecycle: impl ReadPacer
 crate::retention_lifecycle: impl ReadPacer :: pub fn charge(&mut self, bytes:usize)
 crate::retention_lifecycle: impl ReadPacer :: pub fn new(rate:u64) -> Self
+crate::retention_lifecycle: impl Run<'_>
 crate::retention_lifecycle: impl SnapshotVerifier
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn flush(&mut self) -> io::Result<()>
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn logical(&mut self, root:&Path, name:&str, digest:&str) -> io::Result<()>
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn remember_verified(&mut self, path:&Path, digest:&str) -> io::Result<()>
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn with_memo(memo:Box<dyn SnapshotMemo>) -> Self
+crate::retention_lifecycle: impl queue::Work for Run<'_>
 crate::retention_lifecycle: pub fn defer_retry(root:&Path, id:&str, seconds:u64) -> io::Result<()>
 crate::retention_lifecycle: pub fn observe_certificate(root:&Path, name:&str, policy:&time::Policy) -> io::Result<()>
 crate::retention_lifecycle: pub fn observe_delete(root:&Path, name:&str, policy:&time::Policy) -> io::Result<()>
 crate::retention_lifecycle: pub fn observe_publish(root:&Path, name:&str, digest:&str) -> io::Result<()>
 crate::retention_lifecycle: pub fn observe_replacement(root:&Path, name:&str, old_digest:&str, policy:&time::Policy) -> io::Result<()>
-crate::retention_lifecycle: pub fn poll(store:&DirStore) -> io::Result<Status>
-crate::retention_lifecycle: pub fn poll_with(store:&DirStore, collect:impl FnMut(&time::Policy, &[u8;32]) -> io::Result<time::Evidence>) -> io::Result<Status>
+crate::retention_lifecycle: pub fn poll_with(store:&DirStore, mut collect:impl FnMut(&time::Policy, &[u8;32]) -> io::Result<time::Evidence>) -> io::Result<Status>
 crate::retention_lifecycle: pub fn retirement_proof(root:&Path, name:&str) -> io::Result<ExpiryProof>
 crate::retention_lifecycle: pub fn retirement_proof_with_key(root:&Path, name:&str, key:&ed25519_dalek::SigningKey) -> io::Result<ExpiryProof>
 crate::retention_lifecycle: pub fn retry_due(root:&Path, id:&str) -> bool
@@ -2564,6 +2578,26 @@ crate::retention_lifecycle: pub trait SnapshotMemo :: fn audit_pins(&mut self, _
 crate::retention_lifecycle: pub trait SnapshotMemo :: fn flush(&mut self) -> io::Result<()>
 crate::retention_lifecycle: pub trait SnapshotMemo :: fn get(&mut self, path:&Path) -> io::Result<Option<String>>
 crate::retention_lifecycle: pub trait SnapshotMemo :: fn remember(&mut self, path:&Path, digest:&str) -> io::Result<()>
+crate::retention_queue: #[derive(Clone, Copy)] pub struct Budget
+crate::retention_queue: #[derive(Clone, Copy)] pub struct Budget :: pub bytes: u64
+crate::retention_queue: #[derive(Clone, Copy)] pub struct Budget :: pub time: Duration
+crate::retention_queue: #[derive(Debug, PartialEq, Eq)] pub enum Round
+crate::retention_queue: #[derive(Debug, PartialEq, Eq)] pub enum Round :: Idle
+crate::retention_queue: #[derive(Debug, PartialEq, Eq)] pub enum Round :: More
+crate::retention_queue: #[derive(Debug, PartialEq, Eq)] pub enum Round :: Waiting
+crate::retention_queue: pub const IN_HAND: usize
+crate::retention_queue: pub const ROUND: Budget
+crate::retention_queue: pub enum Step
+crate::retention_queue: pub enum Step :: Moved
+crate::retention_queue: pub enum Step :: Stop
+crate::retention_queue: pub enum Step :: Waiting
+crate::retention_queue: pub fn rest(round: &Round, worked: Duration, every: Duration) -> Duration
+crate::retention_queue: pub fn round<W: Work>(work: &mut W) -> io::Result<Round>
+crate::retention_queue: pub trait Work
+crate::retention_queue: pub trait Work :: fn spent(&mut self) -> bool
+crate::retention_queue: pub trait Work :: fn step(&mut self, item: &Self::Item) -> Step
+crate::retention_queue: pub trait Work :: fn take(&mut self, max: usize) -> io::Result<Vec<Self::Item>>
+crate::retention_queue: pub trait Work :: type Item
 crate::retention_rpc: #[cfg(all(unix, not(target_os="linux")))] pub fn usage(store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(not(target_os="linux"))] pub fn custody_usage(_root:&Path) -> io::Result<BTreeMap<String, u64>>
 crate::retention_rpc: #[cfg(not(unix))] pub fn usage(_store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
@@ -2639,6 +2673,7 @@ crate::retention_rpc: impl Client :: pub fn value<T: serde::de::DeserializeOwned
 crate::retention_rpc: impl Disk
 crate::retention_rpc: impl Disk :: pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Disk :: pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self
+crate::retention_rpc: impl Disk :: pub fn requests(&self) -> u64
 crate::retention_rpc: impl Op
 crate::retention_rpc: pub const MEMORY_FLOOR_MESSAGE:&str
 crate::retention_rpc: pub fn below_memory_floor() -> bool

@@ -241,6 +241,19 @@ Daily ciphertext verification and weekly real-version plus synthetic verificatio
 are the chosen implementation defaults for the formerly unspecified schedule.
 They run when an authorized unlocked device synchronizes, with overdue warnings
 after twice the interval. They are not wall-clock retention authorization.
+A daily check reads at most 256 MB and the next goes on from there by name, so
+what is saved meanwhile is met in its turn and no device reads a large library
+each day. A plaintext sample draws from the newest save and up to 32 older ones
+in turn.
+
+A box reads what is new to a commit. What one of the commits before it pins was
+read when that one was admitted and cannot have gone since; for it the box
+checks only that the retained copy is there. Rot is found by the scrubs.
+
+Saves made before an account was protected come under the protection after the
+newest one, a flush's time a sync. A device keeps which are done over a
+restart, with the boxes they were brought under: they are gone through again
+when one of those boxes has not answered for a day, or has moved.
 
 Bootstrap permission is positively witnessed, rather than inferred from absent
 remote latches. A new namespace pins its first durable authority before admitting

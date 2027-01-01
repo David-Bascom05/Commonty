@@ -146,3 +146,68 @@ fn two_more_homes_protect_what_was_there_before() {
         assert_eq!(names.len(), 5, "without {lost}: {names:?}");
     }
 }
+// The notes a device kept of its commits had a limit that some 258 saves
+// reached; from then on no save was committed, and nothing said so
+#[test]
+fn every_save_is_committed_however_many_came_before() {
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &ONE);
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut c, &all);
+    for i in 0..270 {
+        c.put(&format!("f{i}"), format!("file {i}").as_bytes()).unwrap();
+        assert_eq!(wrong(&c.sync().unwrap()), None, "save {i}");
+    }
+    assert_eq!(all[0].store.list("recovery/commits/").unwrap().len(), 270);
+}
+
+// A fleet that was in one house for a while gets its homes: every earlier save
+// comes under the protection, a few a sync, the newest first, and a device
+// that stops in between goes on where it was. Then a box off for an hour has
+// none of them gone through again
+#[test]
+fn earlier_saves_come_under_the_protection_a_few_at_a_time() {
+    let t = TempDir::new().unwrap();
+    let mut all = boxes(t.path(), &ONE);
+    let dir = t.path().join("laptop");
+    let (mut c, key) = Client::init(&dir, "laptop").unwrap();
+    attach(&mut c, &all);
+    const SAVES: usize = 12;
+    for i in 0..SAVES {
+        c.put(&format!("f{i}"), &vec![i as u8; 9_000]).unwrap();
+        assert_eq!(wrong(&c.sync().unwrap()), None, "save {i}");
+    }
+    for home in ["second", "third"] { all.push(house::one(t.path(), all.len(), home)); }
+    attach(&mut c, &all);
+    c.put("with the homes", b"with the homes").unwrap();
+    let mut syncs = 0;
+    while !c.protection_status().current_protected {
+        // a restart between any two
+        drop(c);
+        c = Client::open(&dir).unwrap();
+        attach(&mut c, &all);
+        c.flush_budget = Some(std::time::Duration::ZERO);
+        c.sync().unwrap();
+        syncs += 1;
+        assert!(syncs < SAVES * 4, "{:?}", c.protection_status());
+    }
+    assert!(syncs > SAVES / 2, "all in {syncs} syncs: one sync did it all, however long it took");
+    for lost in ["here", "second", "third"] {
+        let disks: Vec<_> = all.iter().filter(|b| b.home != lost).map(|b| b.root.clone()).collect();
+        assert_eq!(recovery::export(&disks, &Keys::from_recovery(&key).unwrap(), &t.path().join(format!("out {lost}"))).unwrap(), SAVES + 1, "without {lost}");
+    }
+    c.flush_budget = None;
+    let admissions = |all: &[house::House]| all.iter().map(|b| b.store.taken().get("admit_recovery_certificate").map_or(0, |n| n.0)).sum::<u64>();
+    c.put("after", b"after").unwrap();
+    admissions(&all);
+    c.sync().unwrap();
+    let usual = admissions(&all);
+    all[4].store.switch(false);
+    c.put("while one is off", b"while one is off").unwrap();
+    c.sync().unwrap();
+    all[4].store.switch(true);
+    c.put("and back", b"and back").unwrap();
+    c.sync().unwrap();
+    let took = admissions(&all);
+    assert!(took <= usual * 4, "{took} admissions for two saves, {usual} for one: the earlier saves were gone through again");
+}

@@ -44,7 +44,23 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error> {
 
 // XChaCha20-Poly1305 with a random nonce, bound to `aad`: nonce, ciphertext, tag
 pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
-    let nonce: [u8; NONCE] = random_bytes()?;
+    seal_at(key, random_bytes()?, aad, plain)
+}
+
+// The same, with a nonce made from what is sealed: equal content under one
+// key is equal bytes, so a part that did not change is stored once. It tells a
+// box which parts are equal, and nothing else
+pub fn seal_same(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut hash = blake3::Hasher::new_keyed(&blake3::derive_key("commonty content nonce v1", key));
+    hash.update(&(aad.len() as u64).to_le_bytes());
+    hash.update(aad);
+    hash.update(plain);
+    let mut nonce = [0u8; NONCE];
+    nonce.copy_from_slice(&hash.finalize().as_bytes()[..NONCE]);
+    seal_at(key, nonce, aad, plain)
+}
+
+fn seal_at(key: &Key, nonce: [u8; NONCE], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(plain.len() + OVERHEAD);
     out.extend_from_slice(&nonce);
     out.extend_from_slice(plain);
