@@ -12,8 +12,8 @@ import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { chooseAlbum } from "./pick.js";
 import { share, shares } from "./share.js";
-import { brief, day, full } from "./said.js";
-import { addFact, addViewAct, drawAgain, rows, shows as tell } from "./one.js";
+import { brief, day } from "./said.js";
+import { addFact, addViewAct, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
@@ -90,18 +90,12 @@ export function playIn(stage, url, id, opened, download) {
 
 // the details' own rows; others add theirs (one.js)
 addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
-// when and where, corrected (dates.js, places.js)
-const mended = (id) => ({ done: () => drawAgain(id) });
-addFact({ name: "Taken", at: 10, shows: (d) => full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }),
-  act: { title: "Change", about: "Change the date", does: ({ id }) => import("./dates.js").then((m) => m.correctDates([id], mended(id))) } });
 addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
 const shot = { id: null, p: null };
 const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
 addFact({ name: "Lens", at: 21, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(lens) });
 addFact({ name: "Exposure", at: 22, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(exposure) });
 addFact({ name: "Size", at: 30, shows: (d) => measure(d, bytes) });
-addFact({ name: "Place", at: 40, shows: (d, one) => place(d) || (one.readOnly ? "" : "Not known"),
-  act: { title: "Change", about: "Change the place", does: ({ id }) => import("./places.js").then((m) => m.correctPlaces([id], mended(id))) } });
 addFact({ name: "People", at: 50, shows: (d) => d.people?.join(", ") });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
 

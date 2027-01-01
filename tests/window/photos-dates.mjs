@@ -59,6 +59,8 @@ const APP = `(() => {
   const of = (url) => parseInt(String(url).slice(-6).replace(/\\W/g, ""), 16) % 97;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) { src.set.call(this, String(url).includes("/photo/") ? drawn(...(String(url).includes("/v/") ? [800, 600] : [256, 192]), of(url)).toDataURL() : url); } });
+  // a message stays as under a pointer: on a busy machine its seconds are over before the page is looked at
+  new MutationObserver(() => { for (const t of document.querySelectorAll(".c-toast")) t.dispatchEvent(new PointerEvent("pointerenter")); }).observe(document, { childList: true, subtree: true });
   const real = window.fetch;
   // a map without land: what is pressed on it counts here
   window.fetch = async (url, o) => /\\/photo\\/.*\\/[wtf]\\//.test(String(url)) ? new Response(new ArrayBuffer(0)) : String(url).includes("/photo/") ? new Response(await new Promise((done) => drawn(256, 192, of(url)).toBlob(done))) : real(url, o);
@@ -74,7 +76,13 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   const at = ` at ${size.width}`;
   const picture = async (name) => { if (!pictures) return; await p.rest(); await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}-${size.width}.png`), await p.shot()); };
   const button = (label) => `[...document.querySelectorAll('button')].filter((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.checkVisibility()).at(-1)`;
-  const press = async (label) => { await p.until(`Boolean(${button(label)})`, `a button ${label}${at}`); await p.run(`${button(label)}.click()`); };
+  // seen to be on and pressed in one go: a preview asked for meanwhile turns it off
+  const press = (label) => p.until(`((b) => Boolean(b) && !b.disabled && (b.click(), true))(${button(label)})`, `a button ${label}${at}`);
+  // the newest from one to another, by their ids: the grid's rows are used again, and older ones may stand first in the page
+  const pick = async (from, to) => {
+    await p.run("document.querySelector('.ph-scroll').scrollTop = 0");
+    await p.until(`((all) => all.every(Boolean) && (all.forEach((t) => t.click()), true))([...window.__dev.all].sort((a, b) => b.taken - a.taken).slice(${from}, ${to}).map((e) => document.querySelector('.ph-tile[data-id="' + e.id + '"]')))`, `their tiles${at}`);
+  };
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const types = (text) => p.run(`(() => { const i = ${SAY}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const change = (label) => `[...document.querySelectorAll('.c-popup-foot button')].some((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled)`;
@@ -141,11 +149,16 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await p.key("Escape");
   await p.until("document.querySelectorAll('.ph-tile').length > 3", "the grid");
   await press("Select");
-  await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
+  await pick(0, 3);
   await picture("dates-selected");
   await press("More");
-  await press("Date");
+  await press("Change date");
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "the first and the last");
+  await press("Cancel");
+  await settles(`!${SAY} && document.querySelectorAll('.ph-tile.picked').length === 3`, "given up, they stay selected");
+  await press("More");
+  await press("Change date");
+  await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "and asked for again");
   await types("2019-07-01 10:00");
   await settles(change("Change 3 photos"), "how many change is on the button");
   await picture("dates-many");

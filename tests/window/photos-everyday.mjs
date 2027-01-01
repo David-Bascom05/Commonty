@@ -316,7 +316,7 @@ parts.many = async () => {
     hold(gap >= 0 && gap <= 8, `the photos go down to the bar: ${gap}`);
     await n.press("More");
     await n.settles("window.__menu()[0]", "More opens");
-    hold(/^Hide,(.+,)?Collage,(.+,)?Archive$/.test(await n.run("window.__menu().map((b) => b.textContent.trim()).join()")), "with Hide and what others add, each part's own before the one added here");
+    hold(/^Hide,(.+,)?Change date,(.+,)?Collage,(.+,)?Archive$/.test(await n.run("window.__menu().map((b) => b.textContent.trim()).join()")), "with Hide and what others add, each part's own before the one added here");
     await n.picture(`many-more-${width}`);
     await n.run("window.__menu()[0].click()");
     await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
@@ -330,7 +330,7 @@ parts.one = async () => {
   await p.run(`Promise.all([import("./screens/photos/one.js"), import("./screens/photos/acts.js")]).then(([one, { addAct }]) => {
     window.__one = one; window.__told = []; window.__n = 0;
     one.onShown((o) => window.__told.push(o && window.__dev.all.findIndex((e) => e.id === o.id)));
-    one.addFact({ name: "People", at: 50, shows: (d, o) => "Ann, photo " + window.__n, act: { title: "Change", about: "Change who it is", does: (o) => { window.__changed = o.id; } } });
+    one.addFact({ name: "People", at: 50, shows: (d, o) => "Ann, photo " + window.__n, act: { title: "Say who", about: "Change who it is", does: (o) => { window.__changed = o.id; } } });
     one.addFact({ name: "Broken", at: 15, shows: () => { throw new Error("no"); } });
     one.addFact({ name: "Nothing", at: 16, shows: () => "" });
     one.addFact({ name: "Size", at: 30, shows: () => "another's words" });
@@ -348,7 +348,7 @@ parts.one = async () => {
   await p.settles(`${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,Place,People,File' || ${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,People,File'`, "each row in its place, the late ones too, a broken one left out");
   hold(await p.run("document.querySelector('.ph-facts').textContent.includes(\"another's words\") && !document.querySelector('.ph-facts').textContent.includes('megapixels')"), "a row said again is the later one");
   await p.picture("one-facts");
-  await p.press("Change");
+  await p.press("Say who");
   hold(await p.run("window.__changed === window.__dev.all[0].id"), "the row's button is told the photo");
   await p.run("window.__n = 1; window.__one.drawAgain(window.__dev.all[5].id)");
   await p.rest();

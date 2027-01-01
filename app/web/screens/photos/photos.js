@@ -28,6 +28,7 @@ import { lines, dayName, today } from "./days.js";
 import { rail } from "./rail.js";
 import { countOn } from "./series.js";
 import { saver } from "./many.js";
+import "./corrections.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
