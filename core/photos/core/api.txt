@@ -1,4 +1,5 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod corrected
 crate: pub mod dates
 crate: pub mod exif
 crate: pub mod facts
@@ -11,6 +12,11 @@ crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
 crate: pub use commonty_storage_media::fingerprint
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a>
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a> :: pub date: Option<Date>
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a> :: pub place: Option<Option<&'a Place>>
+crate::corrected: impl Tiff
+crate::corrected: pub fn jpeg(file: &[u8], told: &Told) -> Option<Vec<u8>>
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure :: About = 5
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure :: Day = 1

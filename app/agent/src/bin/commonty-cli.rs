@@ -834,7 +834,7 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let id = plain.first().ok_or("which photo?")?.clone();
-            let kind = ["edited", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
+            let kind = ["edited", "corrected", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
             let req = Request::PhotosGet { id, what: kind.into() };
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;

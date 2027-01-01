@@ -30,6 +30,7 @@ pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
+pub mod photos_copy;
 pub mod photos_dates;
 pub mod towns;
 pub mod photos_draft;

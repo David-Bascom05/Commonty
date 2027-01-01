@@ -344,6 +344,7 @@ pub const COMMANDS: &[Command] = &[
         group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --screen | --grid] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
         opts: &[
             flag("edited", "As you edited it."),
+            flag("corrected", "The original with the corrected date and place written in it: JPEG only."),
             flag("screen", "A picture the size of a screen."),
             flag("grid", "The small picture the grid shows."),
             flag("force", "Replace a file already there."),

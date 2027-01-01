@@ -787,6 +787,7 @@ impl PhotosExt for Device {
         let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
         let edits = whole_edit(self, &item)?;
         let (_, original) = self.photos_original(action)?;
+        if action["what"] == "corrected" { return Ok((crate::photos_copy::name(&item), crate::photos_copy::copy(&item, &original)?)); }
         as_shown(&item, edits, original)
     }
 
@@ -796,6 +797,7 @@ impl PhotosExt for Device {
         self.photos_unlocked()?;
         let p = photos(self)?.read();
         let i = p.get(&id(action)?, self.hidden_open()).ok_or("no such photo")?;
+        if action["what"] == "corrected" { return Ok(crate::photos_copy::name(i)); }
         if action["what"] != "original" && shown_as(i).is_some() { return Ok(edited_name(&i.name)); }
         if cfg!(target_os = "android") && i.bytes > MOST_ON_A_PHONE { return Err(TOO_LARGE_ON_A_PHONE.into()); }
         Ok(i.name.clone())
@@ -1067,6 +1069,7 @@ impl PhotosExt for Device {
                     let mut d = json!(i);
                     d["sure"] = json!(commonty_photos_core::dates::date(i).sure as u8);
                     d["near"] = json!(i.place.as_ref().and_then(|p| photos_dates::named(&crate::towns::towns(self), p.lat, p.lon).map(str::to_string)));
+                    d["inFile"] = crate::photos_copy::in_file(i, &|lat, lon| photos_dates::named(&crate::towns::towns(self), lat, lon).map(str::to_string));
                     Ok(d)
                 }
                 // [id, lat, lon, taken, month] each, for the map's clusters and
