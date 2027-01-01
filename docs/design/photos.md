@@ -1289,6 +1289,26 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
+## Archive: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Archive takes a photo out of the timeline and out of memories, and nowhere else.** It stays in search,
+  in its albums and with whoever it is shared, and on a page of its own, Archive. It is no secret:
+  that is what Hidden is for, and the two never mix.
+- One photo or many at once, from the timeline, an album, search and the open photo, with Undo. The
+  same action brings them back to their place in time.
+- A photo that shows for others (a Live Photo, a saved edit, a group of similar shots) takes them along.
+- **Clutter** is a kind of its own in Clean up: screenshots, receipts and documents, found on the
+  device. One press archives all that are ticked, and one Undo brings them back. Nothing moves by itself, and a favourite,
+  an edited photo or one in an album is never ticked beforehand.
+- What was archived in Google Photos comes in archived.
+- Kept in the one place for a photo's later facts (`facts.rs`), so two devices that archive
+  and edit at once lose neither.
+- Agents and the CLI: `photos.archive`, with the permission that sorting into albums has.
+
+**Done when** 1,000 photos are archived at one press and back with one Undo, each shown within a tenth of a second.
+
 ## Exporting the library: the spec
 
 Decided with David 2027-01-01, not built.
