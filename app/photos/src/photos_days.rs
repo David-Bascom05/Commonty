@@ -83,4 +83,18 @@ mod tests {
         all.sort_by(order);
         assert_eq!(all.map(|e| e.id[0]), [2, 3, 1]);
     }
+
+    // what opening asks more of the device than before days were counted:
+    //   cargo test -p commonty-app-photos --lib how_long_days_take -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn how_long_days_take() {
+        let all: Vec<Entry> = (0..20_000u32).map(|n| { let mut id = [0; 32]; id[..4].copy_from_slice(&n.to_be_bytes()); Entry { id, taken: 1_798_000_000 - i64::from(n) * 9_000, offset_minutes: (n % 3) as i16 * 60, bytes: 1, width: 4, height: 3, media: Media::Photo, flags: 0, duration_ms: 0 } }).collect();
+        let t = std::time::Instant::now();
+        let mut shown = all.clone();
+        shown.sort_by(order);
+        let months = months(shown.iter().map(day));
+        eprintln!("20,000 photos in {} months: {:?}", months.len(), t.elapsed());
+        assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 20_000);
+    }
 }
