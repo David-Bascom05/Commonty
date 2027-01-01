@@ -990,14 +990,14 @@ runs on the device.
 
 | Group | Tools |
 | --- | --- |
-| Skin | Smooth with its texture kept, even tone, lighter or warmer tone, shine, wrinkles, blemishes by themselves or by a tap, a concealer brush |
-| Eyes | Under-eyes, whites, iris, colour (lenses), size, distance, red-eye |
-| Teeth and mouth | Whiten, straighten, smile, lips' colour and fullness |
-| Brows and lashes | Shape, fullness, colour |
-| Hair | Volume, stray hairs, roots, colour, hairline, fringe |
-| Makeup | Foundation, blush, contour, highlight, eye shadow, liner, lashes, lipstick; whole looks; mending smudged makeup |
-| Face shape | Width, jaw, chin, cheekbones, forehead, nose, mouth, head size, fullness |
-| Body | Height, waist, hips, arms, legs, shoulders, muscle; ready shapes; a free push and pull |
+| Skin | Smooth with its texture kept, detail, even tone, lighter or warmer tone, face and body alike, shine and glow, wrinkles by place, fuller places (cheeks, temples, under the eyes), blemishes by themselves or by a tap, hairs on arms and legs, a concealer brush |
+| Eyes | Under-eyes, whites, iris, catchlight, colour (lenses), pupil, size, height, length, distance, position, tilt, corners, eyelids, closed eyes, gaze, red-eye |
+| Teeth and mouth | Whiten, stains, straighten, brace, smile and other expressions, lips' colour, fullness, size, position, tilt and bow |
+| Brows and lashes | Position, thickness, distance, tilt, arch, fullness, colour |
+| Hair | Volume, crown, stray hairs, smoothness, gloss, grease, roots, colour over all or in streaks, hairline, thin places, beard, fringe and other styles |
+| Makeup | Foundation, blush, contour, nose shadow, highlight, eye shadow, liner, crease, lashes, lipstick and its line, freckles, marks, glitter; whole looks, a person's own or taken from a photo; mending smudged makeup, clearing it |
+| Face shape | Width, length, jaw, chin, double chin, temples, cheekbones, forehead, middle and lower face, nose by its parts, mouth, head size and a small turn of it, fullness, both sides alike; ready shapes and a person's own |
+| Body | Height, neck, shoulders, back, chest, waist, belly, hips, arms and legs by their parts, straight legs, muscle; ready shapes; a free push and pull |
 
 - **A face, or everyone.** Each person in the photo is picked and set by
   themselves, a body with its face. Left and right can be set apart.
@@ -1016,7 +1016,8 @@ runs on the device.
 
 **The list is kept whole.** Before building, every tool in Meitu's current portrait
 and body menus is written down beside its counterpart here; one without a
-counterpart is added. It is gone through again at each release of this tab.
+counterpart is added. It is gone through again at each release of this tab. The
+list: [photos-portrait.md](photos-portrait.md).
 
 **For agents.** `photos.faces { id }` gives the people in a photo by place, never by
 name. `photos.edit { portrait: [{ person, skin: { smooth: 30 }, ... }] }` takes

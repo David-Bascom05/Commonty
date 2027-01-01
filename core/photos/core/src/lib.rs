@@ -5,6 +5,7 @@ pub mod copies;
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
 pub mod facts;
+pub mod found;
 pub mod frame;
 pub mod guides;
 pub mod index;

@@ -3,6 +3,7 @@ crate: pub mod auto
 crate: pub mod copies
 crate: pub mod exif
 crate: pub mod facts
+crate: pub mod found
 crate: pub mod frame
 crate: pub mod guides
 crate: pub mod index
@@ -68,6 +69,47 @@ crate::facts: impl Library :: pub fn lead(&self, i: &Item) -> Option<&Item>
 crate::facts: impl Library :: pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
 crate::facts: impl Library :: pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String>
 crate::facts: pub const MOST_MOTION_MS: u32
+crate::found: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct At
+crate::found: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct At :: pub x: f32
+crate::found: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct At :: pub y: f32
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part :: Body
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part :: Clothes
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part :: Face
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part :: Hair
+crate::found: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Part :: Other
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub people: Vec<Person>
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Found :: pub v: u32
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Person
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub body: Option<Body>
+crate::found: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub face: Option<Face>
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area :: pub half: f32
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area :: pub mid: At
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area :: pub parts: Vec<u8>
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area :: pub side: usize
+crate::found: #[derive(Clone, Debug, PartialEq)] pub struct Area :: pub turn: f32
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Body
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Body :: pub at: Vec<At>
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Body :: pub round: Area
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Body :: pub seen: Vec<f32>
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Face
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Face :: pub at: Vec<At>
+crate::found: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Face :: pub round: Area
+crate::found: impl Area
+crate::found: impl Area :: pub fn part(&self, p: Part) -> Vec<f32>
+crate::found: impl Area :: pub fn within(&self, p: At, aspect: f32) -> At
+crate::found: impl Found
+crate::found: impl Found :: pub fn check(&self) -> Result<(), String>
+crate::found: impl Serialize for Area
+crate::found: impl<'de> Deserialize<'de> for Area
+crate::found: pub const JOINTS: usize
+crate::found: pub const MOST_PEOPLE: usize
+crate::found: pub const MOST_SIDE: usize
+crate::found: pub const PARTS: [Part; 5]
+crate::found: pub const POINTS: usize
+crate::found: pub fn step(v: f32) -> f32
 crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry
 crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub crop: Option<Rect>
 crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub flip: bool

@@ -7,6 +7,15 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   models = import ../ai/models.nix { inherit (pkgs) fetchurl; };
+  portrait = import ./models.nix { inherit (pkgs) fetchurl linkFarm; };
+  tested =
+    name: m:
+    if name == "commonty-photos-portrait" then
+      (rust.tested m).test.overrideAttrs { COMMONTY_TEST_PORTRAIT_MODELS = portrait; }
+    else if name == "commonty-photos-look" then
+      (rust.tested m).test.overrideAttrs { COMMONTY_TEST_SAM_MODEL = models.sam; }
+    else
+      (rust.tested m).test;
   members =
     lib.getAttrs [
       "commonty-photos-core"
@@ -19,6 +28,8 @@ let
       "commonty-photos-remove"
       "commonty-photos-store"
       "commonty-photos-import"
+      "commonty-photos-portrait"
+      "commonty-photos-testing"
     ]
       (rust.workspace { }).workspaceMembers;
 in
@@ -26,7 +37,7 @@ if runTests then
   pkgs.linkFarm "commonty-photos-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test.overrideAttrs (_: { COMMONTY_TEST_SAM_MODEL = models.sam; });
+      path = tested name m;
     }) members
   )
 else
