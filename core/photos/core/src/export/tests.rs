@@ -111,6 +111,9 @@ fn the_xmp_says_what_is_known_and_reads_as_xml_whatever_the_words() {
     let p = Photo { albums: vec!["A/B|C".into(), "Z & Z".into()], people: vec!["Ann".into()], edits: i.edits.clone(), ..Photo::of(&i) };
     let x = parsed(&xmp::of(&p));
     assert_eq!(has(&x, "photoshop:DateCreated").unwrap(), "2026-12-24T19:02:05+01:00");
+    // digiKam shows another hour, or day, where most of the dates have the zone on them
+    for k in ["xmp:CreateDate", "exif:DateTimeOriginal"] { assert_eq!(has(&x, k).unwrap(), "2026-12-24T19:02:05"); }
+    assert_eq!(has(&x, "exif:OffsetTimeOriginal").unwrap(), "+01:00");
     assert_eq!((has(&x, "exif:GPSLatitude").unwrap(), has(&x, "exif:GPSLongitude").unwrap()), ("42,21.600000S".into(), "71,3.492000E".into()));
     assert_eq!((has(&x, "xmp:Rating").unwrap(), has(&x, "commonty:Favourite").unwrap()), ("5".into(), "True".into()));
     assert_eq!(serde_json::from_str::<Recipe>(&has(&x, "commonty:Edits").unwrap()).unwrap().turns, 1);
