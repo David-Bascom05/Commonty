@@ -77,6 +77,7 @@ members = [
     "core/photos/codecs",
     "core/photos/render",
     "core/photos/select",
+    "core/photos/remove",
     "core/photos/store",
     "core/photos/import",
     "core/movies/core",
@@ -378,6 +379,8 @@ opt-level = 3
 [profile.dev.package.commonty-photos-render]
 opt-level = 3
 [profile.dev.package.commonty-photos-select]
+opt-level = 3
+[profile.dev.package.commonty-photos-remove]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):

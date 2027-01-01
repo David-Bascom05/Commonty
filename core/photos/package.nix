@@ -13,6 +13,7 @@ let
       "commonty-photos-codecs"
       "commonty-photos-render"
       "commonty-photos-select"
+      "commonty-photos-remove"
       "commonty-photos-store"
       "commonty-photos-import"
     ]
