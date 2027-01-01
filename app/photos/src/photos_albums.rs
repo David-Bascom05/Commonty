@@ -704,6 +704,7 @@ fn extension(b: &[u8]) -> &'static str {
         Kind::Jpeg => "jpg",
         Kind::Png => "png",
         Kind::Heic => "heic",
+        Kind::Avif => "avif",
         Kind::Webp => "webp",
         Kind::Gif => "gif",
         Kind::RawTiff | Kind::Tiff => "tif",

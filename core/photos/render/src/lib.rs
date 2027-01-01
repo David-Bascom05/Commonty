@@ -98,7 +98,7 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl => {
+        Kind::Tiff | Kind::Jxl | Kind::Avif => {
             let photo = commonty_photos_types::open(original)?;
             let (w, h) = photo.size();
             renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
