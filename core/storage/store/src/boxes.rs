@@ -451,7 +451,11 @@ pub fn atomic_write(
 // Whole or not at all, as `atomic_write`, but left to the system to put on
 // the disk: after a crash the name holds these bytes, the ones before, or
 // (on a file system that reorders a rename before data) none it can read
-fn write_whole(
+pub(crate) fn write_unflushed(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    write_whole(root, name, bytes, None, false)
+}
+
+pub(crate) fn write_whole(
     root: &Path,
     name: &str,
     bytes: &[u8],

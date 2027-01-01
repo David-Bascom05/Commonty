@@ -7,6 +7,7 @@ import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
+import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -65,7 +66,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
     // Movies are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
@@ -120,6 +121,12 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
+    // an organisation somebody added this person to waits for their own yes
+    const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
+    const addedNote = added
+      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. It waits for your answer.` }),
+        el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
+      : null;
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -132,7 +139,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check,
+      unstored, damaged, warn, askNote, check, addedNote,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
@@ -190,6 +197,20 @@ export const search = {
           })));
       }));
     }
+    // Photos opens on all of them, so one line says how many
+    if (selected.some((s) => !s.id) && appOn("photos", null)) {
+      const view = `search/${q}`;
+      jobs.push(invoke("photos", { action: { do: "open", view } }).then((o) => {
+        const n = o.summary.reduce((sum, m) => sum + m.count, 0);
+        if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
+      }));
+    }
+    // Pages looks through every page there is, of all spaces, at once
+    if (selected.some((s) => !s.id) && appOn("pages", null)) {
+      jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
+        show("Pages", (answer.hits ?? []).map((h) => hit(own ?? selected[0], "pages", h.title || "Untitled", h.snippet, "", () => go("pages", { page: h.id }))));
+      }));
+    }
     // Games is the person's own
     if (selected.some((s) => !s.id) && appOn("games", null)) {
       list("Games");
@@ -204,28 +225,47 @@ export const search = {
       list("People");
       const said = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
       const name = q.replace(/^@/u, "").toLowerCase();
+      // by the name they set and their username, as in Friends
+      const person = (f) => {
+        const is = said[f.state] ?? "Add as a friend";
+        const h = hit(null, "person", f.face?.name || f.name, f.face?.name ? `${f.name} · ${is}` : is, "", () => go("friends", { find: f.name }));
+        h.classList.add("person");
+        return h;
+      };
       jobs.push(Promise.all([invoke("people", { action: { do: "list" } }),
         invoke("people", { action: { do: "find", name, here: true } }).catch(() => null), // nobody has it: friends alone show
       ]).then(([l, one]) => {
         const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
           .map((f) => ({ ...f, state: "friend" }));
         if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-        show("People", found.length ? found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name })))
+        show("People", found.length ? found.map(person)
           : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
       }));
     }
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");
-        jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
-          const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
-          show("Files", found.slice(0, 50).map((t) => {
-            const cut = t.name.lastIndexOf("/");
-            return hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
-              await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace });
-            });
+        const things = invoke("list_things", { space: space.id ?? "" });
+        const rows = (some) => some.slice(0, 50).map((t) => {
+          const cut = t.name.lastIndexOf("/");
+          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+            await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
+          });
+          if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }
+          return row;
+        });
+        // by name at once, and the person's own by what is in them once that is looked through
+        let named = [];
+        const first = things.then((l) => { named = rows(together(l, null, q)); show("Files", named); });
+        jobs.push(first);
+        if (!space.id) {
+          jobs.push(Promise.all([things, invoke("files", { action: { do: "search", query: q } }), first]).then(([l, answer]) => {
+            const all = rows(together(l, answer, q));
+            // a row already there stays under the pointer, but for its line
+            named.forEach((r, i) => { if (all[i].classList.contains("said")) r.replaceWith(all[i]); });
+            show("Files", all.slice(named.length));
           }));
-        }));
+        }
       }
       if (looks(space, "git")) {
         if (only !== "all") list("Git");

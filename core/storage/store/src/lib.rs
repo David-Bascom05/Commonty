@@ -34,6 +34,7 @@ pub mod protection;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod restore;
 pub mod round;
 pub mod recovery;
 pub mod recovery_list;
@@ -45,6 +46,7 @@ pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
+pub mod shelf;
 pub mod spot;
 pub mod stripe;
 pub mod time_evidence;
@@ -132,4 +134,5 @@ pub fn note_change(path: &std::path::Path) {
 pub mod reference_index;
 
 pub mod outbox;
+pub mod unsent;
 pub mod writes;

@@ -21,7 +21,7 @@ pub struct World {
 /// The users service's order of repositories' records, here in memory, for
 /// a test's own devices: the app writes nothing in the clear without one
 /// (commonty_git::order), and none of these accounts has a way to the
-/// service. Set again after every lock, which takes it away
+/// service
 #[derive(Default)]
 pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool);
 
@@ -41,12 +41,17 @@ impl commonty_git::order::Order for MemoryOrder {
     }
 }
 
-// the worlds' order, one for the process: every world's owner has it, put
-// back before each action, as a lock or a restart takes it away
+/// `order` for a made-up account, for as long as the process runs: the lock
+/// of another device in it (order::forget) takes away its own way alone
+pub(crate) fn keep_order(owner: &[u8; 32], order: std::sync::Arc<MemoryOrder>) {
+    commonty_git::order::set_for(owner, order, || Some(u64::MAX));
+}
+
+// the worlds' order, one for the process: every world's owner has it
 pub(crate) fn ordered(owner: &[u8; 32]) {
     static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
     if !commonty_git::order::is_set(owner) {
-        commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));
+        keep_order(owner, ORDER.get_or_init(Default::default).clone());
     }
 }
 
@@ -352,6 +357,8 @@ impl World {
         self.push_file(repo, "main", "plate.fg", "shared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n")?;
         self.push_file(repo, "main", "stand.fg", "assembly\nbase = part(\"plate.fg\", ground: true)\nlid = part(\"plate.fg\", at: pose(at: (0, 0, 20)))\n")?;
         self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
+        // (the walk's own pages are drawn for it, app/tauri/src/walk_pdf.rs)
+        self.push_file(repo, "main", "plans.pdf", "%PDF-1.4\n\0\n")?;
         self.push_file(repo, "main", "part.stl", &part(None))?;
         self.push_file(repo, "main", "part.stl", &part(Some(18.0)))
     }
@@ -382,7 +389,7 @@ impl World {
 }
 
 // a 3D part: a block, and with `post` a smaller one on it, up to that height
-fn part(post: Option<f32>) -> String {
+pub fn part(post: Option<f32>) -> String {
     fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
         let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
         [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
@@ -408,7 +415,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "commonty_walk")
 (segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#;
 
 /// A STEP file of one part, `name`, made of blocks, each by two corners
-fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
+pub fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
     let mut lines: Vec<String> = [
         "APPLICATION_CONTEXT('automotive design')",
         "PRODUCT_CONTEXT('',#1,'mechanical')",
@@ -649,5 +656,16 @@ impl commonty_git::talk::Counter for Counter {
         *n += 1;
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn a_worlds_order_stays_when_another_device_locks() {
+        let owner = [0xA7; 32];
+        super::ordered(&owner);
+        commonty_git::order::forget(0);
+        assert!(commonty_git::order::is_set(&owner));
     }
 }

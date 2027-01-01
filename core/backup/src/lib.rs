@@ -16,13 +16,15 @@ pub mod files;
 #[cfg(target_os = "linux")]
 pub mod freeze;
 pub mod image;
-pub mod live;
 pub mod parttable;
 pub mod paths;
 pub mod permit;
 pub mod restore;
 pub mod retention;
+#[cfg(target_os = "linux")]
+pub mod running;
 pub mod snapshot;
+pub mod still;
 pub mod store;
 pub mod tree;
 pub mod usedmap;

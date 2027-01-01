@@ -1,6 +1,7 @@
 # commonty-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "linux")] pub mod container
 crate: #[cfg(target_os = "linux")] pub mod freeze
+crate: #[cfg(target_os = "linux")] pub mod running
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: Altered(ChunkId)
 crate: #[derive(Debug)] pub enum Error :: Corrupt(String)
@@ -20,13 +21,13 @@ crate: pub mod enc
 crate: pub mod estimate
 crate: pub mod files
 crate: pub mod image
-crate: pub mod live
 crate: pub mod parttable
 crate: pub mod paths
 crate: pub mod permit
 crate: pub mod restore
 crate: pub mod retention
 crate: pub mod snapshot
+crate: pub mod still
 crate: pub mod store
 crate: pub mod tree
 crate: pub mod usedmap
@@ -318,21 +319,6 @@ crate::image: pub struct Streams :: pub dropped: Vec<Dropped>
 crate::image: pub struct Streams :: pub extents: Vec<Extent>
 crate::image: pub struct Streams :: pub index: Option<Vec<ChunkRef>>
 crate::image: pub struct Streams :: pub streams: Vec<Stream>
-crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult
-crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub rounds: u32
-crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub settled: bool
-crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub used: RangeSet
-crate::live: pub const FREEZE_LIMIT: f64
-crate::live: pub const ROUNDS: u32
-crate::live: pub fn take_live(fs: &mut dyn LiveFs) -> Result<LiveResult>
-crate::live: pub trait LiveFs
-crate::live: pub trait LiveFs :: fn changed_since(&mut self, t: f64) -> Result<RangeSet>
-crate::live: pub trait LiveFs :: fn freeze(&mut self) -> Result<()>
-crate::live: pub trait LiveFs :: fn metadata(&mut self) -> Result<RangeSet>
-crate::live: pub trait LiveFs :: fn now(&mut self) -> f64
-crate::live: pub trait LiveFs :: fn read(&mut self, r: &RangeSet) -> Result<()>
-crate::live: pub trait LiveFs :: fn thaw(&mut self) -> Result<()>
-crate::live: pub trait LiveFs :: fn used(&mut self) -> Result<RangeSet>
 crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind
 crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind :: Gpt
 crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind :: Mbr
@@ -487,6 +473,16 @@ crate::retention: pub const RECENTLY_DELETED_SECS: u64
 crate::retention: pub fn is_mass_change(files_before: u64, changed: u64) -> bool
 crate::retention: pub fn may_purge(deleted_at: u64, now: u64) -> bool
 crate::retention: pub fn plan(policy: &Policy, items: &[Item]) -> Outcome
+crate::running: impl Direct
+crate::running: impl Drop for Trace
+crate::running: impl Heard
+crate::running: impl Linux
+crate::running: impl Linux :: pub fn limits(&self) -> Limits
+crate::running: impl Linux :: pub fn new(disks: &[(&Path, &str, &str)]) -> Result<Self>
+crate::running: impl Machine for Linux
+crate::running: impl ReadAt for Direct
+crate::running: impl Trace
+crate::running: pub struct Linux
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Computer
 crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Folders
@@ -564,6 +560,41 @@ crate::snapshot: pub fn decode_chunk_list(b: &[u8]) -> Result<BTreeSet<ChunkId>>
 crate::snapshot: pub fn encode_chunk_list(ids: &BTreeSet<ChunkId>) -> Vec<u8>
 crate::snapshot: pub fn load(store: &dyn BackupStore, device: &str, time: &str) -> Result<Snapshot>
 crate::snapshot: pub fn with_checks(mut s: Snapshot, later: Vec<CheckRecord>) -> Snapshot
+crate::still: #[derive(Clone, Copy, Debug)] pub struct Limits
+crate::still: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub little: u64
+crate::still: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub map: u64
+crate::still: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub memory: u64
+crate::still: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub rounds: u32
+crate::still: impl BackupStore for &Shared<'_>
+crate::still: impl Copy
+crate::still: impl Limits
+crate::still: impl Limits :: pub fn fitting(free: u64) -> Self
+crate::still: impl Opener for &Still<'_, '_>
+crate::still: impl ReadAt for Seen<'_, '_, '_>
+crate::still: impl ReadAt for Sparing<'_>
+crate::still: impl Still<'_, '_>
+crate::still: impl std::error::Error for Spent
+crate::still: impl std::fmt::Display for Spent
+crate::still: pub const FREEZE_LIMIT: f64
+crate::still: pub fn save_running(store: &mut dyn BackupStore, session: &str, what: Running, limits: &Limits, now: &dyn Fn() -> u64) -> Result<Snapshot>
+crate::still: pub struct Disk
+crate::still: pub struct Disk :: pub dev: Rc<dyn ReadAt>
+crate::still: pub struct Disk :: pub model: String
+crate::still: pub struct Disk :: pub sector: u32
+crate::still: pub struct Disk :: pub serial: String
+crate::still: pub struct Running<'a>
+crate::still: pub struct Running<'a> :: pub about: Source
+crate::still: pub struct Running<'a> :: pub device: String
+crate::still: pub struct Running<'a> :: pub machine: &'a mut dyn Machine
+crate::still: pub struct Running<'a> :: pub not_saved: Vec<(String, String)>
+crate::still: pub struct Running<'a> :: pub time: u64
+crate::still: pub trait Machine
+crate::still: pub trait Machine :: fn content(&mut self, at: &Place) -> Result<Option<Rc<dyn ReadAt>>>
+crate::still: pub trait Machine :: fn disks(&self) -> &[Disk]
+crate::still: pub trait Machine :: fn freeze(&mut self) -> Result<()>
+crate::still: pub trait Machine :: fn now(&self) -> f64
+crate::still: pub trait Machine :: fn thaw(&mut self) -> Result<bool>
+crate::still: pub trait Machine :: fn written(&mut self) -> Result<Vec<RangeSet>>
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Bad
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Good

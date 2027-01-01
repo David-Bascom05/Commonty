@@ -11,5 +11,6 @@ publish = false
 name = "commonty-backup-disk"
 path = "src/main.rs"
 
-[dependencies]
+# holding and freezing disks is there on Linux only
+[target.'cfg(target_os = "linux")'.dependencies]
 commonty-backup = { path = ".." }

@@ -11,8 +11,9 @@ import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
 import { currentSpace } from "../../space.js";
+import * as here from "../../here.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -322,7 +323,8 @@ async function openTitle(id, at, quiet = false) {
   const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
   const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
     icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
-  const download = downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1);
+  const season = next?.season ?? r.seasons?.[0] ?? 1;
+  const download = keepButton(t, show, next, season) ?? downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === season) : next ? [next] : [], season);
   download?.classList.replace("quiet", "outline");
   const actions = el("div", { className: "mv-t-actions" }, primary,
     going ? outline("Start over", () => play(t, next, false)) : null,
@@ -378,7 +380,14 @@ function onTitleKey(e) {
   // the player over the card has Esc for itself
   if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
 }
-// Download a film or a season to this device (movies.md, Downloads); a
+// Download a film or a season, as every app keeps things on this device
+// (here.js); none in a family's library, which has the one below
+function keepButton(t, show, next, season) {
+  if (spaceId() || !next) return null;
+  return here.button([show ? { app: "movies", id: `s/${t.id}/${season}`, title: `${t.name}, season ${season}` } : { app: "movies", id: `f/${t.id}`, title: t.name }], show ? { label: `Download season ${season}` } : {});
+}
+
+// Download a family's film or season to this device (movies.md, Downloads); a
 // second press takes it off again
 function downloadButton(show, videos, season) {
   if (!videos.length) return null;
@@ -416,7 +425,8 @@ function downloadButton(show, videos, season) {
 // What this device holds for offline, and whether a watched download goes
 // (and the next episodes come) by itself
 async function downloadsDialog(l) {
-  const [r] = await Promise.all([ask({ do: "downloads" }).catch(fail), import("../../kit/check.js")]);
+  const own = !spaceId();
+  const [r] = await Promise.all([(own ? here.read().then(() => ({ videos: [], bytes: 0 })) : ask({ do: "downloads" })).catch(fail), import("../../kit/check.js")]);
   if (!r) return;
   const name = (vid) => {
     for (const t of Object.values(l.titles)) { const v = l.next?.[t.id]?.id === vid ? l.next[t.id] : l.film?.[t.id]?.id === vid ? l.film[t.id] : null; if (v) return t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name; }
@@ -434,10 +444,17 @@ async function downloadsDialog(l) {
   const rows = r.videos.map((d) => el("li", {}, el("span", { text: name(d.video) }), el("span", { className: "grow" }),
     el("span", { className: "mv-spec", text: d.done ? gb(d.size) : "Downloading…" }),
     button("Remove", "quiet", (e) => { const li = e.target.closest("li"); ask({ do: "downloadRemove", video: d.video }).then(() => { li.remove(); if (lib?.downloads) delete lib.downloads.videos[d.video]; }, fail); })));
+  // the person's own, kept as every app keeps things: how far each is, as it comes
+  const mine = own ? here.kept()?.things.filter((t) => t.app === "movies") ?? [] : [];
+  const total = el("p", { className: "mv-spec" });
+  const count = () => { total.textContent = `${gb(own ? mine.reduce((n, t) => n + (here.find("movies", t.id)?.have ?? 0), 0) : r.bytes)} on this device`; };
+  count();
+  const stop = here.watch(count);
+  rows.push(...mine.map((t) => el("li", {}, el("span", { text: t.title }), el("span", { className: "grow" }), here.button([{ app: "movies", id: t.id, title: t.title }]))));
   const p = popup({ title: "Downloads", body: [
-    el("p", { className: "mv-spec", text: `${gb(r.bytes)} on this device` }),
+    total,
     rows.length ? el("ul", { className: "mv-dl-list" }, ...rows) : el("p", { text: "Nothing downloaded." }),
-    el("div", { className: "mv-check" }, auto, ahead)], foot: button("Done", "primary", () => p.close()), onclose: () => under(false) });
+    el("div", { className: "mv-check" }, auto, ahead)], foot: button("Done", "primary", () => p.close()), onclose: () => { stop(); under(false); } });
   under(true);
 }
 
@@ -501,7 +518,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // a TV on the home network (movies.md, Casting): the film plays there and
   // this window is its remote, until casting stops and it goes on here
   let cast = null;
-  const order = (what, at) => ask({ do: "castControl", what, at }).catch(fail);
+  const order = (what, more) => ask({ do: "castControl", what, ...more }).catch(fail);
   const start = () => { if (want === "play" && !cast && playing?.video === video) video.play().catch(refused); };
   // a play the window refuses (not a pause that came first) leaves it paused
   const refused = (e) => { if (e?.name !== "AbortError" && video.paused) { want = "pause"; paint(); } };
@@ -533,7 +550,7 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   const skip = (d) => {
     mark(d);
-    if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
+    if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", { at: cast.at }); return; }
     seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
   };
   const castOff = async () => {
@@ -543,7 +560,11 @@ function play(t, v, resume, convert = false, burn = null) {
     castBtn.ariaPressed = "false";
     say("");
     await ask({ do: "castStop" }).catch(() => {});
-    if (playing?.video === video) { video.currentTime = c.at; start(); }
+    if (playing?.video !== video) return;
+    video.currentTime = c.at;
+    start();
+    // subtitles chosen meanwhile were the TV's: they go on here too
+    if (c.subs) showSubs(chosen, false); else showCues();
   };
   // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
   // screen, typed once, then the key's fingerprint approved before it is kept
@@ -569,19 +590,21 @@ function play(t, v, resume, convert = false, burn = null) {
       try { await ask({ do: "castForget", receiver: tv.id }); } catch (e) { fail(e); return; }
       say(`Forgotten. Choose ${tv.name} again to pair it.`, 6000);
     } })));
+  const subsForTv = () => ({ sub: choices[chosen]?.n, burn: choices[chosen]?.burn });
   const castOn = async (tv, pairing) => {
     // the TV plays it now: nothing is converted ahead for here
     playing?.stop?.unprepare?.();
     say(`Starting on ${tv.name}…`);
     let r;
-    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...(pairing || {}) }); } catch (e) { say(""); fail(e); return; }
+    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...subsForTv(), ...(pairing || {}) }); } catch (e) { say(""); fail(e); return; }
     if (r?.pin) { askPin(tv, r.device); return; }
     if (r?.fingerprint) { askApprove(tv, r.fingerprint); return; }
     if (r?.changed) { keyChanged(tv); return; }
     video.pause();
     castBtn.ariaPressed = "true";
     say(`Playing on ${tv.name}`);
-    cast = { at: video.currentTime || 0, paused: false, timer: setInterval(async () => {
+    // (`playing` is what the TV last said of itself: a change is its own remote's too)
+    cast = { at: video.currentTime || 0, paused: false, playing: false, subs: false, timer: setInterval(async () => {
       // the player closed: the TV plays on, this window no longer follows it
       if (!video.isConnected) { clearInterval(cast?.timer); return; }
       const st = await ask({ do: "castState" }).catch(() => null);
@@ -589,8 +612,15 @@ function play(t, v, resume, convert = false, burn = null) {
       if (!st.on) { castOff(); return; }
       cast.at = st.at;
       time.textContent = time.title = clock(st.at);
+      if (st.playing !== cast.playing) {
+        cast.playing = st.playing;
+        cast.paused = !st.playing;
+        want = st.playing ? "play" : "pause";
+        paint();
+      }
       if (st.error) say(st.error);
     }, 2000) };
+    showCues();
   };
   // the TV button is there only while a TV answers on this network
   let tvs = [];
@@ -616,7 +646,8 @@ function play(t, v, resume, convert = false, burn = null) {
   let cues = [];
   const showCues = () => {
     const at = video.currentTime;
-    const on = cues.filter((c) => c.from <= at && at < c.to).map((c) => c.text);
+    // (on a TV, the TV shows them)
+    const on = cast ? [] : cues.filter((c) => c.from <= at && at < c.to).map((c) => c.text);
     const text = on.join("\n");
     if (subsLine.dataset.text === text) return;
     subsLine.dataset.text = text;
@@ -626,6 +657,14 @@ function play(t, v, resume, convert = false, burn = null) {
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
+    if (cast) {
+      chosen = i;
+      cast.subs = true;
+      subsBtn.ariaPressed = String(i > 0);
+      if (remember) keepSubs(c.lang ?? "");
+      order("subtitles", subsForTv());
+      return;
+    }
     const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
     if (c.burn === undefined && burn !== null) { if (remember) keepSubs(c.lang ?? ""); again(null); return; }
@@ -882,7 +921,7 @@ function play(t, v, resume, convert = false, burn = null) {
     hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 400);
   });
   seek.addEventListener("pointerleave", () => { hover.classList.remove("on"); clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
-  seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
+  seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", { at: cast.at }); } else seekTo(Number(seek.value)); });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();
