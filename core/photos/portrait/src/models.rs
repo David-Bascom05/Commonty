@@ -3,7 +3,7 @@
 //! (docs/internal/photos-portrait-models.md). None is in the repository: a
 //! device fetches them once, and a file whose bytes are others is never read.
 use crate::find::Models;
-use crate::net::Net;
+use crate::run::open;
 use sha2::{Digest, Sha256};
 
 /// A model's file, as the store of models on a device is asked for it.
@@ -60,12 +60,12 @@ impl Models {
         for (f, b) in ALL.iter().zip(files) { f.holds(b)?; }
         let [faces, face, parts, body] = files;
         Ok(Models {
-            faces: Net::read(faces)?,
-            near: Net::read(within(face, "face_detector.tflite")?)?,
-            points: Net::read(within(face, "face_landmarks_detector.tflite")?)?,
-            parts: Net::read(parts)?,
-            bodies: Net::read(within(body, "pose_detector.tflite")?)?,
-            joints: Net::read(within(body, "pose_landmarks_detector.tflite")?)?,
+            faces: open(faces)?,
+            near: open(within(face, "face_detector.tflite")?)?,
+            points: open(within(face, "face_landmarks_detector.tflite")?)?,
+            parts: open(parts)?,
+            bodies: open(within(body, "pose_detector.tflite")?)?,
+            joints: open(within(body, "pose_landmarks_detector.tflite")?)?,
         })
     }
 }

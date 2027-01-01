@@ -3,7 +3,7 @@
 //! give are places (photos-core, found.rs); nothing tells one person from another, and
 //! nothing stays here after.
 use commonty_photos_core::found::{step, Area, At, Body, Face, Found, Person, JOINTS, MOST_PEOPLE, PARTS, POINTS};
-use crate::net::Net;
+use crate::run::Model;
 
 /// The way of finding, kept with what it found.
 pub const VERSION: u32 = 1;
@@ -21,7 +21,7 @@ pub trait Finder: Send + Sync {
 }
 
 /// The models, read.
-pub struct Models { pub faces: Net, pub near: Net, pub points: Net, pub parts: Net, pub bodies: Net, pub joints: Net }
+pub struct Models { pub faces: Model, pub near: Model, pub points: Model, pub parts: Model, pub bodies: Model, pub joints: Model }
 
 // a square of the picture, in pixels, perhaps turned
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +73,7 @@ impl Seen<'_> {
         let px = q.half * 2.0 / n as f32;
         let many = (px.ceil() as usize).clamp(1, 4);
         let mut out = vec![0.0; n * n * 3];
-        crate::net::rows(&mut out, n * 3, n * n * many * many * 12, |j, row| for (i, o) in row.chunks_exact_mut(3).enumerate() {
+        crate::rows::rows(&mut out, n * 3, n * n * many * many * 12, |j, row| for (i, o) in row.chunks_exact_mut(3).enumerate() {
             let mut sum = [0.0f32; 3];
             for b in 0..many { for a in 0..many {
                 let sub = |k: usize| (k as f32 + 0.5) / many as f32;
@@ -110,7 +110,7 @@ fn anchors(size: usize, grids: &[(usize, usize)]) -> Vec<(f32, f32)> {
     }).collect()
 }
 
-fn hits(net: &Net, pic: &Halves, q: Square, grids: &[(usize, usize)], least: f32) -> Result<Vec<Hit>, String> {
+fn hits(net: &Model, pic: &Halves, q: Square, grids: &[(usize, usize)], least: f32) -> Result<Vec<Hit>, String> {
     let n = net.input()[1];
     let out = net.run(&pic.cut(q, n, -1.0))?;
     let [boxes, scores] = &out[..] else { return Err("a detector of another kind".into()) };

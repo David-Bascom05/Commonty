@@ -1,7 +1,7 @@
 # commonty-photos-portrait: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod find
 crate: pub mod models
-crate: pub mod net
+crate: pub mod run
 crate::find: impl Finder for Models
 crate::find: impl Models
 crate::find: impl Seen<'_>
@@ -11,12 +11,12 @@ crate::find: pub const LOOK: u32
 crate::find: pub const OVAL: [usize; 36]
 crate::find: pub const VERSION: u32
 crate::find: pub struct Models
-crate::find: pub struct Models :: pub bodies: Net
-crate::find: pub struct Models :: pub faces: Net
-crate::find: pub struct Models :: pub joints: Net
-crate::find: pub struct Models :: pub near: Net
-crate::find: pub struct Models :: pub parts: Net
-crate::find: pub struct Models :: pub points: Net
+crate::find: pub struct Models :: pub bodies: Model
+crate::find: pub struct Models :: pub faces: Model
+crate::find: pub struct Models :: pub joints: Model
+crate::find: pub struct Models :: pub near: Model
+crate::find: pub struct Models :: pub parts: Model
+crate::find: pub struct Models :: pub points: Model
 crate::find: pub struct Seen<'a>
 crate::find: pub struct Seen<'a> :: pub h: usize
 crate::find: pub struct Seen<'a> :: pub rgb: &'a[u8]
@@ -41,9 +41,13 @@ crate::models: pub fn within<'a>(zip: &'a[u8], name: &str) -> Result<&'a[u8], St
 crate::net: impl Act
 crate::net: impl Net
 crate::net: impl Net :: pub fn input(&self) -> &[usize]
-crate::net: impl Net :: pub fn outputs(&self) -> Vec<&[usize]>
 crate::net: impl Net :: pub fn read(b: &[u8]) -> Res<Net>
 crate::net: impl Net :: pub fn run(&self, input: &[f32]) -> Res<Vec<Vec<f32>>>
 crate::net: impl Steps
 crate::net: impl<'a> Table<'a>
 crate::net: pub struct Net
+crate::run: impl Model
+crate::run: impl Model :: pub fn input(&self) -> &[usize]
+crate::run: impl Model :: pub fn run(&self, x: &[f32]) -> Result<Vec<Vec<f32>>, String>
+crate::run: pub fn open(file: &[u8]) -> Result<Model, String>
+crate::run: pub struct Model(Net)
