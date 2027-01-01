@@ -263,6 +263,27 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
 - Going back from a version that does not start: [app-way-back.md](app-way-back.md)
   (designed, not built).
 
+## Uploads on Wi-Fi only: the spec
+
+Decided with David 2027-01-01. Photo backup has such a switch of its own already, on from the start;
+this is for the whole app and isn't built.
+
+- Settings, This device, on a phone: **"Upload only on Wi-Fi"**, on from the start. It is one rule in core,
+  asked before any file is sent, in every app: a photo added by hand, a file, a film, a song, an attachment, a computer's
+  work on the phone's behalf, and reading back what was sent.
+- Photo backup follows it. Its own switch goes, so that there is one place, and a phone where
+  that one was off starts with this one off.
+- **Small changes still go**: a favourite, a caption, a note's text, a mail's words, settings, sharing. They are a few
+  KB, and holding them would leave the other devices behind. Files over 256 KB wait.
+- What waits is saved on the phone, sealed, and shows as waiting for Wi-Fi where its app shows
+  uploads, with **Upload now** for that one thing. A mail with a waiting attachment says so before it is sent.
+- A network the system calls metered counts as mobile data, a phone's hotspot included.
+- Moving from Wi-Fi to mobile data stops a file under way at its next part, and it goes on from there.
+- Agents and the CLI ask the same rule.
+
+**Done when** a test counts the bytes sent over a metered network in every app, with the switch on, and finds only
+small changes.
+
 ## iPhone: the spec
 
 Decided with David 2027-01-01, not built.
