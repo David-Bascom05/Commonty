@@ -163,7 +163,7 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
   chosen. It stays on the device where it was given: the others show its groups, and do not look themselves.
 - **On a phone** the networks run within the app, as there is no second process of it to be had. So only Commonty's own
   files are opened there, each checked by its hash, and a lock ends a look midway. AuraFace takes half a gigabyte of
-  memory while it looks (SFace a tenth), so a phone with less than 4 GB, and a TV, only shows what others found.
+  memory while it looks (SFace a third of that), so a phone with less than 4 GB, and a TV, only shows what others found.
 - **The look** (`photos_people_look.rs`) is a step for Photos' one background runner, not a runner. It says which photos
   it still wants, the newest first, takes each one's screen picture, and keeps what it made 64 photos at a time.
 - **Another model**: its numbers are kept beside those in use. When it has seen every photo it takes over and the old
