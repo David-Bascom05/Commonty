@@ -6,7 +6,6 @@
 //! (app/photos/src/photos_switches.rs); the page draws the lines from here.
 use crate::Blobs;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 const NAME: &str = "photos/switches";
@@ -43,19 +42,15 @@ struct Set {
     on: bool,
     // when the person set it: of two devices' the later holds
     at: i64,
-    // what a later version keeps here
-    #[serde(flatten)]
-    other: Map<String, Value>,
 }
 
-/// The switches as the person set them. One never touched is on, and one of a
-/// later version is kept as it is.
+/// The switches as the person set them. One never touched is on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Switches(BTreeMap<String, Set>);
 
 impl Switches {
-    /// Whether it is on, and what it is a part of too. Never for one this
-    /// version does not know.
+    /// Whether it is on, and what it is a part of too. Never for one that is
+    /// not in `SWITCHES`.
     pub fn on(&self, key: &str) -> bool {
         known(key).is_some_and(|s| self.own(key) && s.of.is_none_or(|of| self.on(of)))
     }
@@ -74,9 +69,9 @@ pub fn set(b: &dyn Blobs, key: &str, on: bool, now: i64) -> Result<Switches, Str
     let wrote = b.update(NAME, join, &mut |was| {
         let mut all = was.map_or(Ok(Switches::default()), of)?;
         if all.own(key) == on { return Ok(None); }
-        let (at, other) = all.0.remove(key).map_or((i64::MIN, Map::new()), |s| (s.at, s.other));
+        let at = all.0.get(key).map_or(i64::MIN, |s| s.at);
         // after what it takes the place of, whatever that device's clock said
-        all.0.insert(key.into(), Set { on, at: now.max(at.saturating_add(1)), other });
+        all.0.insert(key.into(), Set { on, at: now.max(at.saturating_add(1)) });
         serde_json::to_vec(&all).map(Some).map_err(|e| e.to_string())
     })?;
     wrote.map_or(Ok(Switches::default()), |x| of(&x))
@@ -90,7 +85,7 @@ fn of(x: &[u8]) -> Result<Switches, String> { serde_json::from_slice(x).map_err(
 fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let (mut a, b) = (of(a).ok()?, of(b).ok()?);
     let was = base.and_then(|x| of(x).ok()).unwrap_or_default();
-    let weight = |s: &Set| (s.at, !s.on, serde_json::to_string(&s.other).unwrap_or_default());
+    let weight = |s: &Set| (s.at, !s.on);
     for (key, theirs) in b.0 {
         let take = a.0.get(&key).is_none_or(|mine| {
             let old = was.0.get(&key);
@@ -116,7 +111,7 @@ mod tests {
         fn age(&self) -> Option<i64> { Some(0) }
     }
     fn made(sets: &[(&str, bool, i64)]) -> Vec<u8> {
-        serde_json::to_vec(&Switches(sets.iter().map(|(k, on, at)| (k.to_string(), Set { on: *on, at: *at, other: Map::new() })).collect())).unwrap()
+        serde_json::to_vec(&Switches(sets.iter().map(|(k, on, at)| (k.to_string(), Set { on: *on, at: *at })).collect())).unwrap()
     }
     fn joined(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Switches {
         let ab = join(base, a, b).unwrap();
@@ -168,14 +163,5 @@ mod tests {
         b.put(NAME, &made(&[("looks", true, 1000)])).unwrap();
         set(&b, "looks", false, 10).unwrap();
         assert!(!joined(None, &made(&[("looks", true, 1000)]), &b.get(NAME).unwrap()).on("looks"));
-    }
-
-    #[test]
-    fn a_later_versions_switch_and_fields_are_kept() {
-        let b = Mem::default();
-        b.put(NAME, br##"{"faces":{"on":false,"at":3},"looks":{"on":false,"at":3,"why":"battery"}}"##).unwrap();
-        set(&b, "looks", true, 9).unwrap();
-        let v: Value = serde_json::from_slice(&b.get(NAME).unwrap()).unwrap();
-        assert!(v["faces"]["on"] == false && v["looks"]["why"] == "battery" && v["looks"]["on"] == true, "{v}");
     }
 }

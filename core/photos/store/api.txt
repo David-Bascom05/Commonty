@@ -257,7 +257,7 @@ crate::marks: pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String>
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub at: i64
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub away: Away
-crate::memories: pub fn away(b: &dyn Blobs) -> Result<BTreeMap<String, Put>, String>
+crate::memories: pub fn away(b: &dyn Blobs) -> Result<All, String>
 crate::memories: pub fn forget(b: &dyn Blobs) -> Result<(), String>
 crate::memories: pub fn key(a: &Away) -> String
 crate::memories: pub fn put_away(b: &dyn Blobs, what: &Away, now: i64) -> Result<(), String>
