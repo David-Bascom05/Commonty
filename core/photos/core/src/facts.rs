@@ -88,7 +88,7 @@ impl Item {
     pub fn facts(&self) -> Facts {
         Facts {
             people: self.people().map(str::to_string).collect(),
-            archived: self.archived(),
+            archived: self.other.get("archived") == Some(&Value::Bool(true)),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
             import: self.import(),
