@@ -90,6 +90,8 @@ photos.get    { id, what }                   the photo's bytes (original, edited
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
 photos.albums
+photos.memories { day? | from, to }          the memories of a day, or the best photos of some days
+photos.video  { from, to, title?, size? }    + the music's bytes; the video's id
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time

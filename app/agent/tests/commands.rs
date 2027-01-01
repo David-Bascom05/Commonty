@@ -96,7 +96,8 @@ fn asked(group: &str, verb: &str) -> Value {
         ("mail", "list") => json!({ "do": "mail.list" }),
         ("mail", "read") => json!({ "do": "mail.read", "id": "7f3a91c2e5d84b06" }),
         ("mail", "send") => json!({ "do": "mail.send", "to": "bo", "subject": "s", "body": "b" }),
-        ("photos", "list" | "albums") => json!({ "do": format!("photos.{verb}") }),
+        ("photos", "list" | "albums" | "memories") => json!({ "do": format!("photos.{verb}") }),
+        ("photos", "video") => json!({ "do": "photos.video", "from": "2026-06-01", "to": "2026-08-31" }),
         ("photos", "get") => json!({ "do": "photos.get", "id": photo, "what": "original" }),
         ("photos", "import") => json!({ "do": "photos.import", "name": "a.jpg", "size": 1 }),
         ("photos", "export") => json!({ "do": "photos.export", "album": album }),
@@ -120,5 +121,15 @@ fn what_the_table_says_a_command_does_is_what_the_app_holds_it_to() {
         let r: proto::Request = serde_json::from_value(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}"));
         let does = if r.risk().is_some() { Does::Asks } else if r.writes() { Does::Changes } else { Does::Reads };
         assert_eq!(does, c.does, "{}", c.line());
+    }
+}
+
+// --to is where something goes: a folder, a member
+#[test]
+fn the_last_day_has_one_name_in_photos() {
+    for verb in ["list", "memories", "video"] {
+        let c = COMMANDS.iter().find(|c| (c.group, c.verb) == ("photos", verb)).unwrap();
+        let has = |name| c.opts.iter().any(|o| o.name == name);
+        assert!(has("from") && has("until") && !has("to"), "{verb}");
     }
 }

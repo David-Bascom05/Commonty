@@ -136,6 +136,8 @@ const REQUESTS: &[&str] = &[
     r#"{"do":"mail.list","unread":true}"#,
     r#"{"do":"mail.send","to":"bo","subject":"s","body":"b"}"#,
     r#"{"do":"photos.list"}"#,
+    r#"{"do":"photos.video","from":"2026-06-01","to":"2026-08-31","title":"Summer","size":0}"#,
+    r#"{"do":"photos.memories","from":"2026-06-01","to":"2026-08-31"}"#,
     r#"{"do":"photos.trash","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"computers.list"}"#,
     r#"{"do":"computers.sign","data":"00"}"#,
