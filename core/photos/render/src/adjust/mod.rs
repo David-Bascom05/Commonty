@@ -6,8 +6,10 @@
 //! Nothing is cut off. What is asked of a place's surroundings or of the
 //! photo as a whole is measured on the whole photo at one size (`See::small`).
 pub mod around;
+pub mod auto;
 pub mod detail;
 pub mod fast;
+pub mod graph;
 pub mod tone;
 
 use crate::light::{luminance, rows, through, Matrix, Picture, NARROW, WIDE};
@@ -402,5 +404,142 @@ impl Places {
             let (p, q) = (row[*x as usize], row[(*x as usize + 1).min(row.len() - 1)]);
             (*a, *b) = (p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_photos_core::tools::Tool;
+    use serde_json::json;
+
+    // the same edit by the sums as they are written down, in doubles, with no
+    // table and no short way: what the fast one is held to. (What is measured
+    // of the photo is taken from there.)
+    fn exact(s: &Set, a: &Adjust, top: f64, p: [f64; 3], near: [f64; 2]) -> [f64; 3] {
+        let by = |m: &Matrix, p: [f64; 3]| [0, 1, 2].map(|i| (0..3).map(|k| m[i][k] * p[k]).sum::<f64>());
+        let lum = |p: [f64; 3]| 0.262_700_2 * p[0] + 0.677_998_07 * p[1] + 0.059_301_715 * p[2];
+        let d = |v: f32| f64::from(v);
+        let mut p = p;
+        if let Some(h) = &a.haze { p = [0, 1, 2].map(|k| (p[k] - d(h.air[k])) * d(h.times) + d(h.air[k])); }
+        p = by(&white(s.temperature, s.tint), p).map(|v| v * d(s.exposure).exp2());
+        if a.around.is_some() {
+            let l = lum(p).max(0.0).cbrt();
+            let b = (near[0] * l + near[1]).max(0.0);
+            let y = level(b.powi(3).max(1e-7));
+            let mut k = light(tone::shadows(tone::highlights(y, d(s.highlights), if s.highlights < 0.0 { top } else { 1.0 }), d(s.shadows))) / b.powi(3).max(1e-7);
+            if s.highlights == 0.0 && s.shadows == 0.0 { k = 1.0; }
+            let y = y.clamp(0.0, 1.0);
+            let c = d(s.clarity) * if s.clarity > 0.0 { 0.7 } else { 0.5 } * 4.0 * y * (1.0 - y);
+            p = p.map(|v| v * k * (1.0 + (c * (l - (near[0] * l + near[1])) / (l + 1e-3)).clamp(-0.7, 3.0)).powi(3));
+        }
+        if a.whole.is_some() {
+            let was = lum(p);
+            let y = tone::blacks(tone::whites(tone::contrast(level(was.max(0.0)), d(s.contrast)), d(s.whites)), d(s.blacks));
+            let to = light(s.curves.as_ref().map_or(y, |c| tone::Points::new(&c.light).at(y)));
+            let k = (to / was.max(1e-5)).clamp(-16.0, 16.0);
+            p = p.map(|v| v * k + to - was.max(0.0) * k);
+        }
+        if let Some(c) = s.curves.as_ref().filter(|_| a.each.is_some()) { p = [0, 1, 2].map(|k| light(tone::Points::new(&c.each[k]).at(level(p[k].max(0.0)))) + p[k].min(0.0)); }
+        if a.colour.is_none() { return p; }
+        let [mut l, mut x, mut y] = by(&LAB, by(&times(&LMS, &NARROW), p).map(f64::cbrt));
+        let sm = |a: f64, b: f64, v: f64| { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        if let Some(m) = &s.mixer {
+            let deg = y.atan2(x).to_degrees().rem_euclid(360.0);
+            let n = EIGHT.iter().rposition(|h| *h <= deg).unwrap_or(7);
+            let t = sm(0.0, 1.0, (deg - EIGHT[n]).rem_euclid(360.0) / (EIGHT[(n + 1) % 8] - EIGHT[n]).rem_euclid(360.0));
+            let [hue, sat, lig] = [0, 1, 2].map(|j| d(m.0[n][j]) * (1.0 - t) + d(m.0[(n + 1) % 8][j]) * t);
+            let much = sm(0.0, 0.04, x.hypot(y));
+            let (c, s) = ((hue * 30.0).to_radians().cos() * (1.0 + sat), (hue * 30.0).to_radians().sin() * (1.0 + sat));
+            let (c, s) = (1.0 + (c - 1.0) * much, s * much);
+            (x, y) = (x * c - y * s, x * s + y * c);
+            l *= 1.0 + lig * 0.3 * much;
+        }
+        let c = x.hypot(y);
+        let skin = sm(0.9, 0.98, (x * 0.642_8 + y * 0.766) / (c + 1e-9)) * sm(0.0, 0.03, c);
+        let k = (1.0 + d(s.saturation)) * (1.0 + d(s.vibrance) * (1.0 - sm(0.03, 0.3, c)) * if s.vibrance > 0.0 { 0.9 - 0.45 * skin } else { 0.8 });
+        by(&times(&WIDE, &crate::light::inverse(LMS)), by(&crate::light::inverse(LAB), [l, x * k, y * k]).map(|v| v * v * v))
+    }
+
+    // every level of a colour against many of the others', under edits up to
+    // the ends of every slider: never a level of 255 off, and nearly always
+    // the very same
+    #[test]
+    fn the_fast_way_is_the_exact_sums() {
+        let img = image::RgbImage::from_fn(512, 340, |x, y| image::Rgb([(x / 2) as u8, (y % 20 * 13) as u8, (y / 20 * 15) as u8]));
+        let small = Picture::of(&img);
+        let curves = json!({ "light": [[0, 0.05], [0.3, 0.1], [0.6, 0.9], [1, 1]], "red": [[0, 0], [0.5, 0.7], [1, 1]], "blue": [[0, 0.2], [1, 0.8]] });
+        let mixer = json!({ "red": [100, 100, -100], "yellow": [-100, 40, 100], "blue": [-100, 100, -50], "green": [50, -100, 40] });
+        let edits = [
+            json!({ "exposure": 2, "highlights": -100, "shadows": 100, "contrast": 100, "whites": 100, "blacks": -100, "temperature": 100, "tint": -100, "vibrance": 100, "clarity": 100 }),
+            json!({ "exposure": -3, "highlights": 100, "shadows": -100, "contrast": -100, "whites": -100, "blacks": 100, "temperature": -100, "tint": 100, "saturation": 100, "clarity": -100, "dehaze": 100 }),
+            json!({ "curves": curves, "mixer": mixer, "saturation": 100 }),
+            json!({ "dehaze": -100, "vibrance": -100, "curves": curves }),
+            json!({ "exposure": 5, "highlights": -100, "mixer": mixer }),
+            json!({ "exposure": 0.3, "contrast": 15, "shadows": 20, "vibrance": 10 }),
+        ];
+        for (n, e) in edits.iter().enumerate() {
+            let tools: std::collections::BTreeMap<String, Tool> = e.as_object().unwrap().iter().map(|(k, v)| (k.clone(), Tool::new(1, if v.is_object() { v.clone() } else { json!({ "amount": v }) }))).collect();
+            let s = Set::of(|n| tools.get(n));
+            let a = Adjust::new(&s, &small);
+            let fast = a.shown(&small);
+            let top = a.around.as_ref().map_or(1.0, |n| n.1);
+            let (mut most, mut differ) = (0.0f64, 0u32);
+            for (i, (p, f)) in small.px.iter().zip(fast.pixels()).enumerate() {
+                let near = a.around.as_ref().map_or([0.0; 2], |n| n.0.ab[i].map(f64::from));
+                let e = exact(&s, &a, top, p.map(f64::from), near);
+                let e = [0, 1, 2].map(|i| (0..3).map(|k| NARROW[i][k] * e[k]).sum::<f64>()).map(|v| level(v.clamp(0.0, 1.0)) * 255.0);
+                let off = (0..3).map(|k| (e[k] - f64::from(f[k])).abs()).fold(0.0, f64::max);
+                most = most.max(off);
+                differ += u32::from(off > 0.51);
+            }
+            let part = f64::from(differ) / small.px.len() as f64;
+            eprintln!("edit {n}: at worst {most:.2} levels from the exact sums, {:.2} % not the nearest level", part * 100.0);
+            assert!(most <= 1.0, "{n}: {most}");
+        }
+    }
+
+    fn drawn(small: &Picture, much: f32) -> image::RgbImage {
+        let tools: std::collections::BTreeMap<&str, Tool> = auto::auto(small, much).into_iter().map(|(n, v)| (n, Tool::new(1, json!({ "amount": v })))).collect();
+        Adjust::new(&Set::of(|n| tools.get(n)), small).shown(small)
+    }
+    // a made-up place: sky, ground and things in it, by how light each is
+    fn place(light: f32, cast: [f32; 3]) -> Picture {
+        let px = (0..300 * 200).map(|i| {
+            let (x, y) = (i % 300, i / 300);
+            let v = if y < 70 { 0.75 - y as f32 * 0.003 } else { [0.05, 0.12, 0.22, 0.4, 0.09, 0.3][x / 50] * (1.0 + 0.3 * ((x * 7 + y * 13) % 17) as f32 / 17.0) };
+            [0, 1, 2].map(|k| v * light * cast[k])
+        }).collect();
+        Picture { width: 300, height: 200, px }
+    }
+
+    #[test]
+    fn auto_moves_the_sliders_towards_a_good_light_and_leaves_a_good_one() {
+        let even = [1.0; 3];
+        let set = |p: &Picture, n: &str| auto::auto(p, 1.0).iter().find(|(m, _)| *m == n).unwrap().1;
+        let mean = |p: &Picture| graph::Graph::of(&drawn(p, 1.0)).said()["average"]["light"].as_f64().unwrap();
+        let (dark, good, bright) = (place(0.12, even), place(1.0, even), place(2.5, even));
+        assert!(set(&dark, "exposure") > 0.5 && set(&bright, "exposure") < 0.0 && set(&good, "exposure").abs() <= 0.3, "{:?} {:?} {:?}", auto::auto(&dark, 1.0), auto::auto(&good, 1.0), auto::auto(&bright, 1.0));
+        assert!(mean(&dark) > graph::Graph::of(&dark.shown()).said()["average"]["light"].as_f64().unwrap() + 20.0);
+        assert!(mean(&dark) < mean(&good), "a dark photo stays the darker one");
+        // it loses nothing that was there
+        for p in [&dark, &good] { let (was, now) = (graph::Graph::of(&p.shown()), graph::Graph::of(&drawn(p, 1.0))); assert!(now.bright <= was.bright + 0.005 && now.dark <= was.dark + 0.01, "{} {}", now.bright, now.dark); }
+        // a lamp's colour goes, half of it; the other way for a blue one
+        assert!(set(&place(1.0, [1.25, 1.0, 0.7]), "temperature") < -5.0 && set(&place(1.0, [0.8, 1.0, 1.3]), "temperature") > 5.0);
+        assert!(set(&good, "temperature").abs() <= 1.0 && set(&good, "tint").abs() <= 1.0 && set(&good, "vibrance") == 0.0, "a grey one stays grey");
+        // less of it is less, none is nothing
+        assert!(auto::auto(&dark, 0.0).iter().all(|(_, v)| *v == 0.0) && drawn(&dark, 0.0) == dark.shown());
+        for ((_, all), (_, half)) in auto::auto(&dark, 1.0).into_iter().zip(auto::auto(&dark, 0.5)) { assert!((all / 2.0 - half).abs() <= 0.5); }
+        // and nothing at all is no fault
+        for p in [Picture { width: 0, height: 0, px: vec![] }, Picture { width: 1, height: 1, px: vec![[0.0; 3]] }, Picture { width: 1, height: 1, px: vec![[9.0; 3]] }] { assert!(auto::auto(&p, 1.0).iter().all(|(_, v)| v.is_finite())); }
+    }
+
+    #[test]
+    fn the_graph_counts_every_pixel_and_what_is_lost() {
+        let img = image::RgbImage::from_fn(10, 10, |x, _| image::Rgb(match x { 0 => [0; 3], 1 | 2 => [255; 3], 3 => [255, 255, 10], 4 => [255, 0, 0], _ => [100; 3] }));
+        let g = graph::Graph::of(&img);
+        assert!(g.levels.iter().all(|l| l.iter().sum::<u32>() == 100) && g.levels[0][100] == 50);
+        assert_eq!((g.dark, g.bright), (0.1, 0.3), "one colour at its end is a strong colour, two are lost light");
+        assert_eq!(g.said()["lost"], json!({ "dark": 10, "bright": 30 }).as_object().map(|o| json!({ "dark": o["dark"].as_f64(), "bright": o["bright"].as_f64() })).unwrap());
     }
 }

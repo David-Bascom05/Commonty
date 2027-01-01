@@ -82,7 +82,8 @@ impl Around {
         let parts: Vec<[f32; 5]> = v.iter().zip(&out).map(|(g, [s, c])| [*c, c * g, c * s, c * g * g, c * g * s]).collect();
         let line: Vec<[f32; 2]> = mean(&parts, w, h, near + 1).into_iter().map(|[c, rest @ ..]| {
             let [g, s, gg, gs] = rest.map(|v| v / c.max(1e-20));
-            let a = (gs - g * s) / ((gg - g * g).max(0.0) + eps * eps);
+            // (they never differ more than the light itself does, nor the other way)
+            let a = ((gs - g * s) / ((gg - g * g).max(0.0) + eps * eps)).clamp(0.0, 1.0);
             [a, s - a * g]
         }).collect();
         Self { width: w, height: h, ab: mean(&line, w, h, near) }
@@ -121,6 +122,16 @@ mod tests {
             let [k, b] = a.ab[w * 30 + 100];
             assert!((k * v[w * 30 + 100] + b - 0.5).abs() < fine * 0.05, "{fine}");
         }
+    }
+
+    // a place of many small lights, where a line fitted freely went up to
+    // fifteen times as steep as the light
+    #[test]
+    fn surroundings_lie_within_the_lights_near_them() {
+        let (w, h) = (160, 120);
+        let v: Vec<f32> = (0..w * h).map(|i| ((i % w) / 2 * 37 % 64 + (i / w) / 20 * 15) as f32 / 160.0).collect();
+        let (least, most) = v.iter().fold((9.0f32, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        for (v, [a, b]) in v.iter().zip(Around::calm(&v, w, h, 16).ab) { let s = a * v + b; assert!((0.0..=1.0).contains(&a) && s > least - 0.05 && s < most + 0.05, "{a} {s}"); }
     }
 
     #[test]
