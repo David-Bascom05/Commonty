@@ -8,22 +8,42 @@
 #   prebuilt.sh make <dir> [check...]  build (every VM test's by default),
 #                          write the parts and <dir>/prebuilt.json, print the
 #                          command that publishes them
+#   prebuilt.sh stale <prebuilt.json>  the share, in percent, of the crates
+#                          and engines the tests would build now that the pin
+#                          does not hold (100 with no pin). Evaluates, builds nothing
 #   prebuilt.sh take <prebuilt.json> <dir>  fetch, check and unpack into <dir>;
 #                          prints the substituter, or nothing when there is
 #                          no pin or no download
 set -euo pipefail
 
-make_cache() {
-  [ -f tests/default.nix ] || { echo "run from the repository's root"; exit 1; }
-  local dir names drvs
-  dir=$(mkdir -p "$1" && cd "$1" && pwd)
-  shift
-  names=$*
+# the derivations of every crate and engine the tests (or those named) build
+crates() {
+  local names=$* n
   [ -n "$names" ] || names=$(nix eval --json .#checks.x86_64-linux \
     --apply 'c: builtins.filter (n: c.${n} ? driver) (builtins.attrNames c)' | jq -r '.[]')
-  drvs=$(for n in $names; do
+  # one evaluation a test: the heaviest takes 7 GiB, two in one process more
+  # than a runner should be asked for
+  for n in $names; do
     nix-store -qR "$(nix eval --raw ".#checks.x86_64-linux.$n.driver.drvPath")"
-  done | grep -E '^/nix/store/[a-z0-9]{32}-(rust_|commonty-wrkflw)[^/]*\.drv$' | sort -u)
+  done | grep -E '^/nix/store/[a-z0-9]{32}-(rust_|commonty-wrkflw)[^/]*\.drv$' | sort -u
+}
+
+stale() {
+  local now
+  now=$(crates)
+  [ -n "$now" ] || { echo "no crates found" >&2; return 1; }
+  if [ ! -f "$1" ]; then echo 100; return; fi
+  local missing
+  missing=$(comm -23 <(cut -c12-43 <<<"$now" | sort) <(jq -r '.drvs[]?' "$1" | sort) | wc -l)
+  echo $((100 * missing / $(wc -l <<<"$now")))
+}
+
+make_cache() {
+  [ -f tests/default.nix ] || { echo "run from the repository's root"; exit 1; }
+  local dir drvs
+  dir=$(mkdir -p "$1" && cd "$1" && pwd)
+  shift
+  drvs=$(crates "$@")
   echo "$(wc -l <<<"$drvs") crates and engines"
   # shellcheck disable=SC2046
   nix build --no-link --print-out-paths $(sed 's/$/^*/' <<<"$drvs") > "$dir/paths"
@@ -43,8 +63,10 @@ make_cache() {
     parts=$(jq -c --arg url "$url/$(basename "$f")" --arg sha256 "$(sha256sum "$f" | cut -d' ' -f1)" \
       --argjson size "$(stat -c %s "$f")" '. + [{url: $url, sha256: $sha256, size: $size}]' <<<"$parts")
   done
-  jq -n --argjson parts "$parts" '{parts: $parts}' > "$dir/prebuilt.json"
-  jq . "$dir/prebuilt.json"
+  # each derivation's hash, for `stale`
+  jq -n --argjson parts "$parts" --argjson drvs "$(cut -c12-43 <<<"$drvs" | jq -R . | jq -sc .)" \
+    '{parts: $parts, drvs: $drvs}' > "$dir/prebuilt.json"
+  jq .parts "$dir/prebuilt.json"
   echo
   echo "To publish (the coordinator's step), then commit prebuilt.json as tests/prebuilt.json:"
   echo "  gh release create $tag --latest=false --title $tag --notes 'CI test input: the VM tests crates' $dir/crates.tar.part-*"
@@ -89,6 +111,7 @@ take() {
 case ${1:-} in
 make) shift; make_cache "$@" ;;
 take) take "$2" "$3" ;;
+stale) stale "$2" ;;
 prune) prune "$2" "$3" ;;
-*) sed -n '2,15p' "$0"; exit 2 ;;
+*) sed -n '2,18p' "$0"; exit 2 ;;
 esac
