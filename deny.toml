@@ -72,6 +72,12 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# one crate each, never the licence for all
+exceptions = [
+    # LGPL-2.1, whose section 3 lets it be taken under the GPL 3, and the
+    # AGPL-3.0's section 13 joins with that (docs/internal/dependencies.md)
+    { allow = ["LGPL-2.1-only"], crate = "rawler" },
+]
 
 [bans]
 # a second version of a crate warns; the ones that cannot be avoided yet are
