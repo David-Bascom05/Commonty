@@ -133,8 +133,11 @@ crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub 
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub git: PathBuf
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub homes: BTreeMap<String, Option<PathBuf>>
 crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub path: String
+crate::engine: pub const GITHUB_API: &str
+crate::engine: pub const NO_GITHUB_API: &str
 crate::engine: pub const OIDC_TOKEN: &str
 crate::engine: pub const OIDC_URL: &str
+crate::engine: pub fn api_address(executable: &mut yaml_serde::Value, job: &str, input: &Input) -> Result<bool, String>
 crate::engine: pub fn check_actions(document: &yaml_serde::Value) -> Result<(), String>
 crate::engine: pub fn check_plan(plan: &Value, input: &Input) -> Result<(), String>
 crate::engine: pub fn event_args(input: &Input) -> Vec<String>
