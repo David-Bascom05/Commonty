@@ -75,6 +75,7 @@ globalThis.IntersectionObserver = class {
 };
 globalThis.devicePixelRatio = 1;
 globalThis.innerHeight = 800;
+globalThis.innerWidth = 1280;
 globalThis.document = { getElementById: () => el("div") };
 globalThis.window = globalThis;
 
