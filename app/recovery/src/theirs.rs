@@ -240,6 +240,11 @@ pub(crate) fn opened(s: &Sitting, person: &Key, app: &'static str) -> Result<Opt
 }
 
 impl Opened {
+    #[cfg(test)]
+    pub fn older(&mut self, secs: u64) {
+        self.at -= secs;
+    }
+
     pub fn find(&self, thing: &str) -> Result<&Entry, String> {
         self.entries.iter().find(|e| e.name == thing).ok_or_else(|| "That is no longer there.".into())
     }
