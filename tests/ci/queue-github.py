@@ -310,6 +310,9 @@ def ci(s):
             continue
         wf = os.path.basename(r["path"])
         ok = f"fail-{wf.removesuffix('.yml')}" not in files or r["id"] in s.get("force", [])
+        # together: files that break app.yml only when a tree has them all
+        if wf == "app.yml" and any(set(pair) <= set(files) for pair in s.get("together", [])):
+            ok = False
         ran = {"runner_name": "GitHub Actions 7", "steps": [{"name": "Set up job", "started_at": stamp()}]}
         # a gate job of its own is skipped where all passed; cargo-deny is the test itself
         passed = "success" if wf == "deps.yml" else "skipped"

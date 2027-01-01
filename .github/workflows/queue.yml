@@ -1,6 +1,6 @@
 # The merge queue (docs/design/ci.md, Merge queue): pull requests labelled
-# `queue` are tested together on queue/<n> branches and merged in order once
-# their combination passed every gate. One driver at a time; it runs until
+# `queue` are tested in groups (QUEUE_GROUP, 4) on queue/<n> branches and
+# merged in order once their group passed every gate. One driver at a time; it runs until
 # the queue is empty. It never runs a pull request's code: it reads main's
 # own .github/queue.py and only merges trees with git.
 name: queue
