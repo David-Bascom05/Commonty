@@ -59,7 +59,7 @@
 .mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
 .ph-page .ph-shared-mid .ph-controls { padding-right: calc(16px + var(--corner-w)); }
-.ph-map-credit { right: calc(8px + var(--corner-w)); }
+.ph-map-wrap > .ph-map-credit { right: calc(8px + var(--corner-w)); }
 @media (max-width: 720px) {
   .mu-bar { padding-right: max(16px, var(--corner-w)); }
   .mu-bar .mu-ctls { --corner-x: var(--corner); }

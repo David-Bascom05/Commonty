@@ -23,6 +23,7 @@ import { closes, opens, pressedAt } from "./grow.js";
 import { along } from "./along.js";
 import { opensMenu } from "./rightclick.js";
 import { trouble } from "./trouble.js";
+import { smallMap, letSmallGo } from "./smallmap.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
@@ -87,13 +88,26 @@ export function playIn(stage, url, id, opened, download) {
 // the details' own rows; others add theirs (one.js)
 addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
 addFact({ name: "Taken", at: 10, shows: (d) => full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }) });
-addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
+addFact({ name: "Albums", at: 15, late: true, shows: async (d, one) => {
+  if (one.readOnly) return null;
+  const of = (await invoke("photos", { action: { do: "albums" } })).filter((a) => a.items.includes(one.id));
+  return of.length ? el("span", { className: "ph-in" }, ...of.map((a) => el("c-button", { label: a.name, size: "small", variant: "secondary", onclick: () => go("photoAlbum", { album: a.id }) }))) : null;
+} });
 const shot = { id: null, p: null };
 const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
+// the camera and how it was set, in one line; the camera at once
+addFact({ name: "Camera", at: 20, late: true, shows: (d, one) => {
+  if (one.entry.media === 1) return d.camera;
+  const line = (s) => [d.camera, exposure(s)].filter(Boolean).join(", ");
+  if (!d.camera) return shots(one).then(line);
+  const says = el("span", { text: d.camera });
+  shots(one).then((s) => { says.textContent = line(s); }, () => {}); // the original is out of reach: the camera's name stands
+  return says;
+} });
 addFact({ name: "Lens", at: 21, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(lens) });
-addFact({ name: "Exposure", at: 22, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(exposure) });
 addFact({ name: "Size", at: 30, shows: (d) => measure(d, bytes) });
 addFact({ name: "Place", at: 40, shows: place });
+addFact({ name: "Map", at: 41, late: true, wide: true, shows: (d) => d.place && smallMap(d.place, place(d)) });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
 
 addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
@@ -258,7 +272,7 @@ export const photo = {
         trashed ? row("Restore", "undo", out) : row("Move to Trash", "trash", out)]);
     });
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); eye.leave(); leftHidden(); };
+    photo.leave = () => { left = true; tell(null); below?.leave(); letSmallGo(); stopVideo?.(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -320,11 +334,10 @@ export const photo = {
       if (line.now !== e) return;
       drawWhen({ id: e.id, taken: d.taken, offset: d.offset_minutes, sure: d.sure });
       at.textContent = d.near ?? "";
-      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", placeholder: "Add a caption", onchange: () => change("caption", { text: caption.value || null }) });
       below?.leave();
-      below = rows(d, one());
-      info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        below.el));
+      below = rows(d, one(), caption && el("div", { className: "ph-caption" }, caption));
+      info.replaceChildren(below.el);
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });

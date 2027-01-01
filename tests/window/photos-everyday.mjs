@@ -272,7 +272,7 @@ parts.one = async () => {
   await at(0, "told which photo is shown");
   await p.settles(`${names}.includes('People')`, "its details");
   await p.key("i");
-  await p.settles(`${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,Place,People,File' || ${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,People,File'`, "each row in its place, the late ones too, a broken one left out");
+  await p.settles(`/^Taken,(Albums,)?People,(Place,)?Camera,Lens,Slow,Size,File$/.test(${names})`, "each row in its column and its place there, the late ones too, a broken one left out");
   hold(await p.run("document.querySelector('.ph-facts').textContent.includes(\"another's words\") && !document.querySelector('.ph-facts').textContent.includes('megapixels')"), "a row said again is the later one");
   await p.picture("one-facts");
   await p.press("Change");
@@ -736,6 +736,38 @@ parts.film = async () => {
     await p.run("window.__bar.leave(); window.__v.pause()");
     await p.key(" ");
     hold(await p.run("window.__v.paused"), "gone, it hears no keys");
+    await p.close();
+  }
+};
+
+// The details: three columns, or one straight under the photo
+parts.facts = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 300, years: 1 });
+    await p.run(`(async () => { const d = window.__dev; d.albums.unshift({ id: "aa11", name: "On the hills", items: d.all.slice(0, 5).map((e) => e.id) }); d.byId.get(d.all[1].id).town ??= "Boston"; (await import("./app.js")).go("photo", { view: "timeline", month: d.all[1].month, id: d.all[1].id, entry: d.all[1], flags: 0 }); })()`);
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "a photo is open");
+    await new Promise((r) => setTimeout(r, 300));
+    // half way up: the photo stands still, the details are at most at its foot
+    const foot = () => p.run("JSON.stringify([document.querySelector('.ph-pic').getBoundingClientRect().bottom, document.querySelector('.ph-info').getBoundingClientRect().top, document.querySelector('.ph-pic').getBoundingClientRect().top])").then(JSON.parse);
+    const [b0, , t0] = await foot();
+    const under = size.height - b0;
+    await p.run(`document.querySelector('.ph-viewer').scrollTop = ${Math.floor(under / 2)}`);
+    if (under > 20) hold(Math.abs((await foot())[2] - t0) < 1, "the photo stands still as they come");
+    await p.run("document.querySelector('.ph-viewer').scrollTop = 0");
+    await p.key("i");
+    await p.settles("document.querySelector('.ph-viewer').scrollTop > 100", "the details");
+    await new Promise((r) => setTimeout(r, 700));
+    const [b1, i1] = await foot();
+    hold(Math.abs(b1 - i1) <= 2, `nothing between the photo and its details: ${b1} and ${i1}`);
+    await p.settles("document.querySelector('.ph-facts').textContent.includes('NIKON Z 50, 35 mm, f/6.3, 1/125, ISO 400')", "the camera in one line");
+    await p.settles("[...document.querySelectorAll('.ph-in button')].map((b) => b.textContent).includes('On the hills')", "the albums it is in");
+    hold(await p.run("!/\\d\\.\\d{4}|Near /.test(document.querySelector('.ph-facts').textContent)"), "a place by its name");
+    const cols = await p.run("new Set([...document.querySelectorAll('.ph-facts-part')].map((c) => Math.round(c.getBoundingClientRect().left))).size");
+    hold(cols === (size.coarse ? 1 : 3), `${cols} columns`);
+    hold(await p.run("document.querySelector('.ph-viewer').scrollWidth <= innerWidth"), "as wide as the window");
+    await p.picture("facts");
+    await p.run("[...document.querySelectorAll('.ph-in button')].find((b) => b.textContent === 'On the hills').click()");
+    await p.settles("!document.querySelector('.ph-viewer')", "to the album");
     await p.close();
   }
 };

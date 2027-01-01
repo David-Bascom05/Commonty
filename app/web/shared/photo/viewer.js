@@ -35,7 +35,12 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
   const foot = small ? strip({ beside: small, go: (n, quick) => { wake(); go(n, quick); } }) : null;
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom, foot?.el);
-  const root = el("div", { className: "ph-viewer" }, left, info);
+  // the photo stands still until the details have come up to its foot, and
+  // goes up with them from there: nothing empty between the two
+  const stand = el("div", { className: "ph-stand" }, left);
+  const root = el("div", { className: "ph-viewer" }, stand, info);
+  let under = 0; // what is empty under it
+  const empties = (n) => { if (n !== under) { under = n; root.style.setProperty("--under", `${n}px`); } };
   back.hidden = on.hidden = true;
   // the strip once the first photo is on the screen, or its video plays; or
   // after a second, where neither comes
@@ -58,6 +63,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
       if (!shown) return;
       const v = l.view;
       shown.box.style.cssText = `left:${onPixel(v.x, devicePixelRatio)}px;top:${onPixel(v.y, devicePixelRatio)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
+      if (v.s === 1) empties(Math.max(0, Math.floor(l.box().h - v.y - l.pic.h)));
       const percent = l.percent();
       shown.box.classList.toggle("pixels", percent >= 200);
       much.textContent = called(v.s, percent);
@@ -224,7 +230,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     // the next is on its way: not zoomed any more
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
-    empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
+    empty(...what) { gone(); shown = null; empties(0); zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
     leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); clearTimeout(waiting); foot?.leave(); gone(); shown = null; },
   };
   return api;

@@ -193,3 +193,19 @@ photos.restore     ids           only what it moved to Trash itself since the un
   library in the head, a photo where it would stand (`trouble.js`). The grid
   keeps what it has meanwhile.
 - The map no longer counts its missing parts: nobody can do anything about them.
+
+## The details under a photo
+
+- Three columns over the whole width: what it is (the caption, when it was
+  taken, the albums it is in, and what other parts add), where it is from, and
+  how it was made. On a phone one column. A row says by its number which
+  column it stands in (`one.js`).
+- The camera and how it was set are one line: "NIKON Z 50, 35 mm, f/6.3,
+  1/125, ISO 400". The camera stands there at once; the rest is read from the
+  original and comes when it is there. The lens has a line of its own.
+- A place is said by its name, with a small map under it. In numbers it is said
+  only where no town is near. The map is the app's own, drawn once the details
+  are looked at, one for all photos looked at, and given back when the viewer
+  is left (`smallmap.js`). A press opens the map there.
+- Nothing empty stands between a photo and its details: the photo stays where
+  it is until they have come up to its foot, and goes up with them from there.
