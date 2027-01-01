@@ -49,7 +49,7 @@ pub trait PhotosAddingExt {
 }
 
 // the list as it is kept, changed and kept again, with no other change between
-fn left(p: &commonty_photos_store::Shared, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<(), String> {
+pub(crate) fn left(p: &commonty_photos_store::Shared, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<(), String> {
     let lib = p.read();
     let _turn = lib.local_turn();
     let mut list = match lib.local(LEFT)? {

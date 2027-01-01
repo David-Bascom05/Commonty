@@ -42,6 +42,11 @@ mod print;
 mod signintest;
 mod smoke;
 mod tell;
+// the phone's own library, for the backup
+#[cfg(target_os = "android")]
+use commonty_app_photos::photos_phone as this_phone;
+#[cfg(target_os = "ios")]
+use commonty_app_photos::photos_iphone as this_phone;
 mod testexit;
 mod titlebar;
 mod walk;
@@ -613,10 +618,10 @@ pub fn run() {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
                     device.music_folders_look();
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(desktop)]
                     device.photos_backup_pass(device::now() as i64);
-                    #[cfg(target_os = "android")]
-                    commonty_app_photos::photos_phone::send(&device);
+                    #[cfg(mobile)]
+                    this_phone::send(&device);
                     device.photos_resume();
                     // device backups' schedule, and one a lock stopped (backups.rs)
                     backups::BackupsExt::backups_tick(&*device, &handle);
@@ -867,7 +872,13 @@ pub fn run() {
             context
         })
         .expect("the app could not start")
-        .run(|_, event| {
+        .run(|_app, event| {
+            // a photo from another app's share sheet, while this one is open;
+            // one that comes locked is taken after the unlock
+            #[cfg(target_os = "ios")]
+            if let tauri::RunEvent::Opened { .. } = event {
+                this_phone::send(&_app.state::<Device>());
+            }
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
                 // a password copied goes with the app

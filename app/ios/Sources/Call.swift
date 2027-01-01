@@ -32,6 +32,11 @@ private let parts: [String: Part] = [
     "phone.rest": { _ in Phone.rest(); return Data() },
     "phone.noBackup": { try Phone.noBackup(String(decoding: $0, as: UTF8.self)); return Data() },
     "phone.settings": { _ in Phone.settings(); return Data() },
+    "photos.now": { _ in try Library.now() },
+    "photos.ask": { _ in try Library.ask(); return Data() },
+    "photos.list": { _ in try Library.list() },
+    "photos.export": { try Library.export($0); return Data() },
+    "share": { try Share.file(String(decoding: $0, as: UTF8.self)); return Data() },
     "scan": { try Scan.code(String(decoding: $0, as: UTF8.self)) },
 ]
 

@@ -742,7 +742,12 @@ crate::invites: pub type Changes = BTreeMap<String, Change>
 crate::ios: #[cfg(not(target_abi = "sim"))] pub fn test_fleet() -> Option<String>
 crate::ios: #[cfg(target_abi = "sim")] pub fn test_fleet() -> Option<String>
 crate::ios: pub fn forget()
+crate::ios: pub fn gallery() -> Result<Value, String>
+crate::ios: pub fn gallery_ask(settings: bool) -> Result<(), String>
+crate::ios: pub fn gallery_export(uri: &str, to: &Path) -> Result<(), String>
+crate::ios: pub fn gallery_now() -> Result<Value, String>
 crate::ios: pub fn in_front() -> bool
+crate::ios: pub fn inbox() -> Option<std::path::PathBuf>
 crate::ios: pub fn key_place() -> String
 crate::ios: pub fn lock_settings() -> Result<(), String>
 crate::ios: pub fn metered() -> bool
@@ -752,6 +757,7 @@ crate::ios: pub fn on_mobile_data() -> bool
 crate::ios: pub fn phone_locked() -> bool
 crate::ios: pub fn rest()
 crate::ios: pub fn scan(prompt: &str) -> Result<String, String>
+crate::ios: pub fn share(path: &Path) -> Result<bool, String>
 crate::ios: pub fn watch()
 crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
 crate::kept: impl Kept

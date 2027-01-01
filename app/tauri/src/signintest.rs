@@ -124,6 +124,8 @@ fn sign_up(app: &AppHandle) -> Result<(), String> {
     shot("signin-9-unlocked");
     println!("signin: locked, and opened again");
 
+    photos(&w, &device)?;
+
     // off the screen: locked before the phone stops it
     println!("signin: to be left");
     let start = Instant::now();
@@ -143,6 +145,39 @@ fn sign_up(app: &AppHandle) -> Result<(), String> {
     println!("signin: locked itself {} s after it was left", left.elapsed().as_secs());
     until(&w, "Unlock, back on the screen", "Boolean(button('Unlock'))")?;
     shot("signin-10-back");
+    Ok(())
+}
+
+// The library the simulator was given: two photos (and, from Apple, its own samples). No box,
+// so what is taken in stays on this phone, waiting for one
+fn photos(w: &WebviewWindow, device: &Device) -> Result<(), String> {
+    use crate::this_phone::{send, ThisPhone};
+    use commonty_app_photos::photos_phone::PhotosPhoneExt;
+    until(w, "Photos on Home", "(() => { const p = [...document.querySelectorAll('a, button')].find((e) => shown(e) && e.textContent.trim().startsWith('Photos')); p?.click(); return Boolean(p); })()")?;
+    std::thread::sleep(Duration::from_secs(3));
+    let view = device.phone_backup_set(&ThisPhone, &serde_json::json!({ "on": true, "wifi": false }))?;
+    println!("signin: the library: {} of its files chosen, access {}", view["total"], view["allowed"]);
+    if view["allowed"] != "all" || view["total"].as_u64().unwrap_or(0) < 2 {
+        return Err(format!("the two photos were to be there: {view}"));
+    }
+    send(device);
+    let start = Instant::now();
+    loop {
+        let view = device.phone_backup_view(&ThisPhone)?;
+        if view["there"] == view["total"] && view["running"] == false {
+            break;
+        }
+        if start.elapsed() > MOST {
+            return Err(format!("not backed up: {view}"));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if std::env::temp_dir().join("photo-going-up").exists() {
+        return Err("a copy of a photo is still in the temporary folder".into());
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    shot("signin-photos");
+    println!("signin: the phone's photos are in Photos");
     Ok(())
 }
 

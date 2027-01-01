@@ -68,9 +68,49 @@ pub fn scan(prompt: &str) -> Result<String, String> {
     String::from_utf8(call("scan", prompt.as_bytes())?).map_err(|e| e.to_string())
 }
 
+/// The photo library now: {allowed: "all" | "some" | "none", charging, mark}
+pub fn gallery_now() -> Result<Value, String> {
+    serde_json::from_slice(&call("photos.now", &[])?).map_err(|e| e.to_string())
+}
+
+/// Every file of it (app/ios/Sources/Library.swift, `list`)
+pub fn gallery() -> Result<Value, String> {
+    serde_json::from_slice(&call("photos.list", &[])?).map_err(|e| e.to_string())
+}
+
+/// The person is asked to let the library be read, or which photos of it;
+/// `settings`: in the phone's own settings, as iOS asks once
+pub fn gallery_ask(settings: bool) -> Result<(), String> {
+    if settings {
+        return lock_settings();
+    }
+    Ok(call("photos.ask", &[]).map(|_| ())?)
+}
+
+/// The file `uri` (`[id, kind]`) names, written to `to`
+pub fn gallery_export(uri: &str, to: &Path) -> Result<(), String> {
+    let mut asked: Value = serde_json::from_str(uri).map_err(|e| e.to_string())?;
+    asked.as_array_mut().ok_or("an odd photo")?.push(to.to_string_lossy().into());
+    Ok(call("photos.export", asked.to_string().as_bytes()).map(|_| ())?)
+}
+
 /// Settings, at the app's own page: no app may open the one for the passcode
 pub fn lock_settings() -> Result<(), String> {
     Ok(call("phone.settings", &[]).map(|_| ())?)
+}
+
+/// The file at `path` in Apple's share sheet; false where the person closed it
+pub fn share(path: &Path) -> Result<bool, String> {
+    match call("share", path.to_string_lossy().as_bytes()) {
+        Ok(_) => Ok(true),
+        Err(commonty_app_ios::Refusal::Person) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Where iOS puts a copy of what another app's share sheet gives this one
+pub fn inbox() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join("Documents/Inbox"))
 }
 
 /// What the app and its window keep on this phone goes into no backup,
@@ -78,7 +118,7 @@ pub fn lock_settings() -> Result<(), String> {
 /// the app's own folder, in the phone's Library. Refused: nothing may be kept
 pub fn no_backup(dir: &Path) -> Result<(), String> {
     let library = dir.ancestors().find(|p| p.file_name().is_some_and(|n| n == "Library")).ok_or("the app's folder is not in the phone's Library")?;
-    for kept in [dir, &library.join("Application Support"), &library.join("WebKit"), &library.join("HTTPStorages")] {
+    for kept in [dir, &library.join("Application Support"), &library.join("WebKit"), &library.join("HTTPStorages"), &library.with_file_name("Documents")] {
         call("phone.noBackup", kept.to_string_lossy().as_bytes())?;
     }
     Ok(())

@@ -6,7 +6,8 @@ import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
 import "../../kit/toggle.js";
 
-export const onPhone = () => /Android/.test(navigator.userAgent);
+const onIPhone = () => /iPhone/.test(navigator.userAgent);
+export const onPhone = () => /Android/.test(navigator.userAgent) || onIPhone();
 
 // `ask(what, more)` asks the device's part; the parts of the card, `start`
 // when the app is ready, `leave` when the page is left
@@ -21,7 +22,7 @@ export function phoneBackup({ ask, fail }) {
     if (!b.total) return "";
     if (b.there >= b.total) return "Everything is in Photos";
     const some = `${b.there.toLocaleString()} of ${b.total.toLocaleString()} are in Photos`;
-    return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : some;
+    return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : onIPhone() ? `${some}. Keep Commonty open` : some;
   };
   const allow = (text, label, more) => el("div", { className: "ph-line" }, el("span", { text }),
     el("c-button", { label, variant: "secondary", size: "small", onclick: () => set({ on: true, ...more }) }));
@@ -36,9 +37,13 @@ export function phoneBackup({ ask, fail }) {
       was = now;
       state.classList.add("how");
       body.replaceChildren(line("Back up new photos and videos", b.on, (on) => set({ on })));
-      if (b.on && b.allowed === "none") body.append(allow("Android does not let Commonty see this phone's photos", "Open Android's settings", { settings: true }));
+      if (b.on && b.allowed === "none") body.append(onIPhone()
+        ? allow("iOS does not let Commonty see this phone's photos", "Open Settings", { settings: true })
+        : allow("Android does not let Commonty see this phone's photos", "Open Android's settings", { settings: true }));
       else if (b.on) {
-        if (b.allowed === "some") body.append(allow("Android shows Commonty only the photos you picked", "Allow all"));
+        if (b.allowed === "some") body.append(onIPhone()
+          ? allow("iOS shows Commonty only the photos you picked", "Pick photos")
+          : allow("Android shows Commonty only the photos you picked", "Allow all"));
         body.append(state,
           line("Only on Wi-Fi", b.wifi, (wifi) => set({ wifi })),
           line("Only while charging", b.charging, (charging) => set({ charging })),
