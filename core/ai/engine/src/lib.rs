@@ -5,6 +5,9 @@
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
+pub mod graph;
+pub mod net;
+pub mod onnx;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
