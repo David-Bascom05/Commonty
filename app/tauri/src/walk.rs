@@ -508,7 +508,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
         "translate" => true,
-        "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
+        "list_things" | "find" | "findable" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -544,6 +544,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
+        "find" => crate::walk_find::find(args),
+        "findable" => Ok(json!(crate::walk_find::APPS)),
         "open_thing" => open_thing(text("name")),
         "files" => crate::walk_files::files(&args["action"]),
         "here" => crate::walk_here::here(&args["action"]),

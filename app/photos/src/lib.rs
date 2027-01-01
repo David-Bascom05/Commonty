@@ -41,6 +41,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
+mod photos_find;
 pub mod photos_search;
 pub mod photos_zoom;
 
@@ -105,6 +106,9 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&photos_find::Photos)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]
