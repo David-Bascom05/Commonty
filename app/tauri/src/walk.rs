@@ -6467,6 +6467,9 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkPhoneBackup" => { *PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()) = action["view"].clone(); Ok(json!({ "ok": true })) }
         "backupSet" => {
             let mut b = PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner());
+            // a switch answered after the walk was a computer again changes nothing:
+            // the page asked for its folders without end
+            if b.is_null() { return Ok(json!({ "ok": true })); }
             for k in ["on", "wifi", "charging"] { if let Some(v) = action[k].as_bool() { b[k] = json!(v); } }
             if let (Some(at), Some(chosen)) = (action["at"].as_u64(), action["chosen"].as_bool()) {
                 for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
@@ -6980,6 +6983,13 @@ mod sections {
 
     // an app the build lists has steps of its own, and no app is walked that
     // the build does not list; Backups is a page of the account menu, not an app
+    #[test]
+    fn a_phones_switch_that_comes_late_leaves_the_computers_folders() {
+        photos(&json!({ "do": "walkPhoneBackup", "view": null })).unwrap();
+        photos(&json!({ "do": "backupSet", "at": 0, "chosen": true })).unwrap();
+        assert_eq!(photos(&json!({ "do": "backupView" })).unwrap()["folders"][0]["name"], "Camera");
+    }
+
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org", "backups"].contains(s)).collect();
