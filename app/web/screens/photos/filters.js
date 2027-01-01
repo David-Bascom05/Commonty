@@ -121,8 +121,7 @@ export function filters(ed, invoke) {
 
   const change = async (what, more = {}) => { const a = await ask({ change: what, ...more }); await drawn(true); return a; };
   const more = iconButton("More", "more", async () => {
-    const { menu } = await import("../../kit/menu.js");
-    const l = now(), own = mine(l?.name);
+    const { menu } = await import("../../kit/menu.js"), l = now(), own = mine(l?.name);
     menu(more, [
       { label: "Save as a look", icon: "plus", onpick: () => askName("Save as a look", "", "Save", async (name) => { await change({ make: { name } }, { recipe: ed.recipe }); toast(`${name} is in your looks`); }) },
       { label: "Bring in a Lightroom preset", icon: "download", onpick: () => askPreset(async (preset) => { const a = await change({ import: { preset } }); set({ look: { name: a.name } }); return a; }, ed.wrong) },

@@ -104,8 +104,8 @@ export function corrector(ed, invoke) {
   // --- the lines on the photo
   const kind = (g) => (g.kind === "level" ? "Level" : "Upright");
   function parts(i) {
-    const bar = el("button", { type: "button", className: "ph-guide", onclick: (e) => { if (e.detail && moved) return; choose(i); turn(i); }, onfocus: () => choose(i) }); // a line on the photo
-    const ends = ["from", "to"].map((end) => el("button", { type: "button", className: "ph-guide-end", dataset: { end }, onfocus: () => choose(i) })); // its end
+    const bar = el("button", { type: "button", className: "ph-guide", onclick: (e) => { if (e.detail && moved) return; choose(i); turn(i); }, onfocus: () => choose(i) }); // a line on the photo, no button of the kit
+    const ends = ["from", "to"].map((end) => el("button", { type: "button", className: "ph-guide-end", dataset: { end }, onfocus: () => choose(i) })); // its end, the same
     for (const b of [bar, ...ends]) b.dataset.line = i;
     return [bar, ...ends];
   }
