@@ -35,6 +35,9 @@ impl Looks {
         Ok(last.0)
     }
 
+    /// The photo itself, if the editor is open on it
+    pub fn photo(&self, id: &Id) -> Option<Arc<Photo>> { self.photo.held(id) }
+
     /// The picture of that number, if it is the last one and of this photo
     pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>> {
         let last = self.last();

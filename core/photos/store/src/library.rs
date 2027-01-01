@@ -1406,7 +1406,8 @@ impl Photos {
         let keep = !item.hidden;
         match size {
             Size::Screen | Size::Half => {
-                let name = if size == Size::Half { half_name(id) } else { screen_name(id) };
+                let [screen, half] = crate::developed::shown(item);
+                let name = if size == Size::Half { half } else { screen };
                 if let Some(hit) = self.screens.get(&name) { return Ok(hit.to_vec()); }
                 let one = self.one_fetch(&name);
                 let _one = one.lock().unwrap_or_else(|e| e.into_inner());
@@ -1436,11 +1437,11 @@ impl Photos {
     /// disk), never a hidden photo's and never from the network: what
     /// fitting ahead works from.
     pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>> {
-        self.get(id, false)?;
+        let [screen, half] = crate::developed::shown(self.get(id, false)?);
         let local = |name: String| self.screens.get(&name).or_else(|| self.recent.get(&name).map(Arc::new));
         match size {
-            Size::Half => local(half_name(id)).or_else(|| local(screen_name(id))),
-            _ => local(screen_name(id)),
+            Size::Half => local(half).or_else(|| local(screen)),
+            _ => local(screen),
         }
     }
 
@@ -1751,11 +1752,8 @@ impl Photos {
             let Some(fresh) = b.get(&name).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) else { stay += 1; continue };
             if !self.leaves(&fresh, now, all, open) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
-            let _ = b.delete(&screen_name(&id));
             let _ = b.delete(&marks::name(&id));
-            self.let_go(&screen_name(&id));
-            let _ = b.delete(&half_name(&id));
-            self.let_go(&half_name(&id));
+            for n in crate::developed::every(&id) { let _ = b.delete(&n); self.let_go(&n); }
             self.let_go(&head_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }

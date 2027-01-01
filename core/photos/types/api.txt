@@ -51,6 +51,7 @@ crate::open: impl Photo :: pub fn size(&self) -> (u32, u32)
 crate::open: impl Photo :: pub fn space(&self) -> Space
 crate::open: impl Photo :: pub fn srgb(&self) -> Vec<u8>
 crate::open: impl Photo :: pub fn turned(mut self, orientation: u16) -> Photo
+crate::open: pub fn can_develop(file: &[u8]) -> Result<(), String>
 crate::open: pub fn open(file: &[u8]) -> Result<Photo, String>
 crate::open: pub fn open_inside(file: &[u8]) -> Result<Photo, String>
 crate::open: pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String>

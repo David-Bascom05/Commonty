@@ -62,6 +62,9 @@ pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String> {
     }
 }
 
+/// Whether a raw file can be developed here, or why not. Less work than `open`
+pub fn can_develop(file: &[u8]) -> Result<(), String> { crate::raw::readable(file, kept::sniff(file)) }
+
 /// The picture a camera put inside its raw file
 pub fn open_inside(file: &[u8]) -> Result<Photo, String> { crate::raw::inside(file) }
 

@@ -149,7 +149,7 @@ impl Shared {
         self.tiled(b, id, r)
     }
 
-    fn tiled(&self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String> {
+    pub(crate) fn tiled(&self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String> {
         self.made_of(b, MADE_TRIES, |p, b| p.month_now(id).map_or(Ok(Vec::new()), |m| Photos::months_read(b, &[m])), |p, b| p.framed(b, id, r))
     }
 

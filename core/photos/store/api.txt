@@ -69,6 +69,8 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::developed: impl Shared
+crate::developed: impl Shared :: pub fn add_developed(&self, b: &dyn Blobs, id: &Id, r: &Renditions, now: i64) -> Result<(), String>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>

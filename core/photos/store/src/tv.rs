@@ -7,7 +7,7 @@
 //! here, and never as it was taken: something may be blurred on it. What a TV
 //! is told of a photo is when it was taken, its size and its pictures: not
 //! where, by what, by whom, or what was written to it.
-use crate::library::{original, screen_name, Photos};
+use crate::library::{original, Photos};
 use commonty_photos_core::library::Item;
 use commonty_photos_core::{kept, mp4};
 use commonty_storage::shared::{self, SharedFile};
@@ -143,7 +143,7 @@ impl Photos {
         let file = if edited {
             None
         } else {
-            let name = if video { original(&i.content) } else { screen_name(&i.id) };
+            let name = if video { original(&i.content) } else { crate::developed::shown(i)[0].clone() };
             match (make.keys)(&name) {
                 Ok(f) => Some(f),
                 Err(e) => return Ok(Err(e)),

@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 // a value this near to the sensor's most has lost light
 const FULL: f32 = 0.985;
+const UNBALANCED: &str = "a raw file without a white balance";
+const COLOURS: &str = "a raw file whose colours are not known";
 const LARGE: &str = "a raw file too large to develop";
 
 /// A raw file's own data developed, or why not: a camera or a way of storing
@@ -22,20 +24,33 @@ const LARGE: &str = "a raw file too large to develop";
 pub(crate) fn developed(file: &[u8], kind: Kind) -> Result<Photo, String> { within(file, kind, MOST_PIXELS) }
 
 fn within(file: &[u8], kind: Kind, most: u64) -> Result<Photo, String> {
-    if !raw::is_raw(kind) { return Err("not a raw file".into()); }
-    if kind == Kind::RawTiff { guarded(|| allowed(file, most))?; }
-    let source = RawSource::new_from_shared_vec(Arc::new(file.to_vec()));
     guarded(|| {
-        let asked = RawDecodeParams::default();
-        // how large it says it is, before its data is read
-        let size = rawler::decode_dummy(&source).map_err(|e| e.to_string())?;
-        let many = size.width as u64 * size.height as u64;
-        if many == 0 || many > most || size.cpp > 4 { return Err(LARGE.into()); }
-        let image = rawler::decode(&source, &asked).map_err(|e| e.to_string())?;
+        let image = sensor(file, kind, most)?;
         let mut photo = photo(image, raw::details(file, None).orientation.unwrap_or(1))?;
         if let Ok(inside) = inside(file) { photo.brighter(brightness(&photo.brightness(), &inside.brightness())); }
         Ok(photo)
     })
+}
+
+/// Whether a raw file can be developed here, or why not: its data read and its
+/// colours known, and no picture made of it
+pub(crate) fn readable(file: &[u8], kind: Kind) -> Result<(), String> {
+    guarded(|| {
+        let image = sensor(file, kind, MOST_PIXELS)?;
+        if image.is_monochrome() { return Ok(()); }
+        matrix(&image, balance(&image).ok_or(UNBALANCED)?).map(|_| ()).ok_or_else(|| COLOURS.into())
+    })
+}
+
+fn sensor(file: &[u8], kind: Kind, most: u64) -> Result<RawImage, String> {
+    if !raw::is_raw(kind) { return Err("not a raw file".into()); }
+    if kind == Kind::RawTiff { allowed(file, most)?; }
+    let source = RawSource::new_from_shared_vec(Arc::new(file.to_vec()));
+    // how large it says it is, before its data is read
+    let size = rawler::decode_dummy(&source).map_err(|e| e.to_string())?;
+    let many = size.width as u64 * size.height as u64;
+    if many == 0 || many > most || size.cpp > 4 { return Err(LARGE.into()); }
+    rawler::decode(&source, &RawDecodeParams::default()).map_err(|e| e.to_string())
 }
 
 // rawler sets memory aside for the size a file names before it looks whether
@@ -79,9 +94,9 @@ fn brightness(own: &[f32], camera: &[f32]) -> f32 {
 fn photo(mut image: RawImage, orientation: u16) -> Result<Photo, String> {
     let planes = if image.is_monochrome() { 1 } else { 3 };
     // the camera's own white balance, its weakest channel at 1
-    let balance = if planes == 1 { [1.0; 3] } else { balance(&image).ok_or("a raw file without a white balance")? };
+    let balance = if planes == 1 { [1.0; 3] } else { balance(&image).ok_or(UNBALANCED)? };
     let most = balance.iter().fold(1f32, |a, b| a.max(*b));
-    let matrix = if planes == 1 { None } else { Some(matrix(&image, balance).ok_or("a raw file whose colours are not known")?) };
+    let matrix = if planes == 1 { None } else { Some(matrix(&image, balance).ok_or(COLOURS)?) };
     // rawler cuts off at the white level once it has balanced the colours. With
     // that level as many times higher nothing reaches it, and what a strong
     // channel saw beyond the weakest one's most is kept
@@ -94,7 +109,7 @@ fn photo(mut image: RawImage, orientation: u16) -> Result<Photo, String> {
     let options = RenderOptions { steps: steps.into_iter().collect::<StepSet>(), bayer_demosaic: BayerDemosaic::Rcd, ..Default::default() };
     let made = render::render(image, &options).map_err(|e| e.to_string())?;
     let (w, h, n) = (made.width, made.height, made.channels);
-    if w == 0 || h == 0 || made.data.len() != w * h * n || !matches!(n, 1 | 3) { return Err("a raw file whose colours are not known".into()); }
+    if w == 0 || h == 0 || made.data.len() != w * h * n || !matches!(n, 1 | 3) { return Err(COLOURS.into()); }
     // 16 bits of the square root: finer than any sensor in the dark
     let top = most * 2.0;
     let mut out = vec![0u16; w * h * 3];

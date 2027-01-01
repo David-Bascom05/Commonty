@@ -22,12 +22,13 @@ crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
+crate: pub use commonty_photos_types::can_develop
 crate: pub use copy::
 crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use image::RgbImage
 crate: pub use stages::Photo
-crate: pub use taken::taken
+crate: pub use taken::
 crate: pub use text::
 crate::ask: pub const ASKS: &[Ask]
 crate::ask: pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> Result<Map<String, Value>, String>
@@ -91,6 +92,7 @@ crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
 crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
+crate::taken: pub fn developed(photo: &Photo) -> Option<Result<Renditions, String>>
 crate::taken: pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer

@@ -9,7 +9,7 @@ import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/vid
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
-import { exposure, lens, measure, place } from "./facts.js";
+import { exposure, lens, measure, place, raw } from "./facts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
@@ -213,7 +213,7 @@ export const photo = {
           looked?.disconnect();
           invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
             if (list[at] !== e) return;
-            const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
+            const more = [row("Lens", lens(s)), row("Exposure", exposure(s)), row("RAW", raw(s))].filter(Boolean);
             (camera ?? taken)?.after(...more);
           }, () => { /* the original is out of reach: the rest of the details stand */ });
         });

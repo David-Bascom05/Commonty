@@ -1,6 +1,8 @@
 //! What a photo's kind of file changes in the app (photos-types.md)
+use commonty_app_device::device::Device;
 use commonty_photos_core::{library::Item, recipe::Recipe};
-use commonty_photos_render::{source, taken, Copy, Photo};
+use commonty_photos_render::{developed, source, taken, Copy, Photo, Renditions};
+use std::sync::Arc;
 
 // kinds that may hold more than the screen's picture of them has
 const MORE: &[&str] = &["avif", "heic", "heif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw"];
@@ -15,6 +17,35 @@ pub(crate) fn for_editor(name: &str, whole: (u32, u32), original: impl FnOnce() 
     let more = name.rsplit_once('.').is_some_and(|(_, e)| MORE.contains(&e.to_ascii_lowercase().as_str()));
     if more { if let Ok(photo) = original().and_then(|o| taken(&o, Some(SCREEN))) { return Ok(photo); } }
     Ok(Photo::of(&source(&screen()?)?, whole))
+}
+
+/// A raw file about to have an edit gets the pictures the edit is made on, and
+/// is shown by those from now on. `held`: the editor's photo, if it is open on
+/// it. Without them (the boxes out of reach) the edit is saved all the same,
+/// shown on its camera's picture, and the next one asks again.
+pub(crate) fn develop(device: &Device, id: &[u8; 32], held: Option<Arc<Photo>>) {
+    let b = crate::photos::Store(device);
+    let done = || {
+        let p = crate::photos::library_of(device)?;
+        let item = p.read().get(id, true).cloned().ok_or("no such photo")?;
+        let original = || { let at = p.read().original_at(id, true)?; commonty_photos_store::library::read_original(&b, &at) };
+        let Some(made) = to_develop(&item, held, original)? else { return Ok(()) };
+        p.add_developed(&b, id, &made, commonty_app_device::device::now() as i64)
+    };
+    if let Err(e) = done() { let e: String = e; eprintln!("photos: a raw file still shows its camera's picture: {e}"); }
+}
+
+// None for what is developed already, is no raw file, or is one that is not
+// read here: its camera's picture stays
+fn to_develop(i: &Item, held: Option<Arc<Photo>>, original: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Option<Renditions>, String> {
+    if i.media != 2 || i.developed() { return Ok(None); }
+    let photo = match held { Some(p) => p, None => Arc::new(taken(&original()?, Some(SCREEN))?) };
+    developed(&photo).transpose()
+}
+
+/// Which of the two a raw file shows, in one word for the page; none for others
+pub(crate) fn raw_shows(i: &Item, original: &[u8]) -> Option<&'static str> {
+    (i.media == 2).then(|| if i.developed() { "developed" } else if commonty_photos_render::can_develop(original).is_ok() { "camera" } else { "unread" })
 }
 
 /// A copy of a photo a program asked for: another type, size, or developed
