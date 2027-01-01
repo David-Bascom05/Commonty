@@ -141,7 +141,7 @@ fn add(d: &Device, sitting: &Sitting, batch: Vec<Here>, dir: &Path) -> Result<()
                 let from = got.clone();
                 Bring::Parts(Box::new(move || Ok(Box::new(from.open()) as Box<dyn ReadSeek>)), up)
             };
-            match d.photos_bring_with(vec![one], true)?.0.pop().ok_or("nothing added")?.0 {
+            match d.photos_bring_with(vec![one], false, true)?.0.pop().ok_or("nothing added")?.0 {
                 Added::Entry { id, .. } => { sitting.memory(|f: &mut Filing| f.became.insert((w.adder, w.item), id)); }
                 Added::Failed(e) => return Err(e.rsplit(": ").next().unwrap_or_default().into()),
             }

@@ -28,6 +28,7 @@ crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Site
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub id: String
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub member: String
 crate::boxserve: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
+crate::boxserve: pub async fn through_tunnel(mut request: Request, next: Next) -> Response
 crate::boxserve: pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String>
 crate::boxserve: pub fn visitor(peer: SocketAddr, said: Option<&str>) -> SocketAddr
 crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication
@@ -44,6 +45,8 @@ crate::publish: impl Publication :: pub fn member(&self) -> SigningKey
 crate::publish: impl Publication :: pub fn new(host: &str, listing: bool, seed: [u8; 32], id: [u8; 32]) -> Option<Publication>
 crate::publish: impl Publication :: pub fn serve_at(&mut self, host: &str) -> bool
 crate::publish: impl Publication :: pub fn site(&self, account: &[u8; 32]) -> SiteConfig
+crate::publish: pub fn chunks(content: &Content<'_>, name: &str, known: &HashMap<String, &str>) -> Result<(Vec<Chunk>, u64), String>
+crate::publish: pub fn hashes<'a>(made: impl Iterator<Item = &'a Chunk>) -> HashMap<String, &'a str>
 crate::publish: pub fn list(content: &Content<'_>, bucket: &Bucket, number: u64, listing: bool, immutable: bool, last: Option<&List>) -> Result<List, String>
 crate::publish: pub fn publish(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32], member: &SigningKey, mut list: List) -> Result<Signed, String>
 crate::publish: pub fn send(signed: &Signed, attempts: u32, wait: Duration, mut put: impl FnMut(&str, &[u8]) -> Result<u16, String>) -> Result<(), String>

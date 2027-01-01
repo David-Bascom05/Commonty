@@ -989,6 +989,9 @@ impl Service {
                 || k.starts_with(crate::orgs::SNAPSHOT)
                 || k.starts_with(crate::orgs::MARK)
                 || k.starts_with(crate::orgs::INDEX)
+                || k.starts_with(crate::invited::STORED)
+                || k.starts_with(crate::invited::MARK)
+                || k.starts_with(crate::invited::YES)
             {
                 access.push((k, v));
                 continue;
@@ -2116,6 +2119,7 @@ impl Service {
         w.delete.push(format!("{}{hexed}", crate::ordered::COUNT));
         let id = crate::orgs::record_id(&self.owner, account);
         self.access.forget(&id, account);
+        self.access.forget_invited(&self.owner, account, w);
         let id = hex::encode(id);
         w.delete_prefix.push(format!("{}{id}:", crate::orgs::STORED));
         w.delete.push(format!("{}{id}", crate::orgs::SNAPSHOT));
@@ -2506,6 +2510,8 @@ impl Service {
                 "count": self.len(),
                 // how many kinds of shared things this service takes
                 "kinds": commonty_accounts_core::access::SERVICES,
+                // nobody comes into an organisation without their own yes (invited.rs)
+                "invitations": true,
                 "head": hex::encode(self.head),
             })),
             "log" if method == "GET" => {
@@ -2543,6 +2549,7 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
+            "ordered/read-many" if post => self.read_lists(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),
@@ -2556,6 +2563,16 @@ impl Service {
                 got(self.access.post(&self.owner, &self.state, &holds, &self.records, body, now))
             }
             "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, &self.held(), body, now)),
+            "access/invite" | "access/invited" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                let holds = self.held();
+                got(match rest {
+                    "access/invite" => self.access.invite(&self.owner, &self.state, &holds, body, now),
+                    _ => self.access.invited(&self.owner, &self.state, &holds, body, now),
+                })
+            }
             "access/read" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
                     return r;

@@ -10,8 +10,9 @@ import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, size } from "../../app.js";
+import { invoke, go, fail, toast, size, when } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../../shared/video/pieces.js";
 import { currentSpace } from "../../space.js";
 import * as here from "../../here.js";
@@ -24,6 +25,8 @@ const scheme = (() => {
 const spaceId = () => currentSpace()?.id ?? null;
 const ask = (action) => invoke("movies", { action: { space: spaceId(), ...action } });
 
+// a link to a film of one's own, for people without Commonty, once one would open
+let linking = false;
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
 let libSpace;
@@ -202,6 +205,8 @@ export const movies = {
   frame: "app",
   service: "Movies",
   render(p) {
+    linksWith({ invoke, fail, size, when, go });
+    offered().then(({ on }) => { linking = on; });
     // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
     if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
     if (typeof p?.title === "string" && p.title) wantTitle = p.title;
@@ -243,11 +248,20 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// names and pictures for what has none yet, behind the page
+const lookUp = () => ask({ do: "lookup" }).catch(() => {});
+
 // storage's copy behind the one drawn. An entry that does not come is left
 // out, said, and asked for again by itself, less often each time
 function refreshed(page, again, tries) {
   const space = libSpace;
   ask({ do: "refresh" }).then((n) => {
+    // changed here while another device deleted them, files and all: said once
+    if (n.gone?.length) {
+      const more = n.gone.length - 3;
+      toast(`${n.gone.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""} ${n.gone.length > 1 ? "were" : "was"} deleted on another device.`);
+      ask({ space, do: "goneSaid" }).catch(() => {});
+    }
     if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
     if (n.unread) {
       say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
@@ -255,7 +269,7 @@ function refreshed(page, again, tries) {
     } else if (tries) {
       say(page, "");
     }
-    if (!tries) ask({ do: "lookup" }).catch(() => {});
+    if (!tries) lookUp();
   }, (e) => {
     // the app locked meanwhile: the lock screen is on its way (app.js)
     if (String(e) === "locked") return;
@@ -321,6 +335,8 @@ async function openTitle(id, at, quiet = false) {
   else if (art(t.poster)) top.append(el("img", { src: art(t.poster), alt: "", decoding: "sync", className: "blur" }));
   const length = !show && (next?.ms || p?.of) ? minutes(next?.ms ? next.ms / 1000 : p.of) : null;
   const meta = [t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"}` : length, next?.quality, t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean);
+  const links = linking && !lib?.space?.shared;
+  const link = (what) => { linksWith({ invoke, fail, size, when, go }); linkPopup("movies", [what]); };
   const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
   const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
     icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
@@ -331,6 +347,8 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    links && !show && next ? outline("Copy link", () => link(`film/${t.id}`)) : null,
+    may() && r.apart?.length ? outline("Put these episodes together", () => putTogether(r.apart)) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
@@ -344,28 +362,10 @@ async function openTitle(id, at, quiet = false) {
   // the picture sits behind; the words start over its lower part
   card.append(top, el("div", { className: "mv-t-room", ariaHidden: "true" }), close, copy);
   if (show) {
-    const list = el("ul", { className: "mv-eps" });
-    const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
-    const season = (n) => {
-      for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
-      list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
-        const q = v.place;
-        const still = el("span", { className: "mv-still" });
-        still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
-        if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
-        if (q?.started && q.of) still.append(bar(q.at / q.of));
-        const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
-        const b = el("button", { type: "button", className: "mv-ep", onclick: () => play(t, v, true) },
-          el("span", { className: "n", text: String(v.episode ?? "·") }), still,
-          el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
-          el("span", { className: "len", text: left }));
-        if (v.id === next?.id) b.ariaCurrent = "true";
-        return el("li", {}, b);
-      }));
-    };
-    for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
-    seasons.hidden = r.seasons.length < 2;
-    card.append(el("div", { className: "mv-t-eps" }, seasons, list));
+    // of the season that is shown
+    const share = links && r.seasons.length ? outline("", () => link(`show/${t.id}/${share.dataset.n}`)) : null;
+    const { seasons, list, season } = episodesOf(t, r, next?.id, (v) => play(t, v, true), (n) => { if (share) { share.dataset.n = String(n); share.textContent = `Copy link to season ${n}`; } });
+    card.append(el("div", { className: "mv-t-eps" }, el("div", { className: "mv-eps-top" }, seasons, share), list));
     requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
   }
   ribbon = el("div", { className: "mv-layer mv-ribbon-wrap" }, el("div", { className: "mv-veil", onclick: closeRibbon }), card);
@@ -378,8 +378,8 @@ async function openTitle(id, at, quiet = false) {
   if (next) warm([next]);
 }
 function onTitleKey(e) {
-  // the player over the card has Esc for itself
-  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
+  // the player or a popup over the card has Esc for itself
+  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player, .c-popup")) { e.stopPropagation(); closeRibbon(); }
 }
 // Download a film or a season, as every app keeps things on this device
 // (here.js); none in a family's library, which has the one below
@@ -390,6 +390,35 @@ function keepButton(t, show, next, season) {
 
 // Download a family's film or season to this device (movies.md, Downloads); a
 // second press takes it off again
+// A show's episodes, a season at a time, in its title and in the player:
+// `at` is the one it goes on with or that plays, `pick` what a press does, `shown`
+// is told of each season put on the screen
+function episodesOf(t, r, at, pick, shown) {
+  const list = el("ul", { className: "mv-eps" });
+  const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
+  const season = (n) => {
+    shown?.(n);
+    for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
+    list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
+      const q = v.place;
+      const still = el("span", { className: "mv-still" });
+      still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
+      if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
+      if (q?.started && q.of) still.append(bar(q.at / q.of));
+      const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
+      const b = el("button", { type: "button", className: "mv-ep", onclick: () => pick(v) },
+        el("span", { className: "n", text: String(v.episode ?? "·") }), still,
+        el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
+        el("span", { className: "len", text: left }));
+      if (v.id === at) b.ariaCurrent = "true";
+      return el("li", {}, b);
+    }));
+  };
+  for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
+  seasons.hidden = r.seasons.length < 2;
+  return { seasons, list, season };
+}
+
 function downloadButton(show, videos, season) {
   if (!videos.length) return null;
   const held = () => lib?.downloads?.videos || {};
@@ -467,6 +496,34 @@ function under(on) {
   m.classList.toggle("under", on);
 }
 
+// Episodes that came in as a show each ("S01E01 Pilot"), put into one. Two of
+// the same number are of two shows: only the first of them is ticked
+function putTogether(videos) {
+  const name = el("c-field", { label: "Name of the show", required: true, maxlength: 199 });
+  const seen = new Set();
+  const rows = videos.map((v) => {
+    const at = `${v.season ?? 1} ${v.episode ?? v.id}`, first = !seen.has(at);
+    seen.add(at);
+    return el("c-check", { label: `S${v.season ?? 1} E${v.episode ?? "?"}`, line: v.file, checked: first });
+  });
+  const save = el("c-button", { label: "Put together", variant: "primary", onclick: async () => {
+    const picked = videos.filter((_, i) => rows[i].checked).map((v) => v.id);
+    name.error = name.value.trim() ? null : "Give the show a name";
+    if (name.error || !picked.length) return;
+    save.disabled = true;
+    try {
+      const r = await ask({ do: "together", videos: picked, name: name.value.trim() });
+      p.close();
+      closeRibbon();
+      lookUp();
+      await behind();
+      openTitle(r.id);
+    } catch (e) { fail(e); save.disabled = false; }
+  } });
+  const p = popup({ title: "Put these episodes together", body: [name, el("div", { className: "mv-apart" }, ...rows)],
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }), save] });
+}
+
 async function remove(t) {
   try {
     // (Undo is for this library, whichever is shown by then)
@@ -482,6 +539,10 @@ async function remove(t) {
 
 // How long the pointer may rest before the controls and the cursor go
 const IDLE_MS = 3000;
+// the next episode is shown this long before it begins by itself, and how many
+// do in a row with nobody touching anything
+const NEXT_S = 15, ALONE_MOST = 4;
+let alone = 0;
 
 let playing = null;
 // `resume`: true starts where the person stopped, false from the start
@@ -532,9 +593,12 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const start = () => { if (want === "play" && !cast && playing?.video === video) video.play().catch(refused); };
   // a play the window refuses (not a pause that came first) leaves it paused
   const refused = (e) => { if (e?.name !== "AbortError" && video.paused) { want = "pause"; paint(); } };
+  let ranOut = false;
   const setWant = (w) => {
     want = w;
     if (cast) { cast.paused = w === "pause"; order(w === "pause" ? "pause" : "play"); paint(); return; }
+    // played from its end it begins again, also where the window did not say that it had ended
+    if (w === "play" && ranOut) seekTo(0);
     if (w === "play") video.play().catch(refused); else video.pause();
     paint();
   };
@@ -597,7 +661,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   // The film begun again where it is, playing or paused as it was. `anew`: encoded anew
   const restart = (anew, sound = track) => {
     const at = placeNow(), still = want === "pause";
-    stopPlaying(false);
+    stopPlaying(false, true);
     play(t, { ...v, place: { started: at > 0, at } }, at > 0, anew, burn, still, sound);
   };
   // the same way, a few times at most: a film that stops each time is said to
@@ -763,7 +827,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
       order("subtitles", subsForTv());
       return;
     }
-    const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b, false, track); };
+    const again = (b) => { const at = video.currentTime || from; stopPlaying(false, true); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b, false, track); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
     if (c.burn === undefined && burn !== null) { if (remember) keepSubs(i ? c.lang ?? "" : "off"); again(null); return; }
     chosen = i;
@@ -821,7 +885,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     inLanguage();
     if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
   });
-  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; soundsBtn.ariaExpanded = "false"; awake(); };
+  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; soundsBtn.ariaExpanded = "false"; epsBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
     const item = (c, i) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(i === chosen), text: c.label, onclick: () => { closeMenu(); showSubs(i, true); } });
@@ -896,7 +960,8 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   };
   video.addEventListener("volumechange", paintSound);
 
-  const full = () => (document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.())?.catch?.(() => {});
+  // (the page, not the player: a film begun again, or the next episode, stays on the whole screen)
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {});
   const fullBtn = btn({ className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full"));
   // the film in a small window over the others, where the window's player can
   const small = document.pictureInPictureEnabled && video.requestPictureInPicture ? {
@@ -905,18 +970,58 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
       on: () => video.webkitPresentationMode === "picture-in-picture", go: () => video.webkitSetPresentationMode(small.on() ? "inline" : "picture-in-picture") } : null;
   const toSmall = () => { try { small?.go()?.catch?.(() => {}); } catch { /* the window would not */ } };
   const smallBtn = btn({ className: "mv-ic", ariaLabel: "Picture in picture", hidden: !small, onclick: toSmall }, icon("pip"));
-  const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement === overlay ? "exit-full" : "full"));
+  const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement ? "exit-full" : "full"));
   document.addEventListener("fullscreenchange", onFull);
+  onFull();
   // an episode's next one, once the library has said which
   let after = null;
-  const goOn = () => { if (after) { stopPlaying(false); play(t, after, true); } };
+  const goTo = (e) => { stopPlaying(false, true); play(t, e, true); };
+  const goOn = () => { if (after) goTo(after); };
+  // the show's episodes, from the player: the one that plays is marked
+  let show = null;
+  const epsBtn = btn({ className: "mv-ic", ariaLabel: "Episodes", ariaHasPopup: "dialog", ariaExpanded: "false", hidden: true }, icon("list"));
+  epsBtn.addEventListener("click", () => {
+    if (menu) { const mine = menu.dataset.for === "episodes"; closeMenu(); if (mine) return; }
+    const { seasons, list, season } = episodesOf(t, show, v.id, (e) => (e.id === v.id ? closeMenu() : goTo(e)));
+    season(v.season ?? 1);
+    menu = el("div", { className: "mv-menu mv-pick", role: "dialog", ariaLabel: "Episodes" }, seasons, list);
+    menu.dataset.for = "episodes";
+    controls.append(menu);
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
+    epsBtn.ariaExpanded = "true";
+    awake();
+  });
   const nextBtn = btn({ className: "mv-ic", ariaLabel: "Next episode", hidden: true, onclick: goOn }, icon("next"));
+  nextBtn.classList.add("next");
   const nextWide = btn({ className: "mv-btn outline", hidden: true, onclick: goOn }, icon("next", 18), "Next episode");
   if (t.kind === "show") ask({ do: "title", id: t.id }).then((r) => {
     const at = r.videos.findIndex((x) => x.id === v.id);
     after = (at >= 0 && r.videos[at + 1]) || null;
     nextBtn.hidden = nextWide.hidden = !after;
+    show = r;
+    epsBtn.hidden = r.videos.length < 2;
   }, () => {});
+  // An episode's last seconds: the next one is shown in a corner and begins by
+  // itself at the end, unless the person stays. After a few with nobody there it waits
+  let coming = null, stay = false;
+  const comes = () => after && !cast && !stay && alone < ALONE_MOST;
+  const paintNext = (len) => {
+    const left = len - video.currentTime, on = comes() && want === "play" && len > 0 && left <= Math.min(NEXT_S, len / 4) && !video.seeking;
+    if (!on) { coming?.remove(); coming = null; overlay.classList.remove("ending"); return; }
+    if (!coming) {
+      const still = el("span", { className: "mv-still" });
+      still.style.setProperty("--h", hue(`${t.name}${after.episode}`));
+      if (art(after.still)) still.append(el("img", { src: art(after.still), alt: "" }));
+      coming = el("div", { className: "mv-coming", role: "group", ariaLabel: "Next episode" }, still,
+        el("div", {}, el("p", { className: "in", role: "timer" }), el("p", { className: "name", text: [epLabel(after), after.name].filter(Boolean).join(" · ") }),
+          el("div", { className: "acts" }, btn({ className: "mv-btn white", onclick: goOn }, icon("play", 18), "Play now"),
+            btn({ className: "mv-btn outline", onclick: () => { stay = true; paintNext(0); overlay.focus(); } }, "Stay here"))));
+      overlay.append(coming);
+      overlay.classList.add("ending");
+    }
+    const says = `Next episode in ${Math.max(0, Math.ceil(left / video.playbackRate))} s`, line = coming.querySelector(".in");
+    if (line.textContent !== says) line.textContent = says;
+  };
   const controls = el("div", { className: "mv-controls" }, barLine,
     el("div", { className: "mv-c-row" }, playBtn,
       btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
@@ -924,7 +1029,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
       nextBtn,
       el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
-      soundsBtn, subsBtn, speedBtn, castBtn, smallBtn,
+      epsBtn, soundsBtn, subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
   // what plays, over the bar: its name, what is known of it, what it is about and what
   // to do, while it is paused
@@ -975,6 +1080,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => { idleTimer = 0; if (want === "play" && !video.paused && !menu && !cast) overlay.classList.add("idle"); else awake(); }, IDLE_MS);
   }
+  for (const e of ["pointermove", "pointerdown", "keydown"]) overlay.addEventListener(e, () => { alone = 0; }, true);
   overlay.addEventListener("pointermove", awake);
   overlay.addEventListener("pointerdown", awake);
   // a click on the picture plays or pauses it; a double click is the whole screen
@@ -1035,10 +1141,11 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     }
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
     if (cues.length) showCues();
+    paintNext(video.duration || 0);
     paintSpin();
   }
   // the bar and the subtitles follow the picture, also while it waits
-  const ticker = setInterval(() => { if (video.isConnected) paint(); }, 250);
+  const ticker = setInterval(() => { if (video.isConnected) { paint(); atEnd(); } }, 250);
   video.addEventListener("timeupdate", () => {
     if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;
     paint();
@@ -1050,14 +1157,32 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   // the element held to what the person asked for
   video.addEventListener("play", () => { if (want === "pause" || cast) video.pause(); paint(); });
   video.addEventListener("pause", () => {
-    if (want === "play" && video.ended) want = "pause";
+    if (want === "play" && video.ended && !comes()) want = "pause";
     paint();
     save(true);
   });
-  video.addEventListener("ended", () => { want = "pause"; paint(); save(true); });
+  const ended = () => {
+    if (want === "play" && comes()) { alone++; goOn(); return; }
+    want = "pause";
+    paint();
+    save(true);
+  };
+  video.addEventListener("ended", ended);
+  // The window's player sometimes stands still a few pictures before the end
+  // after a jump near it, and never says it ended (WebKitGTK, an MP4 played as
+  // it is, 2026-12-29): a film that stands at its end has ended
+  let stoodAt = -1, stood = 0;
+  const atEnd = () => {
+    const at = video.currentTime, now = performance.now();
+    if (cast || want !== "play" || video.seeking || !(video.duration - at < 0.5) || at !== stoodAt) { stoodAt = at; stood = now; return; }
+    if (now - stood < 1500) return;
+    ranOut = !video.ended;
+    video.pause();
+    ended();
+  };
   for (const e of ["playing", "waiting", "progress", "seeked", "durationchange"]) video.addEventListener(e, paint);
   video.addEventListener("playing", () => { if (window.__movies.play < 0 || playing?.t0 === t0) window.__movies.play = performance.now() - t0; }, { once: true });
-  video.addEventListener("seeking", () => { if (playing) playing.seekAt = performance.now(); paint(); });
+  video.addEventListener("seeking", () => { ranOut = false; if (playing) playing.seekAt = performance.now(); paint(); });
   video.addEventListener("seeked", () => { if (playing?.seekAt) window.__movies.seek = performance.now() - playing.seekAt; });
   // a picture that stops for more data while playing, for the walk's note
   const stats = { waiting: 0, stalledMs: 0, since: 0 };
@@ -1462,7 +1587,8 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
 
 // `after`: the player is closed (not begun again), and the library and the
 // title behind it show where it stopped
-function stopPlaying(after = true) {
+// `goesOn`: another begins in its place, on the whole screen if this was
+function stopPlaying(after = true, goesOn = false) {
   if (!playing) return;
   const p = playing;
   playing = null;
@@ -1470,7 +1596,7 @@ function stopPlaying(after = true) {
   p.done();
   p.stop?.();
   release(p.video);
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.fullscreenElement && !goesOn) document.exitFullscreen().catch(() => {});
   p.overlay.remove();
   if (after) Promise.resolve(saved).finally(() => afterPlaying());
 }

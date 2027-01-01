@@ -25,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "manage",
     "mail",
     "monty",
+    "rewrite",
     "set_setting",
     "my_boxes",
     "rename_box",
@@ -55,6 +56,7 @@ pub const COMMANDS: &[&str] = &[
     "crash",
     "backups",
     "buckets",
+    "links",
     "api_keys",
     "git_save",
     "git_add",
@@ -666,6 +668,11 @@ pub enum Mail {
     SignatureSave { text: String },
     /// one of its copies let go
     SignatureDrop { text: String },
+    /// the person's groups of people, by name (`MailGroup`)
+    Groups,
+    /// a new one, or `id` changed
+    GroupSave { id: Option<String>, name: String, people: Vec<String> },
+    GroupDelete { id: String },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -722,6 +729,11 @@ pub enum Mail {
     /// the person's devices that is open then, while it says what it says now;
     /// none: not by itself. `confirm` as in `Send`
     SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
+    /// Send was pressed for the draft as it is saved: kept at once on this
+    /// device, so that an app that ends before `Send` is asked, while its Undo
+    /// stands, sends it when it is open again. `confirm` as in `Send`; none:
+    /// taken back
+    SendSoon { id: String, confirm: Option<BTreeMap<String, String>> },
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,
@@ -740,8 +752,11 @@ pub enum Mail {
     RuleRemove { id: String },
     /// which mail that is here already it would take (`RuleLook`)
     RuleLook { rule: MailRule },
-    /// done with that mail: answers how much there was
+    /// done with that mail: answers how much there was, and the run's number
     RuleRun { rule: MailRule },
+    /// the last run taken back, by its number: what it changed is as it was,
+    /// but for what was changed again since. Answers how much mail that was
+    RuleUndo { run: u64 },
     /// deleted, with the folders in it: their mail goes back to the inbox.
     /// Answers the folders' names and where the mail was
     FolderRemove { folder: String },
@@ -973,6 +988,14 @@ pub struct OutsideMail {
 pub struct MailSnooze {
     pub ids: Vec<String>,
     pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailGroup {
+    pub id: String,
+    pub name: String,
+    /// as To has them
+    pub people: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

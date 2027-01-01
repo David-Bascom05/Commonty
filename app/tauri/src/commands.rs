@@ -18,8 +18,8 @@ use zeroize::Zeroizing;
 // A test below holds every command to it
 
 #[tauri::command(async)]
-pub fn status(device: State<'_, Device>) -> Status {
-    crate::smoke::seen_status();
+pub fn status(app: tauri::AppHandle, device: State<'_, Device>) -> Status {
+    crate::smoke::seen_status(&app);
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();
@@ -282,6 +282,15 @@ pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, 
             let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
         }
     })
+})}
+
+/// Dictation's commands on selected text, carried out by the model that answers as Monty: one app never uses another, the window puts
+/// them together
+#[tauri::command(async)]
+pub fn rewrite(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.account_key()?;
+    let sitting = device.this_sitting().ok_or("locked")?;
+    crate::rewrite::command(&*crate::rewrite::turn(&sitting)?, &crate::monty::Mine::new(&sitting), &action)
 })}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -552,6 +561,9 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
             Ok(yes) => commonty_app_org::org::ask_first(&mut out, &|id| commonty_accounts::users::hex32(id).is_ok_and(|k| yes.contains(&k))),
             Err(e) => eprintln!("organisations: which this person said yes to: {e}"),
         },
+        // the yes to an invitation is the yes to what being in it brings; no
+        // second question once they are in
+        Org::Answer { id, yes: true, .. } => device.org_agreed(id, true).unwrap_or_else(|e| eprintln!("organisations: said yes, and it will be asked again: {e}")),
         Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
         _ => {}
     }
@@ -656,6 +668,12 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     // whose buckets and keys: the account's
     device.unlocked_here()?;
     buckets::act(&Window(app.clone()), buckets::PORT, action)
+})}
+
+/// Links for people without Commonty (docs/design/links.md)
+#[tauri::command(async)]
+pub fn links(device: State<'_, Device>, action: commonty_app_device::links::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.links(&action)
 })}
 
 /// A file of anyone's public repository, from the site (`publicSave`), or of
@@ -1072,6 +1090,8 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
+    // a website shown in the page, pressed for on its card
+    if action["do"] == "live" { return crate::live::open(&device, action["url"].as_str().unwrap_or_default()); }
     if action["do"] == "share" {
         // (a photo in a page that is not read yet could not be copied in)
         let ready = device.pages(&serde_json::json!({ "do": "share_ready", "page": action["page"] }))?;
@@ -1524,7 +1544,7 @@ pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
         let translator = commonty_app_translate::phone(dir, &device)?;
         if action["do"] == "save" {
-            return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
+            return translator.save(action["when"].as_str().unwrap_or_default(), action["called"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
         }
         translator.handle(&action)
     }

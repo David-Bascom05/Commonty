@@ -5,7 +5,7 @@ description: An album that others in your organisation can see, and add to if yo
 
 ![A shared album](shared.png)
 
-You need to belong to an organisation that has Photos. Without one there is no **Share** button.
+You need to belong to an organisation that has Photos. To show an album to someone without Commonty, [send a link](send-a-link.md).
 
 ## Share one
 

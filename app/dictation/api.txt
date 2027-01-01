@@ -12,6 +12,7 @@ crate: impl hooks::Service for Dictation
 crate: impl<'a> Own<'a>
 crate: pub const WORKER_FLAG: &str
 crate: pub fn decode_with(decode: Decode)
+crate: pub fn front_with(front: Front)
 crate: pub fn is_worker() -> bool
 crate: pub fn register()
 crate: pub fn worker_main() -> i32
@@ -22,6 +23,9 @@ crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32], sti
 crate: pub type Decode = fn(&str, u64, Read) -> Option<Vec<f32>>
 crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
 crate: pub use commonty_voice_run::MEETING_SECONDS
+crate::command: impl Commands
+crate::command: impl Commands :: pub fn edge<T: There>(&mut self, sitting: &Sitting, id: &str, there: &mut T, make: fn(&Sitting) -> Option<Box<dyn There + '_>>, edge: Edge)
+crate::command: impl<T: There> Host for Asks<'_, T>
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub group: i32
 crate::gnome: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Sym :: pub keycode: u32
@@ -47,12 +51,12 @@ crate::gnome: pub const PRESS_FLAG: &str
 crate::gnome: pub fn alone(key: &str) -> bool
 crate::gnome: pub fn group(s: &dyn Settings) -> Result<Option<i32>, String>
 crate::gnome: pub fn here(s: &dyn Settings) -> bool
-crate::gnome: pub fn key(s: &dyn Settings) -> Option<String>
+crate::gnome: pub fn key(s: &dyn Settings, of: Pressed) -> Option<String>
 crate::gnome: pub fn keysyms(text: &str, group: Option<i32>, layout: impl Fn(&[char]) -> Option<Vec<Vec<Sym>>>) -> Result<Vec<i32>, Missing>
 crate::gnome: pub fn refresh(s: &dyn Settings)
-crate::gnome: pub fn remove(s: &dyn Settings) -> Result<(), String>
+crate::gnome: pub fn remove(s: &dyn Settings, of: Pressed) -> Result<(), String>
 crate::gnome: pub fn repeats_after(s: &dyn Settings) -> Duration
-crate::gnome: pub fn set_up(s: &dyn Settings, key: &str) -> Result<(), String>
+crate::gnome: pub fn set_up(s: &dyn Settings, of: Pressed, key: &str) -> Result<(), String>
 crate::gnome: pub fn taken(s: &dyn Settings, key: &str) -> Option<String>
 crate::gnome: pub struct Gsettings
 crate::gnome: pub struct Hold
@@ -66,6 +70,7 @@ crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn begun(&self)
 crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn busy(&self) -> bool
 crate::host: impl Typist :: #[cfg(target_os = "linux")] pub fn over(&self)
 crate::host: impl Typist :: pub fn new(sitting: &Sitting, id: &str, body: impl FnOnce(&Sitting, Queue) + Send + 'static) -> Typist
+crate::host: impl<P: Platform> Drop for Hosted<'_, P>
 crate::host: impl<P: Platform> Host for Hosted<'_, P>
 crate::host: impl<P: Platform> Hosted<'_, P>
 crate::known: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Known
@@ -84,9 +89,12 @@ crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
 crate::mic: impl Source for Microphone
 crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
+crate::wayland: impl Alone<'_>
 crate::wayland: impl Platform for Alone<'_>
 crate::wayland: impl Platform for Portal<'_>
 crate::wayland: impl Stopped
+crate::wayland: impl There for Alone<'_>
+crate::wayland: impl There for Portal<'_>
 crate::wayland: pub const APP_ID: &str
 crate::wayland: pub const SILENCE: Duration
 crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String
@@ -94,5 +102,7 @@ crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String
 crate::wayland: pub fn typing_refused(e: &PortalError) -> String
 crate::windows: impl Platform for Win<'_>
+crate::windows: impl There for Win<'_>
 crate::x11: impl Platform for X<'_>
+crate::x11: impl There for X<'_>
 crate::x11: pub fn start_hotkey(device: &Device)

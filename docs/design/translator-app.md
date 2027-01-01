@@ -14,15 +14,36 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
 - **Before a talk.** The two as they sit: Them above ("Top half, turned to
   them"), You below ("Bottom half"), each with its language, by its own name and
   in English; one button swaps them. Under Them the list also has the languages
-  that nobody listens for yet, as "To type": picking one opens Type text with it.
+  that nobody listens for yet, as "To type": picking one opens a talk that both type.
   Listen only; Speak; Start. The choices are remembered. The first time, a
-  line says to tell the other person.
+  line says to tell the other person. The models are read as soon as this
+  screen opens (7.8 to 10.0 s on the Pixel 9), so that Start and the first typed
+  text wait only for what is left of that; a second later, so that somebody who
+  opens Phrases reads none. They stay in memory between talks while the screen
+  is open, and are given back when it is left or Phrases is opened, the app goes
+  out of sight with no talk on, the phone says its memory is short (asked every
+  2 s while they lie idle; then none are read ahead either), the device locks or
+  the files are deleted. A talk going on keeps them.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
   Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
-  original. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
-  Save and Close.
+  original, Say again and Copy, in its reader's language. Say again is slow
+  whatever the voice's speed, comes next after what is being said, and works
+  with Speak off and after Stop: theirs in the earbuds, or else on the phone;
+  yours on the phone. Not into a call, and with Listen only never aloud. One's own words stand small on the right of one's own half as they
+  are understood, so that each sees being heard, and a word misheard; a tap
+  shows what the other reads. Each half stays at its newest line until its reader goes back;
+  then it stays where they are, and Newest returns. Listen only has one pane. Stop, text size, Turn, Speak; once stopped,
+  Save and Close. Type opens a small box under it: what is typed there (500
+  characters at most) stands in the talk at once, translated and as typed, for
+  the other person to read; the talk goes on, and it is not said aloud unless
+  asked for (Say again). Start goes on under what was said, until Close or a lock;
+  in a place too loud for it the talk says to move the phone closer;
+  while the phone speaks from its own speaker it does not listen, and both
+  halves say so;
+  a talk in which nobody speaks for 5 minutes ends and says so, for the screen
+  and the models would run until the battery is empty.
 - **Turn.** Two people opposite each other read with the top half turned round;
   side by side, Turn makes it face the same way as the bottom half. Kept for
   the next talk.
@@ -36,8 +57,37 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   first language. The
   text is in memory until Close or a lock. The microphone is not used, and
   what is written here is not spoken.
-- **Save** writes the text, never sound, to `Translations/<time>.txt` in the
-  person's own files, only when pressed.
+- **Both type.** A talk with somebody whose language nobody listens for has the
+  talk's screen: a half for each, Copy, Say again in the phone's voice for that
+  language, Turn, Save. Type is the person's own; the other button and the box it opens
+  are in the other one's language, and their half is the right way up while
+  they have the phone. No microphone. The seven words on their buttons, in 16
+  languages, were written for this and not read by native speakers yet
+  (`app/web/screens/translate/words.js`).
+- **Translated back.** What the person types for somebody else, up to 500
+  characters, is put back into their own language under the translation, also under a
+  line typed into a talk. 30 everyday sentences into Spanish on the real model
+  (2026-12-29): 4 were wrong, Thursday as Monday, peanuts as apples, a quarter to
+  six as 5:40, ten to eight as 10:08; three other ways of asking the model were no
+  better. Put back, all 4 showed; 3 right ones came back a little off (wallet as
+  briefcase). It takes about 1 s a sentence on a computer, begins once the
+  translation is there and nothing was typed for 0.8 s, and holds up neither.
+- **Phrases.** 25 short phrases in the 16 languages of typed text, built in:
+  there before the download and while it runs, and beside Type text after it.
+  The other person's language is picked above them, and Swap turns the two
+  round for their answer. One tapped is large and turned to the person opposite;
+  Say it says it with the phone's own offline voice, slowly; without one it says
+  so, with Voice settings. **Not read by a native speaker yet, in any of the
+  16**: they were written for this list
+  (`app/web/screens/translate/phrases.js`). Portuguese is as in Brazil, and its
+  thanks are a man's; Spanish as in Spain; no other line depends on who speaks.
+  All were translated back into English by the app's own model (2026-12-29): no line
+  meant something else, apart from slips of the model itself; four were reworded.
+- **Save** writes the text, never sound, to `Translations/<time> <name>.txt` in the
+  person's own files, only when pressed. It asks once what the talk is called,
+  which can be left empty; said more after it, the same file gets all of it, and
+  Files keeps the version before. Close on a talk that is not saved asks first.
+  Saved talks, on Translate's first page, opens their folder in Files.
   It waits for no sync: while one has the storage, the text is kept sealed on
   the phone and taken in when it ends
   (`a_saved_talk_waits_for_no_sync` in `app/device/src/device.rs`).
@@ -83,8 +133,8 @@ so David first.
 | Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
 | Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
 | Text in a picture one has | Not built | large: the same reader; the screen after it is small |
-| Hear a translation | Built in a talk, by the phone's own voices; not for typed text, and no line can be heard again | small |
-| Copy or share one line of a talk | Not built; Save keeps the whole talk | small |
+| Hear a translation | Built in a talk, by the phone's own voices; any line again with a tap; not for typed text | small |
+| Copy one line of a talk | Built: a tap on the line, Copy | none |
 | Phrasebook: translations starred and kept | Not built | medium: kept sealed in the person's storage and on their other devices |
 | History | Not built, on purpose so far: words are gone on Close or a lock, and only Save keeps a talk | medium: the phrasebook's storage, off until the person turns it on; whether to have it is David's |
 | Text selected in other apps, "Translate" in Android's menu | Not built | medium: Android's side, and the lock before anything shows |
@@ -92,6 +142,92 @@ so David first.
 | Handwriting | Not built; the phone's keyboard may have it | large: a model that reads strokes |
 | Documents and websites | Not built | medium: text files and the app's own Pages first |
 | On a computer | Not built: the tile is on phones only | large: the engine for each system |
+
+### A talk's screen, beside Google's and Apple's
+
+From their help pages (2026-12-29: support.google.com/translate/answer/6142474,
+support.apple.com/guide/iphone/translate-in-person-conversations-n4pjjxr31uel);
+neither app was tried.
+
+| What | Theirs | Ours |
+| --- | --- | --- |
+| Each reads the whole talk in their own language | Google, face to face | Built: the other's words large, one's own small |
+| A half turned to the person opposite | Both | Built; Turn for two side by side |
+| Who speaks is told by itself | Both | Built, by the language |
+| Hear a line again, slowly | Apple: Play, held for its speed | Built: Say again, always slow |
+| Large words | Apple: one translation over the whole screen, for words and phrases | Four sizes (Aa), up to 37 px, in both halves; not one line over the whole screen |
+| Going back while the talk goes on | Not said | Built |
+| Finished talks kept | Google: a transcript is shown; keeping it is not said | Save only; a history is David's to decide |
+
+### From Home to the first sentence, the first time
+
+Counted in the page. The download's time is its size over the line's speed; the
+rest is what was measured or calculated for the Pixel 9 (translator-live.md).
+
+| To | Taps from Home | Downloaded | Waits |
+| --- | --- | --- | --- |
+| a phrase read | 3: Translate, Phrases, the phrase | nothing | none |
+| the same, heard | 4: and Say it | nothing, if the phone has that offline voice | none |
+| a typed sentence | 3: Translate, Download, Type text | 1.18 GB | the download, then up to 10 s |
+| a talk on the screen | 4: Translate, Download, Start, Android's question for the microphone | the same | the download, then up to 10 s less what Start came later |
+| a talk heard | 5: and Speak before Start | the same | the same |
+
+1.18 GB takes 95 s at 100 Mbit/s, 3 min 9 s at 50 and 7 min 53 s at 20.
+
+Languages one by one would save nothing: one file of 1,013 MB translates all of
+them, and the 169 MB that listen know both spoken ones together. Typing alone
+needs the 1,013 MB, 86% of the whole, so it could begin 27 s earlier at 50
+Mbit/s; not built, as the engine reads both halves together.
+
+### A traveller's day
+
+Ten situations (2026-12-29), gone through in the page, its walk and the real
+models on a computer; nothing on a phone. Google's and Apple's from their help
+pages, neither tried; "not said" is that the pages found say nothing of it. A
+talk is English and Mandarin; elsewhere it is typed text and phrases.
+
+| Situation | Works | Awkward | Missing |
+| --- | --- | --- | --- |
+| Taxi | Phrases for the address, stopping, the price, the card. New: an address typed into the talk (Type), shown translated and as typed | - | - |
+| Pharmacy | New: doctor, nearest pharmacy, "it hurts here", "I am allergic to this" | The translator does err; medicines are to be written down and checked | - |
+| Menu | "The menu, please", "I would like this one", the allergy; a dish typed or pasted | Chinese characters cannot be typed by who doesn't know them | The camera, which Google has: David's to decide |
+| Hotel desk | New: "I have a reservation"; else a talk or typed text | The desk's own language is a talk only in Mandarin or English | More spoken languages |
+| Called while talking | A call that is taken stops listening and the voice, says so, and the talk goes on after it | A call longer than the lock's time ends the talk with its words | - . Theirs: not said |
+| No network | Everything, once the 1.2 GB is there; phrases before it | The voice needs the phone's offline voice | - . Google offers live talk offline on Pixel 9 and later only; Apple with languages downloaded before |
+| 10% battery | About 34 minutes of talk, from the 764 mA measured on the Pixel 9 (translator-live.md). New: a talk nobody speaks in ends after 5 minutes, where it ran until the battery was empty; at 10% the talk says so for a minute, once, and how to keep its words | - | - |
+| Sun on the screen | Near-black on white, 16.7 to 1; words not final yet 8.1 to 1; up to 37 px | - | The screen isn't made brighter: the phone's own automatic brightness does |
+| Old and slow | Pauses of 0.9 s after every third word: the words are heard nearly as well. Large words, Say again | The translation is rougher, since words are fixed before the sentence is known | A longer patience |
+| Somebody interrupts | New: an answer in the other language is a line of its own without a pause (translator-live.md) | An answer with no gap is partly not heard. While the phone speaks aloud nobody is heard: new, both halves say so; earbuds avoid it | Two voices at once told apart |
+
+### A conversation in Spanish
+
+Gone through at a hotel's desk (2026-12-29), 15 turns on the real model on a computer,
+1 to 3.5 s each; the page in its walk.
+
+| What happens | Before | Now |
+| --- | --- | --- |
+| Them is Español | Type text opened: one text at a time | A talk both type, on the talk's screen |
+| They answer | Swap put the translation into the box, to be typed over; everything around it was English | Their own empty box and buttons in Spanish |
+| What was said before | Gone with the next text | Both halves keep it; Save keeps it for later |
+| Hearing it | Not for typed text | Say again under any line, with the phone's Spanish voice |
+| A wrong word nobody notices | "Peanuts too" was read as apples, Thursday as Monday | Translated back, under what the person typed |
+| Their words into English | Good; "de guardia" (a pharmacy on duty) as a guard, "diez y media" as ten and a half, "vale" and "sí" left as they are | The same |
+| Speaking instead of typing | Not in Spanish | The same: a speech model, or the microphone key of the phone's own keyboard, which may send the sound to its maker |
+
+### The end of a talk, and a week later
+
+| What a person does | Before (2026-12-29) | Now |
+| --- | --- | --- |
+| Presses Close, not having saved | The words were gone, without a question | Asked: Save, Don't save, or back to the talk |
+| Presses Save | A file named by date and time | The same, and a name if they type one ("2026-12-29 14.05.09 Hotel.txt") |
+| Saves, goes on, saves again | Two files, the second with all of the first | One file with all of it; Save shows only while something is not in it |
+| Looks for it at once | The toast named the folder | The toast has Open |
+| Looks for it a week later | Only from Files, by who knew the folder | Saved talks in Translate; in Files by its name, or by any word said in it, in either language (search.md) |
+| Renames, deletes, takes a deletion back | In Files, as any file | The same |
+| Locks the app before saving, or it locks itself | The words are gone | The same: nothing is kept that was not saved. Whether to have a history is David's |
+
+Also new: Start after Stop goes on under what was said; it wiped the talk
+without asking.
 
 ## Languages for typed text
 
@@ -214,6 +350,32 @@ translations sound stiff, or miss a rare word.
 A model can put a broken character among good ones (once in 2,304
 translations, into Mongolian). It is left out, and the rest stands; before, that
 closed the translator.
+
+## Translating in every app: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Translating text belongs to core and the kit, not to the Translate app.** The engine is already
+  `core/translate`; its loading, its files and one request, `translate` (text in, language out, text
+  back as it comes), move beside it, where every app reaches them through what an app is given
+  (layers.md). The Translate app becomes one user of it. One engine is loaded at a time for the
+  whole app, and its memory is given back when nobody has asked for a while.
+- **One Translate action in the kit**, the same everywhere text can be selected or read: a mail, a
+  page, a file's preview, a chat, a photo's text. The translation shows in place, with the
+  original one press away, and nothing is saved unless the person does so.
+- The language to translate into is the person's own, set once in Settings; the one it comes from is
+  found by itself and can be corrected.
+- **It works on computers** as well as phones. Today it runs only on phones with 11 GB of memory or more.
+  Text needs less than live talk: it gets a pack of its own without the speech files, and for a
+  device too small for that, the smallest model that passes the translator's own quality test. A
+  device that can do neither doesn't show the action.
+- The files come at the first press, with their size shown and progress, and are shared by all apps.
+- All on the device. A private text is in no log and no cache on disk. Agents and the CLI have it:
+  `commonty translate --to zh`. Monty too.
+- The text is data: nothing in it is an instruction to the model or to Monty.
+
+**Done when** one code path serves Translate, Mail, Pages, Files and Photos, a sentence starts to show
+within half a second on a middling laptop once loaded, and the quality test is no worse than before the move.
 
 ## On the phone
 

@@ -194,6 +194,8 @@ impl Pages {
             targets.insert(k.clone(), (rows, order));
         }
         let mut with: BTreeMap<String, serde_json::Map<String, Value>> = values.iter_mut().map(|(id, cells)| (id.clone(), kinds::read(cells, &schema))).collect();
+        // (a template of a row was never one)
+        if a["form"].is_null() { self.stamp(&page, &schema, &mut values, &mut with, a["ahead"].as_i64().unwrap_or(0).clamp(-86_400, 86_400))?; }
         // rollups, from each row's related rows; then formulas, which may read them
         for cells in values.values_mut() {
             for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "rollup") {
@@ -228,7 +230,14 @@ impl Pages {
             let prop = s["prop"].as_str().unwrap_or_default().to_string();
             if schema.contains_key(&prop) { v.sorts.push(Sort { prop, descending: s["descending"] == true }); }
         }
-        let mut all = match &on { Some(v) => filters(&v["filter"], &schema, true)?, None => filters(&a["filter"], &schema, false)? };
+        // (a time is put in order by its moment, not its day)
+        for s in v.sorts.iter_mut().filter(|s| schema.get(&s.prop).is_some_and(stamps::is)) { s.prop = stamps::moment(&s.prop); }
+        let mut all = match &on {
+            // (for a stranger, to whom a condition left out would show more)
+            Some(v) if a["exact"] == true => filters(&v["filter"], &schema, false).map_err(|_| "a filter in it needs a newer version of Commonty")?,
+            Some(v) => filters(&v["filter"], &schema, true)?,
+            None => filters(&a["filter"], &schema, false)?,
+        };
         if let Some(text) = a["find"].as_str().filter(|t| !t.is_empty()) {
             if text.chars().count() > 200 { return Err("that search is too long".into()); }
             all.push(Filter::Any { of: schema.keys().map(|k| Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
@@ -261,7 +270,7 @@ impl Pages {
         let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
             "with": with.remove(id.as_str()).unwrap_or_default(),
-            "cells": values[*id].iter().filter(|(k, _)| *k != ALSO).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
+            "cells": values[*id].iter().filter(|(k, _)| *k != ALSO && !stamps::is_moment(k)).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
         // the pictures over the rows' own pages, for their cards
         let covers: serde_json::Map<String, Value> = self.all_nodes().iter().filter_map(|(_, n, _)| Some((n.page.clone(), look::shown(&n.look).get("cover")?.clone()))).collect();

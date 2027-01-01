@@ -4,6 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
@@ -13,6 +14,7 @@ import { exposure, lens, measure, place } from "./facts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { linkable, copyLink } from "./linked.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -29,7 +31,7 @@ export function fitTurned(stage, v, deg) {
     v.style.width = `${w * s}px`;
     v.style.height = `${h * s}px`;
   };
-  const seen = new ResizeObserver(fit);
+  const seen = watchSizes(fit);
   v.style.width = v.style.height = "0";
   v.style.maxWidth = v.style.maxHeight = "none";
   fit();
@@ -53,7 +55,7 @@ export function playIn(stage, url, id, opened, download) {
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
-    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    const save = el("c-button", { variant: "secondary", size: "small", label: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
   };
@@ -139,6 +141,9 @@ export const photo = {
     };
     const unkept = here.watch(drawKept);
     here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
+    const link = act("Copy link", "link", () => copyLink([`photo/${list[at].id}`]));
+    const linked = (on) => { link.hidden = !on || hiddenView(view) || view === "trash"; };
+    linked(linkable(linked));
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
@@ -150,6 +155,7 @@ export const photo = {
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
         ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
+        link,
         act("Download", "download", (e) => save(e.currentTarget)),
         act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
         view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))

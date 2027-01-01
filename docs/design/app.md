@@ -16,9 +16,8 @@ people's homes, so private things open only in code installed on the device.
 ## How it works
 
 - Tauri 2, one codebase for Linux, Windows, Mac and Android, all four from the
-  start. iPhone has no private access for now: every way onto an iPhone needs a
-  paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
-  the same code when there is one.
+  start. iPhone is the same code, built and tried in the simulator first
+  ("iPhone: the spec"): giving it to people needs a paid Apple account.
 - Private pages show in the app's own window. There is no local web server
   for the window: nothing for a website or another user to reach. The one
   exception is Passwords' server for the Bitwarden apps (passwords.md, The
@@ -128,8 +127,20 @@ Decided 2026-12-08 (David): most people will not want every app.
   when two devices change it.
 - A choice's time is held to at most five minutes past the reading
   device's clock, so a device whose clock runs fast cannot pin it.
-- An organisation hides apps in its space for everyone in it (Files and
-  Git today; Mail and Photos are each person's own). It is one of its
+- An organisation hides apps in its space for everyone in it (the
+  names the users Worker takes, `HIDEABLE`; Mail is each person's own). All
+  eight names of the setting's one byte are given.
+  The first seven stand in the change's `apps`, where a version refuses the
+  whole record for a name it does not know; Pages stands in `more`, which the
+  versions from before do not read. They go on showing Pages, and an app of
+  that kind that hides or shows another one shows Pages to everyone again;
+  Settings, Apps says under it: "Older versions of Commonty still show it."
+  A word in `more` that a version doesn't know is ignored there and handed on
+  with its next `hide`, so the next name needs no new form in the change (it
+  needs a place in the setting, whose byte is full).
+  **The users Worker can't go back** to a version from before Pages could be
+  hidden once an organisation has hidden it: that version refuses the stored
+  snapshot. What is hidden is one of the organisation's
   settings, in its signed record (accounts.md, Organisations): a `hide`
   change, which only its owners and admins may make, as with its other
   settings; a member or someone with a grant, even Write on everything, is
@@ -148,6 +159,36 @@ Decided 2026-12-08 (David): most people will not want every app.
   sealed the same way, the later order winning; apps turned off keep their
   places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
+
+## Fonts
+
+Decided with David 2027-01-01, not built. One set of fonts for every app, as there
+is one of emoji: Photos' text and collages, Pages, the PDF editor.
+
+- **The app's own look stays as it is**: Public Sans and IBM Plex Mono. The set is
+  for what people make.
+- **About thirty families**, each there for a reason: plain sans and serif, rounded,
+  condensed, typewriter, handwriting, brush, poster, comic. Chinese has at least
+  a sans, a serif, a handwriting and a poster one; Japanese, Korean, Arabic,
+  Hebrew, Cyrillic and Greek at least a sans. A letter a font lacks is taken from
+  one that has it, the same one on every device.
+- Only fonts under the SIL Open Font License or as free, each with where it comes
+  from, its version, licence and hash, as `core/pdf/fonts/README.md` has them.
+- **One file draws everywhere.** The window and the Rust that writes the file
+  (photos-render, pdf) read the same font, so what is exported is what was
+  seen. A test draws each font in both.
+- **Small ones come with the app; large ones when first used.** A Chinese font is
+  several MB. It comes from Commonty's own release files, checked against its
+  hash, and then stays on the device. Nothing is asked of a font company or
+  another server.
+- **A person's own fonts** can be added as files, are kept sealed in their space and
+  are on all their devices. They are read as hostile files: bounded, by the
+  Rust reader first, and refused if it can't read them.
+- What was made names its font. A device without it says so and shows the nearest,
+  and changes nothing in the file.
+- One picker (`app/web/shared/fonts`): each name in its own letters, search, recent
+  ones, and the ones that hold what is typed first.
+- For agents: `fonts.list`, and a font's name wherever text is set.
 
 ## Emoji
 
@@ -233,6 +274,54 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
   over it, so a cut leaves the old app or the new one.
 - Going back from a version that does not start: [app-way-back.md](app-way-back.md)
   (designed, not built).
+
+## Uploads on Wi-Fi only: the spec
+
+Decided with David 2027-01-01. Photo backup has such a switch of its own already, on from the start;
+this is for the whole app and isn't built.
+
+- Settings, This device, on a phone: **"Upload only on Wi-Fi"**, on from the start. It is one rule in core,
+  asked before any file is sent, in every app: a photo added by hand, a file, a film, a song, an attachment, a computer's
+  work on the phone's behalf, and reading back what was sent.
+- Photo backup follows it. Its own switch goes, so that there is one place, and a phone where
+  that one was off starts with this one off.
+- **Small changes still go**: a favourite, a caption, a note's text, a mail's words, settings, sharing. They are a few
+  KB, and holding them would leave the other devices behind. Files over 256 KB wait.
+- What waits is saved on the phone, sealed, and shows as waiting for Wi-Fi where its app shows
+  uploads, with **Upload now** for that one thing. A mail with a waiting attachment says so before it is sent.
+- A network the system calls metered counts as mobile data, a phone's hotspot included.
+- Moving from Wi-Fi to mobile data stops a file under way at its next part, and it goes on from there.
+- Agents and the CLI ask the same rule.
+
+**Done when** a test counts the bytes sent over a metered network in every app, with the switch on, and finds only
+small changes.
+
+## iPhone: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Built now, given out later.** The iPhone app is the same code as the other four. It is
+  built and run in Apple's simulator on GitHub's Macs, with made-up data, without an Apple
+  account. The paid account comes when the app is good enough to hand to somebody.
+- Apple's fee waiver is for registered nonprofits, accredited schools and governments, so it
+  is not counted on.
+- **In this order, and no further for now:**
+  1. The app builds and opens in the simulator, and GitHub checks that on changes to the app.
+  2. Sign-in, the device key, unlocking, and the connection to the boxes.
+  3. Photos, with backup and the share sheet.
+- Other apps show as far as the shared screens carry them. What cannot work on an iPhone is
+  not offered there: the coding agent, hosting, programs of other makers.
+- An iPhone app starts no helper programs. What runs as a process of its own elsewhere
+  (models, video tools) runs inside the app or in one of Apple's extensions, or is left out.
+  Hostile files then lose the wall a process gives, so each such reader says what bounds it.
+- The device key sits in the Secure Enclave, and nothing that opens private data goes into
+  iCloud's keychain or a backup.
+- Backup with the phone locked uses Apple's upload extension for photo libraries (iOS 26.1).
+  The same rules hold as on Android: only chosen folders, and a choice applies once it
+  shows as saved.
+
+Only a real iPhone can show backup overnight, the Secure Enclave, battery use, and the
+private connection as the system runs it. Until then these count as not tested.
 
 ## Programs on this computer
 
@@ -467,7 +556,8 @@ analytics, ever. Crash reports only, and off until the person turns them on.
 ## Must hold
 
 - The window runs only the app's own code: a content policy allowing only
-  itself, talking only to the boxes, no outside frames.
+  itself, talking only to the boxes, no outside frames. Scripts carry the
+  window's policy too.
 - The window can ask the app for a few narrow things, and nothing else. No
   remote page gets any.
 - Tested on real Windows and Mac machines (GitHub's runners, free for public

@@ -21,7 +21,7 @@ impl Blobs for Mem {
         Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(p)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
     }
     // says which version it wrote, as a person's own storage does
-    fn change(&self, n: &str, join: commonty_storage::merged::Join, _: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    fn change(&self, n: &str, join: commonty_storage::merged::Join, _: Option<&str>, before: &[u8], mine: &[u8], _person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let now = join(Some(before), &self.get(n)?, mine).ok_or("does not read")?;
         self.put(n, &now)?;
         Ok((Some(now.len().to_string()), now))
@@ -143,7 +143,7 @@ impl Blobs for Overtaken<'_> {
     fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
     // these ask no box (`merged::change_on`, `merged::update_here`)
-    fn change(&self, n: &str, join: commonty_storage::merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.mem.change(n, join, seen, before, mine) }
+    fn change(&self, n: &str, join: commonty_storage::merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> { self.mem.change(n, join, seen, before, mine, person) }
     fn update_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.mem.update_here(n, join, change) }
     fn age(&self) -> Option<i64> { Some(0) }
 }

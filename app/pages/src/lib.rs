@@ -19,10 +19,12 @@ pub mod pages;
 pub mod pages_boxes;
 mod pages_here;
 pub mod pages_md;
+mod pages_outside;
 pub mod pages_pdf;
 mod pages_pictures;
 pub mod preview;
 mod shared;
+mod tell;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -74,7 +76,7 @@ fn read_prefs(p: &mut Pages, b: &Boxes) {
 
 /// What the window may change in Pages: saved at once, and in storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "form_add" | "form_set" | "own_form" | "unsync" | "from_form" | "duplicate" | "undo" | "redo" | "history_restore" | "history_put_back" | "import_plan" | "import_page" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "star" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "comment_edit" | "comment_delete" | "comment_react" | "add_page" | "form_add" | "form_set" | "own_form" | "unsync" | "from_form" | "duplicate" | "undo" | "redo" | "history_restore" | "history_put_back" | "import_plan" | "import_page" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "star" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -249,6 +251,9 @@ struct PagesService;
 impl commonty_app_device::hooks::Service for PagesService {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(pages_outside::linked(device, from))
+    }
     fn after_sync(&self, device: &Device) {
         // a page's files before the words that name them. Nothing here holds up the words
         attach::give_now(device);
@@ -300,6 +305,8 @@ mod e2e_shared;
 mod e2e_away;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_here;
+#[cfg(all(test, unix))]
+mod e2e_shown;
 #[cfg(test)]
 mod e2e_open_page;
 

@@ -10,7 +10,7 @@ const stands = {
   "kit/dom.js": `export const el = (...a) => globalThis.page.el(...a); export const icon = () => null;`,
   "kit/button.js": ``, "kit/tabs.js": ``, "kit/field.js": ``, "kit/iconbutton.js": ``, "photos/parts.js": ``,
   "kit/menu.js": `export const menuButton = (host, items) => { host.items = items; return host; };`,
-  "kit/popup.js": `export const popup = (o) => (globalThis.page.popped = o, { close() {} }); export const confirmPopup = (o) => (globalThis.page.question = o);`,
+  "kit/popup.js": `export const popup = (o) => (globalThis.page.popped = o, { el: { isConnected: true }, close() { globalThis.page.closed = true; } }); export const confirmPopup = (o) => (globalThis.page.question = o);`,
   "web/app.js": `const p = () => globalThis.page;
     export const invoke = (c, a) => p().invoke(c, a.action); export const go = (to, params) => p().went.push([to, params]);
     export const fail = (e) => p().failed.push(e); export const toast = (t) => p().said.push(t); export const when = () => ""; export const size = () => ""; export const status = {};`,
@@ -21,6 +21,7 @@ const stands = {
     export const month = async (view, m) => globalThis.page.months[m] ?? [];
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "photos/linked.js": `export const linkable = (then) => { globalThis.page.heard = then; return Boolean(globalThis.page.links); }; export const copyLink = (from) => globalThis.page.linked.push(from);`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
@@ -34,7 +35,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|guests)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -84,7 +85,7 @@ const photo = (id) => ({ id, taken: 1_700_000_000, media: 0, month: "2023-11" })
 function start(album, held = []) {
   const page = (globalThis.page = { el, asked: [], went: [], said: [], failed: [], months: {} });
   page.invoke = (command, action) => {
-    if (command === "org") return Promise.resolve([{ id: "o", title: "Family", sections: ["photos"] }]);
+    if (command === "org") return Promise.resolve(page.alone ? [] : [{ id: "o", title: "Family", sections: ["photos"] }]);
     page.asked.push(action);
     if (held.includes(action.do)) return new Promise(() => {});
     const answers = { album: structuredClone(album), open: { summary: [{ month: "2023-11", count: 1 }], first: { entries: [photo("9")] } },
@@ -98,8 +99,8 @@ const { photo: viewer } = await import("../../app/web/screens/photos/viewer.js")
 const { chooseAlbum } = await import("../../app/web/screens/photos/pick.js");
 
 const empty = { name: "New album", about: "", cover: null, manual: false, entries: [] };
-async function open(album, params, held) {
-  const page = start(album, held);
+async function open(album, params, held, more = {}) {
+  const page = Object.assign(start(album, held), { linked: [] }, more);
   page.root = photoAlbum.render(params);
   await settled();
   return page;
@@ -166,6 +167,55 @@ test("a blur in one of them: nothing is shared, and nothing of one's own goes, b
   assert.deepEqual(added(), [false, false, true]);
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1, "one shared album, however often it was tried");
+});
+
+test("an album is shared with anyone by a link, beside the family or alone, once a link would open", async () => {
+  const album = { ...empty, name: "Maine", entries: [photo("1"), photo("2")] };
+  const page = await open(album, { album: "a" }, [], { links: true });
+  labelled(page, "Share").onclick();
+  labelled(page, "Anyone with a link").onclick();
+  assert.deepEqual([page.linked, removed(page)], [[["album/a"]], []], "the album stays as it is");
+  // no family to share with: the link at once, and only once it would open
+  const alone = await open(album, { album: "a" }, [], { alone: true });
+  assert.equal(labelled(alone, "Share").hidden, true);
+  alone.heard(true);
+  assert.equal(labelled(alone, "Share").hidden, false);
+  labelled(alone, "Share").onclick();
+  assert.deepEqual(alone.linked, [["album/a"]]);
+  alone.heard(false);
+  assert.equal(labelled(alone, "Share").hidden, true);
+  const none = await open(album, { album: "a" });
+  labelled(none, "Share").onclick();
+  assert.ok(!none.popped.body.all().some((e) => e.label === "Anyone with a link"));
+});
+
+test("what others added by the link waits until the person adds or deletes it", async () => {
+  const files = [{ file: "f/a.jpg", name: "a.jpg", size: 1 }, { file: "f/b.mp4", name: "b.mp4", size: 1, video: true }];
+  let there = files;
+  const answers = {
+    guests: () => ({ count: there.length, files: there }), guestPicture: () => ({ picture: "data:," }),
+    guestTake: () => { there = [files[1]]; return { done: 1, failed: [] }; },
+  };
+  const album = { ...empty, name: "Maine", entries: [photo("1")] };
+  const page = await open(album, { album: "a" }, [], { answers });
+  const button = labelled(page, "2 photos to approve");
+  assert.equal(button.hidden, false);
+  await button.onclick();
+  await settled();
+  // the film keeps its sign: no bytes of a stranger's are given to the window
+  assert.deepEqual(page.asked.filter((a) => a.do === "guestPicture").map((a) => a.files), [["f/a.jpg"]]);
+  const [drop, add] = page.popped.foot;
+  assert.deepEqual([drop.label, add.label], ["Delete", "Add 2 photos"]);
+  page.popped.body.all().find((e) => e.title === "b.mp4").onclick();
+  assert.equal(add.label, "Add 1 photo");
+  assert.ok(!page.asked.some((a) => a.do === "guestTake"), "nothing is added before the person says so");
+  await add.onclick();
+  await settled();
+  assert.deepEqual(page.asked.find((a) => a.do === "guestTake"), { do: "guestTake", from: "album/a", files: ["f/a.jpg"] });
+  assert.equal(labelled(page, "1 photo to approve").hidden, false);
+  // none waits: nothing is said
+  const none = await open(album, { album: "a" }, [], { answers: { guests: () => ({ count: 0, files: [] }) } });
+  assert.equal(none.root.all().find((e) => e.className === "ph-guests").hidden, true);
 });
 
 test("a photo opened from an album stays in it: the arrows and Back", async () => {

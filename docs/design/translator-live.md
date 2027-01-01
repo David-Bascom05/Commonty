@@ -27,6 +27,53 @@ translator (translator.md).
   that half hour, under the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
+- **A line also ends where the language changes**, however short the pause: the
+  answer is the other person's. Before (2026-12-29), a line ended only after
+  0.64 s of silence with no words, and people answer sooner: of answers after
+  0 to 0.8 s, one line often held both, on one side of the screen. On 36
+  recordings, three pairs of voices both ways, gaps of 0 to 1.2 s:
+
+  | Middle speaker's words on their own side | gap 0 to 0.8 s, before | now | 1.2 s |
+  | --- | --- | --- | --- |
+  | Mandarin between English | 29 to 63% | 38 to 72%, all that was heard | 72% |
+  | English between Mandarin | 0% | 64 to 100%, all that was heard | 100% |
+
+  After Chinese, one or two words in Latin letters may be a name in it: they
+  wait for the next word, a third one makes them an answer. A sentence's end
+  before them does at once. What is not mended: an answer with no gap at all is
+  partly not heard, as the recogniser stays with the first language for a moment.
+- **In a noisy place** (2026-12-29). Four talks of 55 s, two English and two
+  Mandarin, with a café or a restaurant mixed in (DEMAND, CC BY 4.0, which of its places
+  told by the set's order), so many dB under the voice:
+
+  | Noise | words wrong, English | Mandarin | sentences whose line never ended, of 28, before | now |
+  | --- | --- | --- | --- | --- |
+  | none | 6% | 3% | 0 | 0 |
+  | 20 dB under | 10 to 13% | 4% | 0 to 2 | 0 |
+  | 10 dB under | 17 to 19% | 14 to 17% | 23 | 2 |
+  | 5 dB under | 30 to 33% | 37 to 41% | 24 | 4 |
+  | as loud | 57 to 62% | 72% | 24 | 13 to 15 |
+
+  - *Mended:* a line ended only in silence, and in a café there is none: whole
+    minutes were one line, and its last words were not made final. It ends now after 1 s
+    without words too. 0.8 s cuts slow talk in quiet (26 lines instead of 16).
+  - *Mended:* where voices hardly stand out for 10 s, the talk says to move the
+    phone closer. Half as far is about 6 dB: from a third of the words wrong to a
+    sixth. It came after 12 to 16 s in all four talks at 5 dB, in the two Mandarin
+    ones at 10, in none at 20 or in quiet, and twice in one of four real meetings.
+  - The noise is not taken for words: 30 s of either place alone, none.
+  - *A voice at the next table* is taken for words, mostly in the talk's own
+    pauses: 20 dB under, 20% wrong in English and 11% in Mandarin; 10 dB
+    under, 50 and 73%. Leaving out what is much quieter than the
+    talk was tried: at 18 dB it gains nothing, and at 16 it already takes words from a
+    person who speaks 10 dB lower than the other (29% wrong instead of 23%).
+    Not built. It needs a voice print, which is a new model.
+  - Filtering the noise out first (a Wiener filter) was tried: no gain. Not built.
+  - What a phone's own microphone processing does to this is not measured.
+- **What is typed into a talk goes between two of its translations.** On four
+  cores of a computer, 30 s of read English with three things typed: they were
+  translated in 1.2 to 2.4 s, and the spoken words came 0.14 s later (median
+  1.10 s instead of 0.96 s, once each); none was lost. Not measured on a phone.
 - **A pause is silence in which no words come either.** By loudness alone a
   quiet voice across the table counted as silence, and each new word was cut
   off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
@@ -556,6 +603,36 @@ end of a spoken word, median / slowest tenth:
 
   Up to 1.5, 88% of the words are said faster than 1.3. Nobody has listened to
   that yet, so 1.3 stays the top.
+
+### Times of day
+
+The model reads "ten to eight" as ten o'clock and eight, and 八点差十分 as minutes
+past. `clock.rs` writes such times as a clock shows them (7:50) before the model gets
+the text; the person's own words stay on the screen as they were said. A range
+stays a range ("open ten to eight", "from ten to eight"), and so do a coin, a
+part of the year and a score: in English "five to three" is a time only after a
+word that says so (at, by, until, it's) and where no thing that could be
+counted follows. In a talk, words that may only have begun a time ("at ten",
+一点 without what follows) wait for the next ones, and "…", the model's sign for
+what was not said yet, is never final.
+
+Sentences with a wrong meaning, of 27 English and 19 Mandarin ones, 16 and 14
+of them with a time and the others only looking so (2026-12-29, on a computer; judged by the
+times and the thing that must be in the translation; the talk's words were
+written into it as the listener writes them, at the pace of speech):
+
+| | Before | Now |
+| --- | --- | --- |
+| Typed, English into Mandarin | 11 | 1 (a quarter as a coin became small change) |
+| Typed, Mandarin into English | 10 | 0 |
+| Talk, English into Mandarin | 13 | 1 (the coin) |
+| Talk, Mandarin into English | 10 | 1 ("Doctor 2 can see you") |
+| A word until it is final, median, English / Mandarin | 0.55 / 0.73 s | 0.67 / 0.73 s |
+| The slowest tenth | 1.16 / 1.27 s | 1.24 / 1.76 s |
+
+These sentences are full of times, so the waiting shows more than in a talk
+about something else. In 2.6 million characters of read sentences, meetings
+and this repository's documents the rules changed nothing.
 
 ### From the end of a sentence
 

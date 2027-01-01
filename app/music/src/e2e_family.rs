@@ -80,6 +80,10 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let home = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
     org(json!({ "do": "add", "id": home, "username": "ravi", "role": "member", "pin": PIN }));
+    // he says yes to it, and her app takes him in
+    commonty_app_org::testing::agree(&ravi, home.as_str());
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    assert_eq!(org(json!({ "do": "read", "id": home }))["people"].as_array().unwrap().len(), 2);
 
     // it is offered once everybody's app knows of it, and started once
     assert_eq!(rights(&ann, &home).unwrap()["ready"], false);
@@ -138,6 +142,21 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     assert_eq!(change(&ann, &home, &a, |m, b| m.empty_trash(b, &ids, t)).unwrap(), 1);
     refresh(&ravi, &home, &r).unwrap();
     assert_eq!((trash(&a), trash(&r)), (0, 0));
+
+    // his own playlist with a song of it: a link to that says nothing of the song to
+    // others, and tells him that it is left out
+    {
+        let own = crate::music::library_now(&ravi).unwrap();
+        let store = crate::music::Store(&ravi);
+        let mine = commonty_music_store::Mine(&store);
+        let shared = [(rope.clone(), home.clone())].into();
+        let made = crate::music::change_playlists(&mut own.write().unwrap(), &mine, &json!({ "op": "new", "name": "Evening", "tracks": [rope, rope] }), &shared, t).unwrap();
+        let from = [format!("playlist/{}", made["id"].as_str().unwrap())];
+        assert_eq!(crate::music_links::linked(&ravi, &from).map(|(name, wants)| (name, wants.len())), Ok(("Evening".into(), 0)));
+        assert_eq!(crate::music_links::leaves(&ravi, &from).as_deref(), Some("2 songs are from a shared library, so the link leaves them out"));
+        let refused = ravi.links(&serde_json::from_value(json!({ "do": "make", "app": "music", "from": from })).unwrap()).unwrap_err();
+        assert_eq!(refused, "There is nothing in it to share. 2 songs are from a shared library, so the link leaves them out");
+    }
 
     // a change that does not arrive is not shown as made
     let out: Result<(), String> = change(&ann, &home, &a, |m, b| { m.remove(b, &rope, t)?; Err("the boxes went away".into()) });

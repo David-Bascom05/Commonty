@@ -5,6 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { iconButton, arrows } from "./parts.js";
 import { look, deep, fitted, called, onPixel } from "./look.js";
 
@@ -95,7 +96,7 @@ export function viewer({ actions, step, close, again, original, letGo }) {
   // picture is drawn from the original without zooming
   const isCoarse = (s) => Boolean(s.size?.part) && sizeOf(s.img, s.size).w * devicePixelRatio > s.img.naturalWidth * 1.02;
   let refit = 0;
-  const seen = new ResizeObserver(() => {
+  const seen = watchSizes(() => {
     if (!shown) return;
     eye.resize(() => sizeOf(shown.img, eye.original));
     shown.coarse = isCoarse(shown);
@@ -104,7 +105,7 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       const s = shown;
       if (s) again(s.id).then((img) => { if (img && shown === s) swap(s, img); });
     }, 200);
-  });
+  }, { press: true });
   seen.observe(stage);
 
   // the arrows: there while the pointer moves

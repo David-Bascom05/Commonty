@@ -1,7 +1,7 @@
 //! The same for what several people share: ben is offline for 200 days, with
 //! changes of his own in ann's space. Meanwhile ann and cara change its files
 //! and album, and cara is taken out, which gives the space new keys
-use super::super::shared::{adds, found, org, sees, spaces};
+use super::super::shared::{adds, agrees, all_in, found, org, sees, spaces};
 use super::*;
 
 const SPACE: &str = "ann-home";
@@ -43,6 +43,8 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
             found(&d, SPACE);
             std::fs::write(at.join("space"), &spaces(&d)[SPACE]).unwrap();
         }
+        "agrees" => agrees(&d),
+        "takes" => all_in(&d, SPACE),
         "adds" => adds(&d, who, 10 + 50 * who.len() as u8, at),
         "later" => {
             let space = spaces(&d)[SPACE].clone();
@@ -67,7 +69,7 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
 fn seen() -> &'static [Value; 3] {
     static SEEN: OnceLock<Result<[Value; 3], String>> = OnceLock::new();
     once(&SEEN, || {
-        let parts = [("ann-joins", 0), ("ben-joins", 0), ("cara-joins", 0), ("ann-founds", 0), ("ann-adds", 0), ("ben-adds", 0), ("cara-adds", 0), ("ben-looks", 0), ("ben-off", 0),
+        let parts = [("ann-joins", 0), ("ben-joins", 0), ("cara-joins", 0), ("ann-founds", 0), ("ben-agrees", 0), ("cara-agrees", 0), ("ann-takes", 0), ("ann-adds", 0), ("ben-adds", 0), ("cara-adds", 0), ("ben-looks", 0), ("ben-off", 0),
             ("ann-look", 100), ("ann-later", 200), ("ben-back", 200), ("ann-end", 200)].map(|(p, d)| (format!("member-{p}"), d));
         let parts: Vec<(&str, u32)> = parts.iter().map(|(p, d)| (p.as_str(), *d)).collect();
         scene(&parts, |at| ["ben-looks", "ben-back", "ann-end"].map(|n| read(at, &format!("{n}.json"))))

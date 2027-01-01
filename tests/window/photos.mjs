@@ -13,13 +13,23 @@ const APP = `(() => {
   const id = (m, i) => m.toString(16).padStart(32, "0") + i.toString(16).padStart(32, "0");
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
-  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", w: 4000, h: 3000, media: 0, duration: 0 }] };
-  const answers = { sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
+  const album = { album: "a1", name: "Trip", canAdd: false, canManage: true, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", w: 4000, h: 3000, media: 0, duration: 0 }] };
+  const guests = { count: 30, files: Array.from({ length: 30 }, (_, i) => ({ file: "f/" + i, name: (i === 1 ? "a film with a rather long name " : "IMG_") + i + (i === 1 ? ".mp4" : ".jpg"), size: 1, video: i === 1 })) };
+  const square = () => { const c = document.createElement("canvas"); c.width = c.height = 64; c.getContext("2d").fillRect(0, 0, 64, 64); return { picture: c.toDataURL() }; };
+  const own = { name: "Lake", about: "", cover: null, manual: false, entries: month(202512).slice(0, 5) };
+  const answers = { album: own, details: { name: "a.jpg", width: 4000, height: 3000 }, guests, sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
+    // links are on; what is made is kept in window.__made
+    if (name === "org") return Promise.resolve([]);
+    if (name === "links") {
+      if (args.action.do === "on") return Promise.resolve({ on: true, any: false });
+      if (args.action.do === "make") (window.__made ??= []).push(args.action);
+      return Promise.resolve({ made: "l1", links: [{ id: "l1", app: "photos", from: args.action.from ?? window.__made?.at(-1).from, title: "Trip", takes: !String((args.action.from ?? window.__made?.at(-1).from)[0]).startsWith("photo/"), state: "sending", address: "https://links.example/#x", until: 0, size: 5, items: 1 }] });
+    }
     if (name !== "photos") return new Promise(() => {});
     const { do: what, month: m } = args.action;
-    return Promise.resolve(what === "month" ? month(m) : answers[what] ?? { ok: true });
+    return Promise.resolve(what === "month" ? month(m) : what === "guestPicture" ? square() : answers[what] ?? { ok: true });
   } } };
   // the screen's picture of a 4000x3000 photo for the size asked, as the
   // device makes it, and pieces of the original
@@ -124,6 +134,56 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     hold(other(after), `${where}: scrolled, ${after.n} photos on the glass`);
   }
   await p.close();
+}
+// what others added by an album's link, on a phone and a computer: all of it
+// can be looked through, and the answers stay in the window
+for (const [width, height] of [[390, 844], [1000, 700]]) {
+  const p = await page(b, { width, height, coarse: width < 500, script: APP }), where = `added by link at ${width}x${height}`;
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoShared", { album: "a1" });
+  await p.until("document.querySelector('.ph-guests')?.getBoundingClientRect().width > 0", `${where}: the button`);
+  hold((await p.run("document.querySelector('.ph-guests').textContent")).includes("30 photos to approve"), `${where}: it says how many`);
+  await p.run("document.querySelector('.ph-guests').click()");
+  await p.until("document.querySelectorAll('.ph-guests-popup .ph-sq img').length === 29", `${where}: the pictures`);
+  const at = await p.run(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), g = document.querySelector(".ph-guests-popup .ph-sq-grid"), one = box(".ph-guests-popup .ph-sq");
+    return { foot: box(".ph-guests-popup .c-popup-foot").bottom, right: box(".ph-guests-popup").right, wide: document.documentElement.scrollWidth, square: Math.abs(one.width - one.height), scrolls: g.scrollHeight > g.clientHeight, first: box(".ph-guests-popup .ph-sq").width }; })()`);
+  hold(at.foot <= height && at.right <= width && at.wide <= width, `${where}: the answers are in the window: ${JSON.stringify(at)}`);
+  hold(at.square < 2 && at.first > 80 && at.scrolls, `${where}: squares that scroll: ${JSON.stringify(at)}`);
+  if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `guests-${width}.png`), await p.shot()); }
+  await p.close();
+}
+// a link is made where the photo or the album is, on a phone as on a computer:
+// its button lies in the window, is large enough to hit, and its options open
+for (const [width, height] of [[390, 844], [1000, 700]]) {
+  for (const [screen, params, press, from] of [
+    ["photoShared", { album: "a1" }, ["Copy link"], "shared/a1"],
+    ["photoAlbum", { album: "b1" }, ["Share"], "album/b1"],
+    ["photo", { id: (202512).toString(16).padStart(32, "0") + "0".repeat(32), view: "timeline" }, ["Copy link"], "photo/"],
+  ]) {
+    const p = await page(b, { width, height, coarse: width < 500, script: APP }), where = `a link from ${screen} at ${width}x${height}`;
+    await p.open(site.url);
+    await p.until("document.querySelector('.home-page .app')", "Home");
+    await go(p, screen, params);
+    for (const label of press) {
+      const find = `[...document.querySelectorAll("c-button, c-iconbutton, button")].find((b) => [b.label, b.ariaLabel, b.title, b.textContent.trim()].includes(${JSON.stringify(label)}) && b.getBoundingClientRect().width > 0)`;
+      await p.until(find, `${where}: ${label}`);
+      await p.rest();
+      const at = await p.run(`(() => { const r = (${find}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+      hold(at.left >= 0 && at.right <= width && at.top >= 0 && at.bottom <= height, `${where}: ${label} is in the window: ${JSON.stringify(at)}`);
+      hold(at.right - at.left >= 28 && at.bottom - at.top >= 28, `${where}: ${label} can be hit: ${JSON.stringify(at)}`);
+      await p.click(at.x, at.y);
+    }
+    await p.until("document.querySelector('.c-popup .lk-adds')", `${where}: its options`);
+    const made = await p.run("window.__made");
+    hold(made?.length === 1 && made[0].app === "photos" && made[0].from.length === 1 && made[0].from[0].startsWith(from), `${where}: ${JSON.stringify(made)}`);
+    const said = await p.run("document.querySelector('.c-popup').innerText");
+    hold(said.includes("Others may add photos") === !from.startsWith("photo") && !said.includes("Others may add files"), `${where}: others may add to an album alone: ${said}`);
+    const box = await p.run("(() => { const r = document.querySelector('.c-popup').getBoundingClientRect(); return [r.left, r.right, r.bottom, document.documentElement.scrollWidth]; })()");
+    hold(box[0] >= 0 && box[1] <= width && box[2] <= height && box[3] <= width, `${where}: its options are in the window: ${box}`);
+    if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `link-${screen}-${width}.png`), await p.shot()); }
+    await p.close();
+  }
 }
 // the grid is as wide with a few photos as with many: with a bar that came and
 // went, its rows were laid out for a width that they themselves then changed

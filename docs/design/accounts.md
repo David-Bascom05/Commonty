@@ -565,8 +565,9 @@ The 0.12 app, for one release:
   not know these steps: the users Worker takes them only once `ROOT_ASK` is
   `open`, after the app and the boxes that read them are released.
 - Everything lost, recovery key included: the account and its files are gone
-  for good. There is no admin reset and no recovery contacts: nobody else can
-  ever take an account over or open its files.
+  for good. There is no admin reset, and nobody can take an account over. Nobody
+  else can open its files either, unless the person chose a contact
+  ("Recovery contacts: the spec", not built).
 - A stolen device is revoked from any other device or passkey. It is cut off
   from its files at once: the boxes and the storage Worker refuse it. At
   the users Worker its removal waits a day as above (a week from a way the
@@ -577,6 +578,70 @@ The 0.12 app, for one release:
   live in the device's secure hardware and the cache is encrypted at rest.
 - So each device has its own keys, never the owner's master key
   (storage.md, Keys).
+
+## Recovery contacts: the spec
+
+Decided with David 2027-01-01, not built. It changes the rule of 2026-12-14 that nobody else can
+ever open an account's files: now nobody can **unless the person chose them**.
+
+**What the person sees**
+
+- Settings, Account, **Recovery contacts**: off until someone is chosen. A contact is a member of
+  Commonty. The person picks the contact and the wait: 30 days, or 14, 60 or 90.
+- **Three layers**, each only able to take away from the one above:
+  1. On or off for the whole account.
+  2. A switch for each app. Off means its things stay the person's alone.
+  3. Inside an app, what that app lets a person keep back: a Hidden photo, a folder, a note. Hidden
+     things are always out, until the person puts them in there, in that app. An album or a folder can
+     be kept back as well.
+- **Passwords starts out** (David, 2027-01-01), with its switch beside the others for whoever wants
+  it in. It joins once it can say what is kept back, down to one login.
+- An app that is new to the account starts out, and the page shows it as not chosen yet.
+- The contact can **look and save copies**. They can't change, delete, send, sign in as the person,
+  add a device, or see what other people shared with the person.
+- **Asking**: the contact asks in their own app. Every device of the person shows it, and mail goes to
+  the inside and the outside address, at once and again during the wait. "No" on any device, or with the
+  recovery key, ends it; the contact can ask again only after as long a wait. With no answer it opens
+  when the wait is over. The person can also open it at once, and close it again whenever they like.
+- **A printed page**, with or without a contact: what Commonty is, where the recovery key is kept (the
+  person writes that in by hand; the page never holds the key), who the contact is, and what to do first.
+
+**How it holds**
+
+- The personal space has one key for everything (storage.md, Key hierarchy), so that key is **never**
+  given to a contact, in whole or in part: no switch could hold then.
+- Each app that is in has a **contact space** of its own, made as an album is: its entries point at the
+  person's own files and carry those files' keys, wrapped under that space's key. Nothing is copied.
+  What is kept back has no entry, so the contact's key cannot open it.
+- One function in core decides what goes in. An app says of each thing whether it is kept back; where it
+  can't say, the thing stays out. An app without that answer can't be switched on.
+- Taking something out, hiding it, or switching an app off ends its entry, and the space's key is
+  replaced, so the part the contact holds opens nothing later. The app says done only when that is so.
+- The space's key is in **three parts, all needed**: one sealed to the contact's account, one with the
+  users Worker, one shared out among the boxes so that a majority must agree. The Worker and the boxes
+  each give theirs only after the wait, each by its own count of time, and only if no "no" is in the
+  log. So neither the contact, nor Cloudflare, nor the boxes, nor any two of these three can open it early.
+  All three together could: that is the cost, and the page says so in a sentence.
+- The boxes also refuse the contact every read before then, and read only what the entries name after.
+- Asks, answers and openings are steps in the account's signed log, so none can be hidden from a
+  device that reads it.
+
+**Threats, each with a test**
+
+- A stolen, unlocked device names the thief as contact: naming needs the unlock again, is told to every
+  device and by mail, and counts only after a week, in which any other device or the recovery key ends it. A device
+  asked to be removed can't name one.
+- A contact's device is stolen: an ask still needs the wait, and is told as any other.
+- A wrong clock at the Worker, the boxes or the contact: only ever makes it later.
+- The Worker or the boxes hide the ask from the person: the other refuses without the person's log
+  showing it was there for the whole wait.
+- The person was offline for the whole wait: it opens. That is what it is for, and the page says it.
+- A thing is hidden while the contact is looking: it closes at the next read, and what was saved stays saved.
+- A new recovery key, a removed device, a contact who leaves or closes their account, and an app added later.
+- An old app that doesn't know of contact spaces can't put a kept-back thing into one.
+
+**Done when** the rule "never early, never what was kept back" is proved on the model and tested with real
+boxes and Worker, and somebody with only the printed page and their own account opens a test library.
 
 ## Access
 
@@ -804,7 +869,23 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
-- An organisation is joined by the person's own yes: until then their devices
+- Adding somebody to an organisation invites them, at a users service with
+  invitations (`core/accounts/worker/src/invited.rs`): they are no member,
+  hold no key of it and see nothing of it until they say yes. Home and
+  Settings, Organisations show them the invitation, with who sent it and what
+  it gives: Accept or Decline. The organisation's page shows them as Invited,
+  then Accepted, with Withdraw. A yes is to that one invitation; after it the
+  first device of anybody who may add people takes them in, with its next
+  sync or when it opens the page, and their keys follow. A team with somebody
+  who is not in the organisation is not given all of it. What a device signed
+  counts while it is one of theirs: with it gone, the person is asked again,
+  and an invitation of the inviter's is none any more. Anything taken from
+  the person in the organisation ends the invitation from before it too. Tests:
+  `an_organisation_founded_shared_with_git_only_and_left`,
+  `an_invitation_signed_by_a_device_since_removed_is_asked_again`,
+  `nobody_comes_back_by_an_invitation_from_before_their_access_was_taken`.
+- At an older service adding is at once, and an organisation is joined by the
+  person's own yes on their side only: until then their devices
   take no part in its private network, and its game servers are asked about as
   anybody's (games.md). Everything else of it is theirs as before. Home says
   that it waits, and Settings, Organisations asks once: Accept, or Leave. Its

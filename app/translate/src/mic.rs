@@ -9,7 +9,7 @@ use commonty_app_device::device::Device;
 use commonty_translate::pack::File;
 #[cfg(feature = "stand-in")]
 use commonty_translate::pack::Part;
-use commonty_translate::{Engine, Lang};
+use commonty_translate::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,13 +23,6 @@ struct Phone {
     used: Box<dyn Fn() + Send + Sync>,
 }
 
-fn code(lang: Lang) -> &'static str {
-    match lang {
-        Lang::En => "en",
-        Lang::Zh => "zh",
-    }
-}
-
 fn plain(e: String) -> String {
     e.trim_start_matches("the phone: ").to_string()
 }
@@ -41,6 +34,12 @@ impl Host for Phone {
         } else {
             android::memory()
         }
+    }
+    fn short(&self) -> bool {
+        android::memory_short()
+    }
+    fn battery(&self) -> Option<u8> {
+        android::battery()
     }
     fn metered(&self) -> bool {
         android::metered()
@@ -80,8 +79,8 @@ impl Voice for Phone {
     fn can(&self) -> bool {
         true
     }
-    fn missing(&self, lang: Lang) -> bool {
-        android::voice_state().is_ok_and(|v| v["missing"].as_array().is_some_and(|m| m.iter().any(|l| l == code(lang))))
+    fn missing(&self, lang: &'static str) -> bool {
+        android::voice_state().is_ok_and(|v| v["missing"].as_array().is_some_and(|m| m.iter().any(|l| l == lang)))
     }
     fn earbuds(&self) -> bool {
         android::voice_state().is_ok_and(|v| v["earbuds"] == true)
@@ -91,7 +90,7 @@ impl Voice for Phone {
             Out::Earbuds => "earbuds",
             Out::Speaker => "speaker",
         };
-        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": code(u.lang), "out": out, "speed": u.speed }));
+        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": u.lang, "out": out, "speed": u.speed }));
         if let Err(e) = said {
             eprintln!("translate: the voice: {e}");
         }

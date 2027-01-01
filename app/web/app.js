@@ -22,6 +22,7 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as buckets from "./screens/files/buckets.js";
+import * as links from "./screens/files/links.js";
 import * as settings from "./screens/settings/settings.js";
 import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
@@ -167,7 +168,7 @@ const screens = {
   locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose,
-  files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
+  files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets, links: links.links,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, tvChange: settings.tvChange, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
@@ -277,6 +278,8 @@ async function openNote() {
   if (n && status?.unlocked && screens[n.app]) go(n.app, n.place ?? {});
 }
 window.addEventListener("commonty-note", openNote);
+// a text was taken from another app by Dictation's command shortcut
+window.addEventListener("commonty-selected", () => { if (status?.unlocked) go("dictationSelected"); });
 // a phone's list of them drawn over the app and one pressed there
 window.addEventListener("focus", openNote);
 

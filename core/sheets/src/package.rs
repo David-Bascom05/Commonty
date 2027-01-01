@@ -92,6 +92,15 @@ impl Package {
         self.names.keys().any(|n| n.starts_with(folder))
     }
 
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.b
+    }
+
+    /// All its files, in small letters
+    pub(crate) fn names(&self) -> std::collections::BTreeSet<String> {
+        self.names.keys().cloned().collect()
+    }
+
     /// One of its files. The size it states is its own word: what comes out is counted
     pub(crate) fn text(&self, name: &str) -> Result<String, Refused> {
         let f = &self.files[*self.names.get(&key(name)).ok_or(DAMAGED)?];

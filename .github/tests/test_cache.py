@@ -95,6 +95,8 @@ class Budget(unittest.TestCase):
         old, new = sized("nix-crates-aa", 0.3, "2026-12-21T00:00:00Z", 1), sized("nix-crates-bb", 0.3, "2026-12-22T00:00:00Z", 2)
         kept = sized("nix-kept-aa", 0.1, "2026-12-20T00:00:00Z", 3)
         self.assertEqual([x["id"] for x in cache.stale([old, new, kept])], [1])
+        was, now = sized("nix-translate-aa", 0.1, "2026-12-20T00:00:00Z", 4), sized("nix-translate-bb", 0.1, "2026-12-21T00:00:00Z", 5)
+        self.assertEqual([x["id"] for x in cache.stale([was, now, kept])], [4])
         self.assertEqual(cache.over([new]), [])
         self.assertEqual(len(cache.over([sized("nix-crates-cc", 0.9)])), 1)
 

@@ -6,7 +6,7 @@ description: Send mail to one or several members.
 ![A new email](write.png)
 
 1. Click **New email**.
-2. In **To**, type the member's username. For several, put a comma between them, at most 50.
+2. In **To**, type the member's username. For several, put a comma between them, at most 50. You can paste a list copied from another program.
 3. For copies, click **Cc Bcc**. Nobody else sees who is in **Bcc**.
 4. Write the **Subject** and your message.
 5. To add a file, click **Attach**, drop it on the window or paste it. A picture of the screen can be pasted too. If you write that a file is attached and there is none, Mail asks before it sends.
@@ -19,6 +19,16 @@ description: Send mail to one or several members.
 ## Send later
 
 The mail waits under **Drafts** and says when it goes. It sends when one of your devices is open and unlocked at that time, or as soon as one is after it. To stop it, open it and click **Do not send then**. If you change it, it no longer goes by itself: click **Send** or **Send later** again.
+
+## Groups
+
+For people you often write to together:
+
+1. Open the menu at the top right and choose "Mail settings".
+2. Under **Groups**, click **New group**.
+3. Type a name and the people, with commas between, and click **Save**.
+
+Then type the group's name in **To** and pick it. Its people are filled in, and you can still take one out.
 
 ## Signature
 

@@ -104,6 +104,16 @@ test (`core/movies/store/tests/devices.rs`):
   later, by the mark's clock and the device's own, if storage read again has
   nothing referring to them. A record not read, or clocks that disagree, free
   nothing (as Photos).
+- A film changed here while another device deleted it for good
+  (`core/movies/store/src/outlived.rs`). What a person changed (name, match,
+  episode, in or out of Trash) brings it back, the title with its files, as
+  long as the file is there; the entry then refers to the file, so it is not
+  freed. A file neither listed nor known to be deleted, or a view of storage
+  over a day old, settles nothing. What the app writes by itself (a place, tracks read late, a still)
+  brings nothing back. With the file gone the entry goes too, and the device
+  the change was made on says once "<title> was deleted on another device."
+  That device alone writes; the others only do not show an entry that will go.
+  A family's shared library refuses a write behind another, so it has none.
 
 An entry that does not come, or does not read, stops nothing else: it stays
 as last read, the page says one could not be read, and asks again by itself.
@@ -122,6 +132,14 @@ Copied from the old system's `shelf.js` (M2), and tested on the same names:
   the first release tag.
 - Folders help: "Show/Season 2/…" gives the show and the season when the
   file's own name does not. A file with no season in a show is season 1.
+  "Show/S01E01.mkv" and "Show (2019)/1x01.mkv" are of the show their folder
+  names, also when the episode is picked alone. A folder that only holds films
+  ("Downloads", "TV") names none.
+- Episodes that came in before this, each as a show of its own: such a show
+  offers "Put these episodes together". The person names the show once (its
+  folder's name was not kept) and sees what is found, two of the same number
+  not both ticked. The files stay as they are, a show of that name takes them
+  in, and each person's place goes with its episode, on their own device.
 - Whatever the parse says, the Import screen shows it and the person can
   change it before adding, and later from the title's ribbon.
 
@@ -337,6 +355,11 @@ Always per person (M5), never shared, even in a shared library:
   Its videos convert on the viewer's device for now (no box is handed a
   shared namespace's file).
 
+A film or a season of one's own can also be shown to people without Commonty,
+by a link ([links.md](links.md), Movies): the films as they were added and their
+subtitles, nothing of TMDB's and nothing of what was watched. Not a film of a
+shared library or a converted copy yet (`app/movies/src/movies_links.rs`).
+
 ## Import
 
 The Import screen (M4):
@@ -373,6 +396,16 @@ The Import screen (M4):
   episode, Next episode (also in the row while it plays). They stand low at the
   left; nothing stands in the middle of the picture, and the captions move over
   the words, however many lines these take.
+- An episode's player lists the show's episodes, a season at a time, as its title
+  does, with the one that plays marked; a press plays another in its place.
+- An episode's last 15 seconds show the next one in the corner: its picture, its
+  name and the seconds left, with Play now and Stay here. It begins by itself at
+  the end; after four in a row with nobody touching anything it waits. The whole
+  screen stays from one episode to the next.
+- The window is told when it has all of a film: it waited at the last picture for
+  good where the file says it lasts longer than its picture (subtitles past it).
+  A film that all the same stands still in its last half second for 1.5 s has
+  ended. Play then begins it again.
 - The bar is thin until a pointer is on it; its knob stands where the played part
   ends, and shows under a pointer, by the keyboard and while paused.
 - While it plays the overlay stays small and is drawn once: each large
@@ -385,7 +418,7 @@ The Import screen (M4):
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
 300 ms elsewhere; the clock and the bar move at once, before the picture. The
 walk's PlayerJumpTimes measures them until the player says it has landed;
-PlayerJumpSeen measures the same jumps until the new picture stands on the page (three of each near by, two far, the median judged;
+PlayerJumpSeen measures the same jumps until the new picture stands on the page (in three passes, each three of each near by and two far, the median of all judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
 that made them).

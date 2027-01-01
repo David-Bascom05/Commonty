@@ -19,6 +19,8 @@ mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
 #[cfg(all(test, unix))]
+mod e2e_links;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -35,12 +37,15 @@ pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
+mod photos_guests;
 pub mod photos_here;
 pub mod photos_import;
+mod photos_links;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
+mod photos_reading;
 pub mod photos_search;
 pub mod photos_zoom;
 
@@ -105,6 +110,12 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(photos_links::linked(device, from))
+    }
+    fn link_takes(&self, from: &[String]) -> bool {
+        photos_links::takes(from)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

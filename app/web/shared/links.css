@@ -1,0 +1,9 @@
+/* a link's options (links.js) */
+.lk-body { display: flex; flex-direction: column; gap: 14px; }
+.lk-body .val { overflow-wrap: anywhere; }
+.lk-said { margin: 0; font-size: var(--t-sm); color: var(--ink-2); }
+.lk-adds { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
+.lk-option { display: flex; flex-direction: column; gap: 10px; }
+.lk-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-weight: 600; }
+/* what is shared may be named by one long word */
+.lk-popup .c-popup-head h2 { min-width: 0; overflow-wrap: anywhere; }

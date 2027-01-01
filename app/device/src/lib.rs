@@ -30,18 +30,21 @@ pub mod files;
 pub mod files_open;
 pub mod given;
 pub mod guest_words;
+pub mod held;
 pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
 pub mod invites;
 pub mod kept;
+pub mod links;
 pub mod net;
 pub mod notes;
 pub mod notify;
 pub mod on_tv;
 pub mod online;
 pub mod openfiles;
+pub mod outside;
 pub mod ownership;
 pub mod plans;
 pub mod played;
@@ -91,6 +94,8 @@ mod e2e_adding;
 mod e2e_back;
 #[cfg(all(test, unix))]
 mod e2e_take;
+#[cfg(all(test, unix))]
+mod e2e_links;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]

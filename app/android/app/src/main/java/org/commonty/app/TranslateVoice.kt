@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -48,6 +49,10 @@ object TranslateVoice {
 
     @Volatile
     private var ready = false
+
+    // the engine said whether it can speak; what was asked for before that
+    private var answered = false
+    private val early = ArrayList<() -> Unit>()
 
     @Volatile
     private var audio: AudioManager? = null
@@ -122,7 +127,14 @@ object TranslateVoice {
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        tts = TextToSpeech(app) { status -> ready = status == TextToSpeech.SUCCESS }.apply {
+        tts = TextToSpeech(app) { status ->
+            val waited = synchronized(this) {
+                ready = status == TextToSpeech.SUCCESS
+                answered = true
+                early.toList().also { early.clear() }
+            }
+            waited.forEach { it() }
+        }.apply {
             setOnUtteranceProgressListener(listener)
         }
     }
@@ -143,12 +155,18 @@ object TranslateVoice {
 
     private fun speaker() = outputs().firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
 
-    // a voice for `lang` ("en", "zh": Mandarin) that is installed and needs no network
-    private fun voice(lang: String): Voice? {
-        val all = runCatching { tts?.voices }.getOrNull() ?: return null
+    // what typed text goes into (core/translate/src/tongues.rs)
+    private val LANGUAGES = listOf("en", "zh", "id", "ms", "cs", "es", "fr", "nl", "pt", "vi", "tr", "ru", "uk", "ar", "ko", "ja")
+
+    private fun voices(): Collection<Voice> = runCatching { tts?.voices }.getOrNull() ?: emptySet()
+
+    // a voice for `lang` ("zh": Mandarin) that is installed and needs no network
+    private fun voice(lang: String, all: Collection<Voice> = voices()): Voice? {
+        // engines name a language by two letters or three, and Indonesian also by its old two
+        val named = Locale(lang).isO3Language
         return all.filter { v ->
-            val l = v.locale.language
-            val spoken = if (lang == "zh") (l == "zh" || l == "zho" || l == "cmn") && v.locale.country != "HK" else l == "en" || l == "eng"
+            val l = runCatching { v.locale.isO3Language }.getOrNull()
+            val spoken = if (lang == "zh") (l == "zho" || l == "cmn") && v.locale.country != "HK" else l == named
             spoken && !v.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features
         }.maxByOrNull { it.quality }
     }
@@ -164,7 +182,8 @@ object TranslateVoice {
         // unknown until the engine answers: not said to be missing before
         val now = SystemClock.elapsedRealtime()
         if (ready && (lookedAt == 0L || now - lookedAt > LOOK_MS)) {
-            lacking = listOf("en", "zh").filter { voice(it) == null }
+            val all = voices()
+            lacking = LANGUAGES.filter { voice(it, all) == null }
             lookedAt = now
         }
         return JSONObject().put("earbuds", earbud() != null).put("missing", JSONArray(lacking))
@@ -173,6 +192,12 @@ object TranslateVoice {
     // `speed`: in hundredths of the voice's own
     fun say(context: Context, id: Long, text: String, lang: String, out: String, speed: Int) {
         start(context)
+        val asked = generation
+        val waits = synchronized(this) {
+            if (!answered) early.add { if (generation == asked) say(context, id, text, lang, out, speed) else said(id) }
+            !answered
+        }
+        if (waits) return
         val engine = tts
         val found = voice(lang)
         if (engine == null || found == null) {
@@ -180,9 +205,9 @@ object TranslateVoice {
             return
         }
         val key = id.toString()
-        val asked = Saying(id, out, generation, earGeneration, speed)
-        saying[key] = asked
-        open[id] = asked
+        val piece = Saying(id, out, generation, earGeneration, speed)
+        saying[key] = piece
+        open[id] = piece
         engine.voice = found
         engine.setSpeechRate(speed / 100f)
         if (engine.synthesizeToFile(text, null, File("/dev/null"), key) != TextToSpeech.SUCCESS) {

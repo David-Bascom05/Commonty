@@ -27,10 +27,10 @@ widths-window
 merge-queue public-facts fleet-keys storage-alone power-report icon-lines docs-links no-addresses scripts cookies
 bar-end
 image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-video app-errors long-lists app-states arm storage-config
-mail-config ai-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
-tree-window docs-window
+mail-config ai-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner links-config
+tree-window docs-window links links-page
 photos-window tv-window previews-window tips-window editor-window extension-window kit-picker projects ai monty-window monty-w9-ui ci-windows-lean-capability
-popups-window
+popups-window sizes-window
 accounts-worker friends-whole buckets control-worker control-way-back storage-released
 """.split()
 # built side by side, each part on a machine of its own (os.yml): cold, one

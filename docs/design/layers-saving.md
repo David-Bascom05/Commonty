@@ -17,8 +17,12 @@ tests: `cargo test -p commonty-app-device --doc`.
 - One file that several devices change (a list, marks, settings): `update`, and
   `record` to read it. The record's type says how two sides are joined
   (`Mergeable`); what another device changed meanwhile is joined in, nothing is
-  refused. A change still waiting when another device removed the record goes
-  with it.
+  refused. A change an app made by itself that still waits when another device
+  removed the record goes with it. What the person changed, `change_on`, does
+  not: it stands in storage beside the deletion, as one storage already had
+  does. `outlived` lists such records, on any device; the app says `stands` for
+  one that stays and deletes the others again. By what each device had seen,
+  no clock.
 - A whole file a screen writes or deletes: `write` and `delete`. At once in
   storage when it is free; while a sync has it, kept here. Either way that one
   version is replaced or deleted: what another device left beside it stays, for
@@ -31,9 +35,16 @@ tests: `cargo test -p commonty-app-device --doc`.
   with the stamp.
 - Things that belong together: one name that holds them all. Two names are two
   saves, and a crash can fall between them.
-- A file over 32 MB: not here. It goes to storage itself (`with_client_mut_bg`
-  or `with_client_lent`, and `put_reader`), which is refused while locked and
-  waits for a sync. Say "saved" only when that returns.
+- A file a person adds, of any size: `add_file`, under a new name. It goes into
+  storage when that is free. While a sync has it, the file is kept whole on this
+  device's disk, sealed to the account (`app/device/src/held.rs`), and goes into
+  storage behind the window. Read it with `range`, list it with `overlay`. It is on
+  the disk twice while it goes; without room for that it waits for the sync, and
+  `waits_for_room` is for the app to say so. Before others read it: `on_boxes`.
+- Any other file over 32 MB goes to storage itself (`with_client_mut_bg` or
+  `with_client_lent`, and `put_reader`), which is refused while locked and
+  waits for a sync. Say "saved" only when that returns. The copy here stays until a box has the file, unless the disk is nearly
+  full: after Forgot PIN, which makes the storage anew, it goes into that one.
 
 Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show
 (or are one file beside it, `.commonty/<app>-…`).

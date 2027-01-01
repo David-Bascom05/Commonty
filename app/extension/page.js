@@ -193,6 +193,9 @@ if (!globalThis.commonty.page) {
   }, true);
   addEventListener("scroll", close, true);
   addEventListener("resize", close);
+  // whatever goes to full screen or leaves it, also what was there before, lies
+  // over the page anew: the menu is not put up over it again, it is gone
+  addEventListener("fullscreenchange", close, true);
   addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
     if (e.key === "Tab") { tabbed = performance.now(); close(); return; }

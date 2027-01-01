@@ -89,7 +89,7 @@ def count(rule, text):
 
 # the screens' own files: not the kit, what others wrote, or the tests
 def screens(pattern):
-    for top in ("app/web", "app/site"):
+    for top in ("app/web", "app/site", "app/links-site"):
         for path in sorted((ROOT / top).rglob(pattern)):
             name = path.relative_to(ROOT).as_posix()
             if "/vendor/" not in name and "/kit/" not in name:
@@ -209,6 +209,13 @@ class Web(unittest.TestCase):
             (root / HAD / "web-screens-git.json").write_text(json.dumps({"made": {pages: 50}}))
             self.assertEqual(had(root)[0]["made"], {pages: 4})
             self.assertEqual(len(had(root)[1]), 1)
+
+    def test_sizes_are_watched_by_the_kit(self):
+        # a page that acts while sizes are told is told of it as an error, on a
+        # busy machine and seldom: app/web/kit/sizes.js acts a frame later
+        bare = [str(p.relative_to(ROOT)) for p in (ROOT / "app/web").rglob("*") if p.suffix in (".js", ".mjs", ".html") and "vendor" not in p.parts
+                and p.name != "sizes.js" and not p.name.endswith(".test.mjs") and re.search(r"\bnew\s+(?:\w+\.)?ResizeObserver\b|=\s*(?:\w+\.)?ResizeObserver\b", p.read_text())]
+        self.assertEqual(bare, [], "watch sizes with watchSizes of app/web/kit/sizes.js")
 
     def test_no_popover_of_the_browsers_own(self):
         # the web view of an Android phone that has not updated it (before

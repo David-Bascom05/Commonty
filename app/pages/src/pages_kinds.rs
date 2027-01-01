@@ -18,11 +18,11 @@ const MOST: usize = 50;
 /// Whether this version knows what the column is: it writes nothing into one it does not
 pub(super) fn known(def: &Value) -> bool {
     let kind = def["type"].as_str().unwrap_or_default();
-    db::TYPES.contains(&kind) && (def["as"].is_null() || (kind == "number" && def["as"] == ID) || (kind == "text" && def["as"].as_str().is_some_and(|a| AS.contains(&a))))
+    db::TYPES.contains(&kind) && (def["as"].is_null() || (kind == "number" && def["as"] == ID) || (kind == "text" && (stamps::is(def) || def["as"].as_str().is_some_and(|a| AS.contains(&a)))))
 }
 
 /// Whether a person writes its cells
-pub(super) fn typed(def: &Value) -> bool { !matches!(def["type"].as_str(), Some("formula" | "rollup")) && def["as"] != ID && def["as"] != BUTTON }
+pub(super) fn typed(def: &Value) -> bool { !matches!(def["type"].as_str(), Some("formula" | "rollup")) && def["as"] != ID && def["as"] != BUTTON && !stamps::is(def) }
 
 /// What an ID begins with, and what a button sets
 pub(super) fn own_ok(def: &Value) -> Result<(), String> {

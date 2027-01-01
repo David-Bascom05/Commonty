@@ -276,3 +276,50 @@ fn a_photo_is_changed_with_its_entry_on_boxes_that_do_not_answer() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+// once storage has every file kept here; its copy may stay, named after that
+// storage, until a box has the file
+fn all_in_storage(d: &commonty_app_device::device::Device) {
+    let began = Instant::now();
+    let left = || -> Vec<String> {
+        let all = std::fs::read_dir(d.dir.join("held/photos/files")).into_iter().flatten();
+        all.map(|f| f.unwrap().file_name().into_string().unwrap()).filter(|n| !n.contains(".in-")).collect()
+    };
+    while !left().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(30), "not in storage: {:?}", left());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// A person adds photos while a sync holds the storage for as long as it
+// likes: each is in the library at once, its original reads, one let go is
+// gone, also after the app ended there; and storage has them once it is free
+#[test]
+fn a_photo_is_added_while_a_sync_holds_the_storage() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, _slow) = with_slow_box(tmp.path());
+    d.photos(&json!({ "do": "albums" })).unwrap();
+    let (first, second) = (jpeg(3), jpeg(5));
+    let sync = commonty_app_device::testing::hold_client(&d);
+    let adds = |name: &'static str, bytes: Vec<u8>| {
+        let (done, is_done) = std::sync::mpsc::channel();
+        let to = d.clone();
+        std::thread::spawn(move || done.send(to.photos_add(vec![(name.into(), bytes, 1_600_000_000)])));
+        let added = is_done.recv_timeout(Duration::from_secs(20)).expect("it waited for the sync").unwrap();
+        added[0]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string()
+    };
+    let a = adds("a.jpg", first.clone());
+    let b = adds("b.jpg", second.clone());
+    let original = |d: &commonty_app_device::device::Device, id: &str| d.photos_original(&json!({ "id": id })).unwrap().1;
+    assert_eq!((original(&d, &a), original(&d, &b)), (first.clone(), second.clone()));
+    // the app ends with the sync still under way
+    drop(sync);
+    all_in_storage(&d);
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!((original(&d, &a), original(&d, &b)), (first, second));
+    let originals = d.with_client(|c| Ok(c.list_under("photos/o/").len())).unwrap();
+    assert_eq!(originals, 2);
+}

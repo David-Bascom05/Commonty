@@ -2,9 +2,10 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { searchIn } from "../../kit/searchin.js";
 
 // items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
-// { note, icon } for a line that only says something (`note` a function: as it is when the menu opens), "-" for a rule. With `on()` a line is on
+// { note, icon } for a line that only says something (`note` a function: as it is when the menu opens; what comes later it says by the function it is given), "-" for a rule. With `on()` a line is on
 // or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
 // now(), pick(value) }: one of a few, side by side
 export function pageMenu(items) {
@@ -28,7 +29,7 @@ export function pageMenu(items) {
     }
     if (i.note) {
       const p = el("p", { className: "pmenu-note" }, icon(i.icon, 16), typeof i.note === "string" ? i.note : "");
-      if (typeof i.note === "function") looks.push(() => { p.lastChild.data = i.note(); });
+      if (typeof i.note === "function") looks.push(() => { p.lastChild.data = i.note((words) => { p.lastChild.data = words; }); });
       return p;
     }
     if (i.choice) return el("div", { className: "pmenu-choice", role: "group", ariaLabel: i.choice }, ...i.of.map(([v, name]) => {
@@ -43,19 +44,24 @@ export function pageMenu(items) {
     }
     return item({ className: `pmenu-item${i.danger ? " danger" : ""}` }, i.run, icon(i.icon, 16), i.label);
   }));
+  const field = searchIn(list, "Search actions", null, () => list.querySelector("button:not([hidden])")?.click());
   const wrap = el("div", { className: "pmenu-wrap", onkeydown: (e) => {
     if (list.hidden) return;
-    const all = [...list.querySelectorAll("button")], at = all.indexOf(document.activeElement);
+    const all = [...list.querySelectorAll("button")].filter((b) => !b.closest("[hidden]")), at = all.indexOf(document.activeElement);
+    if (document.activeElement === field && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[e.key];
-    if (to !== undefined) { e.preventDefault(); all.at(to % all.length).focus(); } else if (e.key === "Escape") { e.preventDefault(); shut(); button.focus(); } else if (e.key === "Tab") shut();
+    if (to !== undefined && all.length) { e.preventDefault(); all.at(at < 0 && to < 0 ? -1 : to % all.length).focus(); } else if (e.key === "Escape") { e.preventDefault(); shut(); button.focus(); } else if (e.key === "Tab") shut();
   } }, button, list);
   button.onclick = () => {
     if (!list.hidden) { shut(); return; }
     fresh();
+    field.value = "";
+    field.dispatchEvent(new Event("input"));
     list.hidden = false;
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);
-    list.querySelector("button").focus();
+    // (a finger's keyboard would lie over it)
+    (matchMedia("(pointer: coarse)").matches ? list.querySelector("button") : field).focus();
   };
   return wrap;
 }

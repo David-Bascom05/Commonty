@@ -103,6 +103,8 @@
 /* beside what is done to the picked there is room for the folder's own name, not for those it is in; then for none */
 @media (max-width: 1100px) { .fs-top:has(.many) :is(.up, .sep) { display: none; } }
 @media (max-width: 760px) { .fs-top:has(.many) .path { display: none; } }
+/* what is done to the picked goes before the settings, or the path has no room */
+@media (max-width: 860px) { .fs-top:has(.many) .fs-act:has([aria-label="Files settings"]) { display: none; } }
 @media (max-width: 1000px) {
   .fs-head, .fs-row { grid-template-columns: 28px minmax(0, 1fr) 150px 74px 34px; }
 }

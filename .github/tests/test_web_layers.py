@@ -80,7 +80,7 @@ class WebLayers(unittest.TestCase):
                 # a comma inside :is(...) parts no selector
                 for sel in re.split(r",(?![^()]*\))", rule):
                     sel = sel.strip()
-                    own = {"pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
+                    own = {"links.css": ".lk-", "pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
                     # :is(a, b) at the start: each of them
                     first = re.match(r":is\(([^()]*)\)", sel)
                     for one in (first[1].split(",") if first else [sel]):

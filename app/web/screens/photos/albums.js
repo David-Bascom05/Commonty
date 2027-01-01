@@ -10,10 +10,12 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { linkable, copyLink } from "./linked.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
+import { guests, waiting } from "./guests.js";
 
 const UNDO_FOR = 12000;
 const ask = (action) => invoke("photos", { action });
@@ -57,7 +59,7 @@ export const photoAlbums = {
   render(p) {
     const t0 = performance.now();
     window.__albums = { first: -1 };
-    let show = "all", sort = "recent", mine = [], shared = [];
+    let show = "all", sort = "recent", mine = [], shared = [], waits = {};
     const grid = el("div", { className: "ph-albums" });
     // in a family's or an organisation's space: its albums alone
     const org = currentSpace()?.id ?? null;
@@ -71,6 +73,7 @@ export const photoAlbums = {
       try { await ask({ do: "albumNew", album: id, name: UNTITLED }); go("photoAlbum", { album: id, fresh: true }); } catch (e) { fail(e); }
     };
     const card = (a) => {
+      const asks = waits[a.shared ? `shared/${a.album}` : `album/${a.id}`]; // others added them by its link
       const cover = el("span", { className: "ph-cover" });
       if (a.shared) {
         if (a.cover) picture(sharedThumbs, cover, sharedTile(a.album, a.cover, a.coverTile));
@@ -80,7 +83,7 @@ export const photoAlbums = {
       return el("button", { type: "button", className: "ph-album", dataset: a.shared ? { album: a.album } : { own: a.id }, // a whole cover is the button: the kit has no tile
         onclick: () => (a.shared ? go("photoShared", { album: a.album }) : go("photoAlbum", { album: a.id })) },
         cover, el("span", { className: "name", text: a.name }),
-        el("span", { className: "meta", text: a.shared ? `${a.count} · ${a.orgName}` : [a.count, span(a.from, a.to)].filter(Boolean).join(" · ") }));
+        el("span", { className: "meta", text: [a.count, a.shared ? a.orgName : span(a.from, a.to), asks ? `${asks} to approve` : null].filter(Boolean).join(" · ") }));
     };
     const draw = () => {
       const list = [...(show === "shared" ? [] : mine), ...(show === "mine" ? [] : shared)];
@@ -94,6 +97,7 @@ export const photoAlbums = {
     const order = menu("Sort", [{ value: "recent", label: "Recent" }, { value: "name", label: "Name" }], "recent", { pick: (v) => { sort = v; draw(); } });
     ready().then(async () => {
       ask({ do: "albums" }).then((l) => { mine = l; draw(); }, fail);
+      waiting().then((w) => { waits = w; if (Object.keys(w).length) draw(); });
       const theirs = (l) => { shared = l.filter((a) => !a.family && (!org || a.org === org)).map((a) => ({ ...a, shared: true })); draw(); };
       theirs(await ask({ do: "sharedList" }));
       ask({ do: "sharedRefresh" }).then(theirs, () => {}); // no box in reach: the list kept here stays
@@ -318,8 +322,10 @@ export const photoAlbum = {
         el("div", { className: "ph-album-words" }, el("h1", {}, title),
           el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : ""].filter(Boolean).join(" · ") }), about));
       const back = act("Albums", "back", () => go("photoAlbums"));
+      // what others added by its link waits for the person
+      const asks = selecting ? null : guests(`album/${id}`, async () => { try { a = await opened(); if (!left) drawAlbum(); } catch (e) { fail(e); } });
       if (!entries.length) {
-        main.replaceChildren(el("div", { className: "ph-head" }, back), head,
+        main.replaceChildren(el("div", { className: "ph-head" }, back), head, asks,
           el("c-button", { label: "Add photos", icon: "plus", className: "ph-add-first", onclick: drawPick }));
         return;
       }
@@ -363,12 +369,15 @@ export const photoAlbum = {
       const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
         phone() ? null : { value: "download", label: "Download" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
-      const share = act("Share", "invite", () => shareAlbum(orgs));
-      share.hidden = true;
-      let orgs = [];
+      // with a family or organisation, or with anyone by a link (shared/links.js)
+      const share = act("Share", "invite", () => (orgs.length ? shareAlbum(orgs, links) : copyLink([`album/${id}`])));
+      let orgs = [], links = false;
+      const shares = () => { share.hidden = !orgs.length && !links; };
+      const linked = (on) => { links = on; shares(); };
+      linked(linkable(linked));
       invoke("org", { action: { do: "list" } }).then((l) => {
         orgs = l.filter((o) => !o.error && o.sections?.includes("photos"));
-        share.hidden = !orgs.length;
+        shares();
       }, () => {}); // no organisation to share with: nothing is offered
       tools = el("div", { className: "ph-head ph-album-bar" }, back, el("span", { className: "grow" }),
         button("Add photos", drawPick, { icon: "plus" }),
@@ -379,7 +388,7 @@ export const photoAlbum = {
           else if (v === "download") download(entries.map((e) => e.id));
           else remove();
         } }));
-      main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
+      main.replaceChildren(tools, head, asks, el("div", { className: "ph-order" }, sort), grid);
     }
 
     const phone = () => Boolean(status?.canScan);
@@ -396,7 +405,7 @@ export const photoAlbum = {
     // Shared from here: the album moves to the family's or organisation's,
     // and only once every photo is in it is the person's own one deleted
     let theirs = null;
-    function shareAlbum(orgs) {
+    function shareAlbum(orgs, links) {
       const to = async (org) => {
         p2.close();
         try {
@@ -415,7 +424,8 @@ export const photoAlbum = {
         } catch (e) { fail(e); }
       };
       const p2 = popup({ title: "Share with", className: "small",
-        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) }))) });
+        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) })),
+          links ? el("c-button", { label: "Anyone with a link", icon: "link", variant: "quiet", full: true, onclick: () => { p2.close(); copyLink([`album/${id}`]); } }) : null) });
     }
 
     // By hand: a photo is dragged where it goes (a held finger on a phone)

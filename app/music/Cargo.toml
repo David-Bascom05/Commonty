@@ -44,6 +44,7 @@ windows = { version = "0.62", features = ["Foundation", "Media", "Media_Playback
 zbus = { version = "5", default-features = false, features = ["p2p"] }
 
 [dev-dependencies]
+commonty-app-org = { path = "../org", features = ["testing"] }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-authn = { path = "../authn" }
 commonty-app-keystore = { path = "../keystore" }

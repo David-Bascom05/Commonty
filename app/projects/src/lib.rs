@@ -18,7 +18,7 @@ use commonty_projects::store::{peer_of, Access, Person};
 use commonty_projects::Workspace;
 use commonty_storage::VersionId;
 use log::{Name, Part, SavedLog};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use together::{Known, Seats, Theirs};
@@ -72,6 +72,8 @@ struct Open {
     seats: BTreeMap<String, Arc<Seats>>,
     // the day and the teams' state that what is due was last looked at
     due_seen: Option<(commonty_projects::date::Date, u64)>,
+    // a thread waits for the next reminder
+    waiting: bool,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
@@ -195,7 +197,8 @@ fn parts(device: &Device, name: &Name) -> Result<(Vec<Part>, Option<Stamp>), Str
 fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
     let device = sitting.device();
     loop {
-        let (turn, known, first, stale) = sitting.memory(|o: &mut Open| (o.turn, o.read.clone(), o.ws.is_none(), std::mem::take(&mut o.stale))).ok_or("locked")?;
+        let held = |o: &Open| o.ws.iter().flat_map(|w| &w.teams).map(|e| e.team.id.clone()).collect::<BTreeSet<_>>();
+        let (turn, known, first, stale, held) = sitting.memory(|o: &mut Open| (o.turn, o.read.clone(), o.ws.is_none(), std::mem::take(&mut o.stale), held(o))).ok_or("locked")?;
         if !first && !stale {
             return Ok(());
         }
@@ -203,10 +206,12 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
             let (me, mut files) = files(device)?;
             let shared = Known::read(device);
             files.extend(shared.theirs().map(|(n, f)| (n, Read::Theirs(f.clone()))));
+            // a team in the list and not open yet: every file of it
+            let unopened = |n: &Name| n.shared && !held.contains(&n.team) && shared.seats(&n.team).is_some();
             let mut new = vec![];
             for (name, versions) in &files {
                 // this device's own are in memory since it read or wrote them
-                if first || (known.get(name) != Some(versions) && name.peer != peer_of(&me, &name.team)) {
+                if first || unopened(name) || (known.get(name) != Some(versions) && name.peer != peer_of(&me, &name.team)) {
                     match versions {
                         Read::Own(_) => new.push((name.clone(), parts(device, name)?)),
                         // what another person wrote hides nothing of anyone else's
@@ -395,6 +400,22 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
             carry(device);
             return Ok(got);
         }
+        // (one still open here is in the list as the person sees it)
+        Some("aside") => {
+            let held = with(device, &who(device)?, |w| w.teams.iter().map(|e| e.team.id.clone()).collect::<BTreeSet<_>>())?;
+            let all = together::aside::all(device)?.into_iter().filter(|a| !held.contains(&a.team));
+            return Ok(json!({ "teams": all.map(|a| json!({ "id": a.team, "name": a.name, "space": a.space })).collect::<Vec<_>>() }));
+        }
+        Some("putBack") => {
+            let who = who(device)?;
+            together::aside::put_back(device, &who, action["team"].as_str().unwrap_or(""))?;
+            if let Some(s) = device.this_sitting() {
+                let _ = s.memory(|o: &mut Open| o.stale = true);
+                catch_up(&s, &who);
+            }
+            carry(device);
+            return Ok(json!({}));
+        }
         _ => {}
     }
     let who = who(device)?;
@@ -410,6 +431,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
             carry(device);
         }
         beside::after(device, action);
+        if action["do"] == "remind" {
+            tell::wait(device);
+        }
         return done.0;
     };
     let (me, seats) = together::begin(device, &who, space)?;

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod both;
-pub use both::Write;
+pub use both::{Stamp, Write};
 mod undo;
 pub use undo::{Tracked, Undone, MAX_STEPS};
 
@@ -41,7 +41,7 @@ fn corrupt<E: std::fmt::Debug>(e: E) -> Error {
 
 // marks that grow when typing at their end; the rest stay put
 pub const GROWING: &[&str] = &["bold", "italic", "underline", "strike", "color", "highlight"];
-pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment", "emoji"];
+pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "pageline", "comment", "emoji"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Span {
@@ -415,6 +415,14 @@ impl Doc {
         // (a time is in seconds: of two devices' changes in one, the one that knew of the other came after it)
         out.sort_by_key(|(lamport, v)| std::cmp::Reverse((v.at, *lamport, v.counter)));
         Ok(out.into_iter().map(|(_, v)| v).collect())
+    }
+
+    /// The last change, and when the first was made: read off the ends, not all between
+    pub fn ends(&self) -> Option<(Version, i64)> {
+        self.commit();
+        let last = self.doc.oplog_frontiers().iter().filter_map(|i| self.doc.get_change(i).map(|c| (c.timestamp, c.lamport, i))).max_by_key(|(at, l, i)| (*at, *l, i.peer))?;
+        let first = self.doc.oplog_vv().keys().filter_map(|peer| self.doc.get_change(loro::ID::new(*peer, 0))).map(|c| c.timestamp).min()?;
+        Some((Version { peer: last.2.peer, counter: last.2.counter, at: last.0 }, first))
     }
 
     /// Of `all` (from `history`), the places right before several lines were taken
@@ -1102,7 +1110,7 @@ impl Doc {
     // ----- comments and the inbox: plain maps and lists of entries -----
 
     pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error> {
-        if !["threads", "entries", "meta", "emoji"].contains(&map) {
+        if !["threads", "entries", "reactions", "meta", "emoji"].contains(&map) {
             return Err(Error::Refused(map.into()));
         }
         self.doc.get_map(map).insert(key, json_to_loro(v)).map_err(corrupt)?;

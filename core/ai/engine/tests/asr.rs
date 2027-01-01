@@ -175,14 +175,21 @@ fn slowness(threads: u32) -> f32 {
     t.elapsed().as_secs_f32() / 0.2
 }
 
+/// So much slower than idle is no longer idle
+const IDLE: f32 = 1.25;
+
 /// The 11 s recording three times, as if never heard before, by so many threads: (seconds, how much slower than idle the machine was
-/// before and after, the lesser and the greater)
-fn timed(threads: u32) -> Vec<(f32, f32, f32)> {
+/// before and after, the lesser and the greater). `busy`: a run is not begun where the machine is that much slower already
+fn timed(threads: u32, busy: f32) -> Vec<(f32, f32, f32)> {
     let g = loaded(threads);
     let pcm = jfk();
     hear(&g, &pcm, &[], &[]); // the first run pays for graphs and caches
     let mut before = slowness(threads);
-    let runs = (0..3).map(|_| {
+    let runs = (0..3).filter_map(|_| {
+        if before >= busy {
+            before = slowness(threads);
+            return None;
+        }
         g.clear(0).unwrap();
         let t = Instant::now();
         let got = hear(&g, &pcm, &[], &[]);
@@ -192,7 +199,7 @@ fn timed(threads: u32) -> Vec<(f32, f32, f32)> {
         let run = (took, before.min(after), before.max(after));
         before = after;
         println!("the 11 s recording, {threads} threads: {took:.2} s, the machine {:.1} to {:.1} times slower than idle", run.1, run.2);
-        run
+        Some(run)
     });
     runs.collect()
 }
@@ -209,10 +216,10 @@ fn timed(threads: u32) -> Vec<(f32, f32, f32)> {
 fn the_11_second_recording_is_recognised_on_the_processor_within_its_budget() {
     let budget: f32 = std::env::var("COMMONTY_ASR_BUDGET_S").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
     let least = |all: Vec<f32>| all.into_iter().reduce(f32::min);
-    if let Some(best) = least(timed(4).iter().filter(|r| r.2 < 1.25).map(|r| r.0).collect()) {
+    if let Some(best) = least(timed(4, IDLE).iter().filter(|r| r.2 < IDLE).map(|r| r.0).collect()) {
         assert!(best <= budget, "four threads took {best:.2} s for the 11 s recording on an idle machine, over the budget of {budget:.1} s");
     }
-    let (best, budget) = (least(timed(1).iter().map(|r| r.0 / r.1.clamp(1.0, 4.0)).collect()).unwrap(), budget * 20.0 / 6.0);
+    let (best, budget) = (least(timed(1, f32::MAX).iter().map(|r| r.0 / r.1.clamp(1.0, 4.0)).collect()).unwrap(), budget * 20.0 / 6.0);
     assert!(best <= budget, "one thread took {best:.2} s for the 11 s recording, over its budget of {budget:.1} s");
 }
 
