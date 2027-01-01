@@ -84,6 +84,37 @@ fn only_what_a_person_chose_goes_into_the_family_library_and_what_comes_out_stay
     assert_ne!(ravis, last);
 }
 
+// However a photo is hidden, one or twenty, here or elsewhere, by the person or
+// a program: the family library lets go of it by itself, and nothing this
+// device keeps of that library names it
+#[test]
+fn a_photo_hidden_in_any_way_leaves_the_family_library() {
+    use crate::photos_after::tests::{ids, nowhere, HIDES};
+    let (w, ann, _ravi) = Family::new();
+    let album = ann.photos(&json!({ "do": "sharedFamily", "org": w.family })).unwrap()["album"].as_str().unwrap().to_string();
+    let there = || -> Vec<Value> {
+        let v = ann.photos(&json!({ "do": "sharedFamilySync", "org": w.family })).unwrap();
+        v["entries"].as_array().unwrap().iter().map(|e| e["id"].clone()).collect()
+    };
+    ann.sync_now().unwrap().unwrap();
+    for (n, (way, hide)) in HIDES.iter().enumerate() {
+        let of: Vec<Value> = (0..3).map(|i| {
+            let n = (n * 3 + i) as u8;
+            ann.photos_add(vec![(format!("{n}.jpg"), jpeg(40 + n), 1_750_000_000 + i64::from(n))]).unwrap()[0]["id"].clone()
+        }).collect();
+        ann.photos(&json!({ "do": "sharedAdd", "album": album, "ids": of })).unwrap();
+        assert!(of.iter().all(|i| there().contains(i)), "{way}");
+        hide(&ann, &of[..2]);
+        let start = Instant::now();
+        while there().iter().any(|i| of[..2].contains(i)) {
+            assert!(start.elapsed() < Duration::from_secs(30), "hidden by {way}, and in the family library");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(there().contains(&of[2]), "{way}: the others stay");
+        nowhere(&ann, &ids(&of[..2]), way);
+    }
+}
+
 // A copy for the library alone: the app ended before it was marked, nobody
 // asked about a family library, and its original is deleted for good. And asking
 // what would go in decides nothing about a photo that is no copy

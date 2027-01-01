@@ -31,6 +31,12 @@ pub(crate) fn copy(device: &Device, of: &[u8; 32], recipe: &Recipe, albums: &[St
     Ok(said)
 }
 
+/// After photos were deleted for good, by another device too
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    if a.now == crate::photos_after::Now::Gone { alone(a.device); }
+    Ok(())
+}
+
 /// Whether an edit of this photo is saved as a new one: always, but for a copy
 /// in no album, which is changed itself. What is in an album stays as it is.
 pub(crate) fn anew(lib: &commonty_photos_store::Photos, of: &commonty_photos_core::library::Item) -> bool {

@@ -1,67 +1,93 @@
 // Putting photos in albums from anywhere (photos.md, A person's own
-// albums): the list to choose one from, selecting in the timeline, and
-// dragging onto an album
+// albums): the list to choose one from, and the strip to drop them on
 "use strict";
 
 import "../../kit/button.js";
 import "../../kit/field.js";
 import "./parts.js";
-import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, toast, fail } from "../../app.js";
-import { month, saidUnkept } from "./photos.js";
+import { saidUnkept, noted, thumb, ownThumbs, sharedThumbs, tileUrl, sharedTile } from "./photos.js";
 import { spaceList } from "../../space.js";
 
 const ask = (action) => invoke("photos", { action });
 export const UNTITLED = "New album";
 export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// the libraries of the person's families, their albums and the shared ones, as targets
+// Where photos can be put: the libraries of the person's families, which
+// stand apart, then their albums and the shared ones. Each with its cover
 async function targets() {
   const [mine, shared, libraries] = await Promise.all([ask({ do: "albums" }), ask({ do: "sharedList" }).catch(() => []), // no box in reach: your own albums are still offered
     Promise.all(spaceList().filter((s) => s.id && s.sections.includes("photos")).map((s) =>
-      ask({ do: "sharedFamily", org: s.id }).then((l) => (l.view?.canAdd === false ? null : { key: l.album, name: `${s.title} library`, own: false }), () => null)))]); // a library this device cannot say anything of is not offered
-  return [...libraries.filter(Boolean), ...mine.map((a) => ({ key: a.id, name: a.name, own: true })),
-    ...shared.filter((a) => !a.family).map((a) => ({ key: a.album, name: a.name, own: false }))];
+      ask({ do: "sharedFamily", org: s.id }).then((l) => (l.view?.canAdd === false ? null : { key: l.album, name: s.title, family: true, count: l.view?.entries?.length, cover: l.view?.entries?.[0]?.id, tile: l.view?.entries?.[0]?.tile }), () => null)))]); // a library this device cannot say anything of is not offered
+  noted(mine.filter((a) => a.cover).map((a) => ({ id: a.cover, edit: a.edit })));
+  return [...libraries.filter(Boolean), ...mine.map((a) => ({ key: a.id, name: a.name, own: true, count: a.count, cover: a.cover })),
+    ...shared.filter((a) => !a.family).map((a) => ({ key: a.album, name: a.name, count: a.count, cover: a.cover, tile: a.coverTile }))];
+}
+function coverOf(a) {
+  const box = el("span", { className: "ph-to-cover" }, a.cover ? null : icon(a.family ? "team" : "photos", 20));
+  if (a.cover) thumb(a.own ? ownThumbs : sharedThumbs, a.own ? tileUrl(a.cover) : sharedTile(a.key, a.cover, a.tile)).then((img) => { if (img) box.replaceChildren(img.isConnected ? img.cloneNode() : img); });
+  return box;
 }
 
 // All of them into the shared album, each as it is seen here: an edited one is
 // drawn with its edit by the device. The album as it is then
 export async function addShared(album, ids) {
   let said;
+  const copies = [];
   for (let i = 0; i < ids.length; i += 1000) {
     said = await ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000) });
+    copies.push(...(said?.copies ?? []));
     saidUnkept(said);
   }
-  return said;
+  return { ...said, copies };
 }
 
-// `to` null makes a new album
+// Put in an album and said, with Undo for just the photos it had not before.
+// `to` null makes a new one. False when the person said no
 export async function addTo(to, ids, name = UNTITLED) {
-  if (!to) {
+  const made = !to;
+  if (made) {
     to = { key: newId(), name: name || UNTITLED, own: true };
     await ask({ do: "albumNew", album: to.key, name: to.name });
   }
+  const had = new Set(made ? [] : to.own ? (await ask({ do: "albums" })).find((a) => a.id === to.key)?.items : (await ask({ do: "sharedOpen", album: to.key }))?.entries?.map((e) => e.id));
   if (to.own) for (let i = 0; i < ids.length; i += 1000) await ask({ do: "albumAdd", album: to.key, ids: ids.slice(i, i + 1000) });
-  else await addShared(to.key, ids);
-  toast(`Added to ${to.name}`);
+  // (an edited one is there as the picture drawn of it, which has an id of its own)
+  const drawn = new Map(to.own ? [] : (await addShared(to.key, ids)).copies.map((c) => [c.copy, c]));
+  const added = ids.map((i) => drawn.get(i)?.id ?? i).filter((i) => !had.has(i));
+  if (!added.length) { toast(`Already in ${to.name}`); return true; }
+  toast(`Added to ${to.name}`, "", async () => {
+    try {
+      for (let i = 0; i < added.length; i += 1000) await ask({ do: to.own ? "albumRemove" : "sharedRemove", album: to.key, ids: added.slice(i, i + 1000) });
+      // one made for them goes too, if nothing else was done to it
+      if (made) await ask({ do: "albumDiscard", album: to.key, name: to.name });
+      toast(`Taken out of ${to.name}`);
+    } catch (e) { fail(e); }
+  });
   return true;
 }
 
 export function chooseAlbum(ids, done) {
-  let all = [];
+  let all = [], busy = false;
   const list = el("div", { className: "ph-choose" });
   const search = el("c-field", { label: "Search or name a new album" });
   const put = async (to) => {
+    if (busy) return;
+    busy = true;
     try { if (await addTo(to, ids, search.value.trim())) { p.close(); done(); } } catch (e) { fail(e); }
+    busy = false;
   };
+  const row = (a) => el("button", { type: "button", className: "ph-to", onclick: () => put(a) }, // a cover, a name and a count: the kit has no such row
+    coverOf(a), el("span", { className: "name", text: a.name }), el("span", { className: "n", text: a.count?.toLocaleString() ?? "" }));
   const draw = () => {
-    const typed = search.value.trim().toLowerCase();
-    list.replaceChildren(
-      el("c-button", { label: "New album", icon: "plus", variant: "secondary", full: true, onclick: () => put(null) }),
-      ...all.filter((a) => a.name.toLowerCase().includes(typed)).map((a) =>
-        el("c-button", { label: a.name, variant: "quiet", full: true, icon: a.own ? "photos" : "team", onclick: () => put(a) })));
+    const typed = search.value.trim(), low = typed.toLowerCase();
+    const found = all.filter((a) => a.name.toLowerCase().includes(low));
+    const family = found.filter((a) => a.family), rest = found.filter((a) => !a.family);
+    const make = typed && !all.some((a) => a.name.toLowerCase() === low) ? `Create “${typed}”` : "New album";
+    list.replaceChildren(el("c-button", { label: make, icon: "plus", variant: "secondary", full: true, onclick: () => put(null) }),
+      ...family.map(row), ...(family.length && rest.length ? [el("hr")] : []), ...rest.map(row));
   };
   search.addEventListener("input", draw);
   const p = popup({ title: "Add to album", className: "small", body: el("div", { className: "ph-choose-body" }, search, list) });
@@ -76,10 +102,10 @@ export function edgeScroll(box, y) {
 }
 
 // the albums shown while photos are dragged; returns what was dropped on
-function dropStrip() {
+export function dropStrip() {
   const strip = el("div", { className: "ph-drop" });
   const chip = (to, text) => {
-    const c = el("div", { className: "ph-drop-to" }, icon(to ? "photos" : "plus", 16), el("span", { text }));
+    const c = el("div", { className: "ph-drop-to" }, to ? coverOf(to) : icon("plus", 16), el("span", { text }));
     c.to = to;
     return c;
   };
@@ -96,130 +122,5 @@ function dropStrip() {
       for (const c of strip.children) c.classList.toggle("over", c === over);
     },
     end() { strip.remove(); count.remove(); return over; },
-  };
-}
-
-// Selecting in the timeline: a click takes a photo, shift a run from the
-// last, a drag paints; a held finger starts it on a phone. Picked photos,
-// or one dragged while not selecting, can be dropped on an album
-export function librarySelect({ scroller, head, view, months }) {
-  const chosen = new Set();
-  let on = false, last = null, press = null, hold = 0, strip = null, swallow = false, asked = 0;
-  const tiles = () => scroller.querySelectorAll(".ph-tile");
-  const count = el("h2");
-  const add = el("c-button", { label: "Add to album", size: "small", onclick: () => chooseAlbum([...chosen], () => start(false)) });
-  const bar = el("div", { className: "ph-head ph-pick-bar", hidden: true },
-    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), add);
-  const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
-  head.after(bar);
-  const mark = (t) => {
-    const picked = chosen.has(t.dataset.id);
-    t.classList.toggle("picked", picked);
-    if (on) t.ariaPressed = String(picked); else t.removeAttribute("aria-pressed");
-  };
-  function show() {
-    for (const t of tiles()) mark(t);
-    count.textContent = `${chosen.size} selected`;
-    add.disabled = !chosen.size;
-  }
-  function start(want) {
-    on = want;
-    if (!on) { chosen.clear(); last = null; asked++; }
-    scroller.classList.toggle("ph-selecting", on);
-    head.hidden = on;
-    bar.hidden = !on;
-    show();
-  }
-  // every id from one tile to another, months not on screen included
-  async function between(a, b) {
-    const all = months();
-    const [x, y] = [all.findIndex((m) => m.month === a.month), all.findIndex((m) => m.month === b.month)].sort((p, q) => p - q);
-    const ids = [];
-    for (const m of all.slice(x, y + 1)) ids.push(...(await month(view, m.month, m.count)).map((e) => e.id));
-    const [i, j] = [ids.indexOf(a.id), ids.indexOf(b.id)].sort((p, q) => p - q);
-    return i < 0 ? [] : ids.slice(i, j + 1);
-  }
-  async function run(from, to, take, before) {
-    const n = ++asked;
-    const ids = await between(from, to);
-    if (n !== asked) return;
-    chosen.clear();
-    for (const id of before) chosen.add(id);
-    for (const id of ids) if (take) chosen.add(id); else chosen.delete(id);
-    show();
-  }
-  const at = (t) => ({ id: t.dataset.id, month: Number(t.dataset.month) });
-  const under = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest(".ph-tile");
-
-  scroller.addEventListener("pointerdown", (e) => {
-    const t = e.target.closest(".ph-tile");
-    swallow = false;
-    if (!t || e.button !== 0 || e.shiftKey) return;
-    press = { from: at(t), x: e.clientX, y: e.clientY, touch: e.pointerType !== "mouse", paint: null, carry: null };
-    if (press.touch) hold = setTimeout(() => {
-      if (!press) return;
-      if (!on) start(true);
-      press.paint = { before: new Set(chosen), take: !chosen.has(press.from.id) };
-      swallow = true;
-      run(press.from, press.from, press.paint.take, press.paint.before);
-    }, 350);
-  });
-  const move = (e) => {
-    if (!press) return;
-    const far = Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8;
-    if (!press.paint && !press.carry) {
-      if (!far) return;
-      if (press.touch) { clearTimeout(hold); press = null; return; }
-      if (on && !chosen.has(press.from.id)) press.paint = { before: new Set(chosen), take: true };
-      else {
-        press.carry = on ? [...chosen] : [press.from.id];
-        strip = dropStrip();
-      }
-      swallow = true;
-    }
-    if (press.carry) return strip.move(e, press.carry.length);
-    edgeScroll(scroller, e.clientY);
-    const t = under(e);
-    if (t) { last = at(t); run(press.from, last, press.paint.take, press.paint.before); }
-  };
-  const end = (e) => {
-    clearTimeout(hold);
-    const was = press;
-    press = null;
-    if (!strip) return;
-    const over = strip.end();
-    strip = null;
-    if (over && e.type === "pointerup") addTo(over.to, was.carry).then((all) => { if (all) start(false); }, fail);
-  };
-  document.addEventListener("pointermove", move);
-  document.addEventListener("pointerup", end);
-  document.addEventListener("pointercancel", end);
-  scroller.addEventListener("touchmove", (e) => { if (press?.paint) e.preventDefault(); }, { passive: false });
-  scroller.addEventListener("dragstart", (e) => e.preventDefault());
-
-  return {
-    button: toggle,
-    // a tile as it comes into the page
-    tile(t, m) { t.dataset.month = String(m); mark(t); },
-    // true when the click was for selecting, not for opening the photo
-    click(t, e) {
-      if (swallow) { swallow = false; return true; }
-      if (!on && !e.shiftKey && !e.ctrlKey && !e.metaKey) return false;
-      const now = at(t);
-      if (!on) start(true);
-      if (e.shiftKey && last) run(last, now, true, new Set(chosen));
-      else if (chosen.has(now.id)) chosen.delete(now.id);
-      else chosen.add(now.id);
-      last = now;
-      show();
-      return true;
-    },
-    leave() {
-      clearTimeout(hold);
-      strip?.end();
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", end);
-      document.removeEventListener("pointercancel", end);
-    },
   };
 }
