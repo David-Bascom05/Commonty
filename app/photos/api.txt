@@ -240,6 +240,10 @@ crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool
 crate::photos_collage: pub fn sizes() -> Value
 crate::photos_collage: pub fn templates() -> Value
 crate::photos_collage: pub struct From<'a>
+crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, kind: &str, page: Option<u64>, taken: &mut dyn FnMut() -> Result<(), String>) -> Result<(String, Vec<u8>), String>
+crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
+crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
+crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe

@@ -428,6 +428,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "earlier", "compare", "settle", "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
             "sharedMove", "sharedPlaces", "sharedRefresh", "sharedNew", "sharedPeople", "sharedInvite", "sharedUninvite",
+            "collages", "collageParts", "collagesWith", "collageNew", "collageOpen", "collageChange", "collageSave", "collageShow", "collageRemove", "collageGround", "collagePhoto", "collagePiece", "collagePreview",
+            "stickers", "stickerKeep", "stickerForget", "stickerStyle",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
             "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear", "copy", "checks", "leaks",
         ]),
