@@ -10,7 +10,9 @@ rust-version.workspace = true
 commonty-photos-core = { path = "../core" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 jpeg-encoder = "0.7"
+jxl-oxide = "0.12"
 moxcms = "0.8"
 png = "0.18"
 # LGPL-2.1, used under its section 3 as GPL-3.0; a release is read before it is taken
 rawler = { version = "=0.9.0", default-features = false, features = ["crx"] }
+tiff = "0.11"

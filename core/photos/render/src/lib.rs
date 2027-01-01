@@ -74,6 +74,12 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
+        // upright as they are opened
+        Kind::Tiff | Kind::Jxl => {
+            let photo = commonty_photos_types::open(original)?;
+            let (w, h) = photo.size();
+            renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
+        }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
@@ -86,7 +92,10 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
 /// to 8): a raw file's preview, read on its own (`raw::previews`), with
 /// the raw's orientation.
 pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String> {
-    let img = upright(decode(source)?, orientation).into_rgb8();
+    renditions(upright(decode(source)?, orientation).into_rgb8())
+}
+
+fn renditions(img: RgbImage) -> Result<Renditions, String> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 { return Err("an empty picture".into()); }
     let long = Size::Screen.pixels();

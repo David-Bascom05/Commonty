@@ -185,3 +185,33 @@ impl Dng {
         b
     }
 }
+
+/// A TIFF of one strip: its tags (number, kind, values), and its data
+#[allow(dead_code)]
+pub fn tiff(tags: &[(u16, u16, Vec<u32>)], data: &[u8]) -> Vec<u8> {
+    let size = |kind: u16| if kind == 3 { 2 } else if kind == 1 { 1 } else { 4 };
+    let mut all = tags.to_vec();
+    all.extend([(273, 4, vec![8]), (279, 4, vec![data.len() as u32])]);
+    all.sort_by_key(|t| t.0);
+    let first = (8 + data.len()).next_multiple_of(2);
+    let mut beyond = first + 2 + all.len() * 12 + 4;
+    let mut out = [&b"II*\0"[..], &(first as u32).to_le_bytes(), data].concat();
+    out.resize(first, 0);
+    out.extend((all.len() as u16).to_le_bytes());
+    let mut rest = Vec::new();
+    for (tag, kind, values) in &all {
+        let mut v: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()[..size(*kind)].to_vec()).collect();
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend((values.len() as u32).to_le_bytes());
+        if v.len() <= 4 { v.resize(4, 0); out.extend(v); } else { out.extend((beyond as u32).to_le_bytes()); beyond += v.len(); rest.extend(v); }
+    }
+    out.extend([0; 4]);
+    out.extend(rest);
+    out
+}
+/// A TIFF's tags for its size, bits, colours and numbers a pixel
+#[allow(dead_code)]
+pub fn sized(w: u32, h: u32, bits: u32, photometric: u32, n: u32) -> Vec<(u16, u16, Vec<u32>)> {
+    vec![(256, 4, vec![w]), (257, 4, vec![h]), (258, 3, vec![bits; n as usize]), (259, 3, vec![1]), (262, 3, vec![photometric]), (277, 3, vec![n]), (278, 4, vec![h])]
+}

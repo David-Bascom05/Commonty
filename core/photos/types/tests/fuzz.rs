@@ -65,6 +65,28 @@ fn damaged_files() {
     run("files", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
 }
 
+#[test]
+fn damaged_tiffs() {
+    let light = open(&png(picture(), None)).unwrap().light();
+    let mut files = vec![
+        commonty_photos_types::write(&light, Space::DisplayP3, Format::Tiff).unwrap(),
+        tiff(&sized(48, 32, 1, 0, 1), &[0x5a; 6 * 32]), tiff(&sized(48, 32, 16, 5, 4), &[0x5a; 48 * 32 * 8]),
+    ];
+    files.extend([&include_bytes!("files/zip16-tiles.tif")[..], include_bytes!("files/planes.tif"), include_bytes!("files/jpeg.tif"),
+        include_bytes!("files/big.tif"), include_bytes!("files/lzw.tif")].map(<[u8]>::to_vec));
+    let mut float = sized(48, 32, 32, 2, 3);
+    float.push((339, 3, vec![3; 3]));
+    files.push(tiff(&float, &[0x3e; 48 * 32 * 12]));
+    run("TIFFs", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
+}
+
+#[test]
+fn damaged_jpeg_xls() {
+    let files = [&include_bytes!("files/lossless.jxl")[..], include_bytes!("files/p3-lossy.jxl"), include_bytes!("files/pq-lossy.jxl"),
+        include_bytes!("files/alpha.jxl"), include_bytes!("files/layers.jxl")].map(<[u8]>::to_vec);
+    run("JPEG XLs", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
+}
+
 // a raw file's own data is large and its head small: the head is what is
 // damaged, mostly
 #[test]

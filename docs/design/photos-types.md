@@ -52,3 +52,35 @@ sensor takes the longest to work out.
 
 Open: a developed photo has less contrast than the camera's picture, as it has no
 curve; a limit on time and memory by the system, as it runs in the app itself.
+
+## TIFF
+
+`core/photos/types/src/tiff.rs`, by the tiff crate. The first picture of a file: 1
+to 16 bits or floats, LZW, deflate, PackBits, fax or JPEG, strips or tiles, colours
+together or a plane each, by a palette, in YCbCr or in inks, and the newer kind for
+large files. Floats without a profile are light, and keep what is brighter than
+white. `write` makes one of 16 bits a colour with its profile, deflated.
+
+A camera's raw file is a TIFF too. `raw::plain_tiff` tells them apart by the first
+directory: a raw file's is a small preview, or names a sensor's packing or colours;
+when in doubt it is a raw file. The files of the 12 cameras tried all stay raw.
+
+A TIFF past 48 MB, as most of 16 bits are, is read whole for its tile up to 512 MB.
+
+Open: the colours CIELab; inks by their profile (they are turned into colours the
+plain way); pages after the first.
+
+## JPEG XL
+
+`core/photos/types/src/jxl.rs`, by jxl-oxide. It is read in its own colours, HDR
+too (PQ and HLG, white at 203 candela). A photo packed with loss is stored as light
+by eye (XYB), and the library cuts that to sRGB on its way to any wider space, so
+its XYB is taken as it is and turned into light here; the tests hold it to the
+colours libjxl was given. A file can lay many pictures on one another before the
+first is shown, which is time without size, so those are counted.
+
+Open: writing one; its HDR when the file is plain light.
+
+Tests for both: `tests/more.rs`, with files of libtiff and libjxl;
+`a_size_past_the_limit_is_refused_before_it_is_read`,
+`many_layers_are_work_and_have_a_limit`, `damaged_tiffs`, `damaged_jpeg_xls`.
