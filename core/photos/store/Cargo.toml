@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 commonty-photos-core = { path = "../core" }
 commonty-ai-reading = { path = "../../ai/reading" }
+commonty-photos-people = { path = "../people" }
 commonty-photos-codecs = { path = "../codecs" }
 commonty-photos-collage = { path = "../collage" }
 commonty-photos-pieces = { path = "../pieces" }
@@ -16,6 +17,7 @@ commonty-photos-render = { path = "../render" }
 commonty-storage-media = { path = "../../storage/media" }
 commonty-storage = { path = "../../storage/store" }
 hex = "0.4"
+base64 = "0.22"
 blake3 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

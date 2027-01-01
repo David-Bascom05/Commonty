@@ -700,7 +700,7 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "site": q.site(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "people": photos && device.photos_has_people(),
                     "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing

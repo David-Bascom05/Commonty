@@ -89,7 +89,7 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     assert_eq!(stored(), Vec::<String>::new(), "finding stores nothing");
 
     // a program given some albums learns nothing of a photo outside them
-    let elsewhere = Grant { write: true, edit: true, albums: Some(vec!["ab".repeat(16)]) };
+    let elsewhere = Grant { write: true, edit: true, albums: Some(vec!["ab".repeat(16)]), people: false };
     let outside = d.photos_agent(parse(&serde_json::to_vec(&json!({ "do": "photos.faces", "id": id })).unwrap()).unwrap(), "test", &elsewhere, None, &mut |_| Ok(true));
     assert!(outside.is_err_and(|e| e.contains("no such photo")));
 

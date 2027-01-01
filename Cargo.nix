@@ -9279,6 +9279,10 @@ rec {
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
           }
           {
+            name = "commonty-ai-faces";
+            packageId = "commonty-ai-faces";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -9322,6 +9326,10 @@ rec {
           {
             name = "commonty-photos-portrait";
             packageId = "commonty-photos-portrait";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";
@@ -13277,6 +13285,10 @@ rec {
         libName = "commonty_photos_store";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -13299,6 +13311,10 @@ rec {
           {
             name = "commonty-photos-pieces";
             packageId = "commonty-photos-pieces";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";

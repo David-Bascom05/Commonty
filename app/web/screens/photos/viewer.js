@@ -19,6 +19,7 @@ import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { closes, opens, tileAt } from "./grow.js";
 import { along } from "./along.js";
+import { peopleIn } from "./people.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
@@ -286,7 +287,7 @@ export const photo = {
       below?.leave();
       below = rows(d, one());
       info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        below.el));
+        p.readOnly || d.hidden ? null : peopleIn(e.id), below.el));
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });

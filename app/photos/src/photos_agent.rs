@@ -252,6 +252,10 @@ fn many(device: &Device, p: &commonty_photos_store::Shared, grant: &Grant, e: &c
     Ok(json!({ "copies": copies, "failed": failed }))
 }
 
+fn people_ok(grant: &Grant) -> Result<(), String> {
+    if grant.people { Ok(()) } else { Err("this program was not given the names of people".into()) }
+}
+
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
@@ -279,8 +283,8 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, 
     // of the albums this program was given, and of no other
     let given: Vec<_> = albums.iter().filter(|(k, ..)| grant.albums.as_ref().is_none_or(|l| l.contains(k))).cloned().collect();
     let of = crate::photos_search::albums_of(&given);
-    let query = text.map(|t| crate::photos_search::Query::of(t, crate::photos::search_now(lib, None)));
-    let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds_or(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), |w| read(i, w)));
+    let query = text.map(|t| crate::photos_search::Query::of(t, crate::photos::search_now(lib, None)).names(grant.people));
+    let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds_or(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), &[], |w| read(i, w)));
     let mut out: Vec<Item> = lib.library().items.values()
         .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
@@ -299,6 +303,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, 
 /// What photos_agent.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosAgentExt {
     fn photos_album_names(&self) -> Vec<Value>;
+    fn photos_has_people(&self) -> bool;
     fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
         confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
     fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
@@ -313,6 +318,9 @@ impl PhotosAgentExt for Device {
         let lib = p.read();
         lib.albums_shown(false).into_iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect()
     }
+
+    /// Whether there are names of people to give a program leave for
+    fn photos_has_people(&self) -> bool { crate::photos_switches::on(self, crate::photos_people::KEY) }
 
     /// A Photos request from a program, within `grant`; an import counted
     /// where Photos shows an import's progress
@@ -335,10 +343,13 @@ impl PhotosAgentExt for Device {
         let now = commonty_app_device::device::now() as i64;
         let adding = matches!(req, Request::PhotosAlbumAdd { .. });
         match req {
-            Request::PhotosList { view: v, album, from, to, text, kind, limit, after } => {
+            Request::PhotosList { view: v, album, from, to, text, kind, person, limit, after } => {
+                // (worked out before the library is held)
+                let theirs = person.map(|who| { people_ok(grant)?; crate::photos_people::photos_of(self, &who) }).transpose()?;
                 let words = crate::photos_words::open(self);
                 let lib = p.read();
-                let all = pick(&lib, grant, v.as_deref(), album.as_deref(), from, to, text.as_deref(), kind.as_deref(), &|i, w| crate::photos_words::says(&words.read(), i, w))?;
+                let mut all = pick(&lib, grant, v.as_deref(), album.as_deref(), from, to, text.as_deref(), kind.as_deref(), &|i, w| crate::photos_words::says(&words.read(), i, w))?;
+                all.retain(|i| theirs.as_ref().is_none_or(|t| t.contains(&hex::encode(i.id))));
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
                     None => 0,
@@ -349,7 +360,7 @@ impl PhotosAgentExt for Device {
                 Ok(Reply::Json(json!({ "photos": page, "more": all.len() > start + limit })))
             }
             Request::Find { .. } => {
-                let only = crate::photos_find::Photos { albums: grant.albums.clone() };
+                let only = crate::photos_find::Photos { albums: grant.albums.clone(), names: grant.people };
                 commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
             }
             Request::PhotosGet { id, what } => {
@@ -422,6 +433,16 @@ impl PhotosAgentExt for Device {
             }
             #[cfg(not(target_os = "android"))]
             Request::PhotosExportState => crate::photos_export::state_for_program(self).map(Reply::Json),
+            Request::PhotosPeople => {
+                people_ok(grant)?;
+                let named = crate::photos_people::all_names(self)?;
+                let lib = p.read();
+                let list: Vec<Value> = named.into_iter().filter_map(|(key, name, photos)| {
+                    let count = photos.iter().filter(|i| id_of(i).is_ok_and(|i| reached(&lib, grant, &i).is_some())).count();
+                    (count > 0).then(|| json!({ "id": key, "name": name, "count": count }))
+                }).collect();
+                Ok(Reply::Json(json!(list)))
+            }
             Request::PhotosAlbums => {
                 let lib = p.read();
                 let list: Vec<Value> = lib.albums_shown(false).into_iter()
@@ -631,7 +652,7 @@ mod tests {
         assert!(ask("a", &Grant::read_only(), Request::PhotosFavourite { ids: hex.clone(), on: false }).is_err());
         // archived, it is still a photo to a program, and it needs the right to sort
         assert!(ask("a", &Grant::read_only(), Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
-        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
+        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]), people: false }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).unwrap()["changed"], 1);
         let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
         assert_eq!((listed(None), listed(Some("timeline")), listed(Some("archive"))), (4, 3, 1));
@@ -641,7 +662,7 @@ mod tests {
         // another program, one the person trashed, and a grant of other albums
         assert!(ask("b", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..3].to_vec() }).is_err());
-        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]), people: false }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert!(ask("a", &Grant::read_only(), Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
         assert_eq!(trashed(), 3, "nothing was restored");
         assert_eq!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).unwrap()["changed"], 1);
@@ -664,7 +685,7 @@ mod tests {
             let req = serde_json::from_value::<Request>(json!({ "do": "photos.list", "text": text })).unwrap();
             match d.photos_agent(req, "a", grant, None, &mut |_| Ok(true)).unwrap() { Reply::Json(v) => v["photos"].as_array().unwrap().len(), _ => panic!() }
         };
-        let (all, some) = (Grant::all(), Grant { write: false, edit: false, albums: Some(vec!["a".repeat(32)]) });
+        let (all, some) = (Grant::all(), Grant { write: false, edit: false, albums: Some(vec!["a".repeat(32)]), people: false });
         // taken 2026-12-24
         for (text, n) in [("december 2026", 2), ("winter 2026", 2), ("summer", 0), ("surprise", 1), ("trip december", 1), ("1.jp", 1)] { assert_eq!(find(&all, text), n, "{text}"); }
         for (text, n) in [("december 2026", 1), ("trip", 1), ("surprise", 0)] { assert_eq!(find(&some, text), n, "{text}"); }

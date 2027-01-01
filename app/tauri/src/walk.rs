@@ -717,7 +717,7 @@ fn agent(action: &Value) -> Value {
             ph.0 = false;
             if action["allow"] == true {
                 ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true, edit: action["edit"] == true,
-                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
+                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), people: action["people"] == true });
             }
         }
         Some("answer") if AGENT_CARD.lock().is_ok_and(|mut c| c.take().is_some()) => {}
@@ -726,7 +726,7 @@ fn agent(action: &Value) -> Value {
         _ => {}
     }
     let question = if ph.0 {
-        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
+        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true, "people": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
     } else if AGENT_PIN.load(Ordering::SeqCst) {
         Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))

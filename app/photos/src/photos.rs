@@ -513,14 +513,16 @@ fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: boo
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
     let words = crate::photos_words::open(device);
+    let names = crate::photos_people::names(device);
     let lib = p.read();
     let words = words.read();
     let (albums, now) = (lib.albums_shown(false), search_now(&lib, today));
     let query = photos_search::Query::of(typed, now);
     let (of, towns) = (photos_search::albums_of(&albums), crate::towns::towns(device));
-    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
+    let who = |i: &commonty_photos_core::library::Item| names.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
+    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), who(i))).collect();
     let read = |i| { let words = &words; move |w: &str| crate::photos_words::says(words, i, w) };
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds_or(i, *town, albums, read(i)) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds_or(i, Some(&t.name), albums, read(i)))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums, who)| query.finds_or(i, *town, albums, who, read(i)) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds_or(i, Some(&t.name), albums, who, read(i)))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(days::order);
     let ids = Arc::new(entries.iter().map(|e| (days::stands(e), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
@@ -1055,6 +1057,7 @@ impl PhotosExt for Device {
             return crate::photos_crop::crop(action, &seen);
         }
         if what.starts_with("memor") { return crate::photos_memories::ask(self, action); }
+        if what.starts_with("people") || what.starts_with("person") { return crate::photos_people::ask(self, what, action); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         // the looks, this photo through each, and another's colours
         if what == "filters" { return crate::photos_filters::window(self, action, shown); }
@@ -1117,8 +1120,11 @@ impl PhotosExt for Device {
             if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); crate::photos_portrait::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
-        if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
-            let found = found(self, &p, typed, action["today"].as_i64(), what == "open")?;
+        // a search, or a person's photos
+        let of = action["view"].as_str();
+        let somebody = of.and_then(crate::photos_people::viewed);
+        if let (Some(typed), "open" | "month") = (of.and_then(photos_search::typed).or(somebody), what) {
+            let found = if somebody.is_some() { (crate::photos_people::found(self, typed)?, Vec::new()) } else { found(self, &p, typed, action["today"].as_i64(), what == "open")? };
             let lib = p.read();
             // one hidden or put in Trash since is not shown
             let month = |m: u32| found.0.iter().filter(|(of, _)| of.0 == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())

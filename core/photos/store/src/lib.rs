@@ -17,6 +17,7 @@
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
 //!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
 //!   photos/words/<month>   the text read in that month's photos (words.rs)
+//!   photos/people/, photos/faces/  who is in them (people.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/stickers        the person's own stickers and text styles (stickers.rs)
@@ -37,6 +38,7 @@ pub mod looked;
 pub mod marks;
 pub mod memories;
 pub mod news;
+pub mod people;
 pub mod pmtiles;
 pub mod shared;
 pub mod stickers;

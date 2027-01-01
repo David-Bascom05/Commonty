@@ -337,7 +337,7 @@ pub const COMMANDS: &[Command] = &[
     },
     // photos
     Command {
-        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites | --archived] [--limit <n>]", note: "", about: "Lists photos and videos, newest first, archived ones too.",
+        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites | --archived] [--person <id>] [--limit <n>]", note: "", about: "Lists photos and videos, newest first, archived ones too.",
         opts: &[
             opt("album", "<id>", "Only this album."),
             opt("from", "<date>", "Taken on this day or later, as YYYY-MM-DD."),
@@ -347,6 +347,7 @@ pub const COMMANDS: &[Command] = &[
             flag("videos", "Only videos."),
             flag("favourites", "Only favourites."),
             flag("archived", "Only archived ones."),
+            opt("person", "<id>", "Only those with this person, as `photos people` lists them."),
             opt("limit", "<n>", "At most this many. 100, unless you say."),
         ],
         does: Does::Reads, prints: "One a line: its id, when it was taken, `photo` or `video`, and its name. `(more: narrow it, or raise --limit)` on standard error when there are more.",
@@ -435,6 +436,7 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Changes, prints: "The sticker's name, for `edit --sticker` and for collages.",
     },
     Command { group: "photos", verb: "stickers", usage: "", note: "", about: "Lists the stickers for collages, yours too.", opts: &[], does: Does::Reads, prints: "One sticker a line: the name it has in a collage." },
+    Command { group: "photos", verb: "people", usage: "", note: "", about: "Lists the people you named in your photos. Only for a program you allowed the names of people.", opts: &[], does: Does::Reads, prints: "One person a line: their id, how many photos they are in, and their name." },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {

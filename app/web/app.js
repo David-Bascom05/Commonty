@@ -501,7 +501,7 @@ async function agentChanged() {
   if (q?.id !== asked?.id) renderAsk(q);
 }
 // Read, and add or edit with it; the whole library, or only the albums ticked
-function photoScope(albums) {
+function photoScope(albums, people) {
   const choice = (name, options) => el("div", { className: "ask-choice", role: "radiogroup" },
     ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
@@ -512,15 +512,16 @@ function photoScope(albums) {
     ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, edits, where, list);
+  const names = people ? el("c-check", { label: "Names of people" }) : null;
+  const node = el("div", { className: "ask-scope" }, how, edits, where, list, names);
   return {
     node,
     value() {
-      const write = how.querySelector("input:checked").value === "write", edit = edits.checked;
-      if (where.querySelector("input:checked").value === "all") return { write, edit };
+      const write = how.querySelector("input:checked").value === "write", edit = edits.checked, people = Boolean(names?.checked);
+      if (where.querySelector("input:checked").value === "all") return { write, edit, people };
       const picked = [...list.querySelectorAll("input:checked")].map((x) => x.value);
       if (!picked.length) { toast("Tick the albums it may use", "error"); return null; }
-      return { write, edit, albums: picked };
+      return { write, edit, albums: picked, people };
     },
   };
 }
@@ -536,7 +537,7 @@ function renderAsk(q) {
   $("agent-ask")?.remove();
   if (!q) return;
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
-  const scope = q.photos ? photoScope(q.albums ?? []) : null;
+  const scope = q.photos ? photoScope(q.albums ?? [], q.people) : null;
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;

@@ -1,5 +1,5 @@
 //! Made-up people: each a direction of their own, each face that and some chance
-use commonty_photos_people::group::{group, Groups, Limits, One};
+use commonty_photos_people::group::{group, measured, Groups, Limits, One};
 use std::collections::BTreeSet;
 
 const LIMITS: Limits = Limits { surely: 0.5, maybe: 0.35 };
@@ -148,4 +148,21 @@ fn it_ends_when_told_to() {
     let ones: Vec<One> = (0..50).map(|i| One { photo: i, clear: 0.9, numbers: anyone(&mut c), ..One::default() }).collect();
     let mut left = 30;
     assert!(group(&ones, LIMITS, &BTreeSet::new(), &mut || { left -= 1; left > 0 }).is_none());
+}
+
+/// For a person's own file that does not say it. (On real faces it gives 0.30 and 0.41 for AuraFace, whose measured
+/// limits those are, and 0.41 and 0.54 for SFace, 0.38 and 0.50: docs/design/photos-people.md)
+#[test]
+fn a_models_limits_are_measured_by_the_photos_with_several_people() {
+    let mut c = Chance(9);
+    // all its numbers lean one way, as a model's own do
+    let lean = anyone(&mut c);
+    let mut face = |by: f32| near(&mut c, &lean, by);
+    let photos: Vec<Vec<Vec<f32>>> = (0..400).map(|_| vec![face(2.0), face(2.0)]).collect();
+    let of = |n: usize| measured(photos.iter().take(n).map(|p| p.iter().map(Vec::as_slice).collect()));
+    let l = of(400);
+    let pairs: Vec<f32> = photos.iter().map(|p| p[0].iter().zip(&p[1]).map(|(a, b)| a * b).sum()).collect();
+    assert!(l.maybe < l.surely && pairs.iter().filter(|x| **x >= l.surely).count() <= 1 && pairs.iter().filter(|x| **x >= l.maybe).count() < 12, "{l:?}");
+    assert!(l.surely < 0.7, "{l:?}");
+    assert!(of(10).surely >= 0.7, "too few to say");
 }

@@ -302,7 +302,7 @@ fn photos_a_program_exports_only_with_all_of_photos_and_never_the_hidden_ones() 
     change(&d, 1, |l| l.set_facts(&[1; 32], &Facts { people: vec!["Ana Who".into()], ..Facts::default() }));
     let asks = |r: Request, g: &Grant| d.photos_agent(r, "p", g, None, &mut |_| Ok(true));
     let zips = || Request::PhotosExportZips { to: to.path().to_str().unwrap().into(), album: Some(ALBUM.into()), year: None, size: 0 };
-    let some = Grant { write: true, edit: false, albums: Some(vec![ALBUM.into()]) };
+    let some = Grant { write: true, edit: false, albums: Some(vec![ALBUM.into()]), people: false };
     assert!(asks(zips(), &some).is_err() && asks(Request::PhotosExportState, &some).is_err());
     assert!(files(to.path()).is_empty());
     let all = Grant::read_only();

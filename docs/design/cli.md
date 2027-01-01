@@ -177,7 +177,7 @@ mail list | read <id> | send (asks)
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | find | get | import | export (--all asks) | albums | collages | collage | stickers | fonts | album-add | album-remove | edit | looks | trash (asks)
+photos list | find | get | import | export (--all asks) | albums | people | collages | collage | stickers | fonts | album-add | album-remove | edit | looks | trash (asks)
 ```
 
 Across apps (as built, search.md): each app is asked by itself, and needs its

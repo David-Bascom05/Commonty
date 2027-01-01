@@ -30,6 +30,7 @@ const PARTS: &[Line] = &[
     ("the text read in them", crate::photos_words::after),
     ("the family library", crate::photos_giving::after),
     ("the copies", crate::photos_saved::after),
+    ("People", crate::photos_people::after),
     #[cfg(test)]
     ("the test", tests::told),
 ];

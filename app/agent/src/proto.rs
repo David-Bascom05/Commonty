@@ -65,14 +65,18 @@ pub struct Grant {
     pub edit: bool,
     /// only these albums' photos (their ids); None is the whole library
     pub albums: Option<Vec<String>>,
+    /// the names the person gave to people, and whose photos are whose
+    /// (photos.md, People): never with the rest, chosen by itself
+    #[serde(default)]
+    pub people: bool,
 }
 
 impl Grant {
     pub fn all() -> Grant {
-        Grant { write: true, edit: true, albums: None }
+        Grant { write: true, edit: true, albums: None, people: false }
     }
     pub fn read_only() -> Grant {
-        Grant { write: false, edit: false, albums: None }
+        Grant { write: false, edit: false, albums: None, people: false }
     }
     pub fn check(&self) -> Result<(), String> {
         if let Some(a) = &self.albums {
@@ -85,10 +89,11 @@ impl Grant {
     /// What the question and the programs list say of it
     pub fn words(&self) -> String {
         let what = match (self.write, self.edit) { (true, true) => "read, add and edit", (true, false) => "read and add", (false, true) => "read and edit", _ => "read only" };
+        let names = if self.people { ", names of people" } else { "" };
         match &self.albums {
-            None => format!("{what}, the whole library"),
-            Some(a) if a.len() == 1 => format!("{what}, 1 album"),
-            Some(a) => format!("{what}, {} albums", a.len()),
+            None => format!("{what}, the whole library{names}"),
+            Some(a) if a.len() == 1 => format!("{what}, 1 album{names}"),
+            Some(a) => format!("{what}, {} albums{names}", a.len()),
         }
     }
 }
@@ -499,6 +504,9 @@ pub enum Request {
         text: Option<String>,
         #[serde(default)]
         kind: Option<String>,
+        /// only this person's (photos.people), with the leave for names
+        #[serde(default)]
+        person: Option<String>,
         #[serde(default)]
         limit: Option<u32>,
         #[serde(default)]
@@ -607,6 +615,9 @@ pub enum Request {
     /// what is selected in one photo, kept as a sticker
     #[serde(rename = "photos.cutout")]
     PhotosCutout(PhotosCutout),
+    /// the people named, with how many of the photos it reaches they are in
+    #[serde(rename = "photos.people")]
+    PhotosPeople,
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -1218,7 +1229,7 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             Find { app, .. } => *app,
-            PhotosList { .. } | PhotosGet { .. } | PhotosText { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
+            PhotosList { .. } | PhotosGet { .. } | PhotosText { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | PhotosPeople | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosCutout(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
@@ -1238,7 +1249,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | Find { .. } | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosText { .. } | PhotosSelect(_) | PhotosFaces { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosText { .. } | PhotosSelect(_) | PhotosFaces { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | PhotosPeople | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1315,6 +1326,7 @@ impl Request {
             FontsList => "fonts.list",
             PhotosMemories { .. } => "photos.memories",
             PhotosVideo { .. } => "photos.video",
+            PhotosPeople => "photos.people",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
@@ -1664,7 +1676,10 @@ impl Request {
                 }
                 Ok(())
             }
-            PhotosList { view, album, from, to, text: t, kind, limit, after } => {
+            PhotosList { view, album, from, to, text: t, kind, person, limit, after } => {
+                if person.as_deref().is_some_and(|p| !hex(p, 32)) {
+                    return Err("a person is named by their id".into());
+                }
                 if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites" | "archive")) {
                     return Err("a view is timeline, favourites or archive".into());
                 }
@@ -1715,7 +1730,7 @@ impl Request {
                 if *size != 0 && *size < 100_000_000 { return Err("zips of at least 100 MB".into()); }
                 Ok(())
             }
-            PhotosAlbums | PhotosExportState | FontsList | PhotosStickers => Ok(()),
+            PhotosAlbums | PhotosPeople | PhotosExportState | FontsList | PhotosStickers => Ok(()),
             PhotosCollages { of, kind, page } => {
                 collage_named(of.as_deref())?;
                 if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf")) { return Err("a collage is saved as jpeg, png or pdf".into()); }
@@ -2164,7 +2179,7 @@ mod tests {
         }
         let fonts = p(json!({ "do": "fonts.list" })).unwrap();
         assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
-        assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]), people: false }.check().is_err());
     }
 
     #[test]
@@ -2214,7 +2229,7 @@ mod tests {
         assert!(Grant::all().edit && !Grant::read_only().edit);
         let before: Grant = serde_json::from_value(json!({ "write": true, "albums": null })).unwrap();
         assert!(!before.edit && before.words() == "read and add, the whole library", "one kept from before may not edit");
-        assert_eq!(Grant { write: false, edit: true, albums: None }.words(), "read and edit, the whole library");
+        assert_eq!(Grant { write: false, edit: true, albums: None, people: false }.words(), "read and edit, the whole library");
         // a search needs the permission of the app it looks in
         for (app, service) in [("files", Service::Files), ("mail", Service::Mail), ("photos", Service::Photos)] {
             let r = p(json!({ "do": "find", "app": app, "words": "dog", "chips": [{ "kind": "year", "value": "2024" }], "limit": 5 })).unwrap();
@@ -2227,7 +2242,11 @@ mod tests {
             r["do"] = json!("find");
             assert!(p(r).is_err(), "{bad}");
         }
-        assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]), people: false }.check().is_err());
+        assert_eq!(p(json!({ "do": "photos.people" })).unwrap().service(), Service::Photos);
+        assert!(p(json!({ "do": "photos.list", "person": album })).is_ok());
+        assert!(p(json!({ "do": "photos.list", "person": "Ada" })).is_err());
+        assert!(!Grant::all().people, "names are never given with the rest");
     }
 
     #[test]

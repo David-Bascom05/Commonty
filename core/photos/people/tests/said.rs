@@ -50,7 +50,7 @@ fn what_two_devices_say_at_once_is_all_kept_and_of_one_thing_the_later() {
     a.rename("ada", "Ada E", 20).unwrap();
     a.is("ada", &[at("two", 0.1)], 20);
     a.forget(&|p| p == "old");
-    b.hide("ada", true, 21).unwrap();
+    b.hide_person("ada", true, 21).unwrap();
     b.is("ada", &[at("three", 0.1)], 21);
     b.is("bo", &[at("one", 0.6)], 21);
     let all = joined(&base, &a, &b);
@@ -98,11 +98,14 @@ fn two_joined_are_one_with_all_that_was_said_of_both_and_can_be_parted_again() {
     assert!(p.apart().is_empty());
     assert_eq!((p.root("b").as_str(), p.name("c").as_str(), p.all().len()), ("c", "Bo", 1));
     assert_eq!(p.words(&"two".into(), &[at("two", 0.2).place]).0[0].who.as_deref(), Some("c"));
-    p.hide("b", true, 6).unwrap();
+    p.hide_person("b", true, 6).unwrap();
     assert!(p.hidden("a"));
-    p.hide("a", false, 7).unwrap();
+    p.hide_person("a", false, 7).unwrap();
     assert!(!p.hidden("b"));
     assert!(p.part("a", "c", 8).is_err());
+    let mut back = p.clone();
+    back.unjoin("a", 9).unwrap();
+    assert_eq!((back.root("b").as_str(), back.root("c").as_str(), back.name("a").as_str(), back.name("c").as_str()), ("a", "c", "Bo", ""));
     // two devices that join them each the other way: one person, and no endless walk
     let (mut x, mut y) = (People::default(), People::default());
     for q in [&mut x, &mut y] {

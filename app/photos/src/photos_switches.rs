@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 /// A switch, and what deletes all that was worked out for it on this device
 /// and in storage. Called whenever it is found off, so more than once.
 type Work = (&'static str, fn(&Device) -> Result<(), String>);
-const WORK: &[Work] = &[("memories", crate::photos_memories::forget), ("similar", crate::photos_similar::off)];
+const WORK: &[Work] = &[("memories", crate::photos_memories::forget), ("similar", crate::photos_similar::off), (crate::photos_people::KEY, crate::photos_people::forget)];
 
 /// Whether the person wants it. Not while that cannot be read.
 pub fn on(device: &Device, key: &str) -> bool {

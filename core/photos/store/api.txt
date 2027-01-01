@@ -11,6 +11,7 @@ crate: pub mod looks
 crate: pub mod marks
 crate: pub mod memories
 crate: pub mod news
+crate: pub mod people
 crate: pub mod pmtiles
 crate: pub mod shared
 crate: pub mod stickers
@@ -379,6 +380,28 @@ crate::news: pub const APART: i64
 crate::news: pub const LATEST: i64
 crate::news: pub const QUIET: i64
 crate::news: pub fn mark(what: What, id: &str) -> String
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub next: Option<String>
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub own: BTreeMap<String, Own>
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Model :: pub using: String
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub maybe: f32
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub name: String
+crate::people: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Own :: pub surely: f32
+crate::people: impl Kept
+crate::people: impl Model
+crate::people: pub fn choose(b: &dyn Blobs, model: &str, own: Option<&Own>, now: i64) -> Result<(), String>
+crate::people: pub fn clear(b: &dyn Blobs) -> Result<(), String>
+crate::people: pub fn faces(b: &dyn Blobs, model: &str) -> Result<BTreeMap<Photo, Vec<Found>>, String>
+crate::people: pub fn forget(b: &dyn Blobs, gone: &BTreeSet<Photo>) -> Result<(), String>
+crate::people: pub fn keep(b: &dyn Blobs, model: &str, month: u32, photos: &[(Photo, Vec<Found>)]) -> Result<(), String>
+crate::people: pub fn looked(b: &dyn Blobs, model: &str) -> Result<BTreeSet<Photo>, String>
+crate::people: pub fn model(b: &dyn Blobs) -> Result<Option<Model>, String>
+crate::people: pub fn read(b: &dyn Blobs) -> Result<People, String>
+crate::people: pub fn say<T>(b: &dyn Blobs, f: impl FnOnce(&mut People) -> Result<T, String>) -> Result<(People, T), String>
+crate::people: pub fn sweep(b: &dyn Blobs, there: &dyn Fn(&Photo) -> bool) -> Result<(), String>
+crate::people: pub fn take_over(b: &dyn Blobs, next: &str, now: i64) -> Result<(), String>
+crate::people: pub fn tidy(b: &dyn Blobs) -> Result<(), String>
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None

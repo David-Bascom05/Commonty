@@ -360,7 +360,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let made = on_hidden(None).unwrap()["selection"].as_str().unwrap().to_string();
     assert!(on_hidden(Some(&made)).is_ok());
     // it is no background for a program, though Hidden is open, and its cut-out is no photo outside Hidden
-    let (may, half) = (commonty_agent::proto::Grant { write: false, edit: true, albums: None }, serde_json::json!({ "outline": [{ "x": 0.1, "y": 0.1 }, { "x": 0.4, "y": 0.1 }, { "x": 0.4, "y": 0.4 }] }));
+    let (may, half) = (commonty_agent::proto::Grant { write: false, edit: true, albums: None, people: false }, serde_json::json!({ "outline": [{ "x": 0.1, "y": 0.1 }, { "x": 0.4, "y": 0.1 }, { "x": 0.4, "y": 0.4 }] }));
     let mut asked = serde_json::json!({ "do": "photos.select", "id": id });
     asked["outline"] = half["outline"].clone();
     let name = a_program_asks(&laptop, &asked, &may).unwrap().0["selection"].clone();
@@ -1078,7 +1078,7 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
     }
 
     // A look saved here is put on the photo by a program there
-    let may = commonty_agent::proto::Grant { write: false, edit: true, albums: None };
+    let may = commonty_agent::proto::Grant { write: false, edit: true, albums: None, people: false };
     let (list, _) = a_program_asks(&laptop, &serde_json::json!({ "do": "photos.list" }), &may).unwrap();
     let id = list["photos"][0]["id"].clone();
     let (copy, _) = a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": id, "adjust": { "exposure": 0.5 } }), &may).unwrap();
@@ -1324,7 +1324,7 @@ fn a_program_asks(laptop: &Device, v: &serde_json::Value, grant: &commonty_agent
 fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     use commonty_agent::proto::Grant;
     use serde_json::{json, Value};
-    let (reads, edits) = (Grant::read_only(), Grant { write: false, edit: true, albums: None });
+    let (reads, edits) = (Grant::read_only(), Grant { write: false, edit: true, albums: None, people: false });
     let send = |v: Value, grant: &Grant| a_program_asks(laptop, &v, grant);
     let corner = json!([{ "x": 0.1, "y": 0.1 }, { "x": 0.4, "y": 0.1 }, { "x": 0.4, "y": 0.4 }, { "x": 0.1, "y": 0.4 }]);
     let (said, picture) = send(json!({ "do": "photos.select", "id": id, "outline": corner }), &reads).unwrap();
@@ -1335,7 +1335,7 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     let more = |ask: &str, v: Value| send(json!({ "do": "photos.select", "id": id, "selection": name, ask: v }), &reads).unwrap().0;
     assert!(more("invert", json!(true))["part"].as_f64().unwrap() > 0.8 && more("undo", json!(true))["part"] == said["part"]);
     assert!(send(json!({ "do": "photos.select", "id": id, "words": "the red car" }), &reads).is_err(), "no model is here, and nothing is guessed");
-    let elsewhere = Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]) };
+    let elsewhere = Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]), people: false };
     assert!(send(json!({ "do": "photos.select", "id": id, "invert": true }), &elsewhere).is_err(), "a photo it does not reach");
     // taken out: only with leave to edit, seen first, then saved and put back
     let out = |id: &str, name: &Value, more: Value| { let mut v = json!({ "do": "photos.edit", "id": id, "remove": { "selection": name } }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); v };
@@ -1373,9 +1373,9 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
     // kept as a sticker, to put on a photo: by who may add, and seen by who sees the photo
     let cut = |name: &Value, grant: &Grant| send(json!({ "do": "photos.cutout", "id": id, "selection": name, "outline": "#FFFFFF" }), grant);
-    let adds = Grant { write: true, edit: true, albums: None };
+    let adds = Grant { write: true, edit: true, albums: None, people: false };
     assert!(cut(&name, &reads).is_err() && cut(&mine["selection"], &adds).unwrap_err().contains("no such selection"));
-    let some = |album: &str| Grant { write: true, edit: true, albums: Some(vec![album.into()]) };
+    let some = |album: &str| Grant { write: true, edit: true, albums: Some(vec![album.into()]), people: false };
     assert_eq!(cut(&name, &some(&"ab".repeat(16))).unwrap_err(), "no such photo");
     let sticker = cut(&name, &adds).unwrap().0["id"].clone();
     let listed = |grant: &Grant| send(json!({ "do": "photos.stickers" }), grant).unwrap().0["own"].as_array().unwrap().iter().filter(|s| s["id"] == sticker).inspect(|s| assert!(s["from"].is_null())).count();
@@ -1409,10 +1409,10 @@ fn hex_id(id: &str) -> [u8; 32] { commonty_photos_core::fingerprint::parse(id).u
 fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json::Value) {
     use commonty_agent::proto::Grant;
     use serde_json::{json, Value};
-    let may = Grant { write: false, edit: true, albums: None };
+    let may = Grant { write: false, edit: true, albums: None, people: false };
     let send = |v: Value, grant: &Grant| a_program_asks(laptop, &v, grant);
     let brighter = |was: Value| json!({ "do": "photos.edit", "id": id, "was": was, "adjust": { "exposure": 1 } });
-    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None }, Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) }] {
+    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None, people: false }, Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]), people: false }] {
         assert!(send(brighter(Value::Null), &g).is_err(), "{g:?}");
     }
     for bad in [json!({ "exposure": 99 }), json!({ "nothing": 1 })] {
@@ -1426,7 +1426,7 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
         let lib = p.read();
         let other = |g: &Grant| crate::photos_agent::Screen::of(&lib, crate::photos::Store(laptop), g, key).other(id);
         assert!(other(&may).unwrap().width() > 0);
-        assert!(other(&Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) }).is_err());
+        assert!(other(&Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]), people: false }).is_err());
     }
     // seen first: nothing is saved
     let (said, picture) = send(json!({ "do": "photos.edit", "id": id, "preview": true, "adjust": { "exposure": 1 } }), &may).unwrap();
@@ -1465,8 +1465,8 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(said["vignette"].is_null() && said["grain"].is_null(), "{said}");
     // the person's own looks: made of this edit's light, used, renamed, deleted
     let looks = |v: Value, g: &Grant| send(json!({ "do": "photos.looks", "change": v }), g).map(|a| a.0);
-    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None }] { assert!(looks(Value::Null, &g).is_err() && looks(json!({ "delete": { "look": "x" } }), &g).is_err(), "{g:?}"); }
-    let less = Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) };
+    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None, people: false }] { assert!(looks(Value::Null, &g).is_err() && looks(json!({ "delete": { "look": "x" } }), &g).is_err(), "{g:?}"); }
+    let less = Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]), people: false };
     assert!(looks(json!({ "make": { "name": "Dusk", "photo": copy } }), &less).unwrap_err().contains("no such photo"), "not one it was given");
     let made = looks(json!({ "make": { "name": "Dusk", "photo": copy } }), &may).unwrap();
     assert!(made["name"] == "Dusk" && made["draws"] == true, "{made}");
@@ -1542,7 +1542,7 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     }).collect();
     let like = |also: Value| json!({ "do": "photos.edit", "id": plain[0], "also": also, "like": other });
     assert!(send(like(json!(["12".repeat(32)])), &may).is_err());
-    let filed = Grant { write: false, edit: true, albums: Some(vec![album.clone()]) };
+    let filed = Grant { write: false, edit: true, albums: Some(vec![album.clone()]), people: false };
     assert!(send(json!({ "do": "photos.edit", "id": other, "like": plain[0] }), &filed).unwrap_err().contains("no such photo"));
     let (said, _) = send(like(json!([plain[1], plain[0]])), &may).unwrap();
     let copies = said["copies"].as_array().unwrap();
@@ -1610,7 +1610,7 @@ fn photos_hidden_and_trash_are_never_found() {
     ask(serde_json::json!({ "do": "albumAdd", "album": "b".repeat(32), "ids": [ids[1], ids[2]] }));
     let program = |albums: Option<Vec<String>>, words: &str| {
         let req = commonty_agent::proto::Request::Find { app: commonty_agent::proto::Service::Photos, words: words.into(), chips: vec![], limit: Some(50) };
-        match d.photos_agent(req, "p", &commonty_agent::proto::Grant { write: false, edit: false, albums }, None, &mut |_| Ok(false)).unwrap() {
+        match d.photos_agent(req, "p", &commonty_agent::proto::Grant { write: false, edit: false, albums, people: false }, None, &mut |_| Ok(false)).unwrap() {
             commonty_agent::server::Reply::Json(v) => v,
             _ => panic!("an answer is JSON"),
         }

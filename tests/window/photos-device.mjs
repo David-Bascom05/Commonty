@@ -1,12 +1,12 @@
 // A made-up device for Photos' screens in a real window: a library that
 // answers as photos.rs does and can be changed, and pictures drawn in the
 // page. Everything is worked out from numbers, so each run is the same.
-//   DEVICE({ photos, years })  the script of a page (corner.mjs, page)
+//   DEVICE({ photos, years, people })  the script of a page (corner.mjs, page)
 //   series: [[first, how many]]  shots of one moment, by their place in the library
 // window.__dev in the page: the photos, and every request asked of it.
 export const DEVICE = (opts = {}) => `(${device})(${JSON.stringify(opts)});`;
 
-function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false, unsure = false, series = [] }) {
+function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false, unsure = false, series = [], people = false }) {
   if (phone) Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile" });
   let seed = 11;
   const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -37,7 +37,12 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const byId = new Map(all.map((e) => [e.id, e]));
   const albums = empty ? [] : [{ id: hex(1, 32), name: "Iceland", items: all.slice(40, 90).map((e) => e.id) }, { id: hex(2, 32), name: "Grandma 90", items: all.slice(120, 140).map((e) => e.id) }];
   const shared = empty ? [] : [{ album: hex(9, 32), name: "Lake house", count: 1, org: "o1", orgName: "Our family", canAdd: true, entries: [] }];
-  const dev = (window.__dev = { all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
+  // made-up people, each in some of the photos; who was given a name has one
+  const HAIR = ["#2b1a12", "#6b4423", "#111", "#c9a25a", "#8a8a8a", "#4a2c1a", "#a33c1d"], SKIN = ["#f0c8a8", "#8d5a3c", "#5a3825", "#e8b48c", "#c68e66", "#f3d5bd", "#a9714b"];
+  const who = people ? ["Ada", "", "Bo", "", "Cy", "", ""].map((name, n) => ({ key: hex(700 + n, 32), name, n, hidden: false, photos: all.filter((e, k) => !e.media && (k + n * 3) % (4 + n) === 0).map((e) => e.id) })) : [];
+  const placed = (id, p) => { const k = parseInt(id.slice(0, 16), 16), at = who.filter((x) => x.photos.includes(id)).indexOf(p); return { x: 0.08 + at * 0.2 + (k % 5) * 0.01, y: 0.3 + (k % 3) * 0.06, w: 0.12, h: 0.16 }; };
+  let pairs = people ? [[0, 5], [1, 6], [2, 3]].map((p) => p.map((n) => who[n].key)) : [];
+  const dev = (window.__dev = { who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + (e.sure === 6 ? 50 : e.sure > 3 ? 0 : d.getUTCMonth() + 1); };
   const dayOf = (e) => e.sure > 1 ? 0 : new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
@@ -48,7 +53,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const told = () => { listed = new Map(); setTimeout(() => window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } }))); };
   let listed = new Map();
   const list = (view) => {
-    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : (view === "timeline" ? all.filter((e) => SHOWN.timeline(e) && !under(e)) : all.filter(SHOWN[view])));
+    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : view.startsWith("person/") ? all.filter((e) => SHOWN.timeline(e) && person(view.slice(7))?.photos.includes(e.id)) : (view === "timeline" ? all.filter((e) => SHOWN.timeline(e) && !under(e)) : all.filter(SHOWN[view])));
     return listed.get(view);
   };
   const given = (e) => ({ id: e.id, sure: e.sure ?? 0, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
@@ -72,7 +77,23 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const changed = (dev.changed = (r) => { listed = new Map(); return r; });
   const undos = new Map();
   let words = 0;
+  const person = (key) => who.find((p) => p.key === key);
+  const shown = (p) => ({ key: p.key, name: p.name, count: p.photos.length, cover: { photo: p.cover ?? p.photos[0], place: placed(p.cover ?? p.photos[0], p) }, hidden: p.hidden });
+  const joins = new Map();
   const answers = {
+    switches: () => [{ key: "people", name: "People", on: people }],
+    people: (a) => ({ people: who.filter((p) => p.photos.length && p.hidden === Boolean(a.hidden)).sort((x, y) => Boolean(y.name) - Boolean(x.name) || y.photos.length - x.photos.length).map(shown), questions: answers.peopleSame().length, hidden: who.filter((p) => p.hidden).length }),
+    person: (a) => { const p = person(a.key); if (!p?.photos.length) throw new Error("nobody is here any more"); return shown(p); },
+    peopleIn: (a) => who.filter((p) => !p.hidden && p.photos.includes(a.id)).map((p) => ({ ...shown(p), cover: { photo: a.id, place: placed(a.id, p) } })),
+    peopleSame: () => pairs.map((p) => p.map(person)).filter((p) => p.every((x) => x.photos.length && !x.hidden)).map(([x, y]) => ({ one: shown(x), two: shown(y) })),
+    personName: (a) => { const o = who.find((p) => p.key !== a.key && p.photos.length && p.name.toLowerCase() === a.name.toLowerCase()); if (o && !a.other) return { same: o.key }; person(a.key).name = a.name; return { key: a.key }; },
+    personHide: (a) => { person(a.key).hidden = a.on; return { key: a.key }; },
+    personCover: (a) => { person(a.key).cover = a.id; return { key: a.key }; },
+    personNot: (a) => { const p = person(a.key); p.photos = p.photos.filter((i) => !a.ids.includes(i)); let to = person(a.to); if (a.name) who.push(to = { key: hex(800 + who.length, 32), name: a.name, n: p.n, hidden: false, photos: [] }); to?.photos.push(...a.ids); return changed({ key: a.key, to: to?.key }); },
+    personSame: (a) => { const joined = [], asked = pairs; pairs = pairs.filter((p) => !a.pairs.some((q) => String(p) === String(q)));
+      if (a.same) for (const [x, y] of a.pairs.map((p) => p.map(person))) { const [stays, goes] = !x.name && y.name ? [y, x] : [x, y]; joins.set(goes.key, [stays, stays.photos, goes.photos, asked]); stays.photos = [...new Set([...stays.photos, ...goes.photos])]; goes.photos = []; joined.push({ key: stays.key, was: goes.key }); }
+      return changed({ joined }); },
+    personUnjoin: (a) => { for (const w of a.was) { const [stays, had, back, asked] = joins.get(w); stays.photos = had; person(w).photos = back; pairs = asked; } return changed({ ok: true }); },
     session: () => ({ token: "t" }),
     open: (a) => { const s = summary(a.view); return { token: "t", summary: s, first: s.length ? { month: s[0].month, entries: month(a.view, s[0].month) } : null, suggest: [] }; },
     dayTowns: (a) => { const by = new Map(); for (const e of list(a.view)) if (e.town) { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); by.set(`${monthOf(e)}/${d.getUTCDate()}`, [monthOf(e), d.getUTCDate(), e.town]); } return [...by.values()]; },
@@ -176,6 +197,18 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     }
     return c;
   };
+  // and who is in it: a head with hair, eyes and a mouth
+  const peopled = (c, id) => {
+    const g = c.getContext("2d");
+    for (const p of who.filter((x) => x.photos.includes(id))) {
+      const at = placed(id, p), w = at.w * c.width, h = at.h * c.height, x = at.x * c.width + w / 2, y = at.y * c.height + h / 2;
+      const round = (fill, dx, dy, rx, ry) => { g.fillStyle = fill; g.beginPath(); g.ellipse(x + dx * w, y + dy * h, rx * w, ry * h, 0, 0, 7); g.fill(); };
+      round(`hsl(${p.n * 50} 45% 45%)`, 0, 1.25, 0.9, 0.7); round(HAIR[p.n], 0, -0.1, 0.56, 0.58); round(SKIN[p.n], 0, 0.06, 0.45, 0.5);
+      for (const s of [-1, 1]) round("#222", s * 0.17, 0, 0.05, 0.05);
+      round("#a33", 0, 0.28, 0.13, 0.04);
+    }
+    return c;
+  };
   const KINDS = 40, tiles = [], jpeg = (c) => c.convertToBlob({ type: "image/jpeg", quality: 0.85 });
   const tile = (k) => (tiles[k % KINDS] ??= jpeg(drawn(256, 192, k % KINDS)));
   dev.ready = Promise.all(Array.from({ length: KINDS }, (_, k) => tile(k)));
@@ -189,6 +222,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     const c = document.createElement("canvas");
     c.width = Math.round(e.w * k); c.height = Math.round(e.h * k);
     c.getContext("2d").drawImage(drawn(c.width, c.height, of(at[3]) % KINDS), 0, 0);
+    if (people) peopled(c, at[3]);
     src.set.call(this, c.toDataURL("image/jpeg", 0.85));
   } });
   let sheet = null;
@@ -205,6 +239,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return new Response(b);
     }
     if (kind === "gs") return new Response(await (sheet ??= jpeg(drawn(768, 1920, 3))));
+    if (people) return new Response(await jpeg(peopled(drawn(256, 192, of(rest.at(-1)) % KINDS), rest.at(-1))));
     return new Response(await tile(of(rest.at(-1))));
   };
 }

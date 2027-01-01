@@ -2233,6 +2233,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-faces",
  "commonty-ai-reading",
  "commonty-ai-runtime",
  "commonty-app-authn",
@@ -2246,6 +2247,7 @@ dependencies = [
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-look",
+ "commonty-photos-people",
  "commonty-photos-pieces",
  "commonty-photos-portrait",
  "commonty-photos-render",
@@ -3377,6 +3379,7 @@ dependencies = [
 name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
@@ -3387,6 +3390,7 @@ dependencies = [
  "commonty-photos-codecs",
  "commonty-photos-collage",
  "commonty-photos-core",
+ "commonty-photos-people",
  "commonty-photos-pieces",
  "commonty-photos-render",
  "commonty-storage",

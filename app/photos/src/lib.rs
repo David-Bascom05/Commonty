@@ -29,6 +29,8 @@ mod e2e_memories;
 #[cfg(all(test, unix))]
 mod e2e_portrait;
 #[cfg(all(test, unix))]
+mod e2e_people;
+#[cfg(all(test, unix))]
 mod e2e_used;
 #[cfg(all(test, unix))]
 mod e2e_family;
@@ -95,6 +97,8 @@ pub mod photos_named;
 mod photos_find;
 mod photos_news;
 mod photos_saved;
+pub mod photos_people;
+pub mod photos_people_look;
 pub mod photos_portrait;
 pub mod photos_search;
 mod photos_series;
@@ -177,6 +181,7 @@ impl Service for Photos {
             // one turned off on another device
             photos_switches::tidy(device);
             photos_collage::hide(device);
+            photos_people::again(device);
         }
     }
     fn after_sync(&self, device: &Device) {

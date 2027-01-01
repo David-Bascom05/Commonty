@@ -15,9 +15,11 @@ const CHIPS: usize = 3;
 /// their ids): the name of no other is said, and nothing counted
 pub(crate) struct Photos {
     pub(crate) albums: Option<Vec<String>>,
+    /// whether names of people find photos: not for a program not given them
+    pub(crate) names: bool,
 }
 
-pub(crate) static ALL: Photos = Photos { albums: None };
+pub(crate) static ALL: Photos = Photos { albums: None, names: true };
 
 fn day(i: &Item) -> (i64, i64, i64) { civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400)) }
 
@@ -39,9 +41,11 @@ impl Finder for Photos {
         // a shared space's library is the page's own, until it is read here too
         if !ask.space.is_empty() || !used_here(ask.device()) { return Ok(Found::default()); }
         let (held, towns) = (crate::photos_words::open(ask.device()), crate::towns::towns(ask.device()));
+        // (worked out before the library is held)
+        let people = if self.names { crate::photos_people::names(ask.device()) } else { Default::default() };
         let p = library_of(ask.device())?;
         let lib = p.read();
-        let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words, crate::photos::search_now(&lib, None)));
+        let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words, crate::photos::search_now(&lib, None)).names(self.names));
         if let Some(given) = &self.albums { albums.retain(|(id, _, _)| given.contains(id)); }
         let (of, words) = (photos_search::albums_of(&albums), held.read());
         let mut found = Vec::new();
@@ -50,9 +54,10 @@ impl Finder for Photos {
             let town = i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon));
             let albums = of.get(&i.id).map_or(&[][..], Vec::as_slice);
             if self.albums.is_some() && albums.is_empty() { continue; }
+            let who = people.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
             let read = |w: &str| crate::photos_words::says(&words, i, w);
             let near = || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon));
-            if !ask.words.is_empty() && !query.finds_or(i, town, albums, read) && !near().is_some_and(|t| query.finds_or(i, Some(&t.name), albums, read)) { continue; }
+            if !ask.words.is_empty() && !query.finds_or(i, town, albums, who, read) && !near().is_some_and(|t| query.finds_or(i, Some(&t.name), albums, who, read)) { continue; }
             let is = chips_of(i, town, albums);
             if ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) { found.push((i, town, is)); }
         }

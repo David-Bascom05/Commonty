@@ -17,6 +17,7 @@ export const PLACES = {
   "photos.trash": ["photos", { view: "trash" }],
   "photos.albums": ["photoAlbums", {}],
   "photos.collages": ["photoCollages", {}],
+  "photos.people": ["photoPeople", {}],
   "photos.map": ["photoMap", {}],
   "photos.import": ["photoImport", {}],
   "photos.backup": ["photoSettings", {}],
