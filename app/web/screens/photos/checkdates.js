@@ -11,21 +11,21 @@ import { correct, correctDates, counted } from "./dates.js";
 import { full } from "./said.js";
 import { tileUrl } from "./photos.js";
 
-adopt("ph-check", `
-.ph-check { display: flex; flex-direction: column; gap: 32px; padding-bottom: 96px; max-width: 760px; }
-.ph-check-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.ph-check-head h2 { flex: 1 1 220px; margin: 0; font-size: var(--t-lg); }
-.ph-check-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
-.ph-check-row .pic { width: 56px; height: 56px; flex: none; padding: 0; border: 0; border-radius: var(--r-sm); overflow: hidden; background: var(--line); cursor: pointer; }
-.ph-check-row .pic:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.ph-check-row .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.ph-check-says { flex: 1; min-width: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
-.ph-check-says > * { display: block; }
-.ph-check-says .was { color: var(--ink-3); }
-.ph-check-says .to { font-weight: 600; }
-.ph-check-does { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.ph-check-more { margin-top: 12px; }
-@media (max-width: 560px) { .ph-check-row { flex-wrap: wrap; } .ph-check-does { flex-basis: 100%; } }
+adopt("ph-doubt", `
+.ph-doubt { display: flex; flex-direction: column; gap: 32px; padding-bottom: 96px; max-width: 760px; }
+.ph-doubt-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ph-doubt-head h2 { flex: 1 1 220px; margin: 0; font-size: var(--t-lg); }
+.ph-doubt-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.ph-doubt-row .pic { width: 56px; height: 56px; flex: none; padding: 0; border: 0; border-radius: var(--r-sm); overflow: hidden; background: var(--line); cursor: pointer; }
+.ph-doubt-row .pic:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.ph-doubt-row .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ph-doubt-says { flex: 1; min-width: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.ph-doubt-says > * { display: block; }
+.ph-doubt-says .was { color: var(--ink-3); }
+.ph-doubt-says .to { font-weight: 600; }
+.ph-doubt-does { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.ph-doubt-more { margin-top: 12px; }
+@media (max-width: 560px) { .ph-doubt-row { flex-wrap: wrap; } .ph-doubt-does { flex-basis: 100%; } }
 `);
 
 const WHY = { future: "In the future", firstDay: "A camera's first day", scan: "The day they were scanned", file: "Only the file's own date" };
@@ -33,7 +33,7 @@ const BY = { name: "from its name", beside: "from the photos beside it" };
 
 // its list, and how many there are in `count`
 export function checkDates(count) {
-  const list = el("div", { className: "ph-check" });
+  const list = el("div", { className: "ph-doubt" });
   // how far each kind is shown, kept while they are mended
   const more = new Map();
   let asked = 0;
@@ -46,10 +46,10 @@ export function checkDates(count) {
   const row = (r) => {
     const pic = el("button", { type: "button", className: "pic", ariaLabel: `Open ${r.name}`, onclick: () => go("photo", { id: r.id }) });
     if (r.tile) { const img = el("img", { alt: "", loading: "lazy", src: tileUrl(r.id) }); img.onerror = () => img.remove(); pic.append(img); }
-    return el("div", { className: "ph-check-row" }, pic,
-      el("div", { className: "ph-check-says" }, el("span", { text: r.name }), el("span", { className: "was", text: full(r.was) }),
+    return el("div", { className: "ph-doubt-row" }, pic,
+      el("div", { className: "ph-doubt-says" }, el("span", { text: r.name }), el("span", { className: "was", text: full(r.was) }),
         r.to ? el("span", { className: "to", text: `${full(r.to)}, ${BY[r.by]}` }) : null),
-      el("div", { className: "ph-check-does" }, r.to ? button("Use", "secondary", (b) => set(b, [r.id], { proposed: true }, "Date changed on"), `Use ${full(r.to)}`) : null,
+      el("div", { className: "ph-doubt-does" }, r.to ? button("Use", "secondary", (b) => set(b, [r.id], { proposed: true }, "Date changed on"), `Use ${full(r.to)}`) : null,
         button("Change", "quiet", () => correctDates([r.id], again)), button("It is right", "quiet", (b) => set(b, [r.id], { right: true }, "Date kept on"))));
   };
   const kind = (k) => {
@@ -64,10 +64,10 @@ export function checkDates(count) {
       } catch (e) { fail(e); }
       b.disabled = false;
     });
-    next.className = "ph-check-more";
+    next.className = "ph-doubt-more";
     next.hidden = left() <= 0;
     const many = k.ids.length > 1;
-    return el("section", { ariaLabel: WHY[k.why] }, el("div", { className: "ph-check-head" }, el("h2", { text: WHY[k.why] }),
+    return el("section", { ariaLabel: WHY[k.why] }, el("div", { className: "ph-doubt-head" }, el("h2", { text: WHY[k.why] }),
       many && k.proposed.length ? button(`Use all ${k.proposed.length.toLocaleString()} found`, "primary", (b) => set(b, k.proposed, { proposed: true }, "Date changed on")) : null,
       many ? button("Change all", "secondary", () => correctDates(k.ids, again)) : null,
       many ? button("All are right", "quiet", (b) => set(b, k.ids, { right: true }, "Date kept on")) : null), rows, next);

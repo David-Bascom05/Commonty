@@ -14,7 +14,7 @@ let count = 0;
 export function withDoubted(nav, views) {
   const put = () => {
     const at = views.findIndex((v) => v.key === "map") + 1;
-    nav.tabs = count || nav.active === VIEW.key ? [...views.slice(0, at), { ...VIEW, ...(count ? { count: count.toLocaleString() } : {}) }, ...views.slice(at)] : views;
+    nav.tabs = count || nav.active === VIEW.key ? [...views.slice(0, at), VIEW, ...views.slice(at)] : views;
   };
   put();
   setTimeout(async () => {

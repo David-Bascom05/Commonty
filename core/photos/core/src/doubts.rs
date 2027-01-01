@@ -141,7 +141,7 @@ pub fn doubts(all: &[&Item], now: i64) -> Vec<Doubt> {
     if !beside.is_empty() {
         let ids: std::collections::HashSet<[u8; 32]> = doubted.iter().map(|(i, _)| i.id).collect();
         for i in all.iter().filter(|i| !ids.contains(&i.id)) {
-            if let Some((of, n)) = numbered(i) && let Some(row) = beside.get_mut(&of) { row.push((n, dates::date(i))); }
+            if let Some((of, n)) = numbered(i) { if let Some(row) = beside.get_mut(&of) { row.push((n, dates::date(i))); } }
         }
         for row in beside.values_mut() { row.sort_by_key(|(n, d)| (*n, d.taken)); }
     }

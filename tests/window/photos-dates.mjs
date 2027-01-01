@@ -23,6 +23,8 @@ const APP = `(() => {
   // a few of the ways the device reads a date
   const made = (e, c, first) => {
     if (c.place !== undefined) return { ...e, place: c.place };
+    if (c.right) return { ...e, right: true };
+    if (c.proposed) return e.says ? { ...e, ...e.says, right: true } : e;
     if (c.fileDate) return { ...file.get(e.id) };
     if (c.zone !== undefined) return { ...e, offset: c.zone };
     if (c.shift !== undefined) return { ...e, taken: e.taken + c.shift };
@@ -36,14 +38,21 @@ const APP = `(() => {
     open: () => { const s = summary(); return { token: "t", summary: s, first: { month: s[0].month, entries: month(s[0].month) }, suggest: [] }; },
     month: (a) => month(a.month),
     details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null }; },
-    places: () => [], mapStatus: () => ({ planet: false }),
+    places: () => [], albums: () => [], mapStatus: () => ({ planet: false }),
     towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
     datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset && e.place === to[i].place).length;
       const near = (p) => p && { ...p, near: Math.abs(p.lat - 47.5) < 0.2 ? "Hallstatt" : null };
       const row = (i) => ({ id: l[i].id, tile: true, was: said(l[i]), to: said(to[i]), wasPlace: near(l[i].place) ?? null, toPlace: near(to[i].place) ?? null });
       return { count: l.length - same, same, corrected: l.filter((e) => e.taken !== file.get(e.id).taken).length, placed: l.filter((e) => e.place).length, first: row(0), last: row(l.length - 1) }; },
     datesSet: (a) => { const l = some(a), first = { ...l[0] }; dev.undo = l.map((e) => [e, { ...e }]); for (const e of l) Object.assign(e, made(e, a.change, first)); return { done: l.length, undo: 1, failed: null }; },
-    datesUndo: () => { for (const [e, was] of dev.undo) Object.assign(e, was); return { back: dev.undo.length, kept: 0 }; },
+    datesDoubted: (a) => {
+      const kinds = [...new Set(all.filter((e) => e.why && !e.right).map((e) => e.why))].map((why) => {
+        const of = all.filter((e) => e.why === why && !e.right), row = (e) => ({ id: e.id, name: e.name, tile: true, was: said(e), to: e.says ? said({ ...e, ...e.says }) : null, by: e.says ? "name" : null });
+        return { why, ids: of.map((e) => e.id), proposed: of.filter((e) => e.says).map((e) => e.id), rows: of.slice(a.from ?? 0, (a.from ?? 0) + 3).map(row) };
+      });
+      return a.rows ? { count: kinds.reduce((n, k) => n + k.ids.length, 0), kinds } : { count: kinds.reduce((n, k) => n + k.ids.length, 0) };
+    },
+    datesUndo: () => { for (const [e, was] of dev.undo) Object.assign(e, { right: false }, was); return { back: dev.undo.length, kept: 0 }; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
     if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} };
@@ -160,6 +169,32 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await settles(`!document.querySelector('.ph-selecting') && ${HEADS}.some((t) => /July 2019/.test(t))`, "the grid shows them there, and nothing is selected");
   await press("Undo");
   await settles("!window.__dev.all.some((e) => new Date(e.taken * 1000).getUTCFullYear() === 2019)", "one step has all three back");
+
+  // Check dates: in the menu only while there is something to check, by why,
+  // each with what is proposed; nothing changes but by a press
+  const MENU = "[...document.querySelectorAll('.ph-nav button')].some((x) => /^Check dates/.test(x.textContent))", LEFT = "window.__dev.all.filter((e) => e.why && !e.right).length", ROWS = "document.querySelectorAll('.ph-doubt-row').length";
+  const inCheck = (label) => p.run(`[...document.querySelectorAll('.ph-doubt button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  hold(!await p.run(MENU), `no Check dates while every date is believed${at}`);
+  await p.run(`window.__dev.all.slice(0, 6).forEach((e, n) => { e.why = n < 5 ? "file" : "future"; e.name = n < 2 ? "IMG-2019070" + (n + 1) + "-WA0001.jpg" : "a" + n + ".jpg"; if (n < 2) e.says = { taken: Date.parse("2019-07-0" + (n + 1) + "T00:00:00Z") / 1000, offset: 0, sure: 1 }; })`);
+  await p.run("window.__went = import('./app.js').then((m) => m.go('photoAlbums', {}))");
+  await settles(MENU, "it is in the menu");
+  await p.run("[...document.querySelectorAll('.ph-nav button')].find((x) => /^Check dates/.test(x.textContent)).click()");
+  await settles(`${ROWS} === 4`, "the first few of each kind");
+  hold(await p.run("[...document.querySelectorAll('.ph-doubt-row')].every((r) => r.getBoundingClientRect().width > 300 && r.querySelector('.pic').getBoundingClientRect().width === 56)"), `its rows are as wide as the page${at}`);
+  await picture("dates-check");
+  await inCheck("Show more");
+  await settles(`${ROWS} === 6`, "and the rest");
+  hold(await p.run(LEFT) === 6, `nothing was changed by looking${at}`);
+  await inCheck("Use all 2 found");
+  await settles(`${LEFT} === 4 && ${ROWS} === 4 && window.__dev.all.filter((e) => new Date(e.taken * 1000).getUTCFullYear() === 2019).length === 2`, "what the names say is used");
+  await press("Undo");
+  await settles(`${LEFT} === 6 && ${ROWS} === 6`, "and undone in one step, as far as it was shown");
+  await inCheck("All are right");
+  await settles(`${LEFT} === 1 && ${ROWS} === 1`, "kept as they are");
+  await inCheck("It is right");
+  await settles("/Every date looks right/.test(document.querySelector('.ph-doubt').textContent)", "and none is left");
+  await p.run("window.__went = import('./app.js').then((m) => m.go('photoAlbums', {}))");
+  await settles(`document.querySelector('.ph-albums') && !${MENU}`, "gone from the menu");
   await p.close();
 }
 await b.close();
