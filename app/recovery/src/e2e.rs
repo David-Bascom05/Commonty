@@ -304,6 +304,14 @@ fn bob_asks_waits_looks_and_saves_and_a_hidden_picture_is_never_there() {
     assert_eq!(bob.get_file("From ann/01.jpg").unwrap(), picture(1));
     assert!(bob.recovery(&Ask::Save { person: id(&ann), app: "photos".into(), things: vec![name(3)] }).is_err());
 
+    // a program of his reads the same, by her name, and nothing of anybody else's
+    use commonty_agent::proto::Request;
+    let of = |person: &str| Request::RecoveryThings { person: person.into(), app: "photos".into(), from: 0 };
+    assert_eq!(bob.recovery_agent(Request::RecoveryList).unwrap()["theirs"][0]["name"], "ann");
+    assert_eq!(bob.recovery_agent(of("ann")).unwrap()["all"], 2);
+    assert!(bob.recovery_agent(of("bob")).unwrap_err().contains("not the recovery contact"));
+    assert!(ann.recovery_agent(of("bob")).unwrap_err().contains("not the recovery contact"));
+
     // another is hidden while he looks: closed once ann's app says so
     hide(&ann, 2, true);
     w.until(&[&ann], "one picture in", || photos(&ann)["inside"] == 1 && photos(&ann)["state"] == "kept");

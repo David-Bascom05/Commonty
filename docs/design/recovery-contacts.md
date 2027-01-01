@@ -214,6 +214,13 @@ Not changed now. Each is true while the switch is off:
 - accounts.md: that there is no way in for anybody else when devices and recovery key are lost; storage.md:
   "Only the owner can read their data" and "Only the owner's devices hold the keys to their files."
 
+## Programs and the command
+
+`commonty recovery list`, `things` and `save` (cli.md), behind a switch of their own, off: how a contact stands, what
+somebody let this account open, and copies of it among one's own files. Naming, ending, "No", opening and the switches
+are account actions, so no request from outside the app says them (agent.md): a program that could name a contact, or
+turn an app on, could hand the files to somebody else.
+
 ## In which order
 
 1. This page. 2. The model (`proofs/model/Accounts/Contacts.lean`): never early, never what was kept back.

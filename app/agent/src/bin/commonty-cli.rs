@@ -940,6 +940,58 @@ fn photos(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn recovery(args: &[String]) -> Result<(), String> {
+    let (plain, named) = flags(args.get(1..).unwrap_or(&[]), row("recovery", args)?)?;
+    let word = |v: &Value| safe(v.as_str().unwrap_or(""));
+    let theirs = || -> Result<(String, String), String> {
+        let [person, app, ..] = &plain[..] else { return Err("whose, and which app?".into()) };
+        Ok((person.clone(), app.clone()))
+    };
+    let ask = |req: Request| {
+        req.check()?;
+        Client::connect(Service::Recovery)?.call(&req)
+    };
+    match args.first().map(String::as_str) {
+        Some("list") => {
+            let v = ask(Request::RecoveryList)?;
+            let person = |what: &str, p: &Value| say!("{what:<8} {:<20} {:<8} {}", word(&p["name"]), word(&p["state"]), when(p["since"].as_u64().unwrap_or(0)));
+            if v["contact"].is_object() {
+                person("contact", &v["contact"]);
+            }
+            v["theirs"].as_array().into_iter().flatten().for_each(|p| person("theirs", p));
+            for a in v["apps"].as_array().into_iter().flatten().filter(|a| a["on"] == true) {
+                say!("app      {:<20} {}", word(&a["app"]), a["inside"].as_u64().unwrap_or(0));
+            }
+            Ok(())
+        }
+        Some("things") => {
+            let (person, app) = theirs()?;
+            let from = named.get("from").map(|n| n.parse().map_err(|_| "--from takes a number")).transpose()?.unwrap_or(0);
+            let v = ask(Request::RecoveryThings { person, app, from })?;
+            let things = v["things"].as_array().cloned().unwrap_or_default();
+            for t in &things {
+                say!("{}  {}  {:>12}  {}", word(&t["id"]), when(t["at"].as_u64().unwrap_or(0)), t["size"].as_u64().unwrap_or(0), word(&t["title"]));
+            }
+            let next = from + things.len() as u64;
+            if !things.is_empty() && next < v["all"].as_u64().unwrap_or(0) {
+                eprintln!("(more: --from {next})");
+            }
+            Ok(())
+        }
+        Some("save") => {
+            let (person, app) = theirs()?;
+            let things = plain[2..].to_vec();
+            if things.is_empty() {
+                return Err("which things?".into());
+            }
+            let v = ask(Request::RecoverySave { person, app, things })?;
+            v["saved"].as_array().into_iter().flatten().for_each(|n| say!("{}", word(n)));
+            Ok(())
+        }
+        _ => Err(commands::usage()),
+    }
+}
+
 fn computer(args: &[String]) -> Result<(), String> {
     // what follows the name is ssh's own, options too
     let own = if args.first().is_some_and(|v| v == "ssh") { args.get(1..2).unwrap_or(&[]) } else { args.get(1..).unwrap_or(&[]) };
@@ -1253,13 +1305,14 @@ fn main() -> ExitCode {
     // nothing runs that is not in the table, so not in the help
     let known = |g: &str| args.get(1).is_some_and(|v| commands::find(g, v).is_some());
     let r = match args.first().map(String::as_str) {
-        Some(g @ ("git" | "files" | "mail" | "photos" | "computer")) if !known(g) => Err(commands::usage()),
+        Some(g @ ("git" | "files" | "mail" | "photos" | "computer" | "recovery")) if !known(g) => Err(commands::usage()),
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
+        Some("recovery") => recovery(&args[1..]),
         _ => Err(commands::usage()),
     };
     match r {

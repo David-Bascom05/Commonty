@@ -162,6 +162,9 @@ pub trait RecoveryExt {
     fn recovery(&self, ask: &Ask) -> Result<Value, String>;
     /// Everything behind the window done once, on the thread that asks
     fn recovery_turn(&self) -> Result<(), String>;
+    /// A program's request (cli.md): it reads, and saves copies of what
+    /// somebody let this account open; nothing of an account's own changes
+    fn recovery_agent(&self, req: commonty_agent::proto::Request) -> Result<Value, String>;
 }
 
 // whether there is anything to show: the fleet takes recovery contacts, or
@@ -331,6 +334,33 @@ impl RecoveryExt for Device {
 
     fn recovery_turn(&self) -> Result<(), String> {
         turn(&self.this_sitting().ok_or("locked")?, true)
+    }
+
+    fn recovery_agent(&self, req: commonty_agent::proto::Request) -> Result<Value, String> {
+        use commonty_agent::proto::Request;
+        let list = || self.recovery(&Ask::List);
+        // by name, among those whose contact this account is
+        let key = |name: &str| -> Result<String, String> {
+            let v = list()?;
+            let one = v["theirs"].as_array().into_iter().flatten().find(|t| t["name"] == name);
+            one.and_then(|t| t["id"].as_str()).map(String::from).ok_or_else(|| format!("you are not the recovery contact of {name}"))
+        };
+        match req {
+            Request::RecoveryList => {
+                let v = list()?;
+                let who = |p: &Value| json!({ "name": p["name"], "state": p["state"], "since": p["since"], "until": p["until"], "days": p["days"] });
+                let apps: Vec<Value> = v["apps"].as_array().into_iter().flatten().map(|a| json!({ "app": a["app"], "on": a["on"], "inside": a["inside"] })).collect();
+                Ok(json!({
+                    "contact": if v["contact"].is_null() { Value::Null } else { who(&v["contact"]) },
+                    "on": v["on"],
+                    "apps": apps,
+                    "theirs": v["theirs"].as_array().into_iter().flatten().map(who).collect::<Vec<_>>(),
+                }))
+            }
+            Request::RecoveryThings { person, app, from } => self.recovery(&Ask::Look { person: key(&person)?, app, from: from as usize, count: 0 }),
+            Request::RecoverySave { person, app, things } => self.recovery(&Ask::Save { person: key(&person)?, app, things }),
+            _ => Err("not a recovery contact's request".into()),
+        }
     }
 }
 

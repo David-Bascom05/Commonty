@@ -311,6 +311,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
+            Service::Recovery => device.recovery_agent(req).map(Reply::Json),
             Service::Passwords => passwords(&self.app, &device, req, confirm),
         }
     }
@@ -373,11 +374,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Photos => "photos",
         Service::Computers => "computers",
         Service::Passwords => "passwords",
+        Service::Recovery => "recovery",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords, Service::Recovery].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -706,6 +708,7 @@ impl Agent {
                         && (*service == Service::Photos || self.kept.level(&AppKeep(app), program, *service) != commonty_agent::proto::Level::Ask)) })
         });
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
+            .filter(|n| **n != "recovery" || device.recovery(&commonty_app_recovery::Ask::Shows).is_ok_and(|v| v["shows"] == true))
             .map(|n| json!({ "name": n, "label": service_of(n).map(|s| s.name()), "on": on.iter().any(|x| x == n), "app": device.app_on(n) })).collect();
         json!({
             "on": developer,

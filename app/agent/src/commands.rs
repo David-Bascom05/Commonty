@@ -380,6 +380,10 @@ pub const COMMANDS: &[Command] = &[
         group: "computer", verb: "connect", usage: "<name>", note: "(for ssh's ProxyCommand)", about: "Carries standard input and output to a computer's SSH port. `ssh` runs it for you when this device is not on your computers' network.",
         opts: &[], does: Does::Changes, prints: "What the computer's SSH server sends.",
     },
+    // recovery contact
+    Command { group: "recovery", verb: "list", usage: "", note: "", about: "Says how your recovery contact stands, and whose contact you are. Choosing one, No, opening and the switches are in the app.", opts: &[], does: Does::Reads, prints: "One person a line: `contact` or `theirs`, their name, how it stands, and since when. Then your apps a contact can open, with how many things are in." },
+    Command { group: "recovery", verb: "things", usage: "<person> <app> [--from <n>]", note: "", about: "Lists what somebody let you open of one app, 200 at a time.", opts: &[opt("from", "<n>", "How many to pass over first.")], does: Does::Reads, prints: "One thing a line: its id, its date, its size in bytes, and its name." },
+    Command { group: "recovery", verb: "save", usage: "<person> <app> <id>...", note: "", about: "Saves copies of their things among your own files, at most 200 at a time.", opts: &[], does: Does::Changes, prints: "One line a copy: its name in your files." },
 ];
 
 /// The command of these words, or none
@@ -425,6 +429,6 @@ pub fn usage() -> String {
     format!(
         "{}\ncommonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)\n{}\n  dates are YYYY-MM-DD",
         help(&["git"]),
-        help(&["files", "mail", "photos", "computer"])
+        help(&["files", "mail", "photos", "computer", "recovery"])
     )
 }

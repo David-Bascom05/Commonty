@@ -55,7 +55,7 @@ terminal borrows the app's unlocked session instead:
    and when, with Stop beside each one allowed now. Stop ends its
    connections and its approval. Locking ends every one.
 6. Never from outside the app: devices, passkeys, security keys, the
-   password, the recovery key, removing ways in, "Is this you?", members,
+   password, the recovery key, the recovery contact, removing ways in, "Is this you?", members,
    invites, boxes, the PIN, any account action. Those answer "Do this in the
    Commonty app".
 
@@ -98,6 +98,9 @@ computers.reach { name }                     its .internal name, and whether onl
 computers.connect { name }                   this connection carried on to its SSH port
 computers.key                                this device's SSH public key
 computers.sign  { data }                     one SSH public-key login by that key, signed
+recovery.list                                how the recovery contact stands, and whose contact this account is
+recovery.things { person, app, from? }       what that person let this account open of one app
+recovery.save   { person, app, things }      copies of these among this account's own files
 ```
 
 `commonty computer ssh <name>` (docs/design/compute.md, Remote computers)

@@ -139,6 +139,8 @@ const REQUESTS: &[&str] = &[
     r#"{"do":"photos.trash","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"computers.list"}"#,
     r#"{"do":"computers.sign","data":"00"}"#,
+    r#"{"do":"recovery.list"}"#,
+    r#"{"do":"recovery.save","person":"cleo","app":"photos","things":["a"]}"#,
 ];
 
 fn service_of(request: &str) -> &str {
