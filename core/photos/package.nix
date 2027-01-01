@@ -11,6 +11,7 @@ let
       "commonty-photos-core"
       "commonty-photos-monty"
       "commonty-photos-codecs"
+      "commonty-photos-types"
       "commonty-photos-render"
       "commonty-photos-select"
       "commonty-photos-store"
@@ -22,7 +23,8 @@ if runTests then
   pkgs.linkFarm "commonty-photos-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      # HEIC on Linux is decoded by the person's own ffmpeg (types/src/system/linux.rs)
+      path = ((rust.tested m).override { testInputs = [ pkgs.ffmpeg-headless ]; }).test;
     }) members
   )
 else

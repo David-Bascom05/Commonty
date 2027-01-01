@@ -736,7 +736,7 @@ fn takeout(file: &std::path::Path) -> (Option<i64>, Option<String>, Option<Strin
     (None, None, None)
 }
 
-const PICTURES: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2",
+const PICTURES: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2",
     "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
 
 // every photo or video under these files and folders, in name order

@@ -26,6 +26,7 @@ crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use image::RgbImage
 crate: pub use stages::Photo
+crate: pub use taken::taken
 crate: pub use text::
 crate::ask: pub const ASKS: &[Ask]
 crate::ask: pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> Result<Map<String, Value>, String>
@@ -83,6 +84,7 @@ crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
 crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
+crate::taken: pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>

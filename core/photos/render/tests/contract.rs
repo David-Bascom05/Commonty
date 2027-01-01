@@ -4,7 +4,7 @@
 //! covers exactly what an export paints.
 use commonty_photos_core::raw;
 use commonty_photos_core::recipe::{Rect, Recipe};
-use commonty_photos_render::{edited, layer, make, paint_words, picture, sample, sheet, SHEET_ACROSS, SHEET_CELL, SHEET_MOST};
+use commonty_photos_render::{drawn, edited, layer, make, paint_words, picture, sample, sheet, source, taken, Deep, Photo, SHEET_ACROSS, SHEET_CELL, SHEET_MOST};
 
 fn size(j: &[u8]) -> (u32, u32) {
     let i = image::load_from_memory(j).unwrap();
@@ -127,4 +127,55 @@ fn the_preview_and_the_export_are_drawn_alike() {
 fn a_photo_is_not_shown_where_what_it_hides_cannot_be_drawn() {
     let r: commonty_photos_core::recipe::Recipe = serde_json::from_str(r#"{"tools":{"cover":{"v":1,"hides":true}}}"#).unwrap();
     assert!(commonty_photos_render::edited(&commonty_photos_render::sample(64, 64, 9), &r).unwrap_err().contains("newer version"));
+}
+
+fn with_exposure(amount: f32) -> commonty_photos_core::recipe::Recipe {
+    let mut r = commonty_photos_core::recipe::Recipe::default();
+    r.set("exposure", Some(commonty_photos_core::tools::Tool::new(1, serde_json::json!({ "amount": amount }))));
+    r
+}
+
+// What a screen cannot show of a file is there for its edit
+#[test]
+fn an_edit_is_drawn_on_all_that_is_in_the_file() {
+    // a red patch, brighter than white, beside the top left
+    let file = include_bytes!("../../types/tests/files/pq.jxl");
+    assert_eq!(source(file).unwrap().get_pixel(24, 8).0[0], 255);
+    let darker = with_exposure(-5.0);
+    let out = drawn(file, &darker, None).unwrap();
+    let of_screen = Photo::of(&source(file).unwrap(), (48, 32)).draw(&darker).unwrap();
+    let (p, q) = (out.get_pixel(24, 8).0[0], of_screen.get_pixel(24, 8).0[0]);
+    assert!(p > 2 * q, "{p} and {q}");
+    // the editor shows the same, and the eyedropper reads it
+    assert_eq!(taken(file, Some(2560)).unwrap().draw(&darker).unwrap(), out);
+    let (w, h, seen) = Deep::open(file).unwrap().pixels(0, 0, &darker).unwrap();
+    assert_eq!(((w, h), seen), (out.dimensions(), out.into_raw()));
+    // colours wider than a screen's, which more light brings nearer to white
+    let light = commonty_photos_types::Light { width: 2, height: 1, pixels: [0.0, 0.5, 0.0].repeat(2) };
+    let green = commonty_photos_types::write(&light, commonty_photos_types::Space::Rec2020, commonty_photos_types::Format::Png16).unwrap();
+    let all = taken(&green, None).unwrap().light(&with_exposure(1.0)).unwrap().px[0];
+    assert!(all[0].abs() < 1e-3 && (all[1] - 1.0).abs() < 1e-3, "{all:?}");
+}
+
+#[test]
+fn a_screens_photo_is_edited_as_it_was_and_a_turned_one_upright() {
+    let jpeg = sample(300, 200, 90);
+    let r = with_exposure(0.5);
+    let img = source(&jpeg).unwrap();
+    assert_eq!(drawn(&jpeg, &r, None).unwrap(), Photo::of(&img, img.dimensions()).draw(&r).unwrap());
+    assert_eq!(drawn(&jpeg, &Default::default(), None).unwrap(), img);
+    // turned by its tag, in a file of 16 bits, and of AVIF's boxes
+    for file in [&include_bytes!("../../types/tests/files/lzw.tif")[..], include_bytes!("../../types/tests/files/alpha.avif")] {
+        assert_eq!(drawn(file, &r, None).unwrap().dimensions(), (32, 48));
+        assert_eq!(drawn(file, &Default::default(), None).unwrap().dimensions(), (32, 48));
+    }
+}
+
+// its sensor's data is not there: what its camera made of it is edited
+#[test]
+fn a_raw_file_that_cannot_be_developed_is_its_cameras_picture() {
+    let nef = commonty_photos_core::raw::sample(&sample(160, 120, 90), 6, "2025:12:01 10:00:00");
+    let out = drawn(&nef, &with_exposure(0.5), None).unwrap();
+    assert_eq!(out.dimensions(), (120, 160));
+    assert_ne!(out, source(&nef).unwrap());
 }
