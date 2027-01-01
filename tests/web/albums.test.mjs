@@ -13,7 +13,7 @@ const stands = {
   "kit/popup.js": `export const popup = (o) => (globalThis.page.popped = o, { close() {} }); export const confirmPopup = (o) => (globalThis.page.question = o);`,
   "web/app.js": `const p = () => globalThis.page;
     export const invoke = (c, a) => p().invoke(c, a.action); export const go = (to, params) => p().went.push([to, params]);
-    export const fail = (e) => p().failed.push(e); export const toast = (t) => p().said.push(t); export const when = () => ""; export const size = () => ""; export const status = {};`,
+    export const fail = (e) => p().failed.push(e); export const toast = (t, _, undo) => { p().said.push(t); p().undo = undo; }; export const when = () => ""; export const size = () => ""; export const status = {};`,
   "photos/photos.js": `export const ready = async () => {}; export const side = () => null; export const tileUrl = (i) => i; export const videoUrl = tileUrl;
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
@@ -225,4 +225,17 @@ test("picking for an album offers the family's library first, and not one that m
   await settled();
   const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
   assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
+});
+
+test("Undo after adding takes out just what went in, an edited photo as the picture drawn of it", async () => {
+  const page = await open({ ...empty, name: "Maine", entries: [photo("1")] }, { album: "a" });
+  const { addTo } = await import("../../app/web/screens/photos/pick.js");
+  page.answers = { sharedOpen: () => ({ entries: [photo("there")] }), sharedAdd: () => ({ album: "theirs", copies: [{ copy: "edited", id: "drawn", before: [] }] }), sharedRemove: () => ({}) };
+  await addTo({ key: "theirs", name: "Family" }, ["there", "plain", "edited"]);
+  await page.undo();
+  assert.deepEqual(page.asked.filter((a) => a.do === "sharedRemove"), [{ do: "sharedRemove", album: "theirs", ids: ["plain", "drawn"] }]);
+  // drawn and there before: nothing went in, and there is nothing to take back
+  page.answers.sharedOpen = () => ({ entries: [photo("drawn")] });
+  await addTo({ key: "theirs", name: "Family" }, ["edited"]);
+  assert.equal(page.said.at(-1), "Already in Family");
 });

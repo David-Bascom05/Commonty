@@ -38,6 +38,7 @@ other photos with it (the parts of a stack), their ids are told too.
 | Threat | Met by | Tested (`photos_after_tests.rs`) |
 | --- | --- | --- |
 | A hidden photo is still seen in something small kept of it, as its glance | every way in tells every part | `a_hidden_photo_is_kept_nowhere_however_it_was_hidden`, `an_import_shows_nothing_of_a_hidden_photo` |
+| The family library keeps a photo that was hidden | `photos_giving::after`, behind the window. Asked for while a round runs, it goes round again | `a_photo_hidden_in_any_way_leaves_the_family_library` (e2e_giving.rs), over the same list of ways |
 | A new part keeps something and has no line | the same test reads every record kept on this device and every part's memory, whoever wrote it, and looks for the photo | it fails for one that is made behind the window (`photos_prefetch`) or by what the test does |
 | A new way in tells nobody | the changes are made in two files alone; another that must make one itself is named in `TELL` in the test | `nothing_else_hides_trashes_or_deletes_photos`, `every_way_in_tells_which_photos_and_what_was_done` |
 | A part's memory outlives a lock | dropped with the library, and cleared for whoever still holds it | `what_a_part_holds_is_one_while_the_library_is_open_and_gone_at_a_lock` |
