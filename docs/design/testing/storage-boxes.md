@@ -42,7 +42,7 @@ V1 was written nowhere before this page.
 
 | Promise | What really tests it | What tests nothing |
 |---|---|---|
-| D1 | `crash.rs` stops the writer at declared steps; `retention.rs` `every_write_interruption_…`; `powercut.rs`, `powercut_commits.rs` (new) | certificates and `purge` under a power cut; ZFS itself; a disk that rots while writing |
+| D1 | `crash.rs` stops the writer at declared steps; `retention.rs` `every_write_interruption_…`; `powercut.rs`, `powercut_commits.rs`, `powercut_purge.rs` (new) | ZFS itself; a disk that rots while writing |
 | D2 | `placement.rs` `durability_any_m_places`; `home_loss.rs`; `recovery.rs` `synthetic_round_trip_excludes_each_home_…`; Lean `Durability` | |
 | D3 | core `retention.rs` `every_reclamation_condition_…`; `store/tests/retention.rs`; VM `tests/storage/expiry.nix` | a box whose clock jumps during the wait (signed time should make it harmless) |
 | D4 | core `repair.rs` `repair_never_lowers_spare`; `findings.rs`; Lean `Repair` | |
@@ -129,18 +129,23 @@ On journalling disks (ZFS, as the boxes have) every commit promise held.
 |---|---|---|---|---|
 | 1 | Power cut, full disk, failed flush and kill under the real box store (built) | faults 1 and 2 above; any dropped flush on the put path | done | every queue run |
 | 2 | The same over the first open after an update from 0.46 (built) | nothing yet: the migration holds | done | every queue run |
-| 3 | The same over recovery commits (built; certificates and `purge` are not) | faults 3 and 4 | done | every queue run |
-| 4 | Released boxes and client beside this tree's, on the same disks (built) | a record or request the release cannot read (both put in and caught) | done | every queue run, about 35 s after the build |
+| 3 | The same over recovery commits, certificates and a public copy's purge (built; the purge holds every promise) | faults 3 and 4 | done | every queue run |
+| 4 | Released boxes and client beside this tree's, on the same disks (built) | a record or request the release cannot read (both put in and caught) | done | every queue run, about 15 s after the build |
 | 5 | The repair promise on the daemon's `round()` | 26 hours | in `sim-fleet` already: do not build twice | |
-| 6 | Cloudflare's limits in the local stand-in (message, row and memory sizes) | none this week | half a day | every queue run, seconds |
-| 7 | Mutation testing of `core/storage/core` (a tool: section 5) | where tests pass with wrong code | 1 day, then slow | on demand |
+| 6 | Mutation testing of `core/storage/core` (a tool: section 5) | where tests pass with wrong code | 1 day, then slow | on demand |
 
-Items 1 to 3 together take about 110 s on 4 cores, close to the two-minute limit.
+The three power-cut files take about 112 s on 4 idle cores, and the other
+storage tests added with them a few seconds more: at the two-minute limit.
+The next test here has to make room first.
 
 Not worth it:
 
 - **A lint for wrappers that drop trait calls.** #481 removes the defaults, and
   then the compiler does it.
+- **Cloudflare's size limits in the local stand-in.** A row may take 8 MB and a
+  message 32 MiB; the rows that grow (removed members, the policy table) would
+  need tens of thousands of members
+  ([limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
 - **Jepsen.** The simulators reach the same faults faster and repeatably.
 - **Real power cuts or `zinject` in the queue.** Slow, and they need VMs or
   hardware. Worth doing by hand once on the laptop.
@@ -169,7 +174,8 @@ power cut could leave and opens each as a box:
 - *strict* (POSIX): a name is durable only after its directory's flush.
 
 Then `strace` breaks every call in turn (`ENOSPC`, `EIO`, or the process
-killed), one run each. Proof that it bites: with `f.sync_all()` gone from
+killed), one run each. A kill leaves only the disk, so of the calls between
+the same two changes one is killed. Proof that it bites: with `f.sync_all()` gone from
 `write_whole`, or `sync_parents` from `publish` or `reference`, it fails and
 `crash.rs` passes. Two other flushes can be removed unnoticed
 (`write_whole`'s `sync_dir`, `capture`'s `sync_parents`): later flushes cover
@@ -182,8 +188,9 @@ The storage package of the latest release comes from that release's own binary
 cache, pinned by hash (`tests/storage/released.nix`; bump it with each
 release). Three boxes on localhost change program over the same disks and keys:
 one at a time to this tree, as an update goes, then one back, as a failed boot
-rolls back. At every step each file reads back with each box stopped in turn,
-each box's repair moves and removes nothing, and new writes are stored. In the
+rolls back. At every step each file reads back, each box's repair moves and
+removes nothing, and new writes are stored; in two mixed states the files also
+read with each box stopped in turn. In the
 mixed fleet a new box's disk is lost, then a released box's, and repair puts
 both back (it does not check which version's box rebuilt). All of it runs
 once with the released client and once with this tree's. A software key stands
@@ -198,4 +205,4 @@ No new library. One new program in the tests: **strace** (LGPL-2.1+, about
 2 MB, not linked, never shipped). Our own tracer would be a few hundred lines of
 unsafe `ptrace`. It is added to the Nix check and the storage workflow.
 
-Item 7 would need **cargo-mutants** (MIT): not added.
+Item 6 would need **cargo-mutants** (MIT): not added.
