@@ -1513,6 +1513,13 @@ pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_j
     device.backups(&app, &action)
 })}
 
+/// Translating a text, for every app (app/translation)
+#[tauri::command(async)]
+pub fn translation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    commonty_app_translation::of(&device)?.handle(&action)
+})}
+
 /// The live translator (app/translate), on a phone so far
 #[tauri::command(async)]
 pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {

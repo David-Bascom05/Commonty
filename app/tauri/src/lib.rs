@@ -172,6 +172,7 @@ fn handler() -> Handler {
         commands::files,
         commands::tv,
         commands::translate,
+        commands::translation,
         commands::here,
     ]);
     let real = gated(real);

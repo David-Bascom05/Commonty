@@ -1,7 +1,8 @@
 // A file open in the app: the one place every app opens a file in, whatever
 // kind it is (docs/design/previews.md, A file open). One bar everywhere: Back,
 // the name, what the app itself does with the file, and Save; under it the
-// kind's viewer (kinds.js) with its own buttons.
+// kind's viewer (kinds.js) with its own buttons. `words`: the app's Translate
+// (kit/translate.js), for what is there to be read.
 //
 //   const v = fileViewer({ back, before, after });  v.show(file);
 //
@@ -48,6 +49,8 @@ adopt("file", `
 .fv-other c-button { margin-top: 8px; }
 .fv-box { flex: 1; min-width: 0; min-height: 0; align-self: stretch; display: flex; justify-content: center; }
 .fv-box > c-preview { flex: 1; }
+.fv-box > .c-tr { display: flex; flex-direction: column; width: 860px; max-width: 100%; min-height: 0; }
+.fv-box > .c-tr > .c-tr-bar { flex: none; margin: 8px 0; } .fv-box > .c-tr > .fv-page { flex: 1; width: auto; }
 .fv-pic, .fv-video { max-width: 100%; max-height: 100%; min-width: 0; margin: auto; object-fit: contain; }
 .fv-own { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--ground); }
 .fv-video { width: 100%; height: 100%; }
@@ -67,13 +70,22 @@ const bytes = (n) => { let u = 0; for (; n >= 1000 && u < 4; u++) n /= 1000; ret
 /** A button of the bar, for an app's own too */
 export const barButton = (label, sign, f) => el("c-iconbutton", { className: "fv-act", icon: sign, label, onclick: f });
 
-export function fileViewer({ back, before = [], after = [] }) {
+// what of a file is words on the page, for its translation
+const READ = ":scope > .fv-page:not(c-code), .pv-paper > .side";
+
+export function fileViewer({ back, before = [], after = [], words }) {
   const name = el("span", { className: "name" }), count = el("span", { className: "count" });
   const save = barButton("Save", "download", () => saves?.());
+  const translate = barButton("Translate", "translate", () => { words.node(readable(), { onclose: () => told() }); told(); });
+  translate.hidden = true;
+  const readable = () => (["text", "markdown", "document"].includes(stage.dataset.kind) ? stage.firstElementChild?.querySelector(READ) : null);
+  const told = () => { const i = words?.item(readable); translate.hidden = !i; if (i && translate.label !== i.label) { translate.label = i.label; translate.pressed = i.label !== "Translate"; } };
   const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
+  // a document is drawn after its viewer has come
+  if (words) words.ready().then(() => { told(); new MutationObserver(told).observe(stage, { childList: true, subtree: true, attributeFilter: ["data-state"] }); });
   const said = el("div", { className: "fv-said" });
   const node = el("div", { className: "fv" },
-    el("div", { className: "fv-bar c-dark" }, back ? barButton("Back", "back", back) : null, name, count, el("span", { className: "grow" }), ...before, save, ...after),
+    el("div", { className: "fv-bar c-dark" }, back ? barButton("Back", "back", back) : null, name, count, el("span", { className: "grow" }), ...before, translate, save, ...after),
     said, stage);
   let stop = null, saves = null, turn = 0;
   const end = () => { turn++; stop?.(); stop = saves = null; };
