@@ -227,3 +227,19 @@ fn photos_a_corrected_date_moves_a_photo_from_one_memory_to_another() {
     assert_eq!((n("1974-01-01", "1974-01-01"), n("1974-01-01", "1974-06-30"), n("1974-01-01", "1974-12-31")), (0, 0, 1));
     assert_eq!(n("2022-06-20", "2022-06-20"), 4);
 }
+
+// a collage may have photos of a day that was put away: none is in a memory,
+// whatever its date
+#[test]
+fn photos_a_collage_is_in_no_memory() {
+    let t = two();
+    add(&t, &[2024]);
+    let ids = || row(&t.laptop)[0]["ids"].as_array().unwrap().clone();
+    let all = ids();
+    let new = ask(&t.laptop, json!({ "do": "collageNew", "ids": all, "title": "Summer" }));
+    ask(&t.laptop, json!({ "do": "collageSave", "id": new["id"], "was": null, "collage": new["collage"] }));
+    let entry = ask(&t.laptop, json!({ "do": "collageShow", "id": new["id"] }))["entry"].clone();
+    ask(&t.laptop, json!({ "do": "datesSet", "ids": [entry], "change": { "date": "20 June 2024" } }));
+    assert_eq!(ask(&t.laptop, json!({ "do": "details", "id": entry }))["sure"], 1);
+    assert_eq!(ids(), all);
+}
