@@ -1,7 +1,7 @@
 // A repository's front page over made-up answers (docs/design/git.md, Pages).
 // The verdict is the page's text
 import "./kit/late.js";
-import { appData, render, to } from "./screens/git/git.js";
+import { appData, render, to, up } from "./screens/git/git.js";
 
 const settle = (ms = 30) => new Promise((done) => setTimeout(done, ms));
 const box = document.getElementById("box");
@@ -186,6 +186,40 @@ const TESTS = {
     // an address that is none
     await page({}, "/ann/garden/nothing");
     must(box.querySelector(".notfound") && row().includes(to.home()), "no way home from an address that is none");
+    must(up("/ann/garden/nothing") === "/ann/garden" && up("/ann/%zz/x") === "/" && up("/settings/none") === "/", "its way back");
+    // a repository that did not answer keeps its name and tabs
+    await page({ repo: () => { throw "Not reachable"; } }, to.issues("ann", "garden"));
+    must(box.querySelector("main .notfound b").textContent === "This did not load" && box.querySelector(`c-repohead a[href="${to.repo("ann", "garden")}"]`), "no way to the repository");
+  },
+  async "every tab of a repository shows or is under More, however narrow"() {
+    const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    let went = null;
+    const go = (e) => { went = e.detail; };
+    box.addEventListener("go", go, true);
+    try {
+      for (const [width, least] of [[1500, 12], [1100, 8], [720, 4], [390, 1]]) {
+        box.style.width = `${width}px`;
+        await page({ repo: garden }, to.settings("ann", "garden"));
+        const nav = box.querySelector("c-repohead .tabs");
+        const edge = nav.getBoundingClientRect().right + 1;
+        const tabs = [...nav.querySelectorAll("a")];
+        const shown = tabs.filter((t) => !t.hidden);
+        must(tabs.length === 12 && shown.length >= least, `${width}: ${shown.length} of ${tabs.length} show`);
+        must([...shown, ...nav.querySelectorAll(".more")].every((t) => t.getBoundingClientRect().right <= edge), `${width}: past the edge`);
+        must(nav.querySelector("[aria-selected=true]").textContent === "Settings" && !nav.querySelector("[aria-selected=true]").hidden, `${width}: the open tab is not seen`);
+        const more = nav.querySelector(".more");
+        must(Boolean(more) === shown.length < 12, `${width}: More`);
+        if (!more) continue;
+        more.click();
+        await settle();
+        const items = [...document.querySelectorAll(".c-menu button")];
+        const under = tabs.filter((t) => t.hidden);
+        must(items.map((i) => i.querySelector(".words").textContent).join() === under.map((t) => t.firstChild.textContent).join(), `${width}: ${items.length} under More`);
+        must(more.ariaExpanded === "true", `${width}: not said to be open`);
+        items.at(-1).click();
+        must(went === under.at(-1).getAttribute("href") && !document.querySelector(".c-menu"), `${width}: led to ${went}`);
+      }
+    } finally { box.style.width = ""; box.removeEventListener("go", go, true); }
   },
   async "a folder is shown before who changed it last is known"() {
     let tell;

@@ -130,7 +130,12 @@ export function parse(href) {
 export function up(href) {
   const p = parse(href);
   switch (p.view) {
-    case "home": case "missing": return null;
+    case "home": return null;
+    // an address of nothing: its repository, when it has one
+    case "missing": {
+      const of = href.split(/[?#]/)[0].split("/").slice(0, 3).join("/");
+      return parse(of).view === "code" ? of : to.home();
+    }
     case "search": case "new": case "profile": case "notifications": case "keys": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
@@ -293,12 +298,13 @@ function popup(button, panel) {
   return wrap;
 }
 
+const missing = (e) => /not found|no such|404/i.test(failure(e).text);
+
 // what did not load, in place of the page alone: the row at the top, and in a
 // repository its name and tabs (`at` its main part), still lead away
 function problem(e, at) {
-  const { text } = failure(e);
   const card = el("div", { className: "card notfound" },
-    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), says(el("span"), e));
+    icon("warn", 34), el("b", { text: missing(e) ? "Not found" : "This did not load" }), says(el("span"), e));
   if (at.localName === "main") at.replaceChildren(card);
   else at.replaceChildren(...at.querySelectorAll(":scope > .git-row"), el("div", { className: "git-page narrow" }, card));
 }
@@ -633,7 +639,7 @@ function repoPage(p, host, root, active, fill) {
     fill(main, r, ref);
     host.beside?.(p, main, r, ref);
     if (!r.saving) host.data.prefetch?.(p.owner, p.repo, ref);
-  }).catch((e) => problem(e, root));
+  }).catch((e) => problem(e, missing(e) ? root : main));
 }
 
 function branchPicker(p, host, repo, ref, target) {
