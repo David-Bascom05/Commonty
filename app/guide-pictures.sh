@@ -35,6 +35,10 @@ picture() {
     AddBox) echo your-boxes/add ;;
     PasswordsStarted) echo apps/passwords/item ;;
     PasswordsSettings) echo apps/passwords/settings ;;
+    ProjectsTeam) echo apps/projects/list ;;
+    ProjectsRoadmap) echo apps/projects/roadmap ;;
+    ProjectsGantt) echo apps/projects/gantt ;;
+    ProjectsReports) echo apps/projects/reports ;;
     PagesOpen) echo apps/pages/page ;;
     PagesDatabase) echo apps/pages/database ;;
     PagesCommentAdd) echo apps/pages/comments ;;
@@ -60,8 +64,12 @@ picture() {
 if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
   [ -z "$p" ] && exit 0
-  sleep 3 # painted, and any passing notice gone
-  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip -colors 128 "PNG8:$guide/$p.png"
+  # painted, and any passing notice gone: one with Undo stays longer
+  case $2 in MailAddresses) sleep 12 ;; *) sleep 3 ;; esac
+  # a photo or a poster has more colours than a palette holds
+  case $p in apps/photos/*|apps/movies/*) set -- PNG24 ;; *) set -- PNG8 +dither -colors 256 ;; esac
+  to=$1; shift
+  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip "$@" "$to:$guide/$p.png"
   exit 0
 fi
 
