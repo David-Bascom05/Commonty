@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-storage-media = { path = "../../storage/media" }
+base64 = "0.22"
 blake3 = "1"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }

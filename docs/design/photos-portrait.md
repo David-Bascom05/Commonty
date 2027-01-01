@@ -22,7 +22,7 @@ How each of ours is done:
 - **makes**: a part of the picture that was never photographed has to be made up
   (an opened eye, straight teeth behind a brace). That takes a model that makes
   pictures of people. None we found may be both used and passed on, with training
-  pictures whose terms allow it, so these wait for one (photos-portrait-models.md).
+  pictures whose terms allow it, so these wait for one (internal/photos-portrait-models.md).
 
 ## Skin
 
@@ -147,4 +147,5 @@ copied from a photo.
 
 ## Built and not yet
 
-Nothing yet.
+Finding faces, their parts, hair, skin and bodies is built
+(`core/photos/portrait`, internal/photos-portrait-models.md). No tool uses it yet.

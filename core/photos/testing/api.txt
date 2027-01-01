@@ -1,0 +1,39 @@
+# commonty-photos-testing: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod madeup
+crate::madeup: #[derive(Clone, Debug)] pub struct Look
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub at: At
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub beard: bool
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub circles: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub glasses: bool
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub hair: [u8; 3]
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub height: usize
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub lean: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub lined: bool
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub lines: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub moles: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub open: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub pores: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub red: bool
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub scale: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub shine: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub spots: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub tone: usize
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub turn: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub veins: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub width: usize
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub yellow: f32
+crate::madeup: impl Default for Look
+crate::madeup: impl Drawn
+crate::madeup: pub const BROWS: [[usize; 10]; 2]
+crate::madeup: pub const EYES: [[usize; 16]; 2]
+crate::madeup: pub const LIPS: [usize; 20]
+crate::madeup: pub const MONK: [[u8; 3]; 10]
+crate::madeup: pub const MOUTH: [usize; 20]
+crate::madeup: pub const OVAL: [usize; 36]
+crate::madeup: pub fn make(l: &Look) -> Made
+crate::madeup: pub fn marks(l: &Look, moles: bool) -> Vec<(At, f32)>
+crate::madeup: pub struct Made
+crate::madeup: pub struct Made :: pub found: Found
+crate::madeup: pub struct Made :: pub height: usize
+crate::madeup: pub struct Made :: pub rgb: Vec<u8>
+crate::madeup: pub struct Made :: pub width: usize
