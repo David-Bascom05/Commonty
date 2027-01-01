@@ -33,7 +33,8 @@ pub(crate) fn after(device: &Device, now: Now, ids: &[Id]) {
     if ids.is_empty() { return; }
     let lib = match library_of(device) { Ok(p) => p, Err(e) => { eprintln!("photos: no part was told of a change: {e}"); return; } };
     for (part, line) in PARTS {
-        if let Err(e) = line(&After { device, lib: &lib, now, ids }) { eprintln!("photos: {part} did not follow a change: {e}"); }
+        let a = After { device, lib: &lib, now, ids };
+        if let Err(e) = line(&a) { eprintln!("photos: {part} did not follow a change to {} photos: {e}", a.ids.len()); }
     }
 }
 
