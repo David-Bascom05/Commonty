@@ -86,11 +86,17 @@ export function asWords(m, wide, size) {
 export const newSticker = (s) => ({ id: newPieceId(), kind: "sticker", at: { x: 0.5, y: 0.5, w: s.tall > 1 ? 0.25 / s.tall : 0.25 }, ...s });
 export const another = (m) => ({ ...structuredClone(m), ...(m.id ? { id: newPieceId() } : {}) });
 
+// What else is offered while Cover is in hand, each a line here:
+// `offer({ ed, add })` gives an element, or null where this photo has nothing
+// to offer, or a promise of either. `add(marks, from)` puts several on as one
+// step to undo; `from` is the edit their places are of, if not the one now.
+export const COVER_OFFERS = [];
+
 // the row under the tools: for what is picked, else for the tool in hand.
-// `it`: { now(), set(f, step), order(by), copy(), put(mark), cover }
+// `it`: { now(), set(f, step), order(by), copy(), put(mark), add, ed, cover }
 export function putRow(it) {
   const row = el("div", { className: "ph-mk-more", role: "toolbar", ariaLabel: "More", hidden: true });
-  let shown = "";
+  let shown = "", asked = null; // the offers last asked for
   const coverTools = () => {
     const get = () => it.now() ?? it.cover, set = (color, step) => { it.cover.color = color; if (it.now()) it.set((m) => { if (color) m.color = color; else delete m.color; }, step); };
     const color = get().color ?? null;
@@ -106,6 +112,10 @@ export function putRow(it) {
     const own = m ? (kind === "words" ? wordsTools({ ...has, get: it.words }).filter((x) => !x.classList?.contains("pc-chip")) : kind === "sticker" ? stickerTools(has) : kind === "cover" ? coverTools() : [])
       : it.tool() === "sticker" ? stickerStrip({ wrong: fail, put: (s) => it.put(newSticker(s)) }) : it.tool() === "cover" ? coverTools() : [];
     row.replaceChildren(...own.filter(Boolean), ...(m ? orderTools({ ...has, copy: it.copy, order: it.order, mirror: kind === "sticker", keys: false }) : []));
+    if (!m && it.tool() === "cover") {
+      const turn = (asked = {});
+      for (const offer of COVER_OFFERS) Promise.resolve().then(() => offer({ ed: it.ed, add: it.add })).then((x) => { if (x && turn === asked && shown === key) row.append(x); }, fail);
+    }
     const empty = !row.childElementCount;
     if (!empty || !row.hidden) { row.hidden = empty; it.room(); }
   };

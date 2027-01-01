@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test, { beforeEach } from "node:test";
 import * as marks from "../../app/web/screens/photos/marks.js";
 import * as put from "../../app/web/screens/photos/put.js";
+import * as frame from "../../app/web/screens/photos/frame.js";
 import * as colours from "../../app/web/kit/colours.js";
 
 const drawn = [];
@@ -29,7 +30,7 @@ globalThis.ImageData = class { constructor(w, h) { this.data = new Uint8ClampedA
 // the device: a layer as large as the words, answered when the test lets it
 let waits = [], asked = [], picked = 0, stopped = 0;
 globalThis.page = {
-  ...marks, ...put, ...colours,
+  ...frame, ...marks, ...put, ...colours,
   // the pictures and the row of putbar.js: what it is asked is kept
   putRow: (it) => { page.it = it; return { row: el("div"), draw() {} }; }, paintPut() {}, paintCovers() {}, letPutGo() {}, another: (m) => structuredClone(m),
   asWords: (m) => (m.kind === "text" ? { id: "w", kind: "words", at: m.at, text: m.text, size: m.size, color: m.color } : m),
@@ -260,4 +261,18 @@ test("stickers and words go with the photo when it is turned or mirrored, a cove
   const tilted = { ...plain, straighten: 10 }, c = carried(all, src, plain, tilted)[2].rect;
   const level = carried([{ kind: "rect", width: 0.01, rect: all[2].rect }], src, plain, tilted)[0].rect;
   assert.ok(c.w > level.w && c.h > level.h);
+});
+
+test("what is offered to cover goes on as one step, where it was in the edit it was found in", () => {
+  // (the editor's edit is always whole, editor.js)
+  ed.src = { w: 1000, h: 500 };
+  ed.recipe = { turns: 0, flip: false, straighten: 0, crop: null, markup: [heart()] };
+  let steps = 0;
+  ed.done = () => { steps++; };
+  const from = { ...ed.recipe, flip: !ed.recipe.flip };
+  page.it.add([{ kind: "cover", rect: { x: 0.1, y: 0.2, w: 0.2, h: 0.1 }, color: "#000000" }, { kind: "cover", rect: { x: 0.5, y: 0.2, w: 0.2, h: 0.1 }, color: "#000000" }], from);
+  assert.ok(steps === 1 && ed.recipe.markup.length === 3);
+  assert.ok(Math.abs(ed.recipe.markup[1].rect.x - 0.7) < 1e-6, JSON.stringify(ed.recipe.markup[1]));
+  page.it.add([]);
+  assert.equal(steps, 1);
 });
