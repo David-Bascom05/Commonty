@@ -38,12 +38,12 @@ globalThis.document = { addEventListener() {}, removeEventListener() {} };
 globalThis.IntersectionObserver = class { constructor(f) { globalThis.page.look = () => f([{ isIntersecting: true }]); } observe() {} disconnect() {} };
 const { sharedPhoto } = await import("./sharedphoto.js");
 const settled = async () => { for (let i = 0; i < 10; i++) await new Promise((ok) => setImmediate(ok)); };
-const entry = (id, by, more) => ({ id, by, taken: 1, w: 40, h: 30, media: 0, ...more });
+const entry = (id, by, more) => ({ id, by, taken: 1, width: 40, height: 30, media: 0, ...more });
 async function open(id, answers = {}) {
   const page = (globalThis.page = { el, asked: [], failed: [], said: [], went: [], played: [], pressed: [], talks: [], shown: [], left: 0 });
   page.view = { entries: [entry("1", "Ann"), entry("2", "You"), entry("3", "Ben", { media: 1 }), entry("4", "Ann")] };
   page.invoke = async (a) => { page.asked.push(a); return answers[a.do] ?? (a.do === "sharedOpen" ? page.view : { ok: true }); };
-  page.viewer = (o) => { page.eye = o; const part = () => el("div"); return { root: part(), stage: part(), info: (page.info = part()), ends: (b, a) => { page.ends = [Boolean(b), Boolean(a)]; }, fit() {}, empty() { page.shown.push("none"); }, show: (i) => page.shown.push(i), leave() {} }; };
+  page.viewer = (o) => { page.eye = o; const part = () => el("div"); return { root: part(), stage: part(), info: (page.info = part()), ends: (b, a) => { page.ends = [Boolean(b), Boolean(a)]; }, fit() {}, empty() { page.shown.push("none"); }, show: (i, _, size) => { assert.deepEqual(size, { w: 40, h: 30 }); page.shown.push(i); }, leave() {} }; };
   page.visit = { read() {}, leave: () => { page.left++; } };
   sharedPhoto.render({ album: "a", id, from: ["photoShared", { album: "a" }], visit: page.visit });
   await settled();

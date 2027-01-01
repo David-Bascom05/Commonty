@@ -77,7 +77,7 @@ export const sharedPhoto = {
         picture(e.id).then((img) => {
           if (list[at]?.id !== e.id) return;
           // (the same picture may be another place's still)
-          if (img) eye.show(e.id, img.isConnected && !stage.contains(img) ? img.cloneNode() : img, { w: e.w, h: e.h });
+          if (img) eye.show(e.id, img.isConnected && !stage.contains(img) ? img.cloneNode() : img, { w: e.width, h: e.height });
           else eye.empty(el("div", { className: "empty", text: "This photo can't be reached now" }));
         });
       }
@@ -94,7 +94,7 @@ export const sharedPhoto = {
       const row = (k, v) => (v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       const facts = el("div", { className: "ph-facts" });
       const draw = (d) => facts.replaceChildren(...[row("Added by", e.by), row("Taken", when(e.taken)), row("Camera", d.camera),
-        row("Lens", d.shot && lens(d.shot)), row("Exposure", d.shot && exposure(d.shot)), row("Size", measure({ width: e.w, height: e.h, media: e.media, ...d }, bytes))].filter(Boolean));
+        row("Lens", d.shot && lens(d.shot)), row("Exposure", d.shot && exposure(d.shot)), row("Size", measure({ width: e.width, height: e.height, media: e.media, ...d }, bytes))].filter(Boolean));
       draw({});
       // read from the original, so only once they are looked at
       looked?.disconnect();
