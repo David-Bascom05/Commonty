@@ -296,7 +296,7 @@ pub fn copies(lib: &Library, looked: &BTreeMap<Pair, Closer>) -> Vec<Copies> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::Facts;
+    use crate::facts::Stands;
     use crate::library::item;
 
     // a made-up scene: soft shapes and, in front, a figure that stands at `at`
@@ -327,7 +327,7 @@ mod tests {
             let found = pairs(&self.lib, &self.looks).into_iter().map(|p| (p, same(&grey(&self.tiles[&p.0]), &grey(&self.tiles[&p.1])))).collect();
             copies(&self.lib, &found).into_iter().map(|c| (c.ids.iter().map(|i| i[0]).collect(), c.sure)).collect()
         }
-        fn facts(&mut self, n: u8, f: impl FnOnce(&mut Facts)) { let mut x = self.lib.get(&[n; 32]).unwrap().facts(); f(&mut x); self.lib.set_facts(&[n; 32], &x).unwrap(); }
+        fn facts(&mut self, n: u8, f: impl FnOnce(&mut Stands)) { let i = self.lib.items.get_mut(&hex::encode([n; 32])).unwrap(); let mut x = i.stands(); f(&mut x); i.set_stands(&x); assert_eq!(i.stands(), x); }
     }
 
     #[test]
@@ -353,8 +353,8 @@ mod tests {
         assert_eq!(w.series()[0].1, 3);
         w.lib.favourite(&[1; 32], true).unwrap();
         assert_eq!(w.series()[0].1, 1);
-        w.facts(2, |f| f.stands.top = Some(5));
-        w.facts(3, |f| f.stands.top = Some(9));
+        w.facts(2, |f| f.top = Some(5));
+        w.facts(3, |f| f.top = Some(9));
         assert_eq!(w.series()[0].1, 3, "the last one put there");
     }
 
@@ -376,8 +376,8 @@ mod tests {
         let mut w = World::new();
         for n in 1..=3 { w.add(n, 100 + i64::from(n), tile(1, 60, 0, 0)); }
         w.add(4, 9_000, tile(5, 60, 0, 0));
-        w.facts(2, |f| f.stands.apart = true);
-        w.facts(4, |f| f.stands.beside = Some([1; 32]));
+        w.facts(2, |f| f.apart = true);
+        w.facts(4, |f| f.beside = Some([1; 32]));
         assert_eq!(w.series()[0].0, [1, 3, 4]);
         // beside one that is gone: by itself again
         w.lib.drop_entry(&[1; 32]);

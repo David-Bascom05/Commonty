@@ -33,7 +33,6 @@ pub struct Stands {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
-    pub stands: Stands,
     /// the names of those on it
     pub people: Vec<String>,
     /// kept, and out of the timeline
@@ -64,11 +63,15 @@ impl Item {
         Stands { apart: s["apart"] == true, beside: s["beside"].as_str().and_then(fingerprint::parse).filter(|i| *i != self.id), top: s["top"].as_i64() }
     }
 
+    pub fn set_stands(&mut self, s: &Stands) {
+        if *s == Stands::default() { self.other.remove("series"); return; }
+        self.other.insert("series".into(), json!({ "apart": s.apart, "beside": s.beside.map(hex::encode), "top": s.top }));
+    }
+
     pub fn facts(&self) -> Facts {
         Facts {
-            stands: self.stands(),
             people: self.people().map(str::to_string).collect(),
-            archived: self.archived(),
+            archived: self.other.get("archived") == Some(&Value::Bool(true)),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
         }
@@ -78,7 +81,6 @@ impl Item {
         let mut put = |k: &str, v: Option<Value>| match v { Some(v) => { self.other.insert(k.into(), v); } None => { self.other.remove(k); } };
         put("people", (!f.people.is_empty()).then(|| json!(f.people)));
         put("archived", f.archived.then_some(json!(true)));
-        put("series", (f.stands != Stands::default()).then(|| json!({ "apart": f.stands.apart, "beside": f.stands.beside.map(hex::encode), "top": f.stands.top })));
         put("bare", f.bare.then_some(json!(true)));
         put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
     }
@@ -110,7 +112,7 @@ mod tests {
         let mut i = item(1, 5);
         i.other.insert("later".into(), json!([1]));
         assert_eq!(i.facts(), Facts::default());
-        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, stands: Stands { apart: true, beside: Some([3; 32]), top: Some(7) } };
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true };
         i.set_facts(&f);
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
