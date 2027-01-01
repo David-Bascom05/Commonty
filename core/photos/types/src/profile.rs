@@ -232,6 +232,9 @@ impl Reading {
     }
 }
 
+/// A matrix to the connection space (D50), on to the one space's light
+pub(crate) fn xyz_to_light(m: Matrix) -> [[f32; 3]; 3] { single(times(&inverse(&to_xyz(REC2020, D65)), &m)) }
+
 /// A pixel's own light to the one space's; HLG's brightness is the scene's
 /// until its display's gamma of 1.2 is in it
 #[inline]
