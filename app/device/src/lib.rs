@@ -24,6 +24,7 @@ pub mod devkey;
 #[cfg(target_os = "linux")]
 pub mod desktop_env;
 pub mod emoji;
+pub mod fonts;
 pub mod feed;
 pub mod downloads;
 pub mod files;
@@ -50,7 +51,7 @@ pub mod privnet;
 pub mod reads;
 pub mod recovery_test;
 pub mod saves;
-pub(crate) mod second;
+pub mod second;
 pub mod send;
 pub mod shared;
 pub mod shelf;

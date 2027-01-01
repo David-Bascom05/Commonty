@@ -8,18 +8,23 @@ crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_collage
+crate: pub mod photos_dates
 crate: pub mod photos_draft
 crate: pub mod photos_filing
+crate: pub mod photos_film
 crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_locked
+crate: pub mod photos_memories
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_switches
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -163,6 +168,37 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
+crate::photos_collage: impl Kept for From<'_>
+crate::photos_collage: impl OfSitting for Held
+crate::photos_collage: impl Shelf for From<'_>
+crate::photos_collage: impl Sources for From<'_>
+crate::photos_collage: impl<'a> From<'a>
+crate::photos_collage: impl<'a> From<'a> :: pub fn new(d: &'a Device, open: bool) -> Result<Self, String>
+crate::photos_collage: pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String>
+crate::photos_collage: pub fn begin(from: &From, photos: &[[u8; 32]], template: Option<&str>, size: Option<&str>, title: &str) -> Result<Collage, String>
+crate::photos_collage: pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos_collage: pub fn file_name(d: &Device, a: &Value) -> Result<String, String>
+crate::photos_collage: pub fn having(d: &Device, photos: &[[u8; 32]], open: bool) -> Result<Vec<Value>, String>
+crate::photos_collage: pub fn hide(d: &Device)
+crate::photos_collage: pub fn list(d: &Device, open: bool) -> Result<Vec<Value>, String>
+crate::photos_collage: pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String>
+crate::photos_collage: pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), String>
+crate::photos_collage: pub fn own(b: &dyn Blobs) -> Value
+crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool) -> Result<[u8; 32], String>
+crate::photos_collage: pub fn sizes() -> Value
+crate::photos_collage: pub fn templates() -> Value
+crate::photos_collage: pub struct From<'a>
+crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, kind: &str, page: Option<u64>, taken: &mut dyn FnMut() -> Result<(), String>) -> Result<(String, Vec<u8>), String>
+crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
+crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
+crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
+crate::photos_dates: impl OfSitting for Undos
+crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
+crate::photos_dates: pub fn plan(lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
+crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
+crate::photos_dates: pub fn shown(d: &Date) -> Value
+crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -176,6 +212,18 @@ crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device
 crate::photos_filing: pub trait PhotosFilingExt
 crate::photos_filing: pub trait PhotosFilingExt :: fn photos_file_in(&self)
+crate::photos_film: impl OfSitting for Making
+crate::photos_film: pub const MOST: usize
+crate::photos_film: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_film: pub fn make(device: &Device, asked: Asked, go: impl Fn(usize) -> bool) -> Result<Id, String>
+crate::photos_film: pub fn program(device: &Device, from: &str, to: &str, title: Option<String>, music: Option<Vec<u8>>, go: impl Fn() -> bool) -> Result<Id, String>
+crate::photos_film: pub fn size_for(device: &Device, ids: &[Id]) -> Result<(u32, u32), String>
+crate::photos_film: pub fn start(device: &Device, action: &Value, music: Option<PathBuf>) -> Result<Value, String>
+crate::photos_film: pub struct Asked
+crate::photos_film: pub struct Asked :: pub ids: Vec<Id>
+crate::photos_film: pub struct Asked :: pub music: Option<Vec<u8>>
+crate::photos_film: pub struct Asked :: pub size: (u32, u32)
+crate::photos_film: pub struct Asked :: pub title: String
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -231,6 +279,23 @@ crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<V
 crate::photos_locked: pub trait PhotosLockedExt
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
+crate::photos_memories: #[derive(Default)] pub struct Looking(AtomicBool)
+crate::photos_memories: impl Drop for Done<'_>
+crate::photos_memories: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_memories: pub fn between(device: &Device, from: i64, to: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<[u8; 32]>, String>
+crate::photos_memories: pub fn day(text: &str) -> Result<i64, String>
+crate::photos_memories: pub fn day_text(day: i64) -> String
+crate::photos_memories: pub fn days_named(from: i64, to: i64) -> String
+crate::photos_memories: pub fn forget(device: &Device) -> Result<(), String>
+crate::photos_memories: pub fn gone(lib: &Photos, id: &[u8; 32]) -> Result<(), String>
+crate::photos_memories: pub fn look(shared: &Shared, go: impl Fn() -> bool) -> Result<(), String>
+crate::photos_memories: pub fn may_show(device: &Device) -> Result<std::collections::BTreeSet<[u8; 32]>, String>
+crate::photos_memories: pub fn named(m: &Memory, today: i64) -> (String, String)
+crate::photos_memories: pub fn pass(device: &Device, lib: &Shared, one: &Looking)
+crate::photos_memories: pub fn program(device: &Device, on_day: Option<&str>, from: Option<&str>, to: Option<&str>, reach: Option<&std::collections::BTreeSet<[u8; 32]>>) -> Result<Value, String>
+crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Memory>, String>
+crate::photos_memories: pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String>
+crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -286,6 +351,9 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
+crate::photos_switches: pub fn tidy(device: &Device)
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

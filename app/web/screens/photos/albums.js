@@ -9,6 +9,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
+import { SURE, day as said } from "./said.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { slideshow } from "./show.js";
@@ -21,8 +22,10 @@ const ask = (action) => invoke("photos", { action });
 // a photo's own day, as its camera had it
 const local = (e) => new Date((e.taken + (e.offset ?? 0) * 60) * 1000);
 const day = (d, year = true) => d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
-function span(from, to) {
-  if (!from) return "";
+// `sure`: how sure the first and the last are (said.js)
+function span(from, to, sure = [0, 0]) {
+  if (from === null || from === undefined) return "";
+  if (Math.max(...sure) > SURE.day) { const [x, y] = [said({ taken: from, sure: sure[0] }), said({ taken: to ?? from, sure: sure[1] })]; return x === y ? x : `${x} – ${y}`; }
   const a = local({ taken: from }), b = local({ taken: to ?? from });
   if (day(a) === day(b)) return day(a);
   return `${day(a, a.getUTCFullYear() !== b.getUTCFullYear())} – ${day(b)}`;
@@ -80,7 +83,7 @@ export const photoAlbums = {
       return el("button", { type: "button", className: "ph-album", dataset: a.shared ? { album: a.album } : { own: a.id }, // a whole cover is the button: the kit has no tile
         onclick: () => (a.shared ? go("photoShared", { album: a.album }) : go("photoAlbum", { album: a.id })) },
         cover, el("span", { className: "name", text: a.name }),
-        el("span", { className: "meta", text: a.shared ? `${a.count} · ${a.orgName}` : [a.count, span(a.from, a.to)].filter(Boolean).join(" · ") }));
+        el("span", { className: "meta", text: a.shared ? `${a.count} · ${a.orgName}` : [a.count, span(a.from, a.to, a.sure)].filter(Boolean).join(" · ") }));
     };
     const draw = () => {
       const list = [...(show === "shared" ? [] : mine), ...(show === "mine" ? [] : shared)];
@@ -187,7 +190,7 @@ function picking(grid, changed) {
 }
 
 const pickTile = (e) => {
-  const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${day(local(e))}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
+  const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${said(e)}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
     el("span", { className: "ph-check" }, icon("check", 14)));
   later(ownThumbs, b, tileUrl(e.id));
   return b;
@@ -219,7 +222,7 @@ export async function picker(main, there, { cancel, add }) {
     let box = null, was = "";
     for (const e of entries) {
       if (there.has(e.id)) continue;
-      const d = local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      const d = e.sure > SURE.day ? said(e) : local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
       if (d !== was) {
         was = d;
         box = el("div", { className: "ph-sq-grid" });
@@ -310,7 +313,7 @@ export const photoAlbum = {
       const described = () => { const text = about.value.trim(); if (text !== (a.about ?? "")) edit({ about: text }); };
       about.addEventListener("change", described);
       typed = () => { named(); described(); };
-      const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
+      const inTime = [...entries].sort((a, b) => a.taken - b.taken), dates = entries.length ? span(inTime[0].taken, inTime.at(-1).taken, [inTime[0].sure, inTime.at(-1).sure]) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
       if (first) picture(ownThumbs, cover, tileUrl(first));
@@ -351,7 +354,7 @@ export const photoAlbum = {
         return;
       }
       for (const e of entries) {
-        const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${day(local(e))}`, dataset: { id: e.id }, // a whole picture is the button: the kit has no tile
+        const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${said(e)}`, dataset: { id: e.id }, // a whole picture is the button: the kit has no tile
           // the viewer stays among this album's photos, and comes back here
           onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media, tapped: performance.now(),
             w: e.w, h: e.h, from: { album: id, at: document.getElementById("view").scrollTop || 0 } }) });

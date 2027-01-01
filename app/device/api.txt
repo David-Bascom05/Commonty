@@ -22,6 +22,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
+crate: pub mod fonts
 crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
@@ -42,6 +43,7 @@ crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recovery_test
 crate: pub mod saves
+crate: pub mod second
 crate: pub mod send
 crate: pub mod shared
 crate: pub mod shelf
@@ -585,6 +587,14 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::fonts: impl Device
+crate::fonts: impl Device :: pub fn font_bytes(&self, id: &str, weight: u16) -> Result<Vec<u8>, String>
+crate::fonts: impl Device :: pub fn fonts(&self, action: &Value) -> Result<Value, String>
+crate::fonts: impl Device :: pub fn fonts_list(&self) -> Result<Value, String>
+crate::fonts: impl OfSitting for Held
+crate::fonts: impl Shelf for Device
+crate::fonts: pub const OWN: &str
+crate::fonts: pub fn listed(here: impl Fn(&File) -> bool) -> Vec<Value>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>
@@ -1085,6 +1095,7 @@ crate::saves: pub struct Folder
 crate::saves: pub struct Saves
 crate::saves: pub type Outcome = Receiver<Result<(), NotSaved>>
 crate::second: impl Device
+crate::second: pub fn today() -> Option<String>
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device

@@ -327,11 +327,11 @@ pub const COMMANDS: &[Command] = &[
     },
     // photos
     Command {
-        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]", note: "", about: "Lists photos and videos, newest first.",
+        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]", note: "", about: "Lists photos and videos, newest first.",
         opts: &[
             opt("album", "<id>", "Only this album."),
             opt("from", "<date>", "Taken on this day or later, as YYYY-MM-DD."),
-            opt("to", "<date>", "Taken on this day or before, as YYYY-MM-DD."),
+            opt("until", "<date>", "Taken on this day or before, as YYYY-MM-DD."),
             opt("search", "<text>", "Only those with these words in their details."),
             flag("photos", "Only photos."),
             flag("videos", "Only videos."),
@@ -367,6 +367,45 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Reads, prints: "How many were exported, and where to.",
     },
     Command { group: "photos", verb: "albums", usage: "", note: "", about: "Lists your albums.", opts: &[], does: Does::Reads, prints: "One album a line: its id, how many photos it has, and its name." },
+    Command {
+        group: "photos", verb: "memories", usage: "[--day <date> | --from <date> --until <date>]", note: "", about: "Lists the memories of a day, or the best photos of the days you name.",
+        opts: &[
+            opt("day", "<date>", "The day to remember on, as YYYY-MM-DD. Today, unless you say."),
+            opt("from", "<date>", "The first of the days to pick from, as YYYY-MM-DD."),
+            opt("until", "<date>", "The last of them."),
+        ],
+        does: Does::Reads, prints: "One memory a line: its days, how many photos it has, and its title; under it the id of each photo. With `--from` and `--until`, one id a line, at most 20.",
+    },
+    Command {
+        group: "photos", verb: "video", usage: "--from <date> --until <date> [--title <text>] [--music <file>]", note: "", about: "Makes a video of the best photos of these days and adds it to your library. The app must run on a Linux computer that has ffmpeg.",
+        opts: &[
+            opt("from", "<date>", "The first of the days, as YYYY-MM-DD."),
+            opt("until", "<date>", "The last of them."),
+            opt("title", "<text>", "What to call it. Its days, unless you say."),
+            opt("music", "<file>", "Music to play under it."),
+        ],
+        does: Does::Changes, prints: "The video's id.",
+    },
+    Command { group: "photos", verb: "fonts", usage: "", note: "", about: "Lists the fonts text can be set in, yours too.", opts: &[], does: Does::Reads, prints: "One font a line: its id, its kind, and its name." },
+    Command {
+        group: "photos", verb: "collages", usage: "[<collage>] [--templates | --sizes]", note: "", about: "Lists your collages. With one named, all of it as JSON, for `collage --set`.",
+        opts: &[flag("templates", "Lists the templates instead."), flag("sizes", "Lists the sizes with a name instead.")],
+        does: Does::Reads, prints: "One collage a line: its id, how many photos it has, and its title. A template or a size: its id and its name.",
+    },
+    Command {
+        group: "photos", verb: "collage", usage: "<id>... [--of <collage>] [--template <template>] [--size <size>] [--title <text>] [--set <file>] [--save <file>] [--force]", note: "", about: "Makes a collage of photos, arranged for you. With `--of`, changes one you have: the ids are added to it, and what you do not name stays.",
+        opts: &[
+            opt("of", "<collage>", "The collage to change, by its id from `collages`."),
+            opt("template", "<template>", "A template from `collages --templates`, or `grid`."),
+            opt("size", "<size>", "A size from `collages --sizes`, such as `a4`, or your own, such as `1200x800` or `210x100mm`."),
+            opt("title", "<text>", "Its title."),
+            opt("set", "<file>", "All of it, as `collages <collage>` printed it and you changed it, or `-` for standard input."),
+            opt("save", "<file>", "Saves it too: a `.pdf` of every page to print, or its first page as `.png` or `.jpg`."),
+            flag("force", "Replace a file already there."),
+        ],
+        does: Does::Changes, prints: "The collage's id.",
+    },
+    Command { group: "photos", verb: "stickers", usage: "", note: "", about: "Lists the stickers for collages, yours too.", opts: &[], does: Does::Reads, prints: "One sticker a line: the name it has in a collage." },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },

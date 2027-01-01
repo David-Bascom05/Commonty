@@ -5,7 +5,7 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{Freed, Note, RawPicture, Ready};
+use crate::library::{collages, Freed, Note, RawPicture, Ready};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
@@ -107,6 +107,16 @@ impl Shared {
         self.made_of(b, MADE_TRIES, |_, b| Photos::months_read(b, &months), |p, b| p.commit(b, ready, now))
     }
 
+    /// `Photos::show_collage` the same way.
+    pub fn show_collage(&self, b: &dyn Blobs, picture: collages::Picture, now: i64) -> Result<[u8; 32], String> {
+        b.sources_done()?;
+        let covers = self.read().covered(&picture.id);
+        let picture = std::cell::RefCell::new(Some(picture));
+        self.made_of(b, MADE_TRIES, |p, b| picture.borrow().as_ref().map_or(Ok(Vec::new()), |c| p.collage_reads(b, c)), |p, b| p.show_collage(b, picture.take().ok_or("made already")?, now))
+            // an album's own words are joined on the boxes, which are asked only now
+            .and_then(|id| { for a in covers { self.write().album_details(b, &a, |d| d.cover = Some(hex::encode(id)))?; } Ok(id) })
+    }
+
     /// `Photos::purge` the same way: a photo leaves only if all that takes is
     /// read. One that is not stays, and keeps no other.
     pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
@@ -117,11 +127,17 @@ impl Shared {
     }
     fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<(usize, usize), String> {
         self.refresh(b)?;
-        self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
+        // a collage keeps its picture of a photo that leaves, or the photo stays
+        let leaving = self.read().leaving(now, all, open);
+        let checked = collages::before(b, &leaving)?;
+        let gone = self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
             // how long photos stay in Trash is set there
             if !read.listed(vec!["photos/settings".into()])?.iter().all(|n| read.got(n)) { return Err("how long Trash is kept could not be read".into()); }
-            p.purge_read(read, now, all, open, &|n| read.got(n))
-        })
+            p.purge_read(read, now, all, open, &|n| read.got(n) && checked.goes(n, || read.was(n)))
+        })?;
+        let left = self.read().collages_gone(&leaving);
+        collages::after(b, &left);
+        Ok(gone)
     }
 
     /// `Photos::weekly` the same way: an original is freed only if every
