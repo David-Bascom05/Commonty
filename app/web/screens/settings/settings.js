@@ -71,7 +71,7 @@ function account() {
     el("div", { className: "me-line" },
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
-    section("Devices", rows(...ways),
+    section("Signing in", rows(...ways),
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "settings.add-device-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
@@ -673,7 +673,7 @@ const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Se
 // what a search looks for in each tab: its rows and headings by their titles,
 // and what else they may be called (kit/settings.js)
 const FIND = {
-  account: () => ["Devices", "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
+  account: () => [["Signing in", "devices"], "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
   apps: () => built().map((a) => a.name),
   admin: () => [["Invites", "email people"], "Members", ["Box records", "key"], "Boxes in the fleet"],
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
@@ -967,7 +967,7 @@ export const replaceRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     const ask = form(async () => {
       const s = await invoke("manage", { action: { do: "newRecovery", key: take("current-recovery"), pin: status.needsPin ? take("again") : null } });
       const code = el("c-codebox", { value: s.recovery ?? "" });
@@ -1005,7 +1005,7 @@ export const cancelAskRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "cancelAskRecovery", pin: status.needsPin ? take("again") : null } });
       await refresh();
@@ -1024,7 +1024,7 @@ export const askRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const s = await invoke("manage", { action: { do: "askRecovery", pin: status.needsPin ? take("again") : null } });
       const code = el("c-codebox", { value: s.recovery ?? "" });
@@ -1058,7 +1058,7 @@ export const finishAskRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const r = await invoke("manage", { action: { do: "finishAskRecovery", key: take("asked-recovery"), pin: status.needsPin ? take("again") : null } });
       await replaced(r, body);
@@ -1076,7 +1076,7 @@ export const checkRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "checkRecovery", key: take("check-recovery") } });
       await refresh();
@@ -1138,7 +1138,7 @@ export const finishRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       const r = await invoke("manage", { action: { do: "finishRecovery", old: take("old-recovery"), new: take("new-recovery"), pin: status.needsPin ? take("again") : null } });
       await replaced(r, body);
@@ -1159,9 +1159,10 @@ export const decideRemoval = {
   sub: true,
   render(p) {
     const r = status.account?.removals?.find((x) => x.key === p.key);
-    if (!r) { go("settings", { tab: "account" }); return el("div", {}); }
+    // settled meanwhile: back to Account, once this page is drawn (a go inside it would be drawn over)
+    if (!r) { queueMicrotask(() => go("settings", { tab: "account" })); return el("div", {}); }
     let remove = false;
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "decideRemoval", key: r.key, recovery: take("decide-recovery"), remove, pin: status.needsPin ? take("again") : null } });
       await refresh();
@@ -1202,7 +1203,7 @@ export const renewRecovery = {
   service: "Settings",
   sub: true,
   render() {
-    const body = el("div", {});
+    const body = el("div", { className: "part" });
     body.append(form(async () => {
       await invoke("manage", { action: { do: "renewWithRecovery", recovery: take("renew-recovery"), pin: status.needsPin ? take("again") : null } });
       await refresh();

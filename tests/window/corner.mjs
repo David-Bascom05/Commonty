@@ -132,6 +132,8 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     // nothing moving any more, and the corner looked at again (the promise kept
     // by the page: one it does not hold may be collected before the answer)
     rest: () => run(`window.__rested = (async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
+      // what a new size changes is placed over the next frames, and on a busy machine those take longer
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
     shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
     resize: (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: coarse }),

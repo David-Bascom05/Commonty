@@ -24,7 +24,8 @@
 .flow .card-in { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 32px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-card); }
 .flow h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
 .flow .hint { margin: 0; font-size: 14px; color: var(--ink-2); }
-.flow form { display: contents; }
+/* a form, and what takes its place step by step, stand in the card as its own parts do */
+.flow form, .flow .part { display: contents; }
 
 @media (max-width: 720px) {
   .flow { padding: 20px 16px; }
