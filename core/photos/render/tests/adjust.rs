@@ -281,5 +281,9 @@ fn how_long_a_drag_takes() {
     println!("Auto: {:.1} ms, and the photo taken in first: {:.1} ms", auto(&photo), { let at = std::time::Instant::now(); auto(&Photo::of(&img, (4032, 3024))); at.elapsed().as_secs_f64() * 1000.0 });
     time("curves", &and(Recipe::default(), "curves", curves()));
     time("mixer", &and(Recipe::default(), "mixer", mixer()));
+    let mask = |shape| and(Recipe::default(), "masks", serde_json::json!({ "list": [{ "shape": shape, "tools": { "exposure": { "v": 1, "amount": 1 }, "shadows": { "v": 1, "amount": 40 } } }] }));
+    time("a mask, round", &mask(serde_json::json!({ "kind": "round", "at": [0.5, 0.5], "size": [0.2, 0.2], "soft": 0.5 })));
+    time("a mask, painted", &mask(serde_json::json!({ "kind": "brush", "strokes": [{ "size": 0.1, "soft": 0.5, "at": (0..200).map(|i| [i as f32 / 200.0, (i % 20) as f32 / 20.0]).collect::<Vec<_>>() }] })));
+    time("a mask, by colour", &mask(serde_json::json!({ "kind": "colour", "of": [60, 110, 200], "wide": 0.4 })));
     for (i, r) in strong().iter().enumerate() { time(&format!("strong edit {i}"), r); }
 }

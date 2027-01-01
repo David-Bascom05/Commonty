@@ -45,7 +45,6 @@ about. Tools draw on the library as it stood: however long one takes, nothing wa
 | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation`, `clarity`, `dehaze` | the same, -100 to 100 |
 | `curves` | `{ "v": 1, "light": [[x, y], ...], "red": ..., "green": ..., "blue": ... }`: 2 to 16 points each from 0 to 1, left to right, 0.005 apart or more; one left out is straight |
 | `mixer` | `{ "v": 1, "red": [hue, saturation, lightness], ... }`, each -100 to 100; red, orange, yellow, green, aqua, blue, purple, magenta |
-
 | `masks` | `{ "v": 1, "list": [{ "shape": {...}, "invert": true, "tools": {...} }, ...] }`: 1 to 16, drawn in their order, each holding the other tools of this table |
 
 A mask's `shape` is one of these. Places are fractions of the photo as taken and upright,

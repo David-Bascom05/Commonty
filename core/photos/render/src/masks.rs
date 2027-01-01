@@ -1,12 +1,13 @@
 //! Adjust's masks (photos.md, Adjust: the spec): the same tools once more, over
 //! a part of the photo. How much of a mask is at a place is worked out from
 //! the place itself, so a small preview and a large export agree.
-use crate::adjust::{detail, tone, Adjust, Ok, Set};
+use crate::adjust::{all, detail, fast, Adjust, Kept, Ok, Piece, Set, PIECE};
 use crate::light::{luminance, rows, Picture};
 use crate::stages::See;
 use commonty_photos_core::masks::{masks, At, Mask, Shape, Stroke};
 use commonty_photos_core::tools::Tool;
 use commonty_photos_select::Mask as Selected;
+use std::sync::{Arc, Mutex};
 
 // the strokes of a brush are painted on a picture of their own, so long
 const PAINTED: f32 = 1024.0;
@@ -22,7 +23,9 @@ enum Kind {
 /// How much of a mask is at each place of a picture so large.
 pub struct Cover<'a> { kind: Kind, invert: bool, taken: &'a Picture, side: At }
 
+#[inline(always)]
 fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+#[inline(always)]
 fn ramp(from: f32, to: f32, v: f32) -> f32 { smooth((v - from) / (to - from).max(1e-6)) }
 
 impl<'a> Cover<'a> {
@@ -65,7 +68,7 @@ impl<'a> Cover<'a> {
         let w = self.taken.width.max(1) as usize;
         let px = 1.0 / self.taken.width.max(self.taken.height).max(1) as f32;
         let (x0, y) = ((from % w) as f32 * px + px * 0.5, (from / w) as f32 * px + px * 0.5);
-        let seen = self.taken.px.get(from..).unwrap_or(&[]);
+        if matches!(self.kind, Kind::Light { .. } | Kind::Colour { .. }) { self.like(from, out); return; }
         for (i, o) in out.iter_mut().enumerate() {
             let x = x0 + i as f32 * px;
             *o = match &self.kind {
@@ -77,21 +80,44 @@ impl<'a> Cover<'a> {
                     1.0 - ramp(inner.min(1.0 - px / size[0].min(size[1])), 1.0, d)
                 }
                 Kind::Painted { w, h, much } => between(much, *w, *h, x * PAINTED - 0.5, y * PAINTED - 0.5),
-                Kind::Light { from, to, soft } => {
-                    let l = seen.get(i).map_or(0.0, |p| tone::level(f64::from(luminance(*p).max(0.0))) as f32);
-                    let s = soft.max(0.01);
-                    // (an end at black or white has nothing past it to fade into)
-                    (if *from <= 0.0 { 1.0 } else { ramp(from - s, *from, l) }) * (if *to >= 1.0 { 1.0 } else { 1.0 - ramp(*to, to + s, l) })
-                }
-                Kind::Colour { ok, of, wide } => {
-                    let c = seen.get(i).map_or([9.0; 3], |p| ok.of(*p));
-                    // its colour counts, and its light a little
-                    let d = ((c[1] - of[1]).powi(2) + (c[2] - of[2]).powi(2) + (0.25 * (c[0] - of[0])).powi(2)).sqrt();
-                    1.0 - ramp(wide * 0.12, wide * 0.3, d)
-                }
+                Kind::Light { .. } | Kind::Colour { .. } => 0.0,
                 Kind::Selected(m) => m.at(x / self.side[0], y / self.side[1]),
             };
             if self.invert { *o = 1.0 - *o; }
+        }
+    }
+
+    // by what the photo has there, several pixels at once
+    fn like(&self, from: usize, out: &mut [f32]) {
+        let mut px: Piece = [[0.0; PIECE]; 3];
+        for (out, seen) in out.chunks_mut(PIECE).zip(self.taken.px[from..].chunks(PIECE)) {
+            for (i, p) in seen.iter().enumerate().take(out.len()) { [px[0][i], px[1][i], px[2][i]] = *p; }
+            match &self.kind {
+                Kind::Light { from, to, soft } => {
+                    let s = soft.max(0.01);
+                    // (an end at black or white has nothing past it to fade into)
+                    let (low, high) = (if *from <= 0.0 { -9.0 } else { *from }, if *to >= 1.0 { 9.0 } else { *to });
+                    let (from, to) = (low - s, high + s);
+                    all(&mut px, |p| {
+                        let v = luminance(p).max(0.0);
+                        // sRGB's own curve
+                        let l = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * fast::exp2(fast::log2(v.max(1e-6)) / 2.4) - 0.055 };
+                        [ramp(from, low, l) * (1.0 - ramp(high, to, l)), 0.0, 0.0]
+                    });
+                }
+                Kind::Colour { ok, of, wide } => {
+                    let (of, from, by) = (*of, wide * 0.12, 1.0 / (wide * 0.18));
+                    all(&mut px, |p| ok.of(p));
+                    let [l, a, b] = &mut px;
+                    // its colour counts, and its light a little
+                    for ((l, a), b) in l.iter_mut().zip(a).zip(b) {
+                        let (dl, da, db) = (0.25 * (*l - of[0]), *a - of[1], *b - of[2]);
+                        *l = 1.0 - smooth(((dl * dl + da * da + db * db).sqrt() - from) * by);
+                    }
+                }
+                _ => {}
+            }
+            for (o, v) in out.iter_mut().zip(&px[0]) { *o = if self.invert { 1.0 - v } else { *v }; }
         }
     }
 }
@@ -134,25 +160,66 @@ fn paint(out: &mut [f32], w: usize, h: usize, s: &Stroke, side: At) {
     }
 }
 
+/// What was measured for each mask last, and of what: while one of its sliders
+/// moves the photo under it is the same.
+#[derive(Default)]
+pub struct Memo(Mutex<Vec<(Picture, Arc<Kept>)>>, Mutex<Vec<(Shape, Arc<Vec<u16>>)>>);
+// how much of a mask is at each place is kept for pictures up to so many pixels
+const KEPT: usize = 5_000_000;
+impl Memo {
+    // how much of it is where, in parts of 65,535: not worked out again while
+    // its sliders move
+    fn cover(&self, i: usize, m: &Mask, taken: &Picture) -> Result<Option<Arc<Vec<u16>>>, String> {
+        if taken.px.len() > KEPT { return Result::Ok(None); }
+        let mut all = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, c)) = all.get(i).filter(|(s, _)| *s == m.shape) { return Result::Ok(Some(c.clone())); }
+        let cover = Cover::of(&Mask { invert: false, ..m.clone() }, taken)?;
+        let mut out = vec![0u16; taken.px.len()];
+        let w = taken.width as usize;
+        rows(&mut out, w, |y, part| {
+            let mut k = vec![0.0; w];
+            for (i, row) in part.chunks_exact_mut(w).enumerate() {
+                cover.much((y + i) * w, &mut k);
+                for (o, k) in row.iter_mut().zip(&k) { *o = (k * 65_535.0).round() as u16; }
+            }
+        });
+        let c = Arc::new(out);
+        if i < all.len() { all[i] = (m.shape.clone(), c.clone()); } else if i == all.len() { all.push((m.shape.clone(), c.clone())); }
+        Result::Ok(Some(c))
+    }
+    fn of(&self, i: usize, small: &Picture) -> Arc<Kept> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, kept)) = all.get(i).filter(|(was, _)| was == small) { return kept.clone(); }
+        all.truncate(i);
+        let kept = Arc::<Kept>::default();
+        if all.len() == i { all.push((small.clone(), kept.clone())); }
+        kept
+    }
+}
+
 // one mask's tools over `p`, in the order they come over the whole photo
-fn one(m: &Mask, p: &mut Picture, small: &Picture, taken: &Picture, whole: (u32, u32)) -> Result<(), String> {
+fn one(m: &Mask, p: &mut Picture, small: &Picture, kept: &Kept, kept_cover: Option<Arc<Vec<u16>>>, taken: &Picture, whole: (u32, u32)) -> Result<(), String> {
     if m.tools.is_empty() { return Result::Ok(()); }
-    let cover = Cover::of(m, taken)?;
+    let cover = if kept_cover.is_none() { Some(Cover::of(m, taken)?) } else { None };
+    let place = |from: usize, out: &mut [f32]| {
+        if let Some(c) = &cover { c.much(from, out); }
+        if let Some(c) = &kept_cover { for (o, c) in out.iter_mut().zip(&c[from..]) { let k = f32::from(*c) / 65_535.0; *o = if m.invert { 1.0 - k } else { k }; } }
+    };
     let set = Set::of(|n| m.tools.get(n));
     let much = |n: &str| m.tools.get(n).map_or(0.0, Tool::amount) / 100.0;
     let (noise, sharpen) = (much("noise"), much("sharpen"));
-    if noise == 0.0 && sharpen == 0.0 { Adjust::new(&set, small).over(p, |from, out| cover.much(from, out)); return Result::Ok(()); }
+    if noise == 0.0 && sharpen == 0.0 { Adjust::kept(&set, small, kept).over(p, place); return Result::Ok(()); }
     let scale = whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut q = p.clone();
     if noise != 0.0 { detail::noise(&mut q, noise, scale); }
-    Adjust::new(&set, small).draw(&mut q);
+    Adjust::kept(&set, small, kept).draw(&mut q);
     if sharpen != 0.0 { detail::sharpen(&mut q, sharpen, whole, scale); }
     let w = p.width as usize;
     rows(&mut p.px, w, |y, part| {
         let mut k = vec![0.0; w];
         for (i, row) in part.chunks_exact_mut(w).enumerate() {
             let from = (y + i) * w;
-            cover.much(from, &mut k);
+            place(from, &mut k);
             for ((o, q), k) in row.iter_mut().zip(&q.px[from..]).zip(&k) { for c in 0..3 { o[c] += (q[c] - o[c]) * k; } }
         }
     });
@@ -162,13 +229,15 @@ fn one(m: &Mask, p: &mut Picture, small: &Picture, taken: &Picture, whole: (u32,
 /// The stage: one mask after another, each on what those before it made.
 pub fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
     let list = see.recipe.tool("masks").map_or(Result::Ok(Vec::new()), masks)?;
-    let small_taken = if (see.small.width, see.small.height) == (see.taken.width, see.taken.height) { see.taken.clone() } else { see.taken.small(crate::stages::MEASURED) };
-    let mut small = see.small.clone();
+    let mut small = std::borrow::Cow::Borrowed(see.small);
     for (i, m) in list.iter().enumerate() {
-        one(m, p, &small, see.taken, see.whole)?;
+        let kept = see.masks.map_or_else(Arc::default, |k| k.of(i, &small));
+        let cover = match see.masks { Some(k) if !m.tools.is_empty() => k.cover(i, m, see.taken)?, _ => None };
+        one(m, p, &small, &kept, cover, see.taken, see.whole)?;
         if i + 1 < list.len() {
-            let was = small.clone();
-            one(m, &mut small, &was, &small_taken, see.whole)?;
+            let mut next = small.as_ref().clone();
+            one(m, &mut next, &small, &kept, None, see.taken_small, see.whole)?;
+            small = std::borrow::Cow::Owned(next);
         }
     }
     Result::Ok(())
@@ -271,6 +340,21 @@ mod tests {
         let mean = a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.as_raw().len() as f64;
         println!("small and large: at worst {worst} of 255, {mean:.3} on average");
         assert!(worst <= 3 && mean < 0.5, "{worst} {mean}");
+    }
+
+    // what is kept of one mask is not used for another
+    #[test]
+    fn a_photo_drawn_again_and_again_is_as_drawn_once() {
+        let img = RgbImage::from_fn(120, 80, |x, y| Rgb([x as u8 * 2, y as u8 * 3, 90]));
+        let photo = Photo::of(&img, (120, 80));
+        let line = json!({ "shape": { "kind": "line", "from": [0, 0], "to": [1, 0] }, "tools": { "shadows": { "v": 1, "amount": 60 } } });
+        let round = json!({ "shape": { "kind": "round", "at": [0.5, 0.5], "size": [0.2, 0.3], "soft": 0.5 }, "invert": true, "tools": { "clarity": { "v": 1, "amount": 50 } } });
+        let mut lit = line.clone();
+        lit["tools"]["exposure"] = json!({ "v": 1, "amount": 1 });
+        for list in [json!([line]), json!([lit, round]), json!([round, line]), json!([line, round]), json!([line]), json!([round])] {
+            let r = with(list.clone());
+            assert_eq!(photo.draw(&r).unwrap(), Photo::of(&img, (120, 80)).draw(&r).unwrap(), "{list}");
+        }
     }
 
     #[test]
