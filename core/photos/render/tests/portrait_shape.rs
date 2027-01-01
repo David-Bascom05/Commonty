@@ -1,0 +1,162 @@
+//! Portrait's shape on made-up people alone: what bends, and above all what
+//! does not. What is truly behind a person is known, as the same wall can be
+//! drawn with nobody before it.
+use commonty_photos_core::{found::{At, Found}, recipe::Recipe, tools::Tool};
+use commonty_photos_render::{Photo, RgbImage};
+use commonty_photos_testing::madeup::{make, Look, BROWS, EYES};
+use serde_json::{json, Value};
+
+struct Drawn { img: RgbImage, found: Found }
+fn drawn(l: &Look) -> Drawn { let m = make(l); Drawn { img: RgbImage::from_raw(m.width as u32, m.height as u32, m.rgb).unwrap(), found: m.found } }
+fn with(d: &Drawn, set: &Value) -> RgbImage {
+    let mut one = set.clone();
+    one["person"] = json!(1);
+    one["found"] = serde_json::to_value(&d.found.people[0]).unwrap();
+    let mut r = Recipe::default();
+    r.set("portrait", Some(Tool::new(1, json!({ "people": [one] }))));
+    r.check().unwrap();
+    Photo::of(&d.img, d.img.dimensions()).draw(&r).unwrap()
+}
+fn look(tone: usize) -> Look { Look { tone, width: 540, height: 660, scale: 18.0, ..Look::default() } }
+fn near(a: [u8; 3], b: [u8; 3], by: u8) -> bool { (0..3).all(|c| a[c].abs_diff(b[c]) <= by) }
+
+// what of the picture was the person's and is the wall's now, and how much of
+// it is not as the wall truly is
+fn behind(tone: usize, set: &Value) -> (usize, usize, RgbImage) {
+    let on_lines = look(tone);
+    let plain = Look { lined: false, ..on_lines.clone() };
+    let nobody = |l: &Look| drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..l.clone() }).img;
+    let (a, b) = (drawn(&on_lines), drawn(&plain));
+    let (after, flat) = (with(&a, set), with(&b, set));
+    let (wall, bare) = (nobody(&on_lines), nobody(&plain));
+    let (mut all, mut wrong) = (0, 0);
+    for (x, y, p) in after.enumerate_pixels() {
+        // on the plain wall it is plain to see who is where
+        if near(flat.get_pixel(x, y).0, bare.get_pixel(x, y).0, 5) && !near(b.img.get_pixel(x, y).0, bare.get_pixel(x, y).0, 5) { all += 1; wrong += usize::from(!near(p.0, wall.get_pixel(x, y).0, 24)); }
+    }
+    (all, wrong, after)
+}
+
+// one line for each tool: how much of what came free is not as the wall is, in
+// tones 1, 4, 7 and 10
+#[test]
+fn lines_behind_go_on_where_the_person_was() {
+    for (name, set, most) in [("width", json!({ "width": -100 }), 5), ("v", json!({ "v": 100 }), 12), ("head", json!({ "head": -100 }), 3), ("short", json!({ "short": 100 }), 6), ("lean", json!({ "lean": 100 }), 4)] {
+        let all: Vec<(usize, usize)> = [1, 4, 7, 10].iter().map(|&t| { let (a, w, _) = behind(t, &json!({ "face": set })); (a, w) }).collect();
+        println!("{name:<8} {}", all.iter().map(|(a, w)| format!("{a:5} {:4.1}%", *w as f32 * 100.0 / (*a).max(1) as f32)).collect::<Vec<_>>().join("  "));
+        assert!(all.iter().all(|(a, w)| *a > 1000 && w * 100 < a * most), "{name}");
+    }
+}
+
+// the wall beside them: a bent door frame is what gives a reshaped photo away
+#[test]
+fn the_wall_beside_them_is_the_same_to_the_bit() {
+    for tone in [2, 6, 10] {
+        let d = drawn(&look(tone));
+        let wall = drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..look(tone) }).img;
+        for set in [json!({ "face": { "width": -100, "head": -100 } }), json!({ "face": { "width": 100, "head": 100 }, "hair": { "volume": 100 } })] {
+            let after = with(&d, &set);
+            let (w, h) = d.img.dimensions();
+            let theirs: Vec<bool> = [&d.img, &after].iter().fold(vec![false; (w * h) as usize], |mut v, img| { for (i, (p, q)) in img.pixels().zip(wall.pixels()).enumerate() { v[i] |= !near(p.0, q.0, 2); } v });
+            // (within a few pixels of them their edge is soft)
+            let (mut beside, mut other) = (0, 0);
+            for y in 0..h as i32 { for x in 0..w as i32 {
+                let by = |r: i32| (-r..=r).step_by(3).any(|b| (-r..=r).step_by(3).any(|a| (0..w as i32).contains(&(x + a)) && (0..h as i32).contains(&(y + b)) && theirs[((y + b) * w as i32 + x + a) as usize]));
+                if by(9) || !by(60) { continue; }
+                beside += 1;
+                other += usize::from(d.img.get_pixel(x as u32, y as u32) != after.get_pixel(x as u32, y as u32));
+            } }
+            assert!(beside > 10_000 && other == 0, "tone {tone}: {other} of {beside}");
+        }
+    }
+}
+
+// where each tool is to do something, and that it does on every tone; at 0 the
+// photo is as it was
+#[test]
+fn each_tool_bends_and_goes_back() {
+    let table: Vec<(&str, &str, f32)> = commonty_photos_core::portrait::SLIDERS.iter().filter(|s| matches!(s.group, "face" | "nose" | "mouth") || (s.group == "eyes" && ["size", "tall", "wide", "apart", "up", "tilt", "corner", "lower", "lid", "pupil"].contains(&s.name)) || (s.group == "brows" && s.name != "fill") || (s.group == "hair" && ["volume", "crown", "line", "frame"].contains(&s.name))).filter(|s| s.name != "even").map(|s| (s.group, s.name, s.low)).collect();
+    assert!(table.len() >= 45, "{}", table.len());
+    for tone in [1, 6, 10] {
+        let d = drawn(&Look { lean: 6.0, turn: 8.0, ..look(tone) });
+        for (group, name, low) in &table {
+            for at in [100.0f32, *low] {
+                let after = with(&d, &json!({ *group: { *name: at } }));
+                let moved = d.img.pixels().zip(after.pixels()).filter(|(a, b)| !near(a.0, b.0, 3)).count();
+                if at == 0.0 { assert_eq!(moved, 0, "{group}.{name} at 0"); } else { assert!(moved > 25, "{group}.{name} {at} on tone {tone}: {moved}"); }
+            }
+        }
+    }
+}
+
+// a face whose left eye and brow stand higher: they meet halfway, as if both were raised by half
+#[test]
+fn both_sides_alike() {
+    for tone in [1, 5, 10] {
+        let d = drawn(&look(tone));
+        let mut uneven = Drawn { img: with(&d, &json!({ "eyes": { "up": { "left": 100 } }, "brows": { "up": { "left": 100 } } })), found: d.found.clone() };
+        let f = uneven.found.people[0].face.as_mut().unwrap();
+        // (a face's width apart: what was asked for, in the photo's height)
+        let eyes = (f.at[263].x - f.at[33].x + f.at[362].x - f.at[133].x) / 2.0 * 540.0;
+        for i in EYES[0].into_iter().chain([468, 469, 470, 471, 472]) { f.at[i].y -= 0.07 * eyes / 660.0; }
+        for i in BROWS[0] { f.at[i].y -= 0.09 * eyes / 660.0; }
+        let half = with(&d, &json!({ "eyes": { "up": 50 }, "brows": { "up": 50 } }));
+        let after = with(&uneven, &json!({ "face": { "even": 100 } }));
+        let apart = |img: &RgbImage| (200..310).flat_map(|y| (150..390).map(move |x| (x, y))).map(|(x, y)| { let (a, b) = (img.get_pixel(x, y).0, half.get_pixel(x, y).0); (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>() }).sum::<u64>();
+        let (was, is) = (apart(&uneven.img), apart(&after));
+        println!("even {tone}: {:.0}% is left", is as f32 * 100.0 / was as f32);
+        assert!(is * 10 < was * 8, "{was} {is}");
+    }
+}
+
+#[test]
+fn one_side_bends_alone() {
+    let d = drawn(&look(4));
+    let after = with(&d, &json!({ "eyes": { "size": { "left": 100 } }, "brows": { "up": { "left": 100 } } }));
+    let (mut left, mut right) = (0, 0);
+    for (x, y, p) in d.img.enumerate_pixels() { if p != after.get_pixel(x, y) { if x < 270 { left += 1 } else { right += 1 } } }
+    assert!(left > 1000 && right == 0, "{left} {right}");
+}
+
+// a pulled thing never comes twice, however much is set at once
+#[test]
+fn nothing_folds_over() {
+    let d = drawn(&look(3));
+    let after = with(&d, &json!({ "eyes": { "size": 100, "tall": 100, "wide": 100, "apart": -100, "pupil": 100, "tilt": 100 }, "nose": { "size": -100, "wings": -100, "bridge": -100, "root": -100 }, "face": { "width": -100, "jaw": -100, "v": 100, "short": 100, "turn": 100 } }));
+    // two whites with one iris each: along the eyes the light goes up and down no oftener than before
+    let turns = |img: &RgbImage| (230..330u32).map(|y| { let l: Vec<bool> = (150..390u32).map(|x| img.get_pixel(x, y).0[2] > 165).collect(); l.windows(2).filter(|w| w[0] != w[1]).count() }).max().unwrap_or(0);
+    assert!(turns(&after) <= turns(&d.img) + 2, "{} {}", turns(&after), turns(&d.img));
+}
+
+#[test]
+fn a_held_place_stays() {
+    let d = drawn(&look(5));
+    let mut one = json!({ "person": 1, "face": { "width": -100 }, "mouth": { "full": 100 } });
+    one["found"] = serde_json::to_value(&d.found.people[0]).unwrap();
+    let mut r = Recipe::default();
+    // the mouth and what is round it
+    r.set("portrait", Some(Tool::new(1, json!({ "people": [one], "hold": [{ "r": 0.16, "at": [[0.5, 0.58]] }] }))));
+    let after = Photo::of(&d.img, d.img.dimensions()).draw(&r).unwrap();
+    let (mut held, mut all) = (0, 0);
+    for (x, y, p) in d.img.enumerate_pixels() { if p != after.get_pixel(x, y) { all += 1; held += usize::from((x as f32 - 270.0).hypot(y as f32 - 382.8) < 50.0); } }
+    assert!(held == 0 && all > 5000, "{held} {all}");
+}
+
+// two beside each other: the one who is not set is not touched, and is not
+// what the wall is filled with
+#[test]
+fn the_other_person_stays() {
+    let (a, b) = (drawn(&Look { at: At { x: 0.5, y: 0.45 }, ..look(3) }), drawn(&look(8)));
+    let (w, h) = a.img.dimensions();
+    let mut both = RgbImage::new(w * 2, h);
+    for (x, y, p) in a.img.enumerate_pixels() { both.put_pixel(x, y, *p); both.put_pixel(x + w, y, *b.img.get_pixel(x, y)); }
+    // what was found of the first, in the wider picture
+    let mut found = a.found.people[0].clone();
+    for area in found.face.iter_mut().map(|f| &mut f.round).chain(found.body.iter_mut().map(|b| &mut b.round)) { area.mid.x /= 2.0; area.half /= 2.0; }
+    if let Some(f) = &mut found.face { for p in &mut f.at { p.x /= 2.0; } }
+    if let Some(b) = &mut found.body { for p in &mut b.at { p.x /= 2.0; } }
+    let d = Drawn { img: both, found: Found { people: vec![found], ..a.found } };
+    let after = with(&d, &json!({ "face": { "width": -100, "head": -100 } }));
+    let wrong = (0..h).flat_map(|y| (w..2 * w).map(move |x| (x, y))).filter(|&(x, y)| d.img.get_pixel(x, y) != after.get_pixel(x, y)).count();
+    assert_eq!(wrong, 0);
+}

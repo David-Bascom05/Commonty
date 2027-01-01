@@ -19,6 +19,8 @@ mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
 #[cfg(all(test, unix))]
+mod e2e_portrait;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -37,10 +39,12 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_look;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
+pub mod photos_portrait;
 pub mod photos_search;
 pub mod photos_zoom;
 

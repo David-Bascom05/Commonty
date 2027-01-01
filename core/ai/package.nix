@@ -28,6 +28,10 @@ let
       COMMONTY_TEST_VAD_MODEL = models.vad;
       COMMONTY_TEST_ASR_MODEL = models.asr;
       COMMONTY_TEST_ASR_PROJECTOR = models.asrProjector;
+      COMMONTY_TEST_FACE_FINDER = models.faceFinder;
+      COMMONTY_TEST_FACE_POINTS = models.facePoints;
+      COMMONTY_TEST_SFACE = models.sface;
+      COMMONTY_TEST_AURAFACE = models.auraface;
     });
   # engine/vendor is what upstream's two commits and our patches make, and no file of it was changed by hand
   upstream = name: hash: let v = lib.head (lib.filter (u: u.name == name) vendored); in pkgs.fetchzip {
