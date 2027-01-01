@@ -1,0 +1,119 @@
+//! Portrait's stage (photos.md, Portrait: the spec): each person by
+//! themselves, by the settings photos-core reads. A face is worked on on a
+//! sheet of its own (sheet.rs), its places from what was found and kept with
+//! the edit: nothing is looked for here, so the photo looks the same on every
+//! device.
+pub(crate) mod ask;
+mod eyes;
+mod heal;
+mod places;
+mod sheet;
+mod skin;
+
+use crate::{light::Picture, stages::See};
+use commonty_photos_core::{found::Person, portrait::{One, Portrait, Stroke}};
+use places::{Head, Places, Skin};
+use sheet::{far, rise, Fine, Grid, Sheet};
+
+// cells between the eyes: half a millimetre of a face
+const CELLS: f32 = 128.0;
+// and for what is only a shade over all of the skin
+const COARSE: f32 = 64.0;
+
+pub(crate) fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
+    let Some(tool) = see.recipe.tool("portrait") else { return Ok(()) };
+    let set = Portrait::of(tool)?;
+    let keep = held(&set.hold, p.width as f32, p.height as f32);
+    for one in &set.people { face(p, one, &keep); tone(p, one, &keep); }
+    Ok(())
+}
+
+// how much a pixel may change: nothing where a brush held it
+fn held(lines: &[Stroke], w: f32, h: f32) -> impl Fn(f32, f32) -> f32 + Sync + use<> {
+    type Line = (Vec<(f32, f32)>, f32, [f32; 4]);
+    let all: Vec<Line> = lines.iter().map(|s| {
+        let (at, r): (Vec<(f32, f32)>, f32) = (s.at.iter().map(|p| (p[0] * w, p[1] * h)).collect(), s.r * w);
+        let b = at.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p.0 - r), b[1].min(p.1 - r), b[2].max(p.0 + r), b[3].max(p.1 + r)]);
+        (at, r, b)
+    }).collect();
+    move |x, y| all.iter().filter(|(_, _, b)| x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]).fold(1.0, |k: f32, (at, r, _)| k.min(rise(0.6 * r, *r, far(at, x, y))))
+}
+
+// every tool that works on the face itself
+fn face(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+    let works = ["skin", "plump", "eyes", "teeth"].iter().any(|g| one.any(g)) || !one.spots.is_empty() || !one.conceal.is_empty();
+    let size = (p.width, p.height);
+    let Some(head) = one.found.face.as_ref().filter(|_| works).and_then(|f| Head::of(f, size)) else { return };
+    let (lo, hi) = head.room(0.30, 0.55, if one.at("skin", "neck") > 0.0 { 1.6 } else { 0.5 });
+    let Some(grid) = Grid::over(size, lo, hi, head.eyes / CELLS) else { return };
+    let mut s = Sheet::of(p, grid);
+    let at = Places::of(&head, grid);
+    let Some(skin) = Skin::of(&s, &at, &one.found, size) else { return };
+    let (e, on) = (at.e, |n: &str| one.at("skin", n));
+    let mut fine = Fine::default();
+    // what is taken out first, so that nothing after it is measured on it
+    let k = on("blemishes");
+    let cells = |s: &commonty_photos_core::portrait::Spot, sure: f32| { let (x, y) = grid.cell(s.x * size.0 as f32, s.y * size.1 as f32); heal::Blob { x, y, r: s.r * size.0 as f32 / grid.step, sure, red: 0.0 } };
+    // the surest of them first, and each wholly rather than all by half
+    let mut spots: Vec<_> = one.marks.iter().map(|m| cells(m, rise(1.0 - k, 1.35 - k, m.sure) * (k * 2.0).min(1.0))).filter(|b| b.sure > 0.0).collect();
+    spots.extend(one.spots.iter().map(|m| cells(m, 1.0)));
+    if !spots.is_empty() { fine.moved = heal::heal(&mut s, &skin.all, e, &spots); }
+    if !one.conceal.is_empty() { conceal(&mut s, &skin, &one.conceal, size, e); }
+    if on("shine") > 0.0 { skin::shine(&mut s, e, &skin, on("shine")); }
+    if on("even") > 0.0 { skin::even(&mut s, e, &skin, on("even")); }
+    skin::wrinkles(&mut s, &at, &skin, one);
+    if one.any("plump") { skin::plump(&mut s, &at, &skin, one); }
+    if one.much("eyes", "under").any() { skin::under(&mut s, &at, &skin.face, one); }
+    if on("smooth") > 0.0 { skin::smooth(&mut s, e, &skin.all, on("smooth")); }
+    if on("glow") > 0.0 { skin::glow(&mut s, &at, &skin.face, on("glow")); }
+    if one.any("eyes") { eyes::draw(&mut s, &at, one); }
+    if one.any("teeth") { eyes::teeth(&mut s, &at, one.at("teeth", "white"), one.at("teeth", "stains")); }
+    let detail = on("detail");
+    if detail != 0.0 { fine.gain = Some(skin.all.each(|v| v * detail * if detail > 0.0 { 1.3 } else { 0.8 })); }
+    s.onto(p, keep, Some(&fine));
+}
+
+// a brush that hides what it passes over: the skin round it, over it
+fn conceal(s: &mut Sheet, skin: &Skin, lines: &[Stroke], size: (u32, u32), e: f32) {
+    let g = s.grid;
+    for l in lines {
+        let at: Vec<(f32, f32)> = l.at.iter().map(|p| g.cell(p[0] * size.0 as f32, p[1] * size.1 as f32)).collect();
+        let r = l.r * size.0 as f32 / g.step;
+        let on = sheet::Plane { w: g.w, h: g.h, v: (0..g.w * g.h).map(|i| rise(r, r * 0.5, far(&at, (i % g.w) as f32, (i / g.w) as f32)) * skin.all.v[i]).collect() };
+        let round = skin.all.with(&on, |s, o| s * (1.0 - o).powi(2) + 1e-4);
+        let to = sheet::three(|c| s.now[c].blur_in(&round, (r * 0.9).max(0.03 * e)));
+        let soft = sheet::three(|c| s.now[c].blur(0.012 * e));
+        for c in 0..3 { for i in 0..on.v.len() { s.now[c].v[i] += (to[c].v[i] - soft[c].v[i]) * on.v[i] * 0.85; } }
+    }
+}
+
+// a shade over all of the skin, the body's too
+fn tone(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+    if !["light", "warmth", "match"].iter().any(|n| one.at("skin", n) != 0.0) { return; }
+    let size = (p.width, p.height);
+    let Some(f) = &one.found.face else { return };
+    let Some(head) = Head::of(f, size) else { return };
+    let (lo, hi) = one.found.body.iter().map(|b| &b.round).chain([&f.round]).fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(l, g), a| {
+        let (x, y, r) = (a.mid.x * size.0 as f32, a.mid.y * size.1 as f32, a.half * size.0 as f32 * if a.turn == 0.0 { 1.0 } else { std::f32::consts::SQRT_2 });
+        ((l.0.min(x - r), l.1.min(y - r)), (g.0.max(x + r), g.1.max(y + r)))
+    });
+    let Some(grid) = Grid::over(size, lo, hi, head.eyes / COARSE) else { return };
+    let mut s = Sheet::of(p, grid);
+    let Some(skin) = Skin::of(&s, &Places::of(&head, grid), &one.found, size) else { return };
+    skin::tone(&mut s, &skin, one);
+    s.onto(p, keep, None);
+}
+
+/// The blemishes of a person's face, each `[x, y, r, sure]` in fractions of
+/// the photo: kept with the edit when `skin.blemishes` is first used.
+pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]> {
+    let size = (p.width, p.height);
+    let Some(head) = who.face.as_ref().and_then(|f| Head::of(f, size)) else { return Vec::new() };
+    let (lo, hi) = head.room(0.30, 0.55, 0.5);
+    let Some(grid) = Grid::over(size, lo, hi, head.eyes / CELLS) else { return Vec::new() };
+    let s = Sheet::of(p, grid);
+    let at = Places::of(&head, grid);
+    let Some(skin) = Skin::of(&s, &at, who, size) else { return Vec::new() };
+    let part = |v: f32| (v * 100_000.0).round() / 100_000.0;
+    heal::find(&s, &at, &skin).iter().map(|b| [part((grid.x + b.x * grid.step) / size.0 as f32), part((grid.y + b.y * grid.step) / size.1 as f32), part(b.r * grid.step / size.0 as f32), part(b.sure)]).collect()
+}
