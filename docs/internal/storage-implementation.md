@@ -348,7 +348,8 @@ turned on.
 
 | Requirement (storage.md) | Holds | Shown by | Missing |
 | --- | --- | --- | --- |
-| One home, three boxes: saves and reads go on | Yes | `one_house.rs` `three_boxes_in_one_house_save_hold_and_survive_a_box`, `a_box_that_is_off_holds_no_save_back` | while the first box a save was committed on is off, saves go up and read back but their commit has no certificate; a box that never comes back leaves it so, and the account can then never become protected |
+| One home, three boxes: saves and reads go on, any one box off | Yes | `one_house.rs` `three_boxes_in_one_house_save_hold_and_survive_a_box`, `a_box_that_is_off_holds_no_save_back` | |
+| A box that never comes back stops neither saves nor the later protection | Yes | `one_house.rs` `a_box_gone_for_good_stops_neither_commits_nor_protection`, `every_box_replaced_over_the_years_leaves_saves_committed`; 20,000 random histories, `no_save_is_best_effort_once_most_witnessed_protection` | an account that has had only one or two boxes depends on the first; shared spaces still depend on every one they began with |
 | Deleted data stays 90 days of signed time, in one home too, whoever asks | Yes | `one_house.rs` `nothing_deleted_goes_before_ninety_days_and_then_it_goes` | |
 | After 90 days its space is free again | Mended here | the same test | purged and thinned versions were named again by every later commit, and a purge with no save after it made no commit: nothing was ever freed |
 | More homes come: what is there is protected by itself | Yes, within the hour | `one_house.rs` `two_more_homes_protect_what_was_there_before`; `protection_turned_on.rs` | |

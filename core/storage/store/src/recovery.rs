@@ -117,6 +117,11 @@ pub struct Envelope {
     pub requirements: Vec<crate::recovery_certificate::RequiredGroup>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub bootstrap_anchors:Vec<crate::recovery_certificate::Binding>,
+    /// the set's number, and the sets it may replace (`Anchors`)
+    #[serde(default,skip_serializing_if="zero")]
+    pub bootstrap_generation:u64,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub bootstrap_before:Vec<(u64,Vec<crate::recovery_certificate::Binding>)>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub protection_witnesses:Vec<crate::recovery_certificate::ProtectionLatchReceipt>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
@@ -128,6 +133,8 @@ pub struct Envelope {
     pub requirement_list:Option<crate::recovery_list::ListRef>,
     pub signature: String,
 }
+
+fn zero(n:&u64)->bool {*n==0}
 
 pub struct Snapshot {
     pub catalog: Catalog,
@@ -150,6 +157,8 @@ impl Envelope {
             generation: u64, shared: &'a str, covers: &'a [String], predecessors: &'a [String], sequence: u64,
             requirements: &'a [crate::recovery_certificate::RequiredGroup],
             #[serde(skip_serializing_if="<[_]>::is_empty")] bootstrap_anchors: &'a [crate::recovery_certificate::Binding],
+            #[serde(skip_serializing_if="zero")] bootstrap_generation: u64,
+            #[serde(skip_serializing_if="<[_]>::is_empty")] bootstrap_before: &'a [(u64,Vec<crate::recovery_certificate::Binding>)],
             #[serde(skip_serializing_if="<[_]>::is_empty")] protection_witnesses: &'a [crate::recovery_certificate::ProtectionLatchReceipt],
             #[serde(skip_serializing_if="<[_]>::is_empty")] retained_envelopes: &'a [Vec<u8>],
             #[serde(skip_serializing_if="<[_]>::is_empty")] metadata_chunks: &'a [MetadataChunk],
@@ -159,6 +168,7 @@ impl Envelope {
         let unsigned = Unsigned { schema: self.schema, protected: self.protected, account: &self.account, signer: &self.signer,
             recovery: &self.recovery, device: &self.device, generation: self.generation, shared: &self.shared, covers: &self.covers,
             predecessors: &self.predecessors, sequence: self.sequence, requirements: &self.requirements, bootstrap_anchors: &self.bootstrap_anchors,
+            bootstrap_generation: self.bootstrap_generation, bootstrap_before: &self.bootstrap_before,
             protection_witnesses: &self.protection_witnesses, retained_envelopes: &self.retained_envelopes, metadata_chunks: &self.metadata_chunks,
             requirement_list: self.requirement_list.as_ref(), signature: "" };
         let mut out = DOMAIN.to_vec();
@@ -198,7 +208,7 @@ impl Envelope {
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>)->Result<Vec<u8>,Error> {
-        Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,bootstrap_anchors,protection_witnesses,retained_envelopes,None)
+        Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,&crate::recovery_certificate::Anchors::first(bootstrap_anchors),protection_witnesses,retained_envelopes,None)
     }
 
     #[cfg(test)]
@@ -207,16 +217,16 @@ impl Envelope {
     #[allow(clippy::too_many_arguments)]
     pub fn create_retaining_chunked(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
-        auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
+        auxiliary:&BTreeMap<String,Vec<u8>>,anchors:&crate::recovery_certificate::Anchors,
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>,
         sink:crate::recovery_list::Sink)->Result<Vec<u8>,Error> {
-        Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,bootstrap_anchors,protection_witnesses,retained_envelopes,Some(sink))
+        Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,anchors,protection_witnesses,retained_envelopes,Some(sink))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn create_retaining_inner(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
-        auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
+        auxiliary:&BTreeMap<String,Vec<u8>>,anchors:&crate::recovery_certificate::Anchors,
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>,
         sink:Option<crate::recovery_list::Sink>)->Result<Vec<u8>,Error> {
         let last = account.links.last().ok_or(Error::Corrupt("recovery account has no keys"))?;
@@ -263,11 +273,15 @@ impl Envelope {
             signer: hex::encode(device.public()), recovery: hex::encode(keys::seal_to(&last.recovery, &plain)?),
             device: hex::encode(keys::seal_to(&device.seal_public(), &plain)?),
             generation: ring.current().0,
-            shared: hex::encode(crypto::seal(&ring.current().1.index, DOMAIN, &plain)?), covers,predecessors,sequence,requirements,bootstrap_anchors:bootstrap_anchors.to_vec(),protection_witnesses:protection_witnesses.to_vec(),retained_envelopes,metadata_chunks,requirement_list,signature: String::new() };
+            shared: hex::encode(crypto::seal(&ring.current().1.index, DOMAIN, &plain)?), covers,predecessors,sequence,requirements,bootstrap_anchors:anchors.set.clone(),bootstrap_generation:anchors.generation,bootstrap_before:anchors.before.clone(),protection_witnesses:protection_witnesses.to_vec(),retained_envelopes,metadata_chunks,requirement_list,signature: String::new() };
         envelope.signature = hex::encode(device.sign(&envelope.signed()?));
         let bytes = bounded_json(&envelope,MAX_ENVELOPE)?;
         if bytes.len() > MAX_ENVELOPE { return Err(Error::Refused("recovery metadata too large".into())); }
         Ok(bytes)
+    }
+
+    pub fn anchors(&self)->crate::recovery_certificate::Anchors {
+        crate::recovery_certificate::Anchors{generation:self.bootstrap_generation,set:self.bootstrap_anchors.clone(),before:self.bootstrap_before.clone()}
     }
 
     pub fn parse(bytes: &[u8]) -> Result<(Self, Account), Error> {
@@ -285,9 +299,7 @@ impl Envelope {
             || list.chunks.iter().any(|c|c.len as usize>METADATA_CHUNK || c.len<2)) {
             return Err(Error::Tampered("recovery requirement list"));
         }
-        if e.bootstrap_anchors.iter().any(|a|a.home==0)
-            || e.bootstrap_anchors.iter().map(|a|a.authority).collect::<BTreeSet<_>>().len()!=e.bootstrap_anchors.len()
-            || e.bootstrap_anchors.iter().map(|a|a.place).collect::<BTreeSet<_>>().len()!=e.bootstrap_anchors.len()
+        if !e.anchors().sound()
             || e.protection_witnesses.iter().map(|w|w.authority).collect::<BTreeSet<_>>().len()!=e.protection_witnesses.len() {
             return Err(Error::Tampered("bootstrap authority identities"));
         }
@@ -804,7 +816,7 @@ mod scratch_resource_tests {
         assert!(inline.is_err(),"a 2 MiB catalog needs chunks");
         for requirements in [vec![],requirements] {
             let bytes=Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),true,vec!["c".into()],vec!["p".into()],7,
-                requirements,&BTreeMap::new(),&[],&[],vec![],&mut |_,_|Ok(())).unwrap();
+                requirements,&BTreeMap::new(),&crate::recovery_certificate::Anchors::default(),&[],vec![],&mut |_,_|Ok(())).unwrap();
             let (e,_)=Envelope::parse(&bytes).unwrap();
             assert_eq!(e.signed().unwrap(),e.signed_by_clone());
         }

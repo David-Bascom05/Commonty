@@ -2031,6 +2031,8 @@ crate::recovery: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] 
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub account: String
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub bootstrap_anchors:Vec<crate::recovery_certificate::Binding>
+crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub bootstrap_before:Vec<(u64, Vec<crate::recovery_certificate::Binding>)>
+crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub bootstrap_generation:u64
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub covers: Vec<String>
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub device: String
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub generation: u64
@@ -2062,12 +2064,13 @@ crate::recovery: impl Disks :: pub fn visit_snapshots_with_policy(&self, keys:&K
 crate::recovery: impl Drop for Scratch
 crate::recovery: impl Envelope
 crate::recovery: impl Envelope :: pub fn all_metadata_chunks(&self) -> Vec<MetadataChunk>
+crate::recovery: impl Envelope :: pub fn anchors(&self) -> crate::recovery_certificate::Anchors
 crate::recovery: impl Envelope :: pub fn create(catalog: &Catalog, ring: &Ring, account: &Account, device: &dyn DeviceKey, protected: bool) -> Result<Vec<u8>, Error>
 crate::recovery: impl Envelope :: pub fn create_anchored(catalog:&Catalog, ring:&Ring, account:&Account, device:&dyn DeviceKey, protected:bool, covers:Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>, auxiliary:&BTreeMap<String, Vec<u8>>, bootstrap_anchors:&[crate::recovery_certificate::Binding], protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt]) -> Result<Vec<u8>, Error>
 crate::recovery: impl Envelope :: pub fn create_complete(catalog:&Catalog, ring:&Ring, account:&Account, device:&dyn DeviceKey, protected:bool, covers:Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>, auxiliary:&BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Error>
 crate::recovery: impl Envelope :: pub fn create_covering(catalog: &Catalog, ring: &Ring, account: &Account, device: &dyn DeviceKey, protected: bool, covers: Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>) -> Result<Vec<u8>, Error>
 crate::recovery: impl Envelope :: pub fn create_retaining(catalog:&Catalog, ring:&Ring, account:&Account, device:&dyn DeviceKey, protected:bool, covers:Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>, auxiliary:&BTreeMap<String, Vec<u8>>, bootstrap_anchors:&[crate::recovery_certificate::Binding], protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt], retained_envelopes:Vec<Vec<u8>>) -> Result<Vec<u8>, Error>
-crate::recovery: impl Envelope :: pub fn create_retaining_chunked(catalog:&Catalog, ring:&Ring, account:&Account, device:&dyn DeviceKey, protected:bool, covers:Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>, auxiliary:&BTreeMap<String, Vec<u8>>, bootstrap_anchors:&[crate::recovery_certificate::Binding], protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt], retained_envelopes:Vec<Vec<u8>>, sink:crate::recovery_list::Sink) -> Result<Vec<u8>, Error>
+crate::recovery: impl Envelope :: pub fn create_retaining_chunked(catalog:&Catalog, ring:&Ring, account:&Account, device:&dyn DeviceKey, protected:bool, covers:Vec<String>, predecessors:Vec<String>, sequence:u64, requirements:Vec<crate::recovery_certificate::RequiredGroup>, auxiliary:&BTreeMap<String, Vec<u8>>, anchors:&crate::recovery_certificate::Anchors, protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt], retained_envelopes:Vec<Vec<u8>>, sink:crate::recovery_list::Sink) -> Result<Vec<u8>, Error>
 crate::recovery: impl Envelope :: pub fn metadata_dependencies(&self) -> Vec<(String, [u8;32])>
 crate::recovery: impl Envelope :: pub fn open_device(bytes:&[u8], key:&dyn DeviceKey) -> Result<Snapshot, Error>
 crate::recovery: impl Envelope :: pub fn open_device_with(bytes:&[u8], key:&dyn DeviceKey, fetch:&dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>) -> Result<Snapshot, Error>
@@ -2111,6 +2114,10 @@ crate::recovery: pub struct Snapshot :: pub catalog: Catalog
 crate::recovery: pub struct Snapshot :: pub ring: Ring
 crate::recovery::hex_digest: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::recovery::hex_digest: pub fn serialize<S: Serializer>(digest: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
+crate::recovery_certificate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Anchors
+crate::recovery_certificate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Anchors :: pub before:Vec<(u64, Vec<Binding>)>
+crate::recovery_certificate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Anchors :: pub generation:u64
+crate::recovery_certificate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Anchors :: pub set:Vec<Binding>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub account:Vec<u8>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub bindings:Vec<Binding>
@@ -2166,6 +2173,16 @@ crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize, Part
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct RequiredGroup :: pub digests:Vec<[u8;32]>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct RequiredGroup :: pub k:u32
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct RequiredGroup :: pub m:u32
+crate::recovery_certificate: impl Anchors
+crate::recovery_certificate: impl Anchors :: pub const MOST:usize
+crate::recovery_certificate: impl Anchors :: pub fn first(set:&[Binding]) -> Self
+crate::recovery_certificate: impl Anchors :: pub fn follows(&self, held:&Self) -> bool
+crate::recovery_certificate: impl Anchors :: pub fn newest(all:impl Iterator<Item=Self>) -> Option<Self>
+crate::recovery_certificate: impl Anchors :: pub fn next(&self, set:Vec<Binding>) -> Self
+crate::recovery_certificate: impl Anchors :: pub fn quorum(&self, has:impl Fn(&Binding) -> bool) -> bool
+crate::recovery_certificate: impl Anchors :: pub fn same_set(&self, other:&Self) -> bool
+crate::recovery_certificate: impl Anchors :: pub fn sound(&self) -> bool
+crate::recovery_certificate: impl Anchors :: pub fn succeeds(&self, old:&Self) -> bool
 crate::recovery_certificate: impl Assignment
 crate::recovery_certificate: impl Assignment :: pub fn issue(epoch:u64, account:&Account, mut bindings:Vec<Binding>, key:&dyn KeySigner) -> Result<Self, Error>
 crate::recovery_certificate: impl Assignment :: pub fn verify(&self, owner:[u8;32]) -> Result<(), Error>

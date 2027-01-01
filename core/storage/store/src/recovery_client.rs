@@ -1,6 +1,6 @@
 use super::*;
 use crate::recovery::{self, Envelope, Snapshot};
-use crate::recovery_certificate::{keep_together, ASSIGNMENT_NAME, Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
+use crate::recovery_certificate::{Anchors, keep_together, ASSIGNMENT_NAME, Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
 use serde::{Deserialize, Serialize};
 
 const JOURNAL: &str = "recovery-journal";
@@ -123,6 +123,27 @@ impl RecoveryFacts {
         self.charge(group.digests.len()*32+160);
         self.requirements.insert(key,group);
     }
+}
+
+const ANCHORS:&str="recovery-bootstrap-anchors";
+/// What this device holds of the account's `Anchors`, and since when it has
+/// not reached which of them.
+#[derive(Default,PartialEq,Serialize,Deserialize)]
+struct BootstrapPins {anchors:Option<Anchors>,away:Vec<(u64,u64)>}
+
+// `have` filled up from `live`, homes not there yet first
+fn more(have:&[Binding],live:&[Binding])->Vec<Binding> {
+    let mut set=have.to_vec();
+    while set.len()<Anchors::MOST {
+        let Some(next)=live.iter().filter(|b|!set.iter().any(|h|h.authority==b.authority || h.place==b.place))
+            .min_by_key(|b|(set.iter().filter(|h|h.home==b.home).count(),b.authority)) else {break};
+        set.push(next.clone());
+    }
+    set
+}
+
+fn witnessed(anchors:&Anchors,witnesses:&[ProtectionLatchReceipt])->bool {
+    anchors.quorum(|a|witnesses.iter().any(|w|w.authority==a.authority))
 }
 
 // Old saves brought under the protection, kept over restarts: each with the
@@ -389,36 +410,57 @@ impl Client {
         Ok(assignment)
     }
 
-    /// Bootstrap is witnessed by a fixed authority set, not inferred from
-    /// missing remote policy. Its exact-commit receipts serialize every early
-    /// admission against the permanent transition, even for a stale creator.
-    fn bootstrap_policy(&self,places:&[Place],protected:bool,stage_only:bool,records:&[Arc<Record>])->Result<(Vec<Binding>,Vec<ProtectionLatchReceipt>),Error> {
-        let path=self.dir.join("recovery-bootstrap-anchors");
-        let previous:Option<Assignment>=match fs::read(&path) {
-            Ok(bytes)=>Some(serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("bootstrap authority pins"))?),
-            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(e)=>return Err(e.into()),
+    fn bootstrap_pins(&self)->Result<BootstrapPins,Error> {
+        let pins:BootstrapPins=self.read_checkpoint(ANCHORS);
+        // never inferred: pins that do not read are not pins that are not there
+        if pins.anchors.is_none() && self.dir.join(ANCHORS).exists() {return Err(Error::Corrupt("bootstrap authority pins"));}
+        Ok(pins)
+    }
+
+    /// Three witnesses as soon as there are boxes for it, one until then, and
+    /// another in the place of one that has not answered for a day.
+    fn better_anchors(&self,known:Option<Anchors>,places:&[Place],pins:&mut BootstrapPins)->Result<Anchors,Error> {
+        let now=self.now();
+        let assignment=self.recovery_assignment(places)?;
+        let live:Vec<Binding>=assignment.bindings.into_iter().filter(|b|places.iter().any(|p|p.id==b.place && p.up)
+            && self.stores.get(&b.place).is_some_and(|s|s.authority_key().is_ok_and(|k|k==b.authority))).collect();
+        let Some(known)=known else {
+            let mut set=more(&[],&live);
+            if set.len()<Anchors::MOST {set.truncate(1);}
+            if set.is_empty() {return Err(Error::Refused("best-effort admission needs a reachable pinned bootstrap authority".into()));}
+            return Ok(Anchors::first(&set));
         };
-        if let Some(p)=&previous {p.verify(self.owner())?;}
-        let mut anchors=previous.as_ref().map_or(Vec::new(),|p|p.bindings.clone());
+        pins.away.retain(|(place,_)|known.set.iter().any(|b|b.place==*place && !live.iter().any(|l|l.same_box(b))));
+        for b in known.set.iter().filter(|b|!live.iter().any(|l|l.same_box(b))) {
+            if !pins.away.iter().any(|(place,_)|*place==b.place) {pins.away.push((b.place,now));}
+        }
+        let gone=|b:&&Binding|pins.away.iter().any(|(place,since)|*place==b.place && now.saturating_sub(*since)>=AWAY);
+        let here:Vec<Binding>=known.set.iter().filter(|b|!gone(b)).cloned().collect();
+        let set=more(&here,&live);
+        // only for a full set, and only where the change itself can stand
+        if set.len()<Anchors::MOST || (here.len()==known.set.len() && known.set.len()==Anchors::MOST) {return Ok(known);}
+        let next=known.next(set);
+        Ok(if next.sound() && next.quorum(|b|live.iter().any(|l|l.same_box(b))) {next} else {known})
+    }
+
+    /// Bootstrap is witnessed by pinned authorities, not inferred from missing
+    /// remote policy (`Anchors`). Their exact-commit receipts serialize every
+    /// early admission against the permanent transition, even for a stale
+    /// creator. With `latch`, the commit that protects, they witness that.
+    fn bootstrap_policy(&self,places:&[Place],protected:bool,latch:Option<&str>,records:&[Arc<Record>])->Result<(Anchors,Vec<ProtectionLatchReceipt>),Error> {
+        let mut pins=self.bootstrap_pins()?;
+        let mut anchors=Anchors::newest(pins.anchors.iter().cloned().chain(records.iter().map(|r|r.envelope.anchors())));
         let mut witnesses:Vec<ProtectionLatchReceipt>=match fs::read(self.dir.join("recovery-bootstrap-witnesses")) {
             Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("bootstrap protection witnesses"))?,
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Vec::new(),Err(e)=>return Err(e.into()),
         };
-        for record in records {
-            for anchor in &record.envelope.bootstrap_anchors {
-                if anchors.iter().any(|a|(a.authority==anchor.authority)!=(a.place==anchor.place)) {
-                    return Err(Error::Tampered("bootstrap authority changed identity or home"));
-                }
-                if !anchors.iter().any(|a|a.same_box(anchor)){anchors.push(anchor.clone());}
-            }
-            for witness in &record.envelope.protection_witnesses {
-                if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness.clone());}
-            }
+        for witness in records.iter().flat_map(|r|&r.envelope.protection_witnesses) {
+            if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness.clone());}
         }
         // Finalization adds latch proofs to certificates over unchanged staged
         // envelope bytes. A recovered device must be able to find those proofs
         // after the original bootstrap home itself has been lost.
-        if anchors.iter().any(|anchor|!witnesses.iter().any(|w|w.authority==anchor.authority)) {
+        if anchors.as_ref().is_some_and(|a|!witnessed(a,&witnesses)) {
         for store in self.stores.values() {
             for name in store.list("recovery/certificates/").unwrap_or_default() {
                 if self.recovery_facts.lock().unwrap().certificates.contains(&name) {continue;}
@@ -431,17 +473,11 @@ impl Client {
             }
         }
         }
-        if anchors.is_empty() && !protected {
-            let assignment=self.recovery_assignment(places)?;
-            let anchor=assignment.bindings.into_iter().find(|a|places.iter().any(|p|p.id==a.place && p.up))
-                .ok_or(Error::Refused("best-effort admission needs a reachable pinned bootstrap authority".into()))?;
-            anchors.push(anchor);
-        }
-        anchors.sort_by_key(|a|a.authority);
-        if previous.as_ref().is_none_or(|p|p.bindings!=anchors) {
-            let epoch=previous.as_ref().map_or(Some(1),|p|p.epoch.checked_add(1)).ok_or(Error::Corrupt("bootstrap pin epoch exhausted"))?;
-            let pins=Assignment::issue(epoch,&self.account,anchors.clone(),self.device.as_ref())?;
-            atomic_write(&self.dir,"recovery-bootstrap-anchors",&serde_json::to_vec(&pins).unwrap(),self.faults.as_deref())?;
+        if !protected && witnesses.is_empty() {anchors=Some(self.better_anchors(anchors,places,&mut pins)?);}
+        let anchors=anchors.unwrap_or_default();
+        if !anchors.set.is_empty() {
+            pins.anchors=Some(anchors.clone());
+            if self.read_checkpoint::<BootstrapPins>(ANCHORS)!=pins {self.write_checkpoint(ANCHORS,&pins)?;}
         }
         let namespace=format!("o/{}",hex::encode(self.owner()));
         for witness in &witnesses {witness.verify(&namespace)?;}
@@ -449,10 +485,13 @@ impl Client {
             self.latch_local()?;
             return Err(Error::Refused("a bootstrap authority has permanently established protection; retry protected admission".into()));
         }
-        if protected && !stage_only {
-            for anchor in &anchors {
+        if let Some(commit)=latch.filter(|_|!anchors.set.is_empty()) {
+            let all:BTreeMap<Hash,Binding>=anchors.set.iter().chain(anchors.before.iter().flat_map(|(_,set)|set)).map(|b|(b.authority,b.clone())).collect();
+            for anchor in all.values() {
                 if witnesses.iter().any(|w|w.authority==anchor.authority){continue;}
-                let store=self.stores.get(&anchor.place).ok_or(Error::Refused("bootstrap authority must witness protection before it can be removed".into()))?;
+                // one that is off is not needed while most are there. It has
+                // to hold the commit, and so to know of no newer set
+                let Some(store)=self.stores.get(&anchor.place).filter(|s|s.free().is_ok() && s.exists(commit).unwrap_or(false)) else {continue};
                 if store.authority_key()?!=anchor.authority {return Err(Error::Tampered("bootstrap authority identity changed"));}
                 store.latch_protection("")?;
                 let witness:ProtectionLatchReceipt=serde_json::from_slice(&store.protection_receipt("")?)
@@ -461,6 +500,7 @@ impl Client {
                 if witness.authority!=anchor.authority {return Err(Error::Tampered("bootstrap protection receipt authority"));}
                 witnesses.push(witness);
             }
+            if !witnessed(&anchors,&witnesses) {return Err(Error::Refused("protection is pending most of the pinned bootstrap authorities".into()));}
         }
         let witness_bytes=serde_json::to_vec(&witnesses).unwrap();
         if fs::read(self.dir.join("recovery-bootstrap-witnesses")).ok().as_deref()!=Some(witness_bytes.as_slice()) {
@@ -1278,14 +1318,14 @@ impl Client {
             return Err(Error::Refused("recovery commitment is pending verified data placement".into()));
         }
         let requirements=self.recovery_requirements(snapshot,&checked)?;
-        let (anchors,witnesses)=self.bootstrap_policy(places,protected,true,records)?;
+        let (anchors,witnesses)=self.bootstrap_policy(places,protected,None,records)?;
         let predecessors=if covers.is_empty() {
             let superseded:BTreeSet<_>=records.iter().flat_map(|r|r.envelope.predecessors.iter().cloned()).collect();
             records.iter().filter(|r|!superseded.contains(&r.name)).map(|r|r.name.clone()).collect()
         } else {covers.clone()};
         let retained=records.iter().filter(|r|covers.contains(&r.name)).map(|r|r.bytes()).collect::<Result<Vec<_>,_>>()?;
         let bytes = match existing {
-            Some(bytes) if protected || Envelope::parse(bytes)?.0.bootstrap_anchors==anchors => bytes.to_vec(),
+            Some(bytes) if (protected && self.protection_established()) || Envelope::parse(bytes)?.0.anchors().same_set(&anchors) => bytes.to_vec(),
             _ => Envelope::create_retaining_chunked(&snapshot.catalog, &snapshot.ring, &self.account, self.device.as_ref(), protected,
                 covers,predecessors,self.recovery_sequence(records.iter().map(|r|r.envelope.sequence).max().unwrap_or(0))?,requirements.clone(),&snapshot.auxiliary,&anchors,&witnesses,retained,&mut |name,chunk|Ok(atomic_write(&self.dir,name,chunk,self.faults.as_deref())?))?,
         };
@@ -1322,7 +1362,7 @@ impl Client {
             }
         }
         if admitted.is_empty() { return Err(Error::Refused("no retention authority accepted the recovery metadata".into())); }
-        if !protected && anchors.iter().any(|a|!admitted.contains(&a.place)) {
+        if !protected && !anchors.quorum(|a|admitted.contains(&a.place)) {
             return Err(Error::Refused("best-effort save is pending its pinned bootstrap authority".into()));
         }
         {
@@ -1393,6 +1433,12 @@ impl Client {
                 }
             }
             if certificate_homes.len()<if protected {2}else{1} {return Err(Error::Refused("distributed admission certificate pending independent homes".into()));}
+            // the set stands: what it replaced is no longer asked
+            if !protected && !anchors.before.is_empty() {
+                let mut pins=self.bootstrap_pins()?;
+                pins.anchors=Some(Anchors{before:vec![],..anchors});
+                self.write_checkpoint(ANCHORS,&pins)?;
+            }
             Ok((bytes,certificate))
         }
     }
@@ -1579,7 +1625,7 @@ impl Client {
                     && other.envelope.covers.contains(&record.name)
                     && other.retained.contains(&record.name)
                     && self.keeps_all_of(record,other).unwrap_or(false)
-                    && record.envelope.bootstrap_anchors.iter().all(|a|other.envelope.bootstrap_anchors.contains(a)));
+                    && other.envelope.anchors().succeeds(&record.envelope.anchors()));
                 if covered {continue;}
                 // at least one a commit, then no longer than a flush's budget
                 if self.respread_began.is_some() && self.flush_budget.is_some_and(|b|began.elapsed()>=b) {
@@ -1631,7 +1677,7 @@ impl Client {
     // anchor independently checks its full retained inventory, then the final
     // certificates go out and the boxes latch
     fn finish_protection(&mut self,places:&[Place],records:&[Arc<Record>],brought:&mut Brought,live:usize,current:&str)->Result<(),Error> {
-        let (_,witnesses)=self.bootstrap_policy(places,true,false,records)?;
+        let (_,witnesses)=self.bootstrap_policy(places,true,Some(current),records)?;
         let mut names:BTreeSet<String>=records.iter().map(|r|r.name.clone()).collect();
         names.extend(brought.staged.iter().filter(|(_,(under,_))|*under==live).map(|(n,_)|n.clone()));
         brought.tidy(&names,live);
@@ -1876,16 +1922,18 @@ impl Client {
         // one chunk at a time and each chunk once: what a save adds is met in
         // its turn and does not start the check over. Memory is the window
         // plus one id per bundle, however large the library.
-        type Item=(String,(Hash,Option<PathBuf>));
+        // with a piece goes its group: one that no box has any more is no
+        // fault while the others still make the whole
+        type Item=(String,(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>));
         let plan=|after:&str|->Result<Vec<Item>,Error> {
-            let mut window=BTreeMap::<String,(Hash,Option<PathBuf>)>::new();
-            let mut push=|name:String,digest:Hash,local:Option<PathBuf>|{
+            let mut window=BTreeMap::<String,(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>)>::new();
+            let mut push=|name:String,digest:Hash,local:Option<PathBuf>,group:Option<&Arc<RequiredGroup>>|{
                 if name.as_str()<=after || (window.len()>=max_objects && window.last_key_value().is_some_and(|(last,_)|name>*last)) {return;}
-                window.insert(name,(digest,local));
+                window.insert(name,(digest,local,group.cloned()));
                 if window.len()>max_objects {window.pop_last();}
             };
             let mut bundles=HashMap::<Hash,Hash>::new();let mut seen=HashSet::<Hash>::new();
-            let mut group=|group:RequiredGroup,push:&mut dyn FnMut(String,Hash,Option<PathBuf>)|->Result<(),Error> {
+            let mut group=|group:RequiredGroup,push:&mut dyn FnMut(String,Hash,Option<PathBuf>,Option<&Arc<RequiredGroup>>)|->Result<(),Error> {
                 let mut all=blake3::Hasher::new();for d in &group.digests{all.update(d);}
                 let all=*all.finalize().as_bytes();
                 match bundles.insert(group.bundle,all) {
@@ -1893,15 +1941,16 @@ impl Client {
                     Some(_) => return Ok(()),
                     None => {}
                 }
-                for (piece,digest) in group.digests.iter().enumerate() {push(piece_name(&group.bundle,group.k,group.m,piece as u32),*digest,None);}
+                let group=Arc::new(group);
+                for (piece,digest) in group.digests.iter().enumerate() {push(piece_name(&group.bundle,group.k,group.m,piece as u32),*digest,None,Some(&group));}
                 Ok(())
             };
             for record in &records {
                 let digest:Hash=hex::decode(record.name.strip_prefix(recovery::PREFIX).unwrap()).map_err(|_|Error::Corrupt("commit digest"))?.try_into().map_err(|_|Error::Corrupt("commit digest"))?;
-                push(record.name.clone(),digest,Some(record.path.clone()));
+                push(record.name.clone(),digest,Some(record.path.clone()),None);
                 // the lists are in the commit, not in the record kept of it
                 let (envelope,_)=Envelope::parse(&record.bytes()?)?;
-                for (name,digest) in envelope.metadata_dependencies() {push(name,digest,None);}
+                for (name,digest) in envelope.metadata_dependencies() {push(name,digest,None,None);}
                 for g in envelope.requirements {group(g,&mut push)?;}
                 for part in envelope.requirement_list.iter().flat_map(|l|&l.chunks) {
                     if !seen.insert(part.digest) {continue;}
@@ -1922,8 +1971,27 @@ impl Client {
         let until=std::time::Instant::now()+VERIFY_SLICE;
         while !items.is_empty() && cursor.read<SHARE && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20)
             && (objects==0 || std::time::Instant::now()<until) {
-            let Some((name,(expected,local)))=items.last() else {break};
-            if local.is_none() && cursor.store>=stores.len() {failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));cursor.store=0;break;}
+            let Some((name,(expected,local,group)))=items.last() else {break};
+            if local.is_none() && cursor.store>=stores.len() {
+                cursor.store=0;
+                // as many of the others as make the whole, each read
+                if let Some(group)=group {
+                    let mut good=0;
+                    for (piece,digest) in group.digests.iter().enumerate() {
+                        if good>=group.k {break;}
+                        let other=piece_name(&group.bundle,group.k,group.m,piece as u32);
+                        if other==*name {continue;}
+                        for (_,store) in &stores {
+                            let Ok(bytes)=store.get(&other) else {continue};
+                            spent=spent.saturating_add(bytes.len() as u64);cursor.read=cursor.read.saturating_add(bytes.len() as u64);
+                            if blake3::hash(&bytes).as_bytes()==digest {good+=1;break;}
+                        }
+                    }
+                    objects+=1;
+                    if good>=group.k {cursor.after=name.clone();items.pop();result.checked_versions+=1;continue;}
+                }
+                failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));break;
+            }
             let mut hash=blake3::Hasher::new();let mut hashed=0u64;let mut valid=false;
             let read=(||->Result<(),Error>{
                 let mut file=local.as_ref().map(File::open).transpose()?;
@@ -2239,6 +2307,21 @@ mod resource_tests {
         assert!(complete,"bounded passes must make progress to full coverage");
     }
 
+    // one box gone with its pieces: what the others can make again is no
+    // fault, what they cannot is
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn a_piece_only_a_lost_box_had_is_no_fault_while_the_others_make_the_whole() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"lost").unwrap();
+        let stores:Vec<_>=(0..3).map(|i|{let s=Arc::new(MemStore::retaining(256<<20));client.attach(100+i,"r","one",&format!("b{i}"),s.clone());s}).collect();
+        client.put("file",&[7;30_000]).unwrap();client.flush().unwrap();
+        let whole=client.verify_recovery_ciphertext().unwrap();assert!(whole.success);
+        stores[0].offline.store(true,std::sync::atomic::Ordering::SeqCst);
+        let less=client.verify_recovery_ciphertext().unwrap();assert!(less.success);assert_eq!(less.checked_versions,whole.checked_versions);
+        stores[1].offline.store(true,std::sync::atomic::Ordering::SeqCst);
+        assert!(client.verify_recovery_ciphertext().is_err());
+    }
+
     // The plan used to stop at 65,536 objects, leaving a large library pending
     // forever. 25,000 bundles are 75,000 pieces in one signed record.
     #[test]
@@ -2254,7 +2337,7 @@ mod resource_tests {
         }
         requirements.sort_by_key(|r|r.bundle);
         let bytes=Envelope::create_retaining_chunked(&client.cat,&client.ring,&client.account,client.device.as_ref(),false,vec![],vec![],1,requirements,
-            &BTreeMap::new(),&[],&[],vec![],&mut |name,chunk|{atomic_write(&client.dir,name,chunk,None)?;store.put(name,chunk)?;Ok(())}).unwrap();
+            &BTreeMap::new(),&Anchors::default(),&[],vec![],&mut |name,chunk|{atomic_write(&client.dir,name,chunk,None)?;store.put(name,chunk)?;Ok(())}).unwrap();
         client.journal(&bytes).unwrap();
         let mut checked=0;let mut passes=0;
         loop {

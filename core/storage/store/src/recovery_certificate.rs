@@ -165,6 +165,77 @@ impl Binding {
     pub fn same_box(&self,other:&Binding)->bool {self.authority==other.authority && self.place==other.place}
 }
 
+/// The boxes that witness an account's best-effort saves, and by it that it was
+/// never protected: at most `MOST`. A save counts once a majority holds it,
+/// and protection begins once a majority has witnessed it for good, so the two
+/// meet in a box and a device that was away cannot go back to best effort.
+/// Another set takes the next number, and until a save stood under it also
+/// needs a majority of each set it may replace (`before`). So two sets made at
+/// once are never both in force, and one box lost for good stops nothing.
+#[derive(Clone,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
+pub struct Anchors {
+    pub generation:u64,
+    pub set:Vec<Binding>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub before:Vec<(u64,Vec<Binding>)>,
+}
+
+fn same_boxes(a:&[Binding],b:&[Binding])->bool {
+    a.len()==b.len() && a.iter().all(|x|b.iter().any(|y|x.same_box(y)))
+}
+
+impl Anchors {
+    pub const MOST:usize=3;
+    pub fn first(set:&[Binding])->Self {Self{generation:0,set:set.to_vec(),before:vec![]}}
+    pub fn same_set(&self,other:&Self)->bool {self.generation==other.generation && same_boxes(&self.set,&other.set)}
+    /// A majority of the set, and of each it may replace.
+    pub fn quorum(&self,has:impl Fn(&Binding)->bool)->bool {
+        let most=|set:&[Binding]|set.iter().filter(|b|has(b)).count()>set.len()/2;
+        most(&self.set) && self.before.iter().all(|(_,set)|most(set))
+    }
+    /// The set an account's commits stand under, as far as `all` shows: the
+    /// newest. Two of one number, made at once by two devices, are both
+    /// replaced by the next.
+    pub fn newest(all:impl Iterator<Item=Self>)->Option<Self> {
+        let all:Vec<Self>=all.filter(|a|!a.set.is_empty()).collect();
+        let newest=all.iter().map(|a|a.generation).max()?;
+        let mut sets:Vec<Self>=Vec::new();
+        for a in all.into_iter().filter(|a|a.generation==newest) {
+            match sets.iter_mut().find(|s|s.same_set(&a)) {
+                // named with nothing before it, it was seen to stand
+                Some(s)=>if a.before.is_empty() {s.before.clear();},
+                None=>sets.push(a),
+            }
+        }
+        sets.sort_by_key(|a|a.set.iter().map(|b|b.authority).min());
+        let set=sets.first()?.set.clone();
+        if sets.len()==1 {sets.pop()} else {Some(Self::replacing(&sets,set))}
+    }
+    pub fn next(&self,set:Vec<Binding>)->Self {Self::replacing(std::slice::from_ref(self),set)}
+    fn replacing(sets:&[Self],set:Vec<Binding>)->Self {
+        let mut before:Vec<(u64,Vec<Binding>)>=Vec::new();
+        for a in sets {
+            for one in std::iter::once((a.generation,a.set.clone())).chain(a.before.iter().cloned()) {if !before.contains(&one) {before.push(one);}}
+        }
+        Self{generation:sets.iter().map(|a|a.generation).max().unwrap_or(0)+1,set,before}
+    }
+    /// Whether a box that knows `held` takes a commit under this set.
+    pub fn follows(&self,held:&Self)->bool {
+        if self.generation<=held.generation {return self.same_set(held);}
+        self.before.iter().all(|(generation,_)|*generation>held.generation)
+            || self.before.iter().any(|(generation,set)|*generation==held.generation && same_boxes(set,&held.set))
+    }
+    /// Whether an obligation under `old` may pass to a commit under this set.
+    pub fn succeeds(&self,old:&Self)->bool {self.generation>old.generation || self.same_set(old)}
+    pub fn sound(&self)->bool {
+        let distinct=|set:&[Binding]|set.iter().all(|b|b.home!=0)
+            && set.iter().map(|b|b.authority).collect::<BTreeSet<_>>().len()==set.len()
+            && set.iter().map(|b|b.place).collect::<BTreeSet<_>>().len()==set.len();
+        self.set.len()<=Self::MOST && distinct(&self.set) && self.before.len()<=16
+            && self.before.iter().all(|(generation,set)|*generation<self.generation && !set.is_empty() && set.len()<=Self::MOST && distinct(set))
+    }
+}
+
 /// Where an authority keeps the newest assignment it admitted
 pub const ASSIGNMENT_NAME: &str = "recovery/assignment";
 
@@ -413,9 +484,9 @@ impl Certificate {
             return Err(Error::Tampered("certificate not bound to complete immutable recovery envelope"));
         }
         self.verify_with(fetch,&envelope.metadata_dependencies())?;
-        if !envelope.protected && (envelope.bootstrap_anchors.is_empty() || envelope.bootstrap_anchors.iter().any(|anchor|
-            !self.assignment.bindings.iter().any(|b|b.same_box(anchor)) || !self.receipts.iter().any(|r|r.authority==anchor.authority))) {
-            return Err(Error::Refused("best-effort admission requires every pinned bootstrap authority".into()));
+        if !envelope.protected && !envelope.anchors().quorum(|anchor|
+            self.assignment.bindings.iter().any(|b|b.same_box(anchor)) && self.receipts.iter().any(|r|r.authority==anchor.authority)) {
+            return Err(Error::Refused("best-effort admission requires most of the pinned bootstrap authorities".into()));
         }
         Ok(())
     }
@@ -426,7 +497,7 @@ impl Certificate {
         self.verify_placement_for_envelope_with(bytes,fetch)?;
         let (e,account)=crate::recovery::Envelope::parse(bytes)?;
         let namespace=format!("o/{}",hex::encode(account.owner));
-        if e.protected && e.bootstrap_anchors.iter().any(|anchor|!e.protection_witnesses.iter().chain(&self.protection_witnesses).any(|proof|
+        if e.protected && !e.bootstrap_anchors.is_empty() && !e.anchors().quorum(|anchor|e.protection_witnesses.iter().chain(&self.protection_witnesses).any(|proof|
             proof.authority==anchor.authority && proof.verify(&namespace).is_ok())) {
             return Err(Error::Refused("protection transition lacks a bootstrap authority latch witness".into()));
         }
@@ -444,7 +515,7 @@ impl Certificate {
         let Ok((prior,old_account))=crate::recovery::Envelope::parse(old)else{return false};
         *owner==old_account.owner && candidate.sequence>prior.sequence
             && candidate.covers.contains(&crate::recovery::name(old))
-            && prior.bootstrap_anchors.iter().all(|anchor|candidate.bootstrap_anchors.contains(anchor))
+            && candidate.anchors().succeeds(&prior.anchors())
             && requirements_subset(&prior,&self.requirements,self.requirement_list.as_ref(),fetch).unwrap_or(false)
     }
     pub fn placement_covers(&self,candidate:&[u8],old:&[u8])->bool{self.placement_covers_with(candidate,old,&recovery_list::no_chunks)}
@@ -499,5 +570,92 @@ mod streamed_tests {
         }
         let backwards = Receipt::issue_streamed([1; 32], [2; 32], 7, &mut |f| { f(("b".into(), [0; 32]))?; f(("a".into(), [0; 32])) }, &key);
         assert!(backwards.is_err(), "pins out of order are refused");
+    }
+}
+
+#[cfg(test)]
+mod anchors_tests {
+    use super::*;
+
+    fn b(i:usize)->Binding {Binding{authority:[i as u8+1;32],place:i as u64+1,home:1,region:1}}
+
+    // xorshift: the same runs every time
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self,n:usize)->usize {self.0^=self.0<<13;self.0^=self.0>>7;self.0^=self.0<<17;(self.0>>20) as usize%n}
+        fn some(&mut self,of:usize,percent:usize)->Vec<usize> {(0..of).filter(|_|self.roll(100)<percent).collect()}
+    }
+
+    #[derive(Clone,Default)]
+    struct Box {held:Option<Anchors>,records:Vec<Anchors>,latched:bool}
+
+    // Devices that each reach some of the boxes, save, change the set, and
+    // one day protect: no save is best effort once protection stands,
+    // whoever was away for how long. Returns how the run went.
+    fn run(seed:u64)->(usize,bool) {
+        const BOXES:usize=6;
+        let mut dice=Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)|1);
+        let mut boxes=vec![Box::default();BOXES];
+        let first=Anchors::first(&if dice.roll(2)==0 {vec![b(0)]} else {vec![b(0),b(1),b(2)]});
+        let mut pins=vec![first;3];
+        let (mut protected,mut saves)=(false,0);
+        for step in 0..60 {
+            let d=dice.roll(pins.len());
+            let reach=dice.some(BOXES,65);
+            // some save between its look and its commit, or do not list theirs
+            let looked:Vec<usize>=reach.iter().copied().filter(|_|dice.roll(2)==0).collect();
+            let seen=looked.iter().flat_map(|i|boxes[*i].records.iter().cloned()).collect::<Vec<_>>();
+            let mut a=Anchors::newest(std::iter::once(pins[d].clone()).chain(seen)).unwrap();
+            let protect=step>20 && dice.roll(6)==0;
+            if !protect && dice.roll(3)==0 {
+                let mut set=dice.some(BOXES,50);set.truncate(3);
+                let next=a.next(set.into_iter().map(b).collect());
+                if next.set.len()==3 && next.sound() {a=next;}
+            }
+            pins[d]=a.clone();
+            // the line drops on the way to some of them
+            let mut took=Vec::new();
+            for i in reach {
+                let x=&mut boxes[i];
+                if dice.roll(10)==0 || (x.latched && !protect) || x.held.as_ref().is_some_and(|h|!a.follows(h)) {continue;}
+                x.held=Some(a.clone());x.records.push(a.clone());took.push(i);
+            }
+            if protect {
+                let latch:Vec<usize>=took.into_iter().filter(|_|dice.roll(10)>0).collect();
+                for i in &latch {boxes[*i].latched=true;}
+                protected|=a.quorum(|x|latch.iter().any(|i|b(*i).same_box(x)));
+            } else if a.quorum(|x|took.iter().any(|i|b(*i).same_box(x))) {
+                assert!(!protected,"seed {seed}, step {step}: best effort after protection, under {a:?}");
+                saves+=1;
+                if dice.roll(4)>0 {pins[d].before.clear();}
+            }
+        }
+        (saves,protected)
+    }
+
+    #[test]
+    fn no_save_is_best_effort_once_most_witnessed_protection() {
+        let runs:Vec<_>=(1..20_000).map(run).collect();
+        // the runs do get somewhere
+        assert!(runs.iter().filter(|(saves,protected)|*saves>5 && *protected).count()>1_000,"{}",runs.iter().filter(|r|r.1).count());
+    }
+
+    #[test]
+    fn a_box_lost_for_good_is_replaced_and_two_sets_made_at_once_become_one() {
+        let old=Anchors::first(&[b(0),b(1),b(2)]);
+        // box 2 gone: two are most, and the next set wins both majorities
+        assert!(old.quorum(|x|x.place!=3));assert!(!old.quorum(|x|x.place==1));
+        let one=old.next(vec![b(0),b(1),b(3)]);let other=old.next(vec![b(0),b(1),b(4)]);
+        assert!(one.follows(&old) && one.quorum(|x|x.place!=3));
+        assert!(!one.quorum(|x|x.place==1 || x.place==4),"most of the new set is not most of the old");
+        // each took by one box: neither can win, the next can
+        assert!(!other.follows(&one) && !one.follows(&other));
+        let both=Anchors::newest([one.clone(),other.clone(),old.clone()].into_iter()).unwrap();
+        assert_eq!(both.generation,2);
+        assert!(both.follows(&one) && both.follows(&other) && both.sound());
+        assert!(both.quorum(|x|x.place<=2));
+        // one nobody told of the other is refused where the other is known
+        assert!(!one.next(vec![b(0),b(1),b(5)]).follows(&other));
+        assert!(!old.follows(&one),"no way back");
     }
 }
