@@ -20,6 +20,9 @@ built of it, and how.
   that it was; corrections before the last one are not in the zip.
 - A favourite is five stars in the XMP, which other programs show, and a field of ours. A photo that is
   none has no rating at all.
+- The date is the clock of where the photo was taken, and its zone is beside it
+  (`exif:OffsetTimeOriginal`, and on `photoshop:DateCreated`). digiKam takes a clock with a zone on it
+  over to the zone of the computer, and showed another hour or day.
 
 ## Read back
 
