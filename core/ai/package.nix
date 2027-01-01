@@ -12,7 +12,7 @@ let
   rust = import ../rust.nix { inherit pkgs lib; };
   models = import ./models.nix { inherit (pkgs) fetchurl; };
   members = (rust.workspace { }).workspaceMembers;
-  engineTests.postUnpack = "mkdir -p engine && cp -r ${./engine/tests} engine/tests";
+  engineTests.postUnpack = "mkdir -p engine faces && cp -r ${./engine/tests} engine/tests && cp -r --no-preserve=mode ${./faces/tests} faces/";
   # the engine's test models, by hash
   tested =
     m:
@@ -20,6 +20,7 @@ let
       crateOverrides = old.crateOverrides // {
         # their tests share the engine's test models
         commonty-ai-device = attrs: old.crateOverrides.commonty-ai-device attrs // engineTests;
+        commonty-ai-faces = attrs: (old.crateOverrides.commonty-ai-faces or (_: { })) attrs // engineTests;
         commonty-ai-box = attrs: (old.crateOverrides.commonty-ai-box or (_: { })) attrs // engineTests;
       };
     })).test.overrideAttrs (old: {
@@ -70,6 +71,7 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = tested members.commonty-ai-runtime; }
   { name = "ai"; path = tested members.commonty-ai; }
   { name = "engine"; path = tested members.commonty-ai-engine; }
+  { name = "faces"; path = tested members.commonty-ai-faces; }
   { name = "device"; path = tested members.commonty-ai-device; }
   { name = "box"; path = tested members.commonty-ai-box; }
   { name = "voice"; path = tested members.commonty-voice; }
