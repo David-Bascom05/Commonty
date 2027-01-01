@@ -4,6 +4,7 @@
 
 use crate::listen::Recogniser;
 use crate::talk::{caught, Running};
+use crate::tongues::Tongue;
 use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -95,6 +96,9 @@ pub trait Translator: Send {
     /// It answers whether the rest is wanted: where not, this stops there and
     /// fails.
     fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>;
+
+    /// A translation of a piece of written text, whatever language it is in
+    fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>;
 }
 
 pub(crate) struct Models {
@@ -225,10 +229,7 @@ impl Engine {
     /// It answers whether the rest is wanted: where not, this stops there and
     /// gives the models back.
     /// Waits for a talk that is ending, and the next `start` for this.
-    pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
-        if from == to {
-            return Err(Error::Languages);
-        }
+    pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         let mut state = self.shared.ended(self.state());
         match &*state {
             State::Talking(_) | State::Stopping => return Err(Error::Busy),
@@ -237,7 +238,7 @@ impl Engine {
         }
         let State::Idle(mut models) = std::mem::replace(&mut *state, State::Stopping) else { return Err(Error::NotLoaded) };
         drop(state);
-        let written = caught(|| models.translator.translate(from, to, piece, "", true, made));
+        let written = caught(|| models.translator.write(to, piece, made));
         // a model that broke is not worth keeping
         *self.state() = if written.is_ok() { State::Idle(models) } else { State::Unloaded };
         self.shared.stopped.notify_all();
