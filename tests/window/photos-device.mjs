@@ -11,7 +11,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const hex = (n, w) => n.toString(16).padStart(w, "0");
   const end = Date.parse(`${last}T00:00:00Z`) / 86400000, span = years * 365;
-  const TOWNS = ["New York", "Boston", "Lisbon", "Reykjavik", null];
+  const TOWNS = ["New York", "Boston", "Lisbon", "Reykjavik", null], AT = { "New York": [40.71, -74], Boston: [42.36, -71.06], Lisbon: [38.72, -9.14], Reykjavik: [64.15, -21.94] };
   // days with photos, newest first: most with a few, some with many
   const all = [];
   const days = Math.min(span, Math.max(1, Math.round(photos / 7)));
@@ -102,7 +102,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return changed({ changed: did, error: null, undo: word });
     },
     undo: (a) => { const { back: [what, on = true], ids } = undos.get(a.of); undos.delete(a.of); return changed({ changed: ids.filter((i) => DO[what](byId.get(i), on)), error: null, undo: null }); },
-    places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
+    places: () => all.filter((e) => e.town && !e.trashed && !e.hidden).map((e, i) => [e.id, AT[e.town][0] + (i % 7) / 500, AT[e.town][1] + (i % 5) / 500, e.taken, monthOf(e), null]), mapStatus: () => ({ planet: false }), emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {

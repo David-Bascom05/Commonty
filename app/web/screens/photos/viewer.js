@@ -137,12 +137,14 @@ export const photo = {
     // opened from an album: the ways on and back are that album's (from Files,
     // `close` below)
     const from = p.readOnly ? undefined : p.from;
-    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
+    // from the map: back to it, and through the photos of the group opened
+    const back = (else_) => (from ? go("photoAlbum", from) : p.onMap ? go("photoMap", { group: p.onMap.among }) : go("photos", else_));
+    const among = p.onMap?.among && new Set(p.onMap.among.map((e) => e.id));
     // the photo shown and those beside it: the whole view's, an album's, or
     // what another app showed it among
     const first = { id: p.id, media: p.media ?? 0, w: p.w, h: p.h };
     const whole = p.among ? async () => p.among : from ? () => albumPhotos(from.album) : p.month === undefined ? async () => [] : null;
-    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), near: () => (strips ? sides(innerWidth) : undefined), came: () => { ends(); } });
+    const line = along(first, { month: p.month, whole, months: async () => (among ? [...new Set(p.onMap.among.map((e) => e.month))].map((m) => ({ month: m })) : monthsOf(view)), read: async (m) => (await month(view, m)).filter((e) => !among || among.has(e.id)), near: () => (strips ? sides(innerWidth) : undefined), came: () => { ends(); } });
     let left = false; // another screen is shown
     let strips = false; // the strip is there: as many are read as fill it
     let gone = 0; // the way last gone: more is read ahead there

@@ -740,6 +740,36 @@ parts.film = async () => {
   }
 };
 
+// The map: photos on it, a group's under it, and all of them again in a window
+// made narrow
+parts.map = async () => {
+  const p = await photos(WIDE, { photos: 400, years: 2 });
+  await p.run("import('./app.js').then((m) => m.go('photoMap'))");
+  const seen = "[...document.querySelectorAll('.ph-pin:not([hidden])')].filter((b) => { const r = b.getBoundingClientRect(), m = document.querySelector('.ph-map').getBoundingClientRect(); return r.left >= m.left && r.right <= m.right && r.top >= m.top && r.bottom <= m.bottom; })";
+  await p.settles(`${seen}.length >= 3 && ${seen}.every((b) => b.querySelector('img, canvas'))`, "photos on the map");
+  hold(await p.run(`${seen}.reduce((n, b) => n + Number(b.textContent || 1), 0) === window.__dev.all.filter((e) => e.town && !e.trashed && !e.hidden).length`), "as many as have a place");
+  const pin = JSON.parse(await p.run(`JSON.stringify(${seen}.map((b) => { const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20, n: Number(b.textContent || 1) }; }).find((b) => b.n > 1))`));
+  await p.picture("map");
+  await p.click(pin.x, pin.y);
+  await p.settles(`document.querySelector('.ph-group-head span')?.textContent === '${pin.n} photos' && document.querySelectorAll('.ph-group-tile :is(img, canvas)').length > 5`, "a press on a group: its photos under the map");
+  await p.picture("map-group");
+  const first = await p.run("window.__first = document.querySelector('.ph-group-tile').ariaLabel");
+  await p.run("document.querySelector('.ph-group-tile').click()");
+  await p.settles("document.querySelector('.ph-pic img')", "one of them opened");
+  const town = `window.__dev.all[${HERE}].town`;
+  const one = await p.run(town), id = await p.run(HERE);
+  for (let i = 0; i < 12; i++) { const was = await p.run(HERE); await p.key("ArrowRight"); await p.settles(`${HERE} !== '${was}'`, "on"); hold(await p.run(town) === one, "through those of the group alone"); }
+  hold(first && id, "the first");
+  await p.key("Escape");
+  await p.settles("document.querySelector('.ph-map canvas') && document.querySelectorAll('.ph-group-tile').length > 5", "back to the map, the group still there");
+  await p.run("document.querySelector('.ph-group-head button').click()");
+  await p.settles("!document.querySelector('.ph-group')", "closed");
+  await p.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await p.settles(`innerWidth === 390 && ${seen}.length >= 2 && ${seen}.every((b) => b.querySelector('img, canvas')) && ${seen}.reduce((n, b) => n + Number(b.textContent || 1), 0) === window.__dev.all.filter((e) => e.town && !e.trashed && !e.hidden).length`, "a narrow window has all of them again");
+  await p.picture("map-narrow");
+  await p.close();
+};
+
 // The details: three columns, or one straight under the photo
 parts.facts = async () => {
   for (const size of [WIDE, PHONE]) {

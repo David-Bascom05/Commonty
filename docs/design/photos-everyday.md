@@ -209,3 +209,16 @@ photos.restore     ids           only what it moved to Trash itself since the un
   is left (`smallmap.js`). A press opens the map there.
 - Nothing empty stands between a photo and its details: the photo stays where
   it is until they have come up to its foot, and goes up with them from there.
+
+## The map
+
+- Each photo and each group is a small picture, a group by its newest, with how
+  many it has. The circles the map draws itself stand under them, so there is
+  something at once, and more than 200 at a time stay circles (`mappins.js`).
+- A press on a group shows its photos in a strip under the map, newest first.
+  One opened from there goes on through that group alone, and back from it is
+  the map with the strip as it was. To look closer: the wheel, two fingers, or
+  plus.
+- While nobody has moved the map, a window that changes its shape shows all the
+  photos again. Once moved it stays, and a group whose photos are under it
+  stays in sight.
