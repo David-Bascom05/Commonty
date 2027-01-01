@@ -10,6 +10,7 @@ crate: pub mod mp4
 crate: pub mod pack
 crate: pub mod raw
 crate: pub mod recipe
+crate: pub mod similar
 crate: pub mod takeout
 crate: pub use commonty_storage_media::fingerprint
 crate::alike: #[derive(Clone, Debug, PartialEq)] pub struct Grey
@@ -59,6 +60,10 @@ crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub apart: bool
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub beside: Option<[u8; 32]>
+crate::facts: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Stands :: pub top: Option<i64>
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
@@ -70,9 +75,12 @@ crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
 crate::facts: impl Item
+crate::facts: impl Item :: pub fn archived(&self) -> bool
 crate::facts: impl Item :: pub fn facts(&self) -> Facts
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
 crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
+crate::facts: impl Item :: pub fn set_stands(&mut self, s: &Stands)
+crate::facts: impl Item :: pub fn stands(&self) -> Stands
 crate::facts: impl Library
 crate::facts: impl Library :: pub fn lead(&self, i: &Item) -> Option<&Item>
 crate::facts: impl Library :: pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
@@ -324,6 +332,39 @@ crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
 crate::recipe: impl Recipe :: pub fn solid(self) -> Self
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces :: pub cut: bool
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces :: pub open: f32
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Faces :: pub turned: f32
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Closer
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Closer :: Maybe
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Closer :: Other
+crate::similar: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Closer :: Same
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Copies
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Copies :: pub ids: Vec<Id>
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Copies :: pub sure: bool
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Look
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Look :: pub sharp: f32
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Series
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Series :: pub best: Id
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Series :: pub ids: Vec<Id>
+crate::similar: #[derive(Clone, Debug, PartialEq)] pub struct Series :: pub sure: bool
+crate::similar: impl Look
+crate::similar: impl Look :: pub fn bytes(&self) -> [u8; LOOK]
+crate::similar: impl Look :: pub fn of(side: usize, rgb: &[u8]) -> Option<Look>
+crate::similar: impl Look :: pub fn read(b: &[u8; LOOK]) -> Option<Look>
+crate::similar: impl Seen for HashMap<Id, Look>
+crate::similar: pub const LOOK: usize
+crate::similar: pub fn best(of: &[&Item], seen: &impl Seen) -> Id
+crate::similar: pub fn close(a: &Look, b: &Look) -> f32
+crate::similar: pub fn copies(lib: &Library, looked: &BTreeMap<Pair, Closer>) -> Vec<Copies>
+crate::similar: pub fn pairs(lib: &Library, seen: &impl Seen) -> Vec<Pair>
+crate::similar: pub fn same(a: &Grey, b: &Grey) -> Closer
+crate::similar: pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series>
+crate::similar: pub trait Seen
+crate::similar: pub trait Seen :: fn faces(&self, _id: &Id) -> Option<Faces>
+crate::similar: pub trait Seen :: fn look(&self, id: &Id) -> Option<&Look>
+crate::similar: pub type Pair = (Id, Id)
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub album: Option<String>
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub description: Option<String>
