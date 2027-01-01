@@ -2,6 +2,7 @@
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
 use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use commonty_photos_select::Mask;
 use image::RgbImage;
 use serde_json::{json, Map, Value};
 
@@ -13,6 +14,9 @@ pub trait Seen {
     fn size(&self) -> Result<(u32, u32), String> { self.picture().map(|p| p.dimensions()) }
     /// Its lens as on a 35 mm camera, in millimetres, where the file tells it.
     fn focal35(&self) -> Option<f64> { None }
+    /// What is selected in the photo, by the selection's id (`photos.select`).
+    /// One of another photo is refused.
+    fn selected(&self, _id: &str) -> Result<Mask, String> { Err("no such selection".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -24,6 +28,7 @@ pub struct Ask {
 
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
+    Ask { name: "remove", apply: crate::remove::ask },
     Ask { name: "adjust", apply: adjust },
     Ask { name: "crop", apply: crate::crop::crop },
     Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },

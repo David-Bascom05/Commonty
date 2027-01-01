@@ -53,7 +53,14 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: crate::over::GRAIN, version: 1, check: crate::over::check_grain },
     // Crop's: where pixels go (frame.rs)
     Spec { name: crate::frame::TOOL, version: 1, check: crate::frame::check },
+    // what was taken out of the photo, one after another: photos-remove's `Gone`
+    Spec { name: "remove", version: 1, check: |t| {
+        let ok = t.set.len() == 1 && t.set.get("gone").and_then(Value::as_array).is_some_and(|g| (1..=MOST_GONE).contains(&g.len()));
+        if ok { Ok(()) } else { Err(format!("1 to {MOST_GONE} things taken out")) }
+    } },
 ];
+
+const MOST_GONE: usize = 300;
 
 pub fn spec(name: &str) -> Option<&'static Spec> { TOOLS.iter().find(|s| s.name == name) }
 

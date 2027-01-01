@@ -161,6 +161,22 @@ impl PhotosEdit {
     pub fn album(&self) -> Option<&str> { self.to.as_deref().and_then(|t| t.strip_prefix("album:")) }
 }
 
+/// `photos.select`: something in a photo, by one of the ways photos-select
+/// knows (point, circle, box, outline, brush, ready, words), or a step on what
+/// is selected (invert, grow, soften, undo). It changes nothing of the photo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotosSelect {
+    pub id: String,
+    /// one this program made of this photo, to go on with; none: a new one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<String>,
+    /// new, add or take
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<String>,
+    #[serde(flatten)]
+    pub ask: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Every request there is. Nothing else parses
 /// What of a login is copied
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,6 +489,9 @@ pub enum Request {
     /// to Hidden, where no program reaches them (asked every time)
     #[serde(rename = "photos.hide")]
     PhotosHide { ids: Vec<String> },
+    /// something in one photo selected, for photos.edit to work on
+    #[serde(rename = "photos.select")]
+    PhotosSelect(PhotosSelect),
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -1045,7 +1064,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1063,7 +1082,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1138,6 +1157,7 @@ impl Request {
             PhotosFavourite { .. } => "photos.favourite",
             PhotosArchive { .. } => "photos.archive",
             PhotosHide { .. } => "photos.hide",
+            PhotosSelect(_) => "photos.select",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1515,6 +1535,13 @@ impl Request {
                 }
                 Ok(())
             }
+            PhotosSelect(s) => {
+                photo_ids(std::slice::from_ref(&s.id))?;
+                if s.ask.len() != 1 { return Err("say one thing to select".into()); }
+                if s.selection.as_ref().is_some_and(|n| n.len() != 32 || !n.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("not a selection's id".into()); }
+                if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
+                Ok(())
+            }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
@@ -1861,6 +1888,20 @@ mod tests {
         let fonts = p(json!({ "do": "fonts.list" })).unwrap();
         assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
         assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
+    }
+
+    #[test]
+    fn a_photos_select_says_one_thing_and_only_reads() {
+        let id = "ab".repeat(32);
+        let sent = json!({ "do": "photos.select", "id": id, "how": "add", "selection": "cd".repeat(16), "point": { "x": 0.5, "y": 0.25 } });
+        let r = p(sent.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&r).unwrap(), sent);
+        assert!(!r.writes() && r.risk().is_none() && r.name() == "photos.select" && r.service() == Service::Photos);
+        for bad in [json!({}), json!({ "words": "a", "ready": "sky" }), json!({ "invert": true, "selection": "../x" }), json!({ "invert": true, "how": "all" })] {
+            let mut v = json!({ "do": "photos.select", "id": id });
+            v.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(p(v.clone()).is_err(), "{v}");
+        }
     }
 
     // a tool by its name beside the photo's id; a permission of its own

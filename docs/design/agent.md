@@ -94,6 +94,7 @@ fonts.list                                   the fonts text can be set in (app.m
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
+photos.select { id, selection?, how?, <what> }  something in a photo selected; + its picture
 photos.edit   { id, was?, preview?, to?, another?, <tool>: {...} }  its tools by name, saved as a copy; + the picture with preview
 photos.restore { ids }                       only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }

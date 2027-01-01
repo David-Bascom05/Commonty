@@ -30,6 +30,7 @@ crate: pub use edit::
 crate: pub use image::RgbImage
 crate: pub use looked::Looked
 crate: pub use seen::seen
+crate: pub use remove::
 crate: pub use stages::Photo
 crate: pub use text::
 crate::ask: pub const ASKS: &[Ask]
@@ -41,6 +42,7 @@ crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
+crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
@@ -75,6 +77,10 @@ crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F> :: pub fn new(
 crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
 crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
 crate::seen: pub fn seen(tile: &[u8]) -> Option<Seen>
+crate::remove: pub const WORKED_ON: u32
+crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask) -> Result<Vec<u8>, String>
+crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
