@@ -19,13 +19,13 @@ A bucket's files are kept apart: they do not show among the folders in Files.
 
 1. Under the bucket, fill in **What it is for**, such as `Backups`.
 2. Choose what the key may do: **Read**, **Read and add**, **Read, add and replace** or **Everything, delete too**.
-3. To keep the key to one part of the bucket, fill in **Only names starting with (empty: all)**.
-4. Choose **Ask before replacing or deleting** to be asked each time, or leave **Never ask**.
+3. Choose **Ask before replacing or deleting** to be asked each time, or leave **Never ask**.
+4. To keep the key to one part of the bucket, fill in **Only names starting with (empty: all)**.
 5. Click **Make key**.
 
 ## Connect the program
 
-1. Copy **Address**, **Access key** and **Secret, shown only now** into the program's S3 settings. The secret is not shown again.
+1. Scroll to the top of Buckets. Copy **Address**, **Access key** and **Secret, shown only now** into the program's S3 settings. The secret is not shown again.
 2. Give the program the bucket's name.
 3. Run it on this computer, with Commonty open and unlocked. The address answers nowhere else.
 

@@ -18,7 +18,7 @@ A folder is there as long as a file is in it: it goes with its last file.
 
 ## Put back
 
-1. Click **Trash**. The last deleted is at the top.
+1. Click **Trash**, on the left. The last deleted is at the top.
 2. Click **Put back** in the file's row.
 
 ![Trash: a deleted file with Put back](trash.png)
@@ -29,6 +29,7 @@ Trash has no time limit, and what is in it still takes room in your storage.
 
 ## If something goes wrong
 
+- There is no **Trash** on the left: you are looking at a shared space. Click **My files** first.
 - There is no **Delete**: the file is in a shared space or in one of the apps' folders. Files only shows those.
 - "made by a newer Commonty, and deleted there": use the device with the newer version, or update this one.
 
