@@ -568,7 +568,11 @@ fn window_closes_on_its_timer() {
         assert!(t.elapsed() < Duration::from_secs(5), "never closed");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(*d.host.closed.lock().unwrap(), 1, "the app was told");
+    // told just after it closed, once every connected app is logged out
+    while *d.host.closed.lock().unwrap() == 0 {
+        assert!(t.elapsed() < Duration::from_secs(5), "the app was never told");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // a close and a new open cancel the old timer
     let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
     api.open(keys, Some(std::time::Instant::now() + Duration::from_millis(200))).unwrap();
@@ -577,6 +581,7 @@ fn window_closes_on_its_timer() {
     api.open(keys, None).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert!(api.open_now(), "the old timer did not close the new opening");
+    assert_eq!(*d.host.closed.lock().unwrap(), 1, "the app was told once");
 }
 
 // the Passwords screen's reads and writes: the same records, only while
