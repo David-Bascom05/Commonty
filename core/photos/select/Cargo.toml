@@ -1,0 +1,16 @@
+[package]
+name = "commonty-photos-select"
+description = "Selecting in a photo: masks with soft edges, the steps that make one, and what finds things in it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-photos-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+flate2 = "1"
+
+[dev-dependencies]
+serde_json = "1"

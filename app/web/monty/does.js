@@ -1,5 +1,7 @@
 "use strict";
 
+import { monty } from "../kit/monty.js";
+
 // What Monty offers to do (core/monty/src/does.rs has the list and checks
 // it), in this window: the card says all of it, and what the card said is what
 // is done, after the member's press. The words are a model's: only ever text.
@@ -14,6 +16,8 @@ const NEW = "new";
 export function able(on, inSpace = false, readOnly = false) {
   return [Object.values(APPS).some(([, screen]) => on(screen)) && "search", on("pages") && !inSpace && "pages.new", on("git") && !readOnly && "git.new-issue", on("pages") && !inSpace && "pages.new-event"].filter(Boolean);
 }
+
+const OPEN = { "photos.select-in": "Select in the photo", "photos.take-out": "Take out of the photo", "photos.background": "Change the background", "photos.sharper": "Make the photo clearer", "photos.light": "Make the photo lighter or darker" };
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -44,6 +48,8 @@ const said = ([y, m, d]) => new Date(y, m - 1, d).toLocaleDateString(undefined, 
 
 // the card: { title, button, lines, body, pick: async () => { label, options, value } }; null: it can't be done
 export function card(action, a, on, now = new Date()) {
+  // in the photo that is open: what is asked for, said once more
+  if (OPEN[action] && monty.can().includes(action)) return { title: OPEN[action], button: "Do it", lines: Object.values(a) };
   if (action === "search") {
     const app = APPS[a.in];
     return app && on(app[1]) ? { title: `Search ${app[0]}`, button: "Search", lines: [a.for] } : null;
@@ -101,6 +107,7 @@ async function event(a, day, where) {
 
 // done as the card said: what to say, and what to open. `picked`: the member's choice on it
 export async function run(action, a, c, picked) {
+  if (OPEN[action]) return { text: await monty.does(action, a) };
   if (action === "search") return { go: [APPS[a.in][1], APPS[a.in][2](a.for)] };
   if (action === "pages.new") {
     // its title is the first heading, whatever else it says

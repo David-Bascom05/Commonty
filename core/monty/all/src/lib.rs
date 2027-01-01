@@ -9,6 +9,8 @@
 //! services include it, and `Present` does not.
 
 pub use commonty_monty_api as api;
+/// What Monty does in the photo that is open, and plain requests for it
+pub use commonty_photos_monty::editor::{heard, ALL as IN_EDITOR};
 use commonty_monty_api::{Effect, Limits, Manifest, Problem, Registry, RequestSet, SpaceView};
 
 /// The services that exist in this build of the app. A manifest's `needs` is

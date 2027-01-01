@@ -39,6 +39,9 @@ export function markedIds(root) {
 // with nothing to share (Passwords, lock, unlock, sign-in) registers none.
 let hook = null;
 let asked = 0;
+// what the open screen lets him do on it: `{ can: () => [action ids], do: async (action, args) => what to say }`.
+// Nothing of it is saved by that, and the screen's own Undo takes each back
+let lent = null;
 
 export const monty = {
   // returns a function that takes the registration back off, for a screen
@@ -62,6 +65,16 @@ export const monty = {
     } catch {
       return null;
     }
+  },
+  // the same way as `state`; only one screen is open
+  hands(h) {
+    lent = h;
+    return () => { if (lent === h) lent = null; };
+  },
+  can: () => lent?.can() ?? [],
+  async does(action, args) {
+    if (!monty.can().includes(action)) throw new Error("That can't be done here");
+    return lent.do(action, args);
   },
   // how many times it was asked, for tests
   get asked() {

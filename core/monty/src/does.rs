@@ -48,7 +48,39 @@ const ALL: &[Known] = &[
         how: "an event in their calendar. \"day\" is today, tomorrow, a weekday in English for the next one, +3 for in three days, or 14 march, with the month as a word in English: you do not know today's date, so \"in five days\" is +5 and never a weekday. \"time\" is 15:30, and 08:30 for half past eight",
         like: &["Zahnarzt am Freitag um halb vier => DO {\"do\":\"pages.new-event\",\"title\":\"Zahnarzt\",\"day\":\"friday\",\"time\":\"15:30\"}", "remind me of the concert on 9 October => DO {\"do\":\"pages.new-event\",\"title\":\"Concert\",\"day\":\"9 october\"}"],
     },
+    Known {
+        id: "photos.select-in",
+        title: "Select in the photo",
+        fields: &[("what", 120, true)],
+        how: "select things in the photo they have open, and show them. \"what\" is what they are, in English, several with commas",
+        like: &["wähle das rote Auto aus => DO {\"do\":\"photos.select-in\",\"what\":\"red car\"}"],
+    },
+    Known {
+        id: "photos.take-out",
+        title: "Take out of the photo",
+        fields: &[("what", 120, true)],
+        how: "take things out of the photo they have open. \"what\" as above; \"people behind\" is everyone but those in front. The app shows them first and waits",
+        like: &["can the strangers at the back go? => DO {\"do\":\"photos.take-out\",\"what\":\"people behind\"}"],
+    },
+    Known {
+        id: "photos.background",
+        title: "Change the background",
+        fields: &[("how", 5, true)],
+        how: "what is behind the subject of the open photo. \"how\" is blur, white, black, or own to put its own back",
+        like: &["floute l'arrière-plan => DO {\"do\":\"photos.background\",\"how\":\"blur\"}"],
+    },
+    Known { id: "photos.sharper", title: "Make the photo clearer", fields: &[], how: "make the open photo clearer where it is blurred", like: &["the photo is out of focus, fix it => DO {\"do\":\"photos.sharper\"}"] },
+    Known {
+        id: "photos.light",
+        title: "Make the photo lighter or darker",
+        fields: &[("how", 7, true)],
+        how: "one step lighter or darker for the open photo. \"how\" is lighter or darker",
+        like: &["you can hardly see us, it's so dark => DO {\"do\":\"photos.light\",\"how\":\"lighter\"}"],
+    },
 ];
+
+/// Those done in the photo that is open in Photos' editor (core/photos/monty/src/editor.rs)
+const HOWS: [(&str, &[&str]); 2] = [("photos.background", &["blur", "white", "black", "own"]), ("photos.light", &["lighter", "darker"])];
 
 const PLACES: [&str; 4] = ["files", "mail", "pages", "git"];
 const DAYS: [&str; 9] = ["today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -101,6 +133,11 @@ pub(crate) fn did(action: &str, args: &Args) -> Option<String> {
         "search" => format!("Searched {} for “{}”.", of("in")?, of("for")?),
         "pages.new" => format!("Made the page “{}”.", of("title")?),
         "git.new-issue" => format!("Made the issue “{}”.", of("title")?),
+        "photos.select-in" => format!("Selected “{}” in the photo.", of("what")?),
+        "photos.take-out" => format!("Selected “{}” in the photo, to be taken out with Remove.", of("what")?),
+        "photos.background" => format!("Changed the photo's background: {}.", of("how")?),
+        "photos.sharper" => "Made the photo clearer.".into(),
+        "photos.light" => format!("Made the photo {}.", of("how")?),
         "pages.new-event" => format!("Made the event “{}”.", of("title")?),
         _ => return None,
     })
@@ -144,7 +181,7 @@ pub(crate) fn parse(text: &str, reg: &Registry) -> Option<(String, Args)> {
         }
     }
     let of = |n: &str| args.iter().find_map(|(k, v)| if let (true, Value::Str(s)) = (k == n, v) { Some(s.as_str()) } else { None });
-    let good = of("in").is_none_or(|p| PLACES.contains(&p)) && of("day").is_none_or(a_day) && of("time").is_none_or(a_time);
+    let good = of("in").is_none_or(|p| PLACES.contains(&p)) && of("how").is_none_or(|h| HOWS.iter().any(|(id, all)| *id == k.id && all.contains(&h))) && of("day").is_none_or(a_day) && of("time").is_none_or(a_time);
     good.then(|| (k.id.into(), args))
 }
 
@@ -198,7 +235,7 @@ mod tests {
         for not in [
             r#"DO {"do":"files.delete","file":"x"}"#, r#"DO {"do":"pages.new"}"#, r#"DO {"do":"pages.new","title":" "}"#, r#"DO {"do":"pages.new","title":"x","share":"all"}"#,
             r#"DO {"do":"pages.new","title":5}"#, r#"DO {"do":"search","in":"passwords","for":"bank"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"soon"}"#,
-            r#"DO {"do":"pages.new-event","title":"x","day":"05-03"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"+246"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"32 may"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it", r#"{"do":"files.delete","file":"x"}"#,
+            r#"DO {"do":"photos.light","how":"blur"}"#, r#"DO {"do":"photos.background"}"#, r#"DO {"do":"photos.take-out","what":"dog","photo":"all"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"05-03"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"+246"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"32 may"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it", r#"{"do":"files.delete","file":"x"}"#,
         ] {
             assert_eq!(parse(not, &all()), None, "{not}");
         }
