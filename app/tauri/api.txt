@@ -282,6 +282,12 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::preview: pub const FLAG: &str
+crate::preview: pub const fn on() -> bool
+crate::preview: pub fn device(dir: &Path) -> Device
+crate::preview: pub fn fill(app: tauri::AppHandle)
+crate::preview: pub fn isolate()
+crate::preview: pub fn on() -> bool
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits
