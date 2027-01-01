@@ -85,7 +85,7 @@ mod tests {
     use super::*;
     use crate::open::Photo;
 
-    fn opened(file: &[u8]) -> Result<Photo, String> { crate::heic::decoded_by(file, |_, heif, size| by(heif, size, false)) }
+    fn opened(file: &[u8]) -> Result<Photo, String> { crate::heic::decoded_by(file, None, |_, heif, size| by(heif, size, false)) }
 
     // the six patches of libheif's files, each a third wide and half high
     const PATCHES: [[f32; 3]; 6] = [[255.0, 255.0, 255.0], [200.0, 40.0, 30.0], [30.0, 160.0, 60.0], [40.0, 60.0, 200.0], [0.0, 0.0, 0.0], [230.0, 200.0, 40.0]];
@@ -122,6 +122,27 @@ mod tests {
     }
 
     // Threat: what is handed to ffmpeg is made of the file's own lengths
+    // (apple.heic is made by hand as an iPhone's is: the top quarter as bright
+    // as it says, the next at half of its numbers, the rest no brighter)
+    #[test]
+    fn an_iphones_brighter_part_is_read_and_turned_with_its_photo() {
+        if !still::available() { eprintln!("no ffmpeg here"); return; }
+        let file = include_bytes!("../../tests/files/apple.heic");
+        let read = |f: &[u8]| crate::apple::heic_by(f, |_, heif, size| by(heif, size, false)).unwrap();
+        let g = read(file);
+        let near = |g: &crate::Gain, x: usize, y: usize, want: f32| { let s = g.stops[y * 32 + x]; assert!((s[0] - want).abs() < 0.03 && s[0] == s[2], "{x} {y}: {s:?} and not {want}"); };
+        assert_eq!((g.width, g.height), (32, 32));
+        for (y, want) in [(3, 1.8), (12, 0.72), (24, 0.0)] { near(&g, 10, y, want); }
+        // a quarter turn against the clock, said of both and of the photo alone
+        let mut turned = file.to_vec();
+        let at = turned.windows(4).position(|w| w == b"irot").unwrap() + 4;
+        turned[at] = 1;
+        let mut alone = turned.clone();
+        let at = alone.windows(4).position(|w| w == [0x85, 6, 0x87, 0x84]).unwrap() + 3;
+        alone[at] = 0;
+        for f in [turned, alone] { let g = read(&f); for (x, want) in [(3, 1.8), (12, 0.72), (24, 0.0)] { near(&g, x, 10, want); } }
+    }
+
     #[test]
     fn a_damaged_heic_makes_no_stream_or_a_bounded_one() {
         let file = include_bytes!("../../tests/files/tiles.heic");

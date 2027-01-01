@@ -11,11 +11,12 @@
 use crate::open::guarded;
 use crate::profile::{apply, back, Space};
 use crate::Light;
+use commonty_photos_core::kept::{sniff, Kind};
 use image::{metadata::Orientation, DynamicImage, ImageFormat, ImageReader};
 use std::io::Cursor;
 
 // a phone's is a quarter of its photo on each side
-const MOST: u64 = 50_000_000;
+pub(crate) const MOST: u64 = 50_000_000;
 // how much brighter, in stops: 1,000 times
 const STOPS: f32 = 10.0;
 // added to both sides before they are divided, so that black has an answer
@@ -42,16 +43,27 @@ pub struct Gain {
 
 /// The HDR part of a photo's file, where it has one that can be read
 pub fn gain(file: &[u8]) -> Option<Gain> {
+    if sniff(file) == Kind::Heic { return guarded(|| crate::apple::heic(file).ok_or_else(String::new)).ok(); }
     let (first, rest) = parts(file)?;
     let space = first.icc();
     let orientation = commonty_photos_core::exif::read(file).orientation.unwrap_or(1);
     rest.iter().find_map(|p| {
-        let how = p.says(XMP).find_map(xmp).or_else(|| p.says(ISO).find_map(iso))?.checked()?;
-        guarded(|| decoded(p.bytes, &how, orientation, space).ok_or_else(String::new)).ok()
+        let Some(how) = p.says(XMP).find_map(xmp).or_else(|| p.says(ISO).find_map(iso)) else {
+            if !p.says(XMP).any(crate::apple::says) { return None; }
+            let room = crate::apple::room(file)?;
+            let levels = || [0, 1, 2].map(|_| (0..256).map(|v| crate::apple::stops(v as f32 / 255.0, room)).collect());
+            return guarded(|| decoded(p.bytes, levels(), orientation).map(|(size, stops)| Gain::new(size, stops, room)).ok_or_else(String::new)).ok();
+        };
+        let how = how.checked()?;
+        guarded(|| decoded(p.bytes, how.levels(), orientation).map(|((width, height), stops)| Gain { width, height, stops, room: how.room, add: how.add, take: how.take, space }).ok_or_else(String::new)).ok()
     })
 }
 
-fn decoded(jpeg: &[u8], how: &How, orientation: u16, space: Space) -> Option<Gain> {
+// a second picture's size, and what each of its places says
+type Places = ((u32, u32), Vec<[f32; 3]>);
+
+// it, upright
+fn decoded(jpeg: &[u8], levels: [Vec<f32>; 3], orientation: u16) -> Option<Places> {
     let (w, h) = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg).into_dimensions().ok()?;
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MOST { return None; }
     let mut reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
@@ -61,15 +73,16 @@ fn decoded(jpeg: &[u8], how: &How, orientation: u16, space: Space) -> Option<Gai
     let mut img: DynamicImage = reader.decode().ok()?;
     img.apply_orientation(Orientation::from_exif(orientation as u8).unwrap_or(Orientation::NoTransforms));
     let img = img.into_rgb8();
-    let levels: [Vec<f32>; 3] = [0, 1, 2].map(|i| (0..256).map(|v| {
-        let v = (v as f32 / 255.0).powf(1.0 / how.gamma[i]);
-        how.min[i] + (how.max[i] - how.min[i]) * v
-    }).collect());
     let stops = img.pixels().map(|p| [0, 1, 2].map(|i| levels[i][usize::from(p.0[i])])).collect();
-    Some(Gain { width: img.width(), height: img.height(), stops, room: how.room, add: how.add, take: how.take, space })
+    Some((img.dimensions(), stops))
 }
 
 impl Gain {
+    // so many times brighter a place, alike in every colour
+    pub(crate) fn new((width, height): (u32, u32), stops: Vec<[f32; 3]>, room: f32) -> Gain {
+        Gain { width, height, stops, room: (0.0, room), add: [0.0; 3], take: [0.0; 3], space: Space::Srgb }
+    }
+
     /// The same photo with its brighter part: `light` is the whole of it, of any size
     pub fn lit(&self, light: &Light) -> Light {
         let (to, from) = (self.space.light_to_own(), back(&self.space.light_to_own()));
@@ -203,6 +216,13 @@ fn joined(jpeg: &[u8], small: &[u8]) -> Option<Vec<u8>> {
 struct How { min: [f32; 3], max: [f32; 3], gamma: [f32; 3], add: [f32; 3], take: [f32; 3], room: (f32, f32) }
 
 impl How {
+    fn levels(&self) -> [Vec<f32>; 3] {
+        [0, 1, 2].map(|i| (0..256).map(|v| {
+            let v = (v as f32 / 255.0).powf(1.0 / self.gamma[i]);
+            self.min[i] + (self.max[i] - self.min[i]) * v
+        }).collect())
+    }
+
     fn checked(self) -> Option<How> {
         let fits = |v: &[f32; 3], a: f32, b: f32| v.iter().all(|v| (a..=b).contains(v));
         let ok = fits(&self.min, -STOPS, STOPS) && fits(&self.max, -STOPS, STOPS) && (0..3).all(|i| self.min[i] <= self.max[i])

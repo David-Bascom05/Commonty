@@ -23,6 +23,7 @@ mod profile;
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod raw;
+mod apple;
 mod system;
 pub use system::WRITES_HEIC;
 mod tiff;

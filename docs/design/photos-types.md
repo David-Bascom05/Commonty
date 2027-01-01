@@ -207,8 +207,15 @@ what is written here, whole, cropped and turned, and with Exposure. Finding and 
 the small picture takes 0.04 s; the whole export 0.8 s, 1.4 s with a tool (not built for
 speed).
 
-A JPEG keeps it. A copy as PNG, TIFF or AVIF does not yet. Apple's own form, in its
-HEIC and older JPEGs, is not read yet; nor is a file whose first picture is the HDR one.
+A JPEG keeps it. A copy as PNG, TIFF or AVIF does not yet. A file whose
+first picture is the HDR one is not read for it.
+
+**An iPhone's own form** is read too (`apple.rs`): a grey picture beside the photo, in a
+HEIC or after a JPEG, and two numbers in the maker's note that say how bright its white is,
+by the formula in Apple's article "Applying Apple HDR effect to your photos". The system
+decodes that picture as it does the photo. What is written of it is Ultra HDR. Its tests
+have a file made by hand, whose second picture libheif finds too; no file of a real iPhone
+was read.
 
 ## Another type and size
 
@@ -248,7 +255,7 @@ picture, not two.
   no more than the differences between runs.
 - A photo added before this has its plain picture until its pictures are made again; its
   zoom has the HDR part at once.
-- Not yet: Apple's own gain map in HEIC and JPEG, and one inside HEIC or AVIF.
+- Not yet: a gain map of ISO 21496-1 inside a HEIC or AVIF (`tmap`).
 - A gain map with a colour of its own for each place is read in the photo's space and
   laid on a picture in sRGB, which shifts a strong colour a little.
 

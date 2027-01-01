@@ -15,9 +15,10 @@ pub(crate) struct Rgb {
     pub space: Option<Space>,
 }
 
-pub(crate) fn decoded(file: &[u8]) -> Result<Photo, String> { decoded_by(file, system::picture) }
+pub(crate) fn decoded(file: &[u8]) -> Result<Photo, String> { decoded_by(file, None, system::picture) }
 
-pub(crate) fn decoded_by(file: &[u8], by: impl FnOnce(&[u8], &Heif, (u32, u32)) -> Result<Rgb, String>) -> Result<Photo, String> {
+/// `turned`: as EXIF would say it, where that is not the file's to say
+pub(crate) fn decoded_by(file: &[u8], turned: Option<u16>, by: impl FnOnce(&[u8], &Heif, (u32, u32)) -> Result<Rgb, String>) -> Result<Photo, String> {
     let heif = heif::read(file).ok_or("a file whose boxes cannot be read")?;
     let id = heif.primary;
     let (w, h) = heif.size(id).filter(|(w, h)| *w > 0 && *h > 0).ok_or("a picture that does not say its size")?;
@@ -42,7 +43,21 @@ pub(crate) fn decoded_by(file: &[u8], by: impl FnOnce(&[u8], &Heif, (u32, u32)) 
     let numbers = if (width, height) == (w, h) { made.numbers } else {
         made.numbers.chunks_exact(row).skip(top as usize).take(height as usize).flat_map(|l| &l[left as usize * 3..][..width as usize * 3]).copied().collect()
     };
-    Ok(Photo::new((width, height), heif.turned(id), Samples::Sixteen(numbers), reading, word))
+    Ok(Photo::new((width, height), turned.unwrap_or_else(|| heif.turned(id)), Samples::Sixteen(numbers), reading, word))
+}
+
+/// A copy of the file whose picture is another of those in it: each system is
+/// asked for the first one only
+pub(crate) fn with_first(file: &[u8], id: u32) -> Option<Vec<u8>> {
+    let inside = |from: std::ops::Range<usize>, name: &[u8; 4]| boxes(file, from).into_iter().find(|b| &b.0 == name).map(|b| b.1);
+    let meta = inside(0..file.len(), b"meta")?;
+    let at = inside((meta.start + 4).min(meta.end)..meta.end, b"pitm")?;
+    let (from, id) = (at.start + 4, id.to_be_bytes());
+    let id = match file.get(at.start)? { 0 => id.strip_prefix(&[0, 0])?, _ => &id[..] };
+    if from + id.len() > at.end { return None; }
+    let mut out = file.to_vec();
+    out[from..from + id.len()].copy_from_slice(id);
+    Some(out)
 }
 
 /// A copy of the file that says nothing of turning, mirroring or cropping:
@@ -141,12 +156,12 @@ mod tests {
     #[test]
     fn a_picture_of_another_size_is_refused() {
         let heic = include_bytes!("../tests/files/p3.heic");
-        let by = |more: isize| decoded_by(heic, |_, _, (w, h)| Ok(Rgb { numbers: vec![0; ((w * h * 3) as isize + more) as usize], space: None }));
+        let by = |more: isize| decoded_by(heic, None, |_, _, (w, h)| Ok(Rgb { numbers: vec![0; ((w * h * 3) as isize + more) as usize], space: None }));
         assert_eq!(by(0).unwrap().size(), (48, 32));
         assert!(by(-3).is_err() && by(3).is_err());
         let mut large = heic.to_vec();
         let at = large.windows(4).position(|w| w == b"ispe").unwrap() + 8;
         large[at..at + 8].copy_from_slice(&[0, 0, 0x4e, 0x21, 0, 0, 0x27, 0x11]);
-        assert_eq!(decoded_by(&large, |_, _, _| panic!("the system is not asked")).err().as_deref(), Some("a picture too large to show"));
+        assert_eq!(decoded_by(&large, None, |_, _, _| panic!("the system is not asked")).err().as_deref(), Some("a picture too large to show"));
     }
 }

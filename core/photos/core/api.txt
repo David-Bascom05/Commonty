@@ -31,6 +31,7 @@ crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub s
 crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub iso: Option<u32>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub lens: Option<String>
 crate::exif: impl<'a> T<'a>
+crate::exif: pub fn apple_bright(file: &[u8]) -> Option<(f32, f32)>
 crate::exif: pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 crate::exif: pub fn parse_local(s: &str) -> Option<i64>
 crate::exif: pub fn parse_offset(s: &str) -> Option<i16>

@@ -34,8 +34,9 @@ pub(crate) fn shown(made: crate::Renditions, gain: Option<&Gain>) -> crate::Rend
 /// The brighter part of a photo's file: what is beside it, or in it
 pub(crate) fn of(original: &[u8], opened: &commonty_photos_types::Photo) -> Option<Gain> {
     use commonty_photos_core::kept::{sniff, Kind};
-    if sniff(original) == Kind::Jpeg { return commonty_photos_types::gain(original); }
-    if opened.is_screens() { None } else { Gain::of(&opened.fitted(SHOWN)) }
+    let own = commonty_photos_types::gain(original);
+    if own.is_some() || sniff(original) == Kind::Jpeg || opened.is_screens() { return own; }
+    Gain::of(&opened.fitted(SHOWN))
 }
 
 /// The same as it is once the photo is edited, as its export has it
