@@ -4,7 +4,6 @@
 "use strict";
 
 import "../../kit/button.js";
-import "../../kit/slider.js";
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { go, invoke, fail } from "../../app.js";
