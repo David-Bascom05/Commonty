@@ -10,7 +10,7 @@ const range = document.createRange();
 window.__layoutCheck = (scope = document.body) => {
   // Monty's shove, if one is under way: where it ends, for the page
   // (monty/corner.css) and for himself (monty.css)
-  for (const a of document.getAnimations()) if (/^(corner-|m-(bar|up)(-scene)?$)/.test(a.animationName ?? "")) a.finish();
+  for (const a of document.getAnimations()) if (/^(corner-|m-(bar|up)(-scene)?$|m-spark)/.test(a.animationName ?? "")) a.finish();
   // the stricter look at popups is Projects' alone for now: other apps' have
   // not been put to it yet
   const strict = !!document.querySelector(".pj-page");
@@ -425,6 +425,10 @@ window.__layoutAt = async (step, size, width, look, check) => {
       if (!drawn) found.push("the page drew nothing in 10 s at this size");
       const kept = (window.__layout ||= {});
       for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
+    } else {
+      // back at the size the steps are done at: the next one measures the
+      // page, and on a busy machine found it still laid out for a phone
+      await window.__laidOut(true);
     }
   }
   window.__TAURI__.core.invoke("set_setting", { name: "walk-step", value: `${step}@${size}:${said}:${window.innerWidth}x${window.innerHeight}` });

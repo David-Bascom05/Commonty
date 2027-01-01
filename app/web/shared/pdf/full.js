@@ -3,9 +3,10 @@
 // that, it fills the app's window.
 //
 //   pdfFull(root, pages, { row, first, count, onEnter, onLeave })
-//     ->  { enter(), leave(), on(), close() }
+//     ->  { enter(), leave(), on(), place(), close() }
 //
 // - row(page): which screenful a page is on; first(row): its first page; count(): how many screenfuls
+// - place(): the screenful shown stands where it belongs again, once the pages have another size
 // - onEnter(): it fills the screen; onLeave(page): it no longer does, and `page` was shown
 "use strict";
 
@@ -94,7 +95,7 @@ export function pdfFull(root, pages, { row, first, count, onEnter, onLeave }) {
   }
   const leave = () => { if (fills) { fills = false; changed(); } else if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {}); }; // it has left by itself
 
-  return { enter, leave, on: () => is,
+  return { enter, leave, on: () => is, place,
     // to a page a link leads to
     to: (page) => turn(row(page)),
     close() {

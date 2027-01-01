@@ -68,7 +68,8 @@ class Look(unittest.TestCase):
     # the layout check after the window took another size, on a page whose grid
     # draws anew once its own observer hears of it. `draws`: how long the page
     # takes for each drawing; `more`: what the grid does then
-    def laid(self, draws, more="", resized="true"):
+    # `ask`: what is asked, which may be the walk's own way back to a size
+    def laid(self, draws, more="", resized="true", ask=None):
         return looked("""
           const watched = [];
           globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe() { this.was = -1; watched.push(this); } disconnect() { watched.splice(watched.indexOf(this), 1); } };
@@ -82,15 +83,19 @@ class Look(unittest.TestCase):
           draw(); await pass(1000); watched[0].was = 1440;
           (0, eval)(%s);
           document.documentElement.clientWidth = 1024; const from = now; let said = null;
-          window.__laidOut(%s).then((drawn) => { said = { drawn, ms: now - from, grid: page.grid, more: page.more }; });
+          %s.then((drawn) => { said = { drawn, ms: now - from, grid: page.grid, more: page.more }; });
           await run(() => said); return said;
-        """ % ("true" if draws else "now < 1000", draws or 16, more, json.dumps(LAYOUT.read_text()), resized))
+        """ % ("true" if draws else "now < 1000", draws or 16, more, json.dumps(LAYOUT.read_text()), ask or f"window.__laidOut({resized})"))
 
     def test_a_new_size_is_looked_at_once_the_page_has_drawn_it(self):
         quick, slow = self.laid(16), self.laid(400)
         self.assertEqual((quick["grid"], slow["grid"]), (1024, 1024), "a slow machine's too")
         self.assertTrue(quick["drawn"] and slow["drawn"])
         self.assertLess(quick["ms"], 100)
+
+    def test_the_next_step_begins_once_the_page_is_back_at_its_size(self):
+        back = """(window.innerWidth = 1024, window.__layoutAt("PhotoCrop", "1024x800", 1024, false, false))"""
+        self.assertEqual(self.laid(400, ask=back)["grid"], 1024, "a slow machine's too")
 
     def test_what_a_new_size_began_is_waited_for_and_a_clock_is_not(self):
         self.assertTrue(self.laid(16, "setTimeout(() => { page.more = true; }, 100);")["more"])
