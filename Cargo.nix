@@ -8915,12 +8915,24 @@ rec {
             packageId = "commonty-feed";
           }
           {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
+          }
+          {
+            name = "commonty-photos-collage";
+            packageId = "commonty-photos-collage";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
           {
             name = "commonty-photos-import";
             packageId = "commonty-photos-import";
+          }
+          {
+            name = "commonty-photos-pieces";
+            packageId = "commonty-photos-pieces";
           }
           {
             name = "commonty-photos-render";
@@ -12621,8 +12633,16 @@ rec {
             packageId = "commonty-photos-codecs";
           }
           {
+            name = "commonty-photos-collage";
+            packageId = "commonty-photos-collage";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-pieces";
+            packageId = "commonty-photos-pieces";
           }
           {
             name = "commonty-photos-render";

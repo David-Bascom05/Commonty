@@ -5,7 +5,7 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{Freed, Note, RawPicture, Ready};
+use crate::library::{collages, Freed, Note, RawPicture, Ready};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
@@ -105,6 +105,16 @@ impl Shared {
         if let Err(e) = b.sources_done() { return Ok(Photos::not_sent(&ready, &e)); }
         let months = Photos::commit_months(&ready);
         self.made_of(b, MADE_TRIES, |_, b| Photos::months_read(b, &months), |p, b| p.commit(b, ready, now))
+    }
+
+    /// `Photos::show_collage` the same way.
+    pub fn show_collage(&self, b: &dyn Blobs, picture: collages::Picture, now: i64) -> Result<[u8; 32], String> {
+        b.sources_done()?;
+        let covers = self.read().covered(&picture.id);
+        let picture = std::cell::RefCell::new(Some(picture));
+        self.made_of(b, MADE_TRIES, |p, b| picture.borrow().as_ref().map_or(Ok(Vec::new()), |c| p.collage_reads(b, c)), |p, b| p.show_collage(b, picture.take().ok_or("made already")?, now))
+            // an album's own words are joined on the boxes, which are asked only now
+            .and_then(|id| { for a in covers { self.write().album_details(b, &a, |d| d.cover = Some(hex::encode(id)))?; } Ok(id) })
     }
 
     /// `Photos::purge` the same way: a photo leaves only if all that takes is
