@@ -48,3 +48,34 @@ what the person did (`Act`) and shows what counts (`Talk`).
 | A hostile file shows what it should not, or too much | ids, lengths, counts and direction marks are checked before anything shows | `a_hostile_file_shows_nothing_it_should_not` |
 | An older app drops what a newer one wrote | fields it does not know are kept | `what_a_newer_app_keeps_in_a_file_stays` |
 | Somebody taken out goes on writing | the boxes refuse; what waited on their device is dropped and they are told | `members_like_and_comment_offline_too_and_who_is_taken_out_writes_nothing_more` |
+
+## News
+
+What others add to a shared album or the family library, and what they write
+there, is said through the app's own notices (notifications.md): "Anna added 12
+photos", "Ben commented". The code is core/photos/store/src/news.rs and
+app/photos/src/photos_news.rs.
+
+- Gathered: an album's news is one notice, said when nothing more came for two
+  minutes, or after fifteen at the latest, and an hour apart at least. The next
+  takes the place of the one before.
+- Not said: likes, one's own doings on another device, what was there when the
+  album was first read on this device, what was taken back before it was said,
+  and what the person looked at meanwhile.
+- The bell on an album's page turns its news off on this device. Photos'
+  settings turn all of it off.
+- A locked phone hears through the previews it has (feed.md, Notify-only key).
+  A comment's preview says who commented and in which album, never what they
+  wrote, and one device sends one an hour at most for an album. An album whose
+  bell is off is quiet on the locked phone too. A phone whose Photos previews
+  are off says "Something new" and no more.
+- What a device remembers of it is its own, sealed: a record for each album,
+  `shared/news/<album>`. A device that lost it says nothing of what was there before.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Many small changes nag | gathered, and an hour apart | `photos_that_come_one_by_one_are_one_notice`, `what_never_stops_coming_is_said_all_the_same` |
+| Something is said twice, or after it was looked at | each thing is known by its mark once said or looked at | `what_was_looked_at_or_taken_back_is_not_said`, `what_did_not_read_for_a_while_is_no_news_when_it_does` |
+| A new device says all an old album has | the first reading is no news | `an_album_read_for_the_first_time_has_no_news` |
+| A locked screen shows a comment's words | the preview has none; a notice is quiet where the computer's lock is not watched (notifications.md) | core/feed's `notify` tests, `a_computer_that_does_not_lock_the_app_is_shown_no_words` |
+| An album turned off is still said, on a locked phone too | asked of the settings at each notice; the phone's store marks it quiet | `what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off`, `the_store_keeps_preview_keys_only_for_services_turned_on` |

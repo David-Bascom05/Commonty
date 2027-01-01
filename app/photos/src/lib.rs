@@ -21,6 +21,10 @@ mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_used;
 #[cfg(all(test, unix))]
+mod e2e_family;
+#[cfg(all(test, unix))]
+mod e2e_news;
+#[cfg(all(test, unix))]
 mod e2e_talk;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -43,6 +47,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
+mod photos_news;
 pub mod photos_search;
 pub mod photos_talk;
 pub mod photos_zoom;
@@ -97,6 +102,8 @@ impl Service for Photos {
         device.photos_file_in();
         // likes and comments not in their albums yet (photos_talk.rs)
         device.photos_talk_send();
+        // news of shared albums that a lock left unsaid (photos_news.rs)
+        photos_news::wait(device);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
         // what arrived while the library was not being watched

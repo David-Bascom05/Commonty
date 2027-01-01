@@ -10,7 +10,7 @@ import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, when, status, take } from "../../app.js";
+import { invoke, go, fail, toast, when, status, take, refresh, settingsWrite } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -24,6 +24,8 @@ import { librarySelect, addShared } from "./pick.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
+import { bell, looked } from "./news.js";
 import { talk, counts as talkCounts } from "./talk.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
@@ -482,8 +484,9 @@ export const photos = {
   service: "Photos",
   ...searched,
   render(p) {
-    if (inOrg()) {
-      const page = photoShared.render({ space: currentSpace() });
+    // a notice's place is the album it is about (photos_news.rs)
+    if (inOrg() || p.album) {
+      const page = photoShared.render(p.album ? { album: p.album } : { space: currentSpace() });
       photos.leave = () => { photoShared.leave(); photos.changed = null; };
       photos.changed = photoShared.changed;
       return page;
@@ -1007,6 +1010,8 @@ export const photoShared = {
     let stopVideo = null;
     // likes and comments: how many each photo has, and those on the screen
     let said = {}, talking = null, popped = null;
+    // its news: on or off on this device
+    let ring = null;
     const saidOn = (e) => {
       const [likes = 0, lines = 0] = said[e.id] ?? [];
       return likes + lines ? el("span", { className: "ph-said", ariaLabel: `${likes} likes, ${lines} comments` },
@@ -1053,6 +1058,7 @@ export const photoShared = {
           talking = talk({ album, on: "" });
           popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
         }),
+        selecting || !v ? null : ring,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
@@ -1165,6 +1171,8 @@ export const photoShared = {
       if (!popped) talking = null;
       if (mode !== "photo") { stopVideo?.(); stopVideo = null; }
       if (v) {
+        ring ??= bell(album);
+        looked(album);
         if (!space) title.textContent = v.name;
         const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`;
         meta.textContent = space ? n : `${n} · ${v.orgName}`;
@@ -1245,6 +1253,7 @@ export const photoSettings = {
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        card("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) })),
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
