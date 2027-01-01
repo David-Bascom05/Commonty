@@ -63,25 +63,34 @@ impl Photos {
         let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words));
         if let Some(given) = &self.albums { albums.retain(|(id, _, _)| given.contains(id)); }
         let of = photos_search::albums_of(&albums);
+        // what is known of a photo beside itself, and whether it is asked for at all
+        let known = |i: &Item| {
+            let albums = of.get(&i.id).map_or(&[][..], Vec::as_slice);
+            if self.albums.is_some() && albums.is_empty() { return None; }
+            let people = if named.is_empty() { &[][..] } else { named.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice) };
+            let town = i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon));
+            let is = if ask.chips.is_empty() { Vec::new() } else { chips_of(i, town, albums, people) };
+            ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)).then_some((town, albums, people))
+        };
         let mut found = Vec::new();
-        let mut rest = HashMap::new();
         for (n, i) in lib.timeline().into_iter().filter(|i| !i.hidden).enumerate() {
             if n % 4096 == 0 && ask.ended() { return Ok(Found::default()); }
-            let town = i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon));
-            let albums = of.get(&i.id).map_or(&[][..], Vec::as_slice);
-            if self.albums.is_some() && albums.is_empty() { continue; }
-            let people = named.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
-            let is = chips_of(i, town, albums, people);
-            if ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) {
-                let it = (i, town, is);
-                if ask.words.is_empty() || query.finds(i, town, albums, people) { found.push(it); }
-                else if days.is_none_or(|d| d.finds(i, town, albums, people)) { rest.insert(i.id, it); }
+            if let Some((town, albums, people)) = known(i).filter(|(t, a, p)| ask.words.is_empty() || query.finds(i, *t, a, p)) {
+                found.push((i, town, chips_of(i, town, albums, people)));
             }
         }
         found.sort_by(|a, b| b.0.taken.cmp(&a.0.taken).then(a.0.id.cmp(&b.0.id)));
         // what only looks like the words comes under what is called so, the nearest first
         let names = found.len();
-        if !ask.words.is_empty() && !ask.ended() { found.extend(like().into_iter().filter_map(|(id, _)| rest.remove(&id))); }
+        if !ask.words.is_empty() && !ask.ended() {
+            let by_name: std::collections::HashSet<Id> = found.iter().map(|f| f.0.id).collect();
+            for (id, _) in like().into_iter().filter(|(id, _)| !by_name.contains(id)) {
+                let Some(i) = lib.get(&id, false).filter(|i| !i.hidden && i.trashed.is_none()) else { continue };
+                if let Some((town, albums, people)) = known(i).filter(|(t, a, p)| days.is_none_or(|d| d.finds(i, *t, a, p))) {
+                    found.push((i, town, chips_of(i, town, albums, people)));
+                }
+            }
+        }
         let chips: Vec<Chip> = narrowing(found.len(), found.iter().flat_map(|f| f.2.iter().cloned()), &["person", "place", "album", "year", "kind"], CHIPS, &ask.chips);
         let hits = found.iter().take(ask.most).enumerate().map(|(n, (i, town, _))| {
             let (y, m, d) = day(i);

@@ -65,7 +65,7 @@ fn another_device_finds_what_one_looked_at_the_nearest_first() {
     video.looks.push(look([1.0, 0.05, 0.0, 0.0]));
     one.write(&b, &[row(1, 0, [1.0, 0.0, 0.0, 0.0]), row(2, 0, [1.0, 0.5, 0.0, 0.0]), video, row(4, 0, [0.0, 1.0, 0.0, 0.0])]).unwrap();
     let mut two = Index::new(AT, MODEL);
-    assert!(two.refresh(&b).unwrap() && !two.refresh(&b).unwrap());
+    assert!(two.renew(&b).unwrap() && !two.renew(&b).unwrap());
     for i in [&one, &two] {
         assert_eq!(i.len(), 4);
         // a video is there once, as near as the nearest of its pictures; what
@@ -83,13 +83,13 @@ fn a_hidden_or_deleted_picture_leaves_nothing_in_any_file() {
     // both devices looked at 1, before they knew of each other
     one.write(&b, &[any(1), any(2)]).unwrap();
     two.write(&b, &[any(1), any(3)]).unwrap();
-    one.refresh(&b).unwrap();
+    one.renew(&b).unwrap();
     assert_eq!(one.len(), 3);
     assert_eq!(one.sweep(&b, &|i, _| *i != id(1)).unwrap(), 2);
     assert!(!holds(&b, &id(1)) && holds(&b, &id(2)) && holds(&b, &id(3)));
     assert!(!one.has(&id(1), 0) && one.has(&id(2), 0) && one.has(&id(3), 0));
     assert_eq!(found(&one, [1.0, 0.0, 0.0, 0.0]), [id(2), id(3)]);
-    two.refresh(&b).unwrap();
+    two.renew(&b).unwrap();
     assert!(!two.has(&id(1), 0) && two.len() == 2);
     // the last of a file takes the file with it
     one.sweep(&b, &|_, _| false).unwrap();
@@ -106,7 +106,7 @@ fn a_sweep_that_failed_is_done_by_the_next() {
     assert!(!found(&i, [1.0, 0.0, 0.0, 0.0]).contains(&id(1)), "not found any more, whatever storage does");
     assert!(holds(&b, &id(2)), "nothing else is lost");
     b.fails.store(false, Ordering::SeqCst);
-    i.refresh(&b).unwrap();
+    i.renew(&b).unwrap();
     assert_eq!(i.sweep(&b, &|i, _| *i != id(1)).unwrap(), 1);
     assert!(!holds(&b, &id(1)) && i.has(&id(2), 0));
 }
@@ -131,9 +131,9 @@ fn a_picture_two_devices_looked_at_is_kept_when_either_file_goes() {
     let names: Vec<String> = b.of.lock().unwrap().keys().cloned().collect();
     for n in names {
         let mut i = Index::new(AT, MODEL);
-        i.refresh(&b).unwrap();
+        i.renew(&b).unwrap();
         let kept = b.of.lock().unwrap().remove(&n).unwrap();
-        i.refresh(&b).unwrap();
+        i.renew(&b).unwrap();
         assert!(i.has(&id(1), 0) && i.len() == 2, "without {n}");
         b.of.lock().unwrap().insert(n, kept);
     }
@@ -145,16 +145,18 @@ fn another_models_numbers_are_never_compared() {
     let other = Model { id: [8; 8], wide: 4 };
     Index::new(AT, other).write(&b, &[any(1)]).unwrap();
     let mut i = Index::new(AT, MODEL);
-    i.refresh(&b).unwrap();
+    i.renew(&b).unwrap();
     assert!(i.is_empty());
     // nor where a file of it lies among this one's
     let file = b.of.lock().unwrap().values().next().unwrap().clone();
     b.put(&format!("{AT}/{}/x", hex::encode(MODEL.id)), &file).unwrap();
-    i.refresh(&b).unwrap();
+    i.renew(&b).unwrap();
     assert!(i.is_empty());
     i.write(&b, &[any(2)]).unwrap();
-    assert_eq!(only(&b, AT, &MODEL).unwrap(), 1);
-    i.refresh(&b).unwrap();
+    // an app removes what came before it, and never a model it does not know
+    assert_eq!(retired(&b, AT, &[]).unwrap(), 0);
+    assert_eq!(retired(&b, AT, &[[8; 8]]).unwrap(), 1);
+    i.renew(&b).unwrap();
     assert!(i.has(&id(2), 0));
     clear(&b, AT).unwrap();
     assert!(b.of.lock().unwrap().is_empty());
@@ -181,7 +183,7 @@ fn a_damaged_file_is_left_out_and_a_later_versions_is_left_alone() {
     let mut x = whole.clone();
     x[3] = VERSION + 1;
     b.put(&later, &x).unwrap();
-    i.refresh(&b).unwrap();
+    i.renew(&b).unwrap();
     assert_eq!(i.len(), 2);
     i.tidy(&b).unwrap();
     let there = b.of.lock().unwrap();
@@ -204,7 +206,7 @@ fn what_a_later_version_says_of_a_picture_outlives_a_sweep() {
     }
     b.put(&format!("{AT}/{}/new", hex::encode(MODEL.id)), &bytes).unwrap();
     let mut i = Index::new(AT, MODEL);
-    i.refresh(&b).unwrap();
+    i.renew(&b).unwrap();
     assert_eq!(i.len(), 2);
     i.sweep(&b, &|i, _| *i != id(1)).unwrap();
     let there = b.of.lock().unwrap();
@@ -221,7 +223,7 @@ fn many_small_files_become_few_and_lose_nothing() {
     i.tidy(&b).unwrap();
     assert!(b.of.lock().unwrap().len() < LOOSE);
     let mut other = Index::new(AT, MODEL);
-    other.refresh(&b).unwrap();
+    other.renew(&b).unwrap();
     assert!((0..40).all(|n| i.has(&id(n), 0) && other.has(&id(n), 0)));
     assert_eq!(found(&i, [1.0, 0.0, 0.0, 0.0]), found(&other, [1.0, 0.0, 0.0, 0.0]));
 }

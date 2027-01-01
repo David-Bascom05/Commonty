@@ -152,11 +152,10 @@ fn refresh(device: &Device, here: &Here) -> Result<(), String> {
     let changed = {
         let mut work = held(&here.work);
         let index = work.get_or_insert_with(|| Index::new(AT, model()));
-        index.refresh(&b)?
+        index.renew(&b)?
     };
     if first {
-        // what another model made is never compared, so it is of no use to anybody once this one is in every app
-        index::only(&b, AT, &model())?;
+        index::retired(&b, AT, commonty_looks::models::RETIRED)?;
     }
     if first || changed { with(device, here, |_, _| Ok(()))?; }
     Ok(())
@@ -239,10 +238,10 @@ fn calm(s: &Sitting, heat: &mut Heat) -> Result<(), String> {
 }
 fn battery() -> Option<commonty_power::OnBattery> { commonty_power::on_battery(std::path::Path::new("/sys/class/power_supply")) }
 
-/// As long as it worked; on a battery three times that
+/// Half as long as it worked, and it has the lowest priority; on a battery three times as long
 fn breathe(s: &Sitting, worked: Duration) {
     if cfg!(test) { return; }
-    rest(s, (worked * if battery().is_some() { 3 } else { 1 }).min(Duration::from_secs(10)));
+    rest(s, if battery().is_some() { worked * 3 } else { worked / 2 }.min(Duration::from_secs(10)));
 }
 
 /// How often the processor had to slow down since it was last asked, as Linux counts it

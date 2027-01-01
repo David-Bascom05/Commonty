@@ -7,6 +7,9 @@ use commonty_ai_runtime::list::ModelFile;
 
 const AT: &str = "https://github.com/David-Bascom05/Commonty/releases/download/looks-models-1/";
 
+/// The models this one came after, by the first 8 bytes of their pictures' hash: their numbers are of no use any more
+pub const RETIRED: &[[u8; 8]] = &[];
+
 /// The two files, and how many numbers each gives
 #[derive(Clone, Debug)]
 pub struct Files {

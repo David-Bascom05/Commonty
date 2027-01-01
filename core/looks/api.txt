@@ -22,14 +22,14 @@ crate::index: impl Index :: pub fn is_empty(&self) -> bool
 crate::index: impl Index :: pub fn len(&self) -> usize
 crate::index: impl Index :: pub fn near(&self, v: &Small, least: f32, threads: usize) -> Vec<(Id, f32)>
 crate::index: impl Index :: pub fn new(prefix: &str, model: Model) -> Index
-crate::index: impl Index :: pub fn refresh(&mut self, b: &dyn Blobs) -> Result<bool, String>
+crate::index: impl Index :: pub fn renew(&mut self, b: &dyn Blobs) -> Result<bool, String>
 crate::index: impl Index :: pub fn sweep(&mut self, b: &dyn Blobs, keep: &dyn Fn(&Id, u64) -> bool) -> Result<usize, String>
 crate::index: impl Index :: pub fn tidy(&mut self, b: &dyn Blobs) -> Result<(), String>
 crate::index: impl Index :: pub fn without(&mut self, ids: &BTreeSet<Id>)
 crate::index: impl Index :: pub fn write(&mut self, b: &dyn Blobs, rows: &[Row]) -> Result<(), String>
 crate::index: pub const FULL: usize
 crate::index: pub fn clear(b: &dyn Blobs, prefix: &str) -> Result<usize, String>
-crate::index: pub fn only(b: &dyn Blobs, prefix: &str, model: &Model) -> Result<usize, String>
+crate::index: pub fn retired(b: &dyn Blobs, prefix: &str, models: &[[u8; 8]]) -> Result<usize, String>
 crate::index: pub type Id = [u8; 32]
 crate::made_up: pub fn model(folder: &Path) -> (PathBuf, PathBuf)
 crate::model: impl Pictures
@@ -47,6 +47,7 @@ crate::models: #[derive(Clone, Debug)] pub struct Files :: pub wide: u16
 crate::models: #[derive(Clone, Debug)] pub struct Files :: pub words: ModelFile
 crate::models: impl Files
 crate::models: impl Files :: pub fn model(&self) -> Model
+crate::models: pub const RETIRED: &[[u8; 8]]
 crate::models: pub fn files() -> Files
 crate::picture: pub fn decode(bytes: &[u8]) -> Result<RgbImage, String>
 crate::picture: pub fn patches(img: &RgbImage, side: usize, patch: usize) -> Result<Vec<f32>, String>

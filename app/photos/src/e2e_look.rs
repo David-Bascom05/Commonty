@@ -319,6 +319,12 @@ fn how_long_a_search_takes() {
     let mut new: Vec<f64> = ["dog", "dog on", "dog on a", "dog on a beach", "a red car in the snow", "two children by a lake", "birthday cake", "mountains at night", "ein Hund am Strand", "沙滩上的狗"].iter().map(|l| time(l).0).collect();
     new.sort_by(f64::total_cmp);
     eprintln!("words not asked before: {:.0} ms the middle one, {:.0} ms the longest", new[new.len() / 2], new[new.len() - 1]);
+    let s = d.this_sitting().unwrap();
+    let mut read: Vec<f64> = ["cat", "cat on", "cat on a sofa", "the sea at night", "eine Katze"].iter().map(|l| { let t = Instant::now(); looks::words(&s, l).unwrap(); t.elapsed().as_secs_f64() * 1000.0 }).collect();
+    read.sort_by(f64::total_cmp);
+    let t = Instant::now();
+    let n = photos_look::like(&s, "cat").len();
+    eprintln!("of it the words: {:.0} ms; comparing: {:.1} ms ({n} near)", read[2], t.elapsed().as_secs_f64() * 1000.0);
     eprintln!("asked again: {:.0} ms; a name alone, two letters: {:.0} ms", time("dog on a beach").0, time("im").0);
 }
 
@@ -340,7 +346,19 @@ fn how_long_the_look_takes() {
     d.photos_add(all.iter().enumerate().map(|(n, p)| (format!("{n}.jpg"), std::fs::read(p).unwrap(), 1_700_000_000 + n as i64 * 5000)).collect()).unwrap();
     let began = Instant::now();
     photos_look::watch(&d);
-    while seen(&d).0 != json!(all.len()) { std::thread::sleep(Duration::from_millis(50)); }
+    while seen(&d).0 != json!(all.len()) { std::thread::sleep(Duration::from_millis(500)); }
     let each = began.elapsed().as_secs_f64() / all.len() as f64;
-    eprintln!("{} photos, {:.0} ms each; 20,000 in {:.0} minutes, and {:.0} with the rests", all.len(), each * 1000.0, each * 20_000.0 / 60.0, each * 40_000.0 / 60.0);
+    eprintln!("{} photos, {:.0} ms each; 20,000 in {:.0} minutes, and {:.0} with the rests", all.len(), each * 1000.0, each * 20_000.0 / 60.0, each * 30_000.0 / 60.0);
+    let (s, lib) = (d.this_sitting().unwrap(), crate::photos::library_of(&d).unwrap());
+    let eyes = looks::eyes(&s).unwrap().unwrap();
+    let (mut tile, mut look) = (0.0, 0.0);
+    for i in lib.read().timeline().into_iter().take(100) {
+        let t = Instant::now();
+        let p = crate::photos::tile(&d, &lib, commonty_photos_core::pack::Size::Grid, &i.id, false).unwrap();
+        tile += t.elapsed().as_secs_f64() * 10.0;
+        let t = Instant::now();
+        eyes.look(&p).ok().unwrap();
+        look += t.elapsed().as_secs_f64() * 10.0;
+    }
+    eprintln!("one after the other: a tile {tile:.1} ms, its look {look:.1} ms");
 }
