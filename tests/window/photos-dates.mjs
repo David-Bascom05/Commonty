@@ -78,6 +78,8 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   const button = (label) => `[...document.querySelectorAll('button')].filter((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.checkVisibility()).at(-1)`;
   // seen to be on and pressed in one go: a preview asked for meanwhile turns it off
   const press = (label) => p.until(`((b) => Boolean(b) && !b.disabled && (b.click(), true))(${button(label)})`, `a button ${label}${at}`);
+  // the newest from one to another, by their ids: the grid's rows are used again, and older ones may stand first in the page
+  const pick = (from, to) => p.until(`((all) => all.every(Boolean) && (all.forEach((t) => t.click()), true))([...window.__dev.all].sort((a, b) => b.taken - a.taken).slice(${from}, ${to}).map((e) => document.querySelector('.ph-tile[data-id="' + e.id + '"]')))`, `their tiles${at}`);
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const types = (text) => p.run(`(() => { const i = ${SAY}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const change = (label) => `[...document.querySelectorAll('.c-popup-foot button')].some((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled)`;
@@ -144,7 +146,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await p.key("Escape");
   await p.until("document.querySelectorAll('.ph-tile').length > 3", "the grid");
   await press("Select");
-  await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
+  await pick(0, 3);
   await picture("dates-selected");
   await press("More");
   await press("Change date");
