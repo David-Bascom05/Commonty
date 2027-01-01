@@ -135,6 +135,121 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+fn with_two_devices(run: impl FnOnce(&std::path::Path, &Device, &Device, &str)) {
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let made = |name: &str| {
+        let dir = tmp.path().join(name);
+        Device::with_parts(
+            &dir,
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
+            Config {
+                transport: Arc::new(Http::new(&url)),
+                owner: Some(owner_key),
+                admins: vec![admin_public.clone()],
+                boxes: vec![],
+                mail_url: None,
+                mail_keys: vec![],
+                names_key: Some(names_key),
+                users_url: None,
+                storage_url: None,
+                storage_key: None,
+                transport_relays: Vec::new(),
+                domain: "commonty.org".into(),
+            },
+            None,
+            None,
+        )
+    };
+    let pin = || Some(Zeroizing::new("654321".to_string()));
+    let ann = made("laptop");
+    let secret = new_secret().unwrap();
+    users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
+    ann.test_sign_up(pin()).unwrap();
+    let boxes: Vec<(u64, SigningKey, [u8; 32])> = (1..=3u8)
+        .map(|n| {
+            let key = SigningKey::from_bytes(&[20 + n; 32]);
+            let public = key.verifying_key().to_bytes();
+            (place_id(&public), key, public)
+        })
+        .collect();
+    let specs: Vec<(u64, String)> = boxes
+        .iter()
+        .enumerate()
+        .map(|(n, (place, key, public))| {
+            let gate = box_gate(*public, owner_key, names_key, &url);
+            (*place, serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key.clone()))
+        })
+        .collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.with_client_mut(|c| {
+        for (place, spec) in &specs {
+            c.know_box(*place, spec, "box").map_err(|e| e.to_string())?;
+        }
+        ann.net.connect(c);
+        c.sync().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let phone = made("phone");
+    let joining = phone.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap();
+    ann.manage(&commonty_app_core::commands::Manage::Approve { code: joining.code }).unwrap();
+    assert!(phone.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
+
+    let org = |v: serde_json::Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let id = org(json!({ "do": "found", "name": "acme", "kind": "work" }))["id"].as_str().unwrap().to_string();
+    phone.set_setting("space", &json!(id)).unwrap();
+    ann.set_setting("space", &json!(id)).unwrap();
+    for d in [&ann, &phone, &ann] {
+        d.after_unlock();
+    }
+    run(tmp.path(), &ann, &phone, &id);
+}
+
+// A save into a space opens the same few items whether the space holds three
+// or nine: what it costs does not grow with what is there
+#[test]
+fn a_shared_save_opens_no_more_items_as_the_space_grows() {
+    with_two_devices(|_, ann, phone, id| {
+        let save_one = |d: &Device, name: &str| {
+            let before = d.shared_opens();
+            d.shared_save_file(id, name, name.as_bytes()).unwrap();
+            d.shared_opens() - before
+        };
+        save_one(ann, "a");
+        save_one(ann, "b");
+        let early = save_one(ann, "c");
+        for name in ["d", "e", "f", "g", "h"] {
+            save_one(ann, name);
+        }
+        assert_eq!(save_one(ann, "i"), early, "a new name");
+        assert_eq!(save_one(ann, "a"), save_one(ann, "i"), "over an old one");
+        // what the other device made is opened once, and a folder made there
+        // is found: no second item of its name
+        phone.after_unlock();
+        save_one(phone, "made there/one");
+        let first = save_one(ann, "made there/two");
+        assert_eq!(save_one(ann, "made there/three"), first - 1);
+        let folders: std::collections::BTreeSet<_> = ann.shared_things(id).unwrap().into_iter().filter(|t| t.name.starts_with("made there/")).map(|t| t.namespace).collect();
+        assert_eq!(folders.len(), 1);
+    });
+}
+
 #[test]
 fn a_shared_save_on_boxes_with_a_retention_service() {
     a_shared_save_on(Kind::Retaining);
