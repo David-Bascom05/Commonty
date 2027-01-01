@@ -14,7 +14,8 @@ const RESULTS = 3;
 
 export function remove(ed) {
   let tool = "tap", taking = false, size = 0.04;
-  let now = null; // what is selected: { id, mask: a canvas }
+  let now = null; // what is selected: { id, mask, shadow }, each a canvas, no shadow where none was found
+  let shade = true; // whether the shadow goes too
   let line = null; // what is being drawn, in places of the edited picture
   let last = null; // the newest thing taken out: { id, which, before, after }, for another result of it
   let busy = false, begun = false, over = false;
@@ -37,14 +38,17 @@ export function remove(ed) {
     if (shown()) { bar.replaceChildren(...parts()); ed.paint(); }
   }
 
+  async function canvas(mask, edged) {
+    const on = el("canvas", { width: mask.w, height: mask.h });
+    on.getContext("2d").putImageData(new ImageData(tinted(mask, await unpacked(mask), edged), mask.w, mask.h), 0, 0);
+    return on;
+  }
   const select = (what) => work("Selecting", async () => {
     const got = await ask({ do: "select", ask: what, selection: now?.id, how: now ? (taking ? "take" : "add") : "new" });
     if (over) return;
     if (!got.found) nothing();
     if (!got.box) { now = null; taking = false; return; }
-    const mask = el("canvas", { width: got.mask.w, height: got.mask.h }), cover = await unpacked(got.mask);
-    mask.getContext("2d").putImageData(new ImageData(tinted(got.mask, cover), got.mask.w, got.mask.h), 0, 0);
-    now = { id: got.selection, mask };
+    now = { id: got.selection, mask: await canvas(got.mask), shadow: got.shadow && await canvas(got.shadow, false) };
     last = null;
   });
   // the edit as the device leaves it, one step
@@ -60,15 +64,15 @@ export function remove(ed) {
   const spot = (at) => work("Removing", async () => { last = null; await asked({ spot: at }, ed.recipe); });
   const take = () => now && work("Removing", async () => {
     const { id } = now, before = ed.recipe;
-    if (!await asked({ selection: id, which: 0 }, before)) return;
+    if (!await asked({ selection: id, which: 0, shadow: shade }, before)) return;
     now = null;
     taking = false;
-    last = { id, which: 0, before, after: ed.recipe };
+    last = { id, shade, which: 0, before, after: ed.recipe };
   });
   // another way to fill the same place, in the place of the one there
   const result = (which) => which !== last.which && work("Removing", async () => {
-    const { id, before } = last;
-    if (await asked({ selection: id, which }, before)) last = { id, which, before, after: ed.recipe };
+    const { id, before, shade: shadow } = last;
+    if (await asked({ selection: id, which, shadow }, before)) last = { id, shade: shadow, which, before, after: ed.recipe };
   });
   // the model that tells things apart: until it is here they are told by colour
   let model = null;
@@ -94,6 +98,7 @@ export function remove(ed) {
     // only while the edit is what it left: an undo or another step ends it
     if (last && last.after !== ed.recipe) last = null;
     if (now) {
+      if (now.shadow) out.push(rule(), Object.assign(iconButton("Shadow", "shadow", () => { shade = !shade; again(); }), { ariaPressed: String(shade) }));
       out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
         iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
     } else if (last) {
@@ -163,6 +168,7 @@ export function remove(ed) {
       if (now) {
         g.save();
         g.transform(...onto(b, ed.src, ed.recipe));
+        if (shade && now.shadow) g.drawImage(now.shadow, 0, 0, 1, 1);
         g.drawImage(now.mask, 0, 0, 1, 1);
         g.restore();
       }

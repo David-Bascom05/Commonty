@@ -28,7 +28,7 @@ pub use deep::Deep;
 pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;
 pub use looked::Looked;
-pub use remove::{marked, worked_on, WORKED_ON};
+pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
 pub use seen::seen;
 pub use stages::Photo;
 pub use text::{layer, Layer};

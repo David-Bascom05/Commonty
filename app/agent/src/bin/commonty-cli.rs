@@ -1059,13 +1059,14 @@ fn photos(args: &[String]) -> Result<(), String> {
             let removes: Vec<serde_json::Value> = [
                 named.get("remove").map(|s| {
                     let which = named.get("result").map_or(Ok(1), |r| r.parse::<u64>().ok().filter(|r| (1..=3).contains(r)).ok_or("--result is 1, 2 or 3"))?;
-                    Ok::<_, String>(serde_json::json!({ "selection": s, "which": which - 1 }))
+                    Ok::<_, String>(serde_json::json!({ "selection": s, "which": which - 1, "shadow": !named.contains_key("keep-shadow") }))
                 }),
                 named.get("spot").map(|p| Ok(serde_json::json!({ "spot": place(p)? }))),
                 named.contains_key("put-back").then(|| Ok(serde_json::json!({ "back": true }))),
             ].into_iter().flatten().collect::<Result<_, _>>()?;
             if removes.len() > 1 { return Err("one of --remove, --spot and --put-back at a time".into()); }
             if named.contains_key("result") && !named.contains_key("remove") { return Err("--result goes with --remove".into()); }
+            if named.contains_key("keep-shadow") && !named.contains_key("remove") { return Err("--keep-shadow goes with --remove".into()); }
             if let Some(r) = removes.into_iter().next() { tools.insert("remove".into(), r); }
             for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;

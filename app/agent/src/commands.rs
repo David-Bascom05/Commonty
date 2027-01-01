@@ -391,7 +391,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3]] [--spot <x,y>] [--put-back] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("straighten", "<degrees|auto>", "The angle, from -45 to 45, or `auto`: level by the photo's own lines."),
@@ -413,6 +413,7 @@ pub const COMMANDS: &[Command] = &[
             opt("grain-size", "<n>", "How large its grains are, from 0 to 100."),
             opt("remove", "<selection>", "Takes out what `select` selected in this photo, filled from the rest of it."),
             opt("result", "1|2|3", "Which of three results, with `--remove`. 1, unless you say."),
+            flag("keep-shadow", "Leaves the shadow where it is, with `--remove`. It goes too, unless you say."),
             opt("spot", "<x,y>", "Takes out the dust, mark or wire there. Places go from 0,0 at the top left to 1,1."),
             flag("put-back", "Puts back the last thing that was taken out."),
             opt("to", "<album>", "The album the copy goes into too. Without it, it is in your library alone."),
@@ -442,7 +443,7 @@ pub const COMMANDS: &[Command] = &[
             opt("preview", "<file>", "Saves the photo with what is selected shown on it, or to standard output with `-`."),
             flag("force", "Replace a preview file already there."),
         ],
-        does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is and its `box`, as JSON. With `--preview -`, on standard error.",
+        does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is, its `box` and whether its `shadow` was found, as JSON. With `--preview -`, on standard error.",
     },
     Command {
         group: "photos", verb: "looks", usage: "[make <name> <id> | import <file> [<name>] | rename <look> <name> | delete <look>]", note: "",

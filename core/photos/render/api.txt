@@ -154,7 +154,8 @@ crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
 crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
 crate::remove: pub const WORKED_ON: u32
 crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
-crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask) -> Result<Vec<u8>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask, shade: Option<&select::Mask>) -> Result<Vec<u8>, String>
+crate::remove: pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String>
 crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
 crate::seen: pub fn seen(tile: &[u8]) -> Option<Seen>
 crate::matching: pub const NAME: &str
