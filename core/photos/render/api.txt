@@ -14,6 +14,7 @@ crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod adjust
 crate: pub mod ask
 crate: pub mod light
+crate: pub mod masks
 crate: pub mod stages
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
@@ -48,6 +49,7 @@ crate::adjust: impl Adjust
 crate::adjust: impl Adjust :: pub fn draw(&self, p: &mut Picture)
 crate::adjust: impl Adjust :: pub fn kept(s: &Set, small: &Picture, kept: &Kept) -> Self
 crate::adjust: impl Adjust :: pub fn new(s: &Set, small: &Picture) -> Self
+crate::adjust: impl Adjust :: pub fn over(&self, p: &mut Picture, much: impl Fn(usize, &mut[f32]) + Sync)
 crate::adjust: impl Adjust :: pub fn shown(&self, p: &Picture) -> image::RgbImage
 crate::adjust: impl Colour
 crate::adjust: impl Default for Ok
@@ -157,10 +159,17 @@ crate::light: impl Screen :: pub fn row(&self, px: &mut crate::adjust::Piece, ou
 crate::light: impl Screen :: pub fn show(&self, px: &[[f32; 3]], out: &mut[[u8; 3]])
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::masks: impl<'a> Cover<'a>
+crate::masks: impl<'a> Cover<'a> :: pub fn much(&self, from: usize, out: &mut[f32])
+crate::masks: impl<'a> Cover<'a> :: pub fn of(m: &Mask, taken: &'a Picture) -> Result<Self, String>
+crate::masks: pub fn draw(p: &mut Picture, see: &See) -> Result<(), String>
+crate::masks: pub fn shown(img: &mut image::RgbImage, taken: &Picture, m: &Mask) -> Result<(), String>
+crate::masks: pub struct Cover<'a>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn auto(&self, much: f32) -> [(&'static str, f32); 9]
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
+crate::stages: impl Photo :: pub fn masked(&self, img: &mut RgbImage, recipe: &Recipe, which: usize) -> Result<(), String>
 crate::stages: impl Photo :: pub fn of(img: &RgbImage, whole: (u32, u32)) -> Self
 crate::stages: impl Photo :: pub fn taken(taken: Picture, whole: (u32, u32)) -> Self
 crate::stages: impl See<'_>
@@ -173,6 +182,7 @@ crate::stages: pub struct See<'a>
 crate::stages: pub struct See<'a> :: pub recipe: &'a Recipe
 crate::stages: pub struct See<'a> :: pub scale: f32
 crate::stages: pub struct See<'a> :: pub small: &'a Picture
+crate::stages: pub struct See<'a> :: pub taken: &'a Picture
 crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>

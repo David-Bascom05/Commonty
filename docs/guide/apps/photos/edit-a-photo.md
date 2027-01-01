@@ -17,6 +17,7 @@ Your edit is saved as a copy. The photo you opened stays as it was.
 3. Under **Adjust**, pick **Light**, **Colour** or **Detail**, then a tool, and move its slider. Double-click a slider to put it back.
    - **Auto** sets the sliders for you. **How much** makes it weaker. You can change any of them after.
    - **Advanced** has **Curves**, a **Colour mixer** for one colour at a time, and a **Graph of light**. **Show where** marks what is too bright in red and what is black in blue.
+   - **Masks** under **Advanced** change a part of the photo. Click **Add a mask**, pick **Brush**, **Line**, **Round**, **Range of light** or **Range of colour**, and set its **Place**: the photo is red where the mask is. Then give it sliders of its own. **Turn inside out** takes everything but that part.
    - Hold the **Hold to compare** symbol beside the photo to see it as it was taken.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
 5. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.

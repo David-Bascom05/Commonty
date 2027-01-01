@@ -46,6 +46,27 @@ about. Tools draw on the library as it stood: however long one takes, nothing wa
 | `curves` | `{ "v": 1, "light": [[x, y], ...], "red": ..., "green": ..., "blue": ... }`: 2 to 16 points each from 0 to 1, left to right, 0.005 apart or more; one left out is straight |
 | `mixer` | `{ "v": 1, "red": [hue, saturation, lightness], ... }`, each -100 to 100; red, orange, yellow, green, aqua, blue, purple, magenta |
 
+| `masks` | `{ "v": 1, "list": [{ "shape": {...}, "invert": true, "tools": {...} }, ...] }`: 1 to 16, drawn in their order, each holding the other tools of this table |
+
+A mask's `shape` is one of these. Places are fractions of the photo as taken and upright,
+widths are fractions of its longer side, so a crop, a turn or a smaller picture moves nothing.
+
+| `kind` | With |
+|---|---|
+| `line` | `from` and `to`: whole up to the one, fading to nothing at the other |
+| `round` | `at`, `size` (half its width and height), `turn` in degrees, `soft` from 0 to 1 |
+| `brush` | `strokes`: each `size`, `soft`, `erase`, and `at`, its places. 20,000 places at most |
+| `light` | `from` and `to`, 0 to 1, and `soft`: what the photo as taken has of that light |
+| `colour` | `of`, red, green and blue, and `wide` from 0.01 to 1: what is near it in the photo as taken |
+| `selection` | `mask`, as `core/photos/select` keeps one. A program names a kept selection with `name` |
+
+A program may write a mask's slider as a number. An inner tool this version does not know makes
+the whole edit wrong rather than half drawn, so a tool added to masks is a new version of
+`masks`. Masks stay behind when an edit is copied to another photo.
+
+Code: `core/photos/core/src/masks.rs` (what they take), `core/photos/render/src/masks.rs` (where
+they are, and drawing them), `app/web/screens/photos/masks.js`.
+
 Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
 draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
 highlights, shadows and clarity by a place's surroundings; contrast, whites, blacks and the

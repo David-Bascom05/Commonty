@@ -17,7 +17,7 @@ export function graph(ed) {
   return {
     tools() {
       const canvas = el("canvas", { role: "img", ariaLabel: "Graph of light" }), dark = el("span", { className: "dark" }), bright = el("span", { className: "bright" });
-      where = el("c-button", { label: "Show where", kind: "quiet", size: "tiny", onclick: () => { ed.lost = !ed.lost; where.label = ed.lost ? "Hide" : "Show where"; ed.paint(); } });
+      where = el("c-button", { label: "Show where", kind: "quiet", size: "tiny", onclick: () => { ed.over = ed.over ? null : { lost: true }; where.label = ed.over ? "Hide" : "Show where"; ed.paint(); } });
       const row = el("div", { className: "ph-lost" }, dark, where, bright);
       draw = (g) => {
         const d = devicePixelRatio, c = canvas.getContext("2d");
@@ -37,7 +37,7 @@ export function graph(ed) {
         });
         dark.textContent = part(g.lost.dark) && `${part(g.lost.dark)} black`;
         bright.textContent = part(g.lost.bright) && `${part(g.lost.bright)} too bright`;
-        where.hidden = !dark.textContent && !bright.textContent && !ed.lost;
+        where.hidden = !dark.textContent && !bright.textContent && !ed.over;
       };
       where.hidden = true;
       asked = "";
@@ -49,7 +49,7 @@ export function graph(ed) {
       const now = JSON.stringify(ed.recipe.tools ?? {});
       if (now !== asked) { asked = now; ask.want(ed.recipe.tools ?? {}); }
     },
-    let() { if (ed.lost) { ed.lost = false; if (where) where.label = "Show where"; ed.paint(); } },
+    let() { if (ed.over) { ed.over = null; if (where) where.label = "Show where"; ed.paint(); } },
     leave() { ask.leave(); },
   };
 }

@@ -346,7 +346,7 @@ impl Adjust {
     // every piece of the picture `w` wide whose rows from `y` are `out`: taken
     // from where `from` says, and put back by `to`
     #[inline(always)]
-    fn pieces<T>(&self, at: &Places, w: usize, y: usize, out: &mut [T], from: impl Fn(usize, &[T]) -> Option<[f32; 3]>, to: impl Fn(&mut Piece, &mut [T])) {
+    fn pieces<T>(&self, at: &Places, w: usize, y: usize, out: &mut [T], from: impl Fn(usize, &[T]) -> Option<[f32; 3]>, to: impl Fn(usize, &mut Piece, &mut [T])) {
         let (mut px, mut around) = ([[0.0; PIECE]; 3], [[0.0; PIECE]; 2]);
         let mut row = Vec::new();
         for (i, line) in out.chunks_exact_mut(w).enumerate() {
@@ -355,7 +355,7 @@ impl Adjust {
                 for x in 0..part.len() { if let Some(p) = from((y + i) * w + j * PIECE + x, &part[x..]) { [px[0][x], px[1][x], px[2][x]] = p; } }
                 if self.around.is_some() { at.piece(&row, j * PIECE, &mut around); }
                 self.line(&around, &mut px);
-                to(&mut px, part);
+                to((y + i) * w + j * PIECE, &mut px, part);
             }
         }
     }
@@ -363,7 +363,19 @@ impl Adjust {
     pub fn draw(&self, p: &mut Picture) {
         let (w, h) = (p.width as usize, p.height as usize);
         let at = self.places(w, h);
-        rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |px, out| for (i, o) in out.iter_mut().enumerate() { *o = [px[0][i], px[1][i], px[2][i]]; }));
+        rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |_, px, out| for (i, o) in out.iter_mut().enumerate() { *o = [px[0][i], px[1][i], px[2][i]]; }));
+    }
+
+    /// The same where a mask is, by how much it is there: `much` has it for
+    /// so many pixels from one on.
+    pub fn over(&self, p: &mut Picture, much: impl Fn(usize, &mut [f32]) + Sync) {
+        let (w, h) = (p.width as usize, p.height as usize);
+        let at = self.places(w, h);
+        rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |from, px, out| {
+            let mut k = [0.0; PIECE];
+            much(from, &mut k[..out.len()]);
+            for (i, o) in out.iter_mut().enumerate() { for c in 0..3 { o[c] += (px[c][i] - o[c]) * k[i]; } }
+        }));
     }
 
     /// `p` drawn straight to what a screen shows, without a copy of it between.
@@ -371,7 +383,7 @@ impl Adjust {
         let (w, h) = (p.width as usize, p.height as usize);
         let (at, screen) = (self.places(w, h), crate::light::Screen::default());
         let mut out = vec![[0u8; 3]; p.px.len()];
-        rows(&mut out, w, |y, part| self.pieces(&at, w, y, part, |i, _| p.px.get(i).copied(), |px, out| screen.row(px, out)));
+        rows(&mut out, w, |y, part| self.pieces(&at, w, y, part, |i, _| p.px.get(i).copied(), |_, px, out| screen.row(px, out)));
         image::RgbImage::from_raw(p.width, p.height, out.into_flattened()).unwrap_or_default()
     }
 }

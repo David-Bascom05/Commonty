@@ -63,6 +63,7 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: "noise", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
     Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
     Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
+    Spec { name: "masks", version: 1, check: |t| crate::masks::masks(t).map(|_| ()) },
 ];
 
 pub fn spec(name: &str) -> Option<&'static Spec> { TOOLS.iter().find(|s| s.name == name) }

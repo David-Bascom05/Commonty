@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageReader};
 use std::io::Cursor;
 
 pub mod adjust;
+pub mod masks;
 pub mod ask;
 mod deep;
 mod edit;

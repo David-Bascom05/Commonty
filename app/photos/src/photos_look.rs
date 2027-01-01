@@ -18,6 +18,10 @@ pub struct Looks {
     // how many were drawn, and the last one: whose, and its file
     last: Mutex<Last>,
 }
+/// What is laid over the picture while it is asked for: where detail is lost,
+/// or where one of the masks is
+#[derive(Clone, Copy)]
+pub enum Over { Nothing, Lost, Mask(usize) }
 type Last = (u64, Option<(Id, Arc<Vec<u8>>)>);
 
 impl Looks {
@@ -25,11 +29,16 @@ impl Looks {
 
     /// This photo with the tools of `recipe`, as a number for its address.
     /// `make` and `still` are as `Zoomed::of` takes them.
-    /// `lost`: what has lost its detail is painted over.
-    pub fn draw(&self, id: &Id, recipe: &Recipe, lost: bool, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String> {
+    /// `over`: what is laid over it.
+    pub fn draw(&self, id: &Id, recipe: &Recipe, over: Over, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String> {
         recipe.check()?;
-        let mut drawn = self.photo.of(id, make, &still)?.draw(recipe)?;
-        if lost { graph::painted(&mut drawn); }
+        let photo = self.photo.of(id, make, &still)?;
+        let mut drawn = photo.draw(recipe)?;
+        match over {
+            Over::Nothing => {}
+            Over::Lost => graph::painted(&mut drawn),
+            Over::Mask(n) => photo.masked(&mut drawn, recipe, n)?,
+        }
         let file = bmp(&drawn);
         let mut last = self.last();
         // Hidden closed, or the editor left, while it was drawn
@@ -54,7 +63,10 @@ impl Looks {
                 let much = action["much"].as_f64().filter(|m| (0.0..=100.0).contains(m)).ok_or("from 0 to 100")?;
                 Ok(self.photo.of(id, make, &still)?.auto(much as f32 / 100.0).iter().map(|(n, v)| ((*n).to_string(), commonty_photos_core::tools::tidy(json!(v)))).collect::<serde_json::Map<_, _>>().into())
             }
-            _ => Ok(json!({ "n": self.draw(id, recipe, action["lost"] == true, make, still)? })),
+            _ => {
+                let over = match action["mask"].as_u64() { Some(n) => Over::Mask(n as usize), None if action["lost"] == true => Over::Lost, None => Over::Nothing };
+                Ok(json!({ "n": self.draw(id, recipe, over, make, still)? }))
+            }
         }
     }
 
@@ -128,6 +140,11 @@ mod tests {
         let n = |v: Value| v["n"].as_u64().unwrap();
         assert_eq!(read(&l.file(&a, n(ask("look", json!({}), true).unwrap())).unwrap()).get_pixel(0, 0).0, [255; 3]);
         assert_eq!(read(&l.file(&a, n(ask("look", json!({ "lost": true }), true).unwrap())).unwrap()).get_pixel(0, 0).0, [255, 40, 40]);
+        let with: Recipe = serde_json::from_value(json!({ "tools": { "masks": { "v": 1, "list": [{ "shape": { "kind": "light", "from": 0.9, "to": 1 } }] } } })).unwrap();
+        let at = l.ask("look", &a, &with, &json!({ "mask": 0 }), burnt, || true).map(n).unwrap();
+        let img = read(&l.file(&a, at).unwrap());
+        assert!(img.get_pixel(0, 0)[1] < 150 && img.get_pixel(5, 0).0 == [30, 30, 40], "{img:?}");
+        assert!(l.ask("look", &a, &with, &json!({ "mask": 1 }), burnt, || true).is_err());
         let g = ask("graph", json!({}), true).unwrap();
         assert!(g["lost"]["bright"] == 25.0 && g["levels"][0][255] == 8 && g["levels"].as_array().unwrap().len() == 4, "{g}");
         let s = ask("auto", json!({ "much": 100 }), true).unwrap();
@@ -141,17 +158,17 @@ mod tests {
     fn the_last_look_is_the_one_held() {
         let (l, a, b) = (Looks::default(), [1; 32], [2; 32]);
         let mut r = Recipe::default();
-        let first = l.draw(&a, &r, false, photo, || true).unwrap();
+        let first = l.draw(&a, &r, Over::Nothing, photo, || true).unwrap();
         r.set("exposure", Some(Tool::new(1, serde_json::json!({ "amount": 1.0 }))));
-        let second = l.draw(&a, &r, false, photo, || true).unwrap();
+        let second = l.draw(&a, &r, Over::Nothing, photo, || true).unwrap();
         assert!(l.file(&a, first).is_none() && l.file(&b, second).is_none());
         let img = read(&l.file(&a, second).unwrap());
         assert!(img.get_pixel(0, 0)[0] > 110, "{:?}", img.get_pixel(0, 0));
-        assert!(l.draw(&a, &r, false, photo, || false).is_err());
+        assert!(l.draw(&a, &r, Over::Nothing, photo, || false).is_err());
         l.leave(&b);
         l.clear();
         assert!(l.file(&a, second).is_none());
-        let n = l.draw(&b, &r, false, photo, || true).unwrap();
+        let n = l.draw(&b, &r, Over::Nothing, photo, || true).unwrap();
         l.leave(&b);
         assert!(l.file(&b, n).is_none());
     }

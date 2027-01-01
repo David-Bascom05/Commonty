@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--contrast <n>] [--highlights <n>] [--shadows <n>] [--whites <n>] [--blacks <n>] [--temperature <n>] [--tint <n>] [--vibrance <n>] [--saturation <n>] [--clarity <n>] [--dehaze <n>] [--sharpen <n>] [--noise <n>] [--curves <json>] [--mixer <json>] [--auto <n>] [--like <id>] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. Given several photos, it does the same to each and saves each as a new copy. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--contrast <n>] [--highlights <n>] [--shadows <n>] [--whites <n>] [--blacks <n>] [--temperature <n>] [--tint <n>] [--vibrance <n>] [--saturation <n>] [--clarity <n>] [--dehaze <n>] [--sharpen <n>] [--noise <n>] [--curves <json>] [--mixer <json>] [--masks <json>] [--auto <n>] [--like <id>] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. Given several photos, it does the same to each and saves each as a new copy. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("contrast", "<n>", "How far light and dark are apart. From -100 to 100."),
@@ -388,6 +388,7 @@ pub const COMMANDS: &[Command] = &[
             opt("noise", "<n>", "Takes noise away, from 0 to 100."),
             opt("curves", "<json>", "Points from 0 to 1: `{\"light\": [[0, 0], [0.5, 0.6], [1, 1]]}`, and `red`, `green`, `blue`."),
             opt("mixer", "<json>", "Hue, saturation and lightness of one colour, each from -100 to 100: `{\"blue\": [0, 20, -10]}`."),
+            opt("masks", "<json>", "Places with sliders of their own: `[{\"shape\": {\"kind\": \"line\", \"from\": [0, 0.2], \"to\": [0, 0.6]}, \"tools\": {\"exposure\": -1}}]`. Also `round`, `brush`, `light` and `colour`. `[]` takes them off."),
             opt("auto", "<n>", "Looks at the photo and sets the sliders for it, from 0 to 100 how much. Those you name are as you say."),
             opt("like", "<id>", "Another photo's light and colour. Its crop and what is drawn on it stay behind."),
             opt("to", "<album>", "The album the copy goes into too. Without it, it is in your library alone."),

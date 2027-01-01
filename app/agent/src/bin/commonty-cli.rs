@@ -823,7 +823,7 @@ const EDITS: &[(&str, &str)] = &[
     ("noise", "adjust"),
 ];
 // those that are more than a number, as JSON
-const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust")];
+const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust"), ("masks", "adjust")];
 
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
