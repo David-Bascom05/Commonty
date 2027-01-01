@@ -5,6 +5,7 @@ crate: pub mod copies
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod marks
+crate: pub mod memories
 crate: pub mod pmtiles
 crate: pub mod shared
 crate: pub mod switches
@@ -270,6 +271,17 @@ crate::marks: impl Edits
 crate::marks: impl Edits :: pub fn unseen(&self, seen: &[Recipe]) -> Vec<Recipe>
 crate::marks: impl Record
 crate::marks: pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String>
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub at: i64
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub away: Away
+crate::memories: pub fn away(b: &dyn Blobs) -> Result<BTreeMap<String, Put>, String>
+crate::memories: pub fn forget(b: &dyn Blobs) -> Result<(), String>
+crate::memories: pub fn key(a: &Away) -> String
+crate::memories: pub fn put_away(b: &dyn Blobs, what: &Away, now: i64) -> Result<(), String>
+crate::memories: pub fn saw(b: &dyn Blobs, memory: &str, today: i64) -> Result<(), String>
+crate::memories: pub fn seen(b: &dyn Blobs, today: i64) -> BTreeMap<String, i64>
+crate::memories: pub fn take_back(b: &dyn Blobs, key: &str) -> Result<(), String>
+crate::memories: pub fn unseen_first(all: &mut[Memory], seen: &BTreeMap<String, i64>)
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None

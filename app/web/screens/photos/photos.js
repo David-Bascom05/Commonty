@@ -28,6 +28,7 @@ import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
+import { awayList, memoriesRow, photoMemory } from "./memories.js";
 import { photoEdit } from "./editor.js";
 import { photoCompare, forgetChoices } from "./compare.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
@@ -617,7 +618,8 @@ export const photos = {
       cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
       tile = Math.floor((w - GAP * (cols - 1)) / cols);
       layout = [];
-      let y = 0;
+      let y = memories?.high() ?? 0;
+      if (y) sizer.prepend(memories.el); else memories?.el.remove();
       for (const m of summary) {
         layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
         y += HEAD;
@@ -644,6 +646,13 @@ export const photos = {
       anew = true;
       draw();
     }
+    // above the newest month (memories.js); what the person looks at stays
+    // where it is when the row comes or goes
+    const memories = view === "timeline" ? memoriesRow((by) => {
+      if (left || !layout.length) return;
+      goTo = scroller.scrollTop ? Math.max(0, scroller.scrollTop + by) : 0;
+      build();
+    }) : null;
     const phoneish = () => scroller.clientWidth < 600;
 
     function find(y) {
@@ -971,11 +980,13 @@ export const photos = {
     function choose(search) { field().value = search; field().focus(); look(search); }
     header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
+    memories?.read();
     // another device's photos: read again and drawn in place, where the grid
     // was scrolled to
     photos.changed = (services) => {
       if (!services.includes("photos") || left || moving) return;
       forgetMonths();
+      memories?.read();
       const top = scroller.scrollTop;
       again = setTimeout(() => {
         invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
@@ -1258,10 +1269,11 @@ export const photoSettings = {
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
     const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
-    const itself = card("Done by itself", by.body);
+    const away = awayList();
+    const itself = card("Done by itself", by.body, away.body);
     itself.classList.add("wide");
     itself.hidden = true;
-    ready().then(by.start);
+    ready().then(() => { by.start(); away.start(); });
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
       el("div", { className: "ph-cards backup" }, backup,
@@ -1368,4 +1380,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCompare, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap, photoMemory };

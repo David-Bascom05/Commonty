@@ -3192,6 +3192,14 @@ fn desktop() -> Vec<Step> {
         // Memories off takes its parts' lines away, and on brings them back as they were
         s("PhotoSwitches", "document.querySelector('.ph-switches [data-key=\"trips\"] button').click(); setTimeout(() => document.querySelector('.ph-switches [data-key=\"memories\"] button').click(), 300)", "=(window.__note = [...document.querySelectorAll('.ph-switches [data-key]')].map((l) => l.dataset.key).join()) && !document.querySelector('.ph-switches .part') && document.querySelector('.ph-switches [data-key=\"memories\"] button').ariaChecked === 'false' && document.querySelector('.ph-switches [data-key=\"looks\"]')"),
         s("PhotoSwitchesBack", "document.querySelector('.ph-switches [data-key=\"memories\"] button').click()", "=document.querySelectorAll('.ph-switches .part').length === 5 && document.querySelector('.ph-switches [data-key=\"trips\"] button').ariaChecked === 'false'"),
+        // a day with memories: a row above the grid; one goes on by itself
+        // until it is touched, and put away in one press it is gone
+        s("PhotoMemories", "(async () => { const m = await import('./app.js'); await m.invoke('photos', { action: { do: 'walkMemories', on: true } }); m.go('photos', {}); })()", "=document.querySelectorAll('.ph-memory img').length === 2 && document.querySelector('.ph-month').offsetTop > 150"),
+        s("PhotoMemory", "__w.click('.ph-memory', 'Lisbon')", "=document.querySelector('.ph-memory-page.playing') && document.querySelector('.ph-memory-stage .in')"),
+        s("PhotoMemoryStops", "document.querySelector('.ph-memory-stage').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))", "=document.querySelector('.ph-memory-page:not(.playing) [aria-label=Play]')"),
+        s("PhotoMemoryNever", "document.querySelector('.ph-memory-head [aria-label=More]').click(); setTimeout(() => __w.click('.c-menu button', 'Lisbon'), 300)", "=document.querySelectorAll('.ph-memory').length === 1 && document.querySelector('.ph-memory b').textContent === '2 years ago'"),
+        s("PhotoMemoryBack", "import('./app.js').then((m) => m.go('photoSettings'))", "=document.querySelector('.ph-away .ph-line')?.textContent.startsWith('Lisbon')"),
+        s("PhotoMemoriesOver", "document.querySelector('.ph-away .ph-line button').click(); import('./app.js').then((m) => m.invoke('photos', { action: { do: 'walkMemories', on: false } }))", "=!document.querySelector('.ph-away .ph-line')"),
         s("PhotosKeepAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'kept,none'"),
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         // a phone's own card: its switches, folders and what is up already; and the computer's again after it
@@ -6475,6 +6483,18 @@ fn photos(action: &Value) -> Result<Value, String> {
             }
             Ok(b.clone())
         }
+        // memories, on the walk's own steps alone: a row would move the grid
+        // that the others measure
+        "walkMemories" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = if action["on"] == true { vec!["Lisbon", "2 years ago"] } else { vec![] }; Ok(json!({ "ok": true })) }
+        "memories" => {
+            let there = MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            Ok(json!(there.iter().enumerate().map(|(n, title)| json!({ "key": title, "kind": if n == 0 { "trips" } else { "onThisDay" }, "title": title, "under": "9 to 16 August 2025", "days": "9 to 16 August 2025", "from": "2025-08-09", "to": "2025-08-16", "seen": false,
+                "place": { "lat": 38.7, "lon": -9.1, "km": 9, "name": "Lisbon" }, "photos": (0..5).map(|i| json!({ "id": photo_id(202512, n as u32 * 5 + i) })).collect::<Vec<_>>() })).collect::<Vec<_>>()))
+        }
+        "memorySeen" => Ok(json!({ "ok": true })),
+        "memoryAway" => { MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| *t != "Lisbon"); Ok(json!({ "key": "place" })) }
+        "memoryBack" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = vec![]; Ok(json!([])) }
+        "memoriesAway" => { let there = MEMORIES.lock().unwrap_or_else(|e| e.into_inner()); Ok(if there.len() == 1 { json!([{ "key": "place", "name": "Lisbon" }]) } else { json!([]) }) }
         // every line there will be, whether it is built or not
         "switches" | "switch" => {
             let mut off = SWITCHED_OFF.lock().unwrap_or_else(|e| e.into_inner());
@@ -6575,6 +6595,8 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
 }
 // the phone's backup as the page is given it, null for a computer
 static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
+// the memories there are, by their titles
+static MEMORIES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;

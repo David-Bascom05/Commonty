@@ -57,6 +57,8 @@ struct Opened {
     compared: Arc<crate::photos_compare::Compared>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
+    // a pass looking at them for memories (photos_memories.rs)
+    looking: Arc<crate::photos_memories::Looking>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -400,6 +402,7 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
 /// fails they are hidden all the same, and the next pass drops it.)
 pub fn hidden_now(device: &Device) {
     if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&o.lib.read())) { eprintln!("photos: glances not tidied: {e}"); }
+    if let Err(e) = opened(device).and_then(|o| crate::photos_memories::tidy(&o.lib.read())) { eprintln!("photos: what memories saw of them is not tidied: {e}"); }
 }
 
 /// The library reads what changed under photos/ (only those entries and
@@ -416,10 +419,8 @@ pub fn read_again(device: &Device) {
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
 /// After hiding: the small pictures of what is hidden go. One that could not
 /// go is hidden all the same, and the next pass drops it.
-pub(crate) fn tidied(device: &Device, done: photos_many::What, p: &Shared) {
-    if matches!(done, photos_many::What::Hide(_)) {
-        if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); }
-    }
+pub(crate) fn tidied(device: &Device, done: photos_many::What) {
+    if matches!(done, photos_many::What::Hide(_)) { hidden_now(device); }
 }
 
 /// This opening's token: what the window's picture addresses carry.
@@ -469,7 +470,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), glances: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -920,7 +921,7 @@ impl PhotosExt for Device {
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
         drop(lib);
-        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); }
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_memories::pass(self, &o.lib, &o.looking); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -1017,6 +1018,7 @@ impl PhotosExt for Device {
             let seen = commonty_photos_render::Looked::new((item.width, item.height), || lib.image(&b, Size::Screen, &i, shown));
             return crate::photos_crop::crop(action, &seen);
         }
+        if what.starts_with("memor") { return crate::photos_memories::ask(self, action); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
@@ -1156,7 +1158,7 @@ impl PhotosExt for Device {
                 let what = photos_many::What::of(action["what"].as_str().unwrap_or_default(), action["on"].as_bool().unwrap_or(true))?;
                 (what, photos_many::many(&p, &b, what, &ids, now, shown)?, action["with"].as_str())
             };
-            tidied(self, done, &p);
+            tidied(self, done);
             let undo = photos_undo::did(self, done.back(), &did.changed, with);
             return Ok(json!({ "changed": did.changed.iter().map(hex::encode).collect::<Vec<_>>(), "error": did.error, "undo": undo }));
         }

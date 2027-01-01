@@ -443,7 +443,7 @@ impl PhotosAgentExt for Device {
                     if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
                 }
                 let did = photos_many::many(&p, &b, what, &keys, now, false)?;
-                crate::photos::tidied(self, what, &p);
+                crate::photos::tidied(self, what);
                 done(did)
             }
             _ => Err("not a Photos request".into()),

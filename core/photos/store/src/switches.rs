@@ -25,12 +25,12 @@ const fn part(of: &'static str, key: &'static str, name: &'static str, built: bo
 
 /// In the page's order, a part after what it is of.
 pub const SWITCHES: &[Switch] = &[
-    line("memories", "Memories", false),
-    part("memories", "onThisDay", "On this day", false),
-    part("memories", "trips", "Trips", false),
-    part("memories", "events", "Events", false),
-    part("memories", "bestOf", "Best of a month and a year", false),
-    part("memories", "thenAndNow", "Then and now", false),
+    line("memories", "Memories", true),
+    part("memories", "onThisDay", "On this day", true),
+    part("memories", "trips", "Trips", true),
+    part("memories", "events", "Events", true),
+    part("memories", "bestOf", "Best of a month and a year", true),
+    part("memories", "thenAndNow", "Then and now", true),
     line("looks", "Search by what is in photos", false),
     line("live", "Live Photos play by themselves", false),
     line("dates", "Check dates", false),

@@ -13,6 +13,7 @@ crate: pub mod guides
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
+crate: pub mod memories
 crate: pub mod mp4
 crate: pub mod pack
 crate: pub mod raw
@@ -519,6 +520,45 @@ crate::library::hex32: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Resu
 crate::library::hex32: pub fn serialize<S: Serializer>(fp: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::library::hex32s: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Vec<[u8; 32]>, D::Error>
 crate::library::hex32s: pub fn serialize<S: Serializer>(fps: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error>
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: BestOf
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Events
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: OnThisDay
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: ThenAndNow
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Trips
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub eyes: Option<bool>
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub hash: u64
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub paper: bool
+crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub sharp: f32
+crate::memories: #[derive(Clone, Debug)] pub struct Photo
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub favourite: bool
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub id: [u8; 32]
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub local: i64
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub place: Option<(f64, f64)>
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub seen: Option<Seen>
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub from: i64
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub ids: Vec<[u8; 32]>
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub key: String
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub kind: Kind
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub place: Option<(f64, f64, f64)>
+crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub to: i64
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Away
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Away :: Days { from: i64, to: i64 }
+crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Away :: Place { lat: f64, lon: f64, km: f64 }
+crate::memories: impl Kind
+crate::memories: impl Kind :: pub const ALL: [Kind; 5]
+crate::memories: impl Kind :: pub fn key(self) -> &'static str
+crate::memories: impl Photo
+crate::memories: impl<'a> Days<'a>
+crate::memories: pub const BLURRED: f32
+crate::memories: pub const MOST: usize
+crate::memories: pub const ROW: usize
+crate::memories: pub fn between(photos: Vec<Photo>, away: &[Away], from: i64, to: i64, most: usize) -> Vec<[u8; 32]>
+crate::memories: pub fn km(a: (f64, f64), b: (f64, f64)) -> f64
+crate::memories: pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, today: i64) -> Vec<Memory>
+crate::memories: pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo>
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>
