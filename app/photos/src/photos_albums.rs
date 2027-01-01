@@ -96,7 +96,7 @@ pub fn family(record: &str) -> Result<Namespace, String> {
     Ok(Namespace { record: hex::encode(r), service: "photos".into(), thing: hex::encode(blake3::derive_key("commonty photos family library v1", &r)) })
 }
 fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
-fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
+pub(crate) fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
 fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
 // What this device keeps of an album to show it at once: its name, its
@@ -299,6 +299,7 @@ impl PhotosAlbumsExt for Device {
             }
             w if w.starts_with("sharedTalk") => self.photos_talk(action),
             "sharedLooked" | "sharedFresh" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
+            "sharedDetails" | "sharedDeep" | "sharedDeepDone" | "sharedSave" => crate::photos_shared_view::asked(self, action),
             _ => Err("not a Photos request".into()),
         }
     }
@@ -546,6 +547,8 @@ impl PhotosAlbumsExt for Device {
             self.shared_sync(&ns)?;
             return self.shared_tile_local(&s, &album, id).ok_or_else(|| "no such picture".into());
         }
+        // a piece of the one zoomed into (photos_shared_view.rs)
+        if kind == "d" { return crate::photos_shared_view::piece(self, &album, id); }
         let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
         match kind {
             "s" | "o" => {

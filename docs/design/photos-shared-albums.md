@@ -100,3 +100,26 @@ core/photos/store/src/looked.rs and app/photos/src/photos_looked.rs.
 | Looked at on one device, new on the other | the record is the account's | `what_is_new_is_new_until_it_was_looked_at_on_any_device` |
 | Two devices that look at once lose each other's marks | joined | `what_two_devices_saw_apart_is_both_either_way_round` |
 | A record that does not come makes everything new, and is then written over | it is an error, not an empty record | `a_record_that_does_not_come_is_not_an_empty_one`, `a_damaged_record_is_never_taken_for_an_empty_one` |
+
+## A shared photo
+
+A photo of a shared album or the family library opens in the viewer the
+library has: zoomed to its original's pixels, its likes and comments and its
+details under it, arrows through the whole album. The code is
+screens/photos/sharedphoto.js and app/photos/src/photos_shared_view.rs.
+
+- Who added it is in the bar. The details are its date, size, camera, lens and
+  exposure, read from the original once they are looked at.
+- Where it was taken is not shown to members. The original they download or
+  save still says so if its adder's file did: it is given byte for byte.
+- Save to my Photos makes a copy in the person's own library, which stays when
+  the photo leaves the album. Its id is made with the library's own key from
+  the album's and the photo's: saved twice, or on two devices, it is one
+  photo, and a box cannot tell that it came from the album. One in
+  Trash stays there, and the person is told.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A member is shown where a photo was taken | the device's answer has no place in it | `a_shared_photo_is_zoomed_and_saved_once_as_it_was_taken_and_says_nothing_of_where` |
+| A box links a saved copy to the album | its id is made with a key no box has | the same test |
+| Saved twice, two photos | the same id each time | the same test |

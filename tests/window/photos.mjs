@@ -13,7 +13,7 @@ const APP = `(() => {
   const id = (m, i) => m.toString(16).padStart(32, "0") + i.toString(16).padStart(32, "0");
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
-  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", w: 4000, h: 3000, media: 0, duration: 0 }] };
+  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", width: 4000, height: 3000, media: 0, duration: 0 }] };
   const answers = { sharedTalk: { likes: [], liked: false, lines: [], say: false }, sharedTalkCounts: {}, sharedNews: { on: true }, sharedFresh: { first: false, photos: [], comments: [], marks: [] }, sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
@@ -67,16 +67,16 @@ const site = await serve(web), b = await browser(chromium);
   await go(p, "photoShared", { album: "a1" });
   await p.until("document.querySelector('.ph-sq')", "the shared album");
   await p.run("document.querySelector('.ph-sq').click()");
-  await p.until("document.querySelector('.ph-shared-stage')", "its photo");
+  await p.until("document.querySelector('.ph-viewer .ph-stage')", "its photo");
   const highs = await p.run(`[100, 700, 1500].map((h) => {
-    const stage = document.querySelector(".ph-shared-stage"), v = Object.assign(document.createElement("video"), { style: "max-width: none; max-height: none; width: 200px; height: " + h + "px" });
+    const stage = document.querySelector(".ph-viewer .ph-stage"), v = Object.assign(document.createElement("video"), { style: "max-width: none; max-height: none; width: 200px; height: " + h + "px" });
     stage.replaceChildren(v);
     return Math.round(stage.getBoundingClientRect().height);
   })`);
   hold(highs[0] > 200 && highs.every((h) => h === highs[0]), `a shared video's place is as high as the window lets it be: ${highs}`);
   // turned before its size is known, it takes no room; then it is fitted at once
   const turned = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
-    const stage = document.querySelector(".ph-shared-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+    const stage = document.querySelector(".ph-viewer .ph-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
     const v = Object.assign(new Image(1280, 720), { videoWidth: 0, videoHeight: 0 });
     stage.replaceChildren(v);
     fitTurned(stage, v, 270);
@@ -88,7 +88,7 @@ const site = await serve(web), b = await browser(chromium);
   })`);
   // read ahead, its size is known: the page never scrolls while it is measured
   const known = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
-    const stage = document.querySelector(".ph-shared-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
+    const stage = document.querySelector(".ph-viewer .ph-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
     const v = Object.assign(new Image(1280, 720), { videoWidth: 1280, videoHeight: 720 });
     stage.replaceChildren(v);
     v.style.transform = "rotate(270deg)";

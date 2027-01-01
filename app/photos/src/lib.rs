@@ -25,6 +25,8 @@ mod e2e_family;
 #[cfg(all(test, unix))]
 mod e2e_news;
 #[cfg(all(test, unix))]
+mod e2e_shared_view;
+#[cfg(all(test, unix))]
 mod e2e_talk;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -47,6 +49,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 mod photos_looked;
+mod photos_shared_view;
 pub mod photos_named;
 mod photos_news;
 pub mod photos_search;
