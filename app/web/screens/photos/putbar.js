@@ -90,7 +90,7 @@ export const another = (m) => ({ ...structuredClone(m), ...(m.id ? { id: newPiec
 // `offer({ ed, add })` gives an element, or null where this photo has nothing
 // to offer, or a promise of either. `add(marks, from)` puts several on as one
 // step to undo; `from` is the edit their places are of, if not the one now.
-export const COVER_OFFERS = [];
+export const COVER_OFFERS = [async (to) => (await import("./covertext.js")).offer(to)];
 
 // the row under the tools: for what is picked, else for the tool in hand.
 // `it`: { now(), set(f, step), order(by), copy(), put(mark), add, ed, cover }

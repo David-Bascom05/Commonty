@@ -13,6 +13,9 @@ what is left.
   words with a style, where it stands.
 - **A cover** is filled with a colour, or with what is round it: each side is read a few
   pixels away from the cover, evened out, and mixed by how near it is.
+- **Cover text** (`covertext.js`, beside Cover) takes the phone numbers, mail addresses, addresses, other long numbers, codes
+  and names read in the photo, shows a box on each, and covers those that stay ticked with a solid colour, as one step. Its
+  places are of the saved edit, so they go along with what was turned since. Nothing is covered by itself.
 - **Every mark** can be moved one further up or down, copied and locked. One that is moved lines
   up with the picture's middle and edges and with the other marks; Alt leaves it free.
 - Turned, mirrored or straightened, the photo takes its stickers and words along. Words are
