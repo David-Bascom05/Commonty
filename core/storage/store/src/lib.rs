@@ -32,6 +32,7 @@ pub mod pipeline;
 pub mod protection;
 pub mod public;
 pub mod reader;
+pub mod reserve;
 pub mod repair;
 pub mod round;
 pub mod recovery;
