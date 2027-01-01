@@ -24,6 +24,7 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Share an album](share-an-album.md)
 - [Your family's photos](family.md)
 - [The map](map.md)
+- [Compare photos and keep the best](compare.md)
 - [Hide photos](hidden.md)
 - [Delete and get back](trash.md)
 - [Back up a folder](backup.md)

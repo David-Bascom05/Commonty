@@ -1730,7 +1730,9 @@ impl Photos {
         Self::writable(b)?;
         self.refresh(b)?;
         // checked on each fresh entry below, not only on this view
-        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
+        // those two approvals took between them are on their way back
+        let back = commonty_photos_core::approval::lost(&self.lib);
+        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open) && !back.contains(&i.id)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
         let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {

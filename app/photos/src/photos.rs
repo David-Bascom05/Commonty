@@ -50,6 +50,8 @@ struct Opened {
     deleted: Arc<Mutex<Deleted>>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
+    // those being compared, theirs (photos_compare.rs)
+    compared: Arc<crate::photos_compare::Compared>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
 }
@@ -394,7 +396,7 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
-    let done = opened(device).and_then(|o| o.lib.refresh(&Store(device)));
+    let done = opened(device).and_then(|o| { o.lib.refresh(&Store(device))?; crate::photos_compare::bring_back(device, &o.lib) });
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
@@ -450,7 +452,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -517,23 +519,23 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
+pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
-fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Option<commonty_photos_core::recipe::Recipe> {
+pub(crate) fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Option<commonty_photos_core::recipe::Recipe> {
     shown_as(i)?;
     commonty_photos_store::marks::read(&Store(device), i).ok().and_then(|e| e.edits).or_else(|| i.edits.clone())
 }
 // A picture of the photo with its edits drawn, as the editor shows it. One
 // they cannot be drawn on is shown as it was taken, never where that would
 // uncover what is blurred
-fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+pub(crate) fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
     let Some(r) = saved_edit(device, i) else { return Ok(picture) };
     commonty_photos_render::edited(&picture, &r).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
 // a photo's own pixels are held by its id; with its edits, by this
-fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
+pub(crate) fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
 
 /// The edits saved of it, whole: an entry may hold less of them (marks.rs).
 /// None for one without, and for a video; an error where they cannot be read
@@ -664,7 +666,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { o.deep.clear(); }
+            if let Some(o) = open(&s) { o.deep.clear(); o.compared.clear(); }
         }
         Ok(json!({ "ok": true }))
     }
@@ -913,6 +915,9 @@ impl PhotosExt for Device {
         if what.starts_with("shared") {
             drop(p);
             return self.photos_shared(action);
+        }
+        if what.starts_with("compare") {
+            return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
         if what == "refresh" {
             p.refresh(&b)?;
@@ -1211,7 +1216,8 @@ impl PhotosExt for Device {
             let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
             let (i, edit) = at.next().and_then(named).ok_or("no such picture")?;
             o.lib.read().check(&[i], self.hidden_open())?;
-            let held = o.deep.held(&edit.map_or(i, |e| with_edits_id(&i, e))).ok_or("no such picture")?;
+            let under = edit.map_or(i, |e| with_edits_id(&i, e));
+            let held = o.deep.held(&under).or_else(|| o.compared.held(&under)).ok_or("no such picture")?;
             return Ok((held.piece(level, c, r)?, "image/jpeg", false));
         }
         if kind == "gs" {
@@ -1288,7 +1294,7 @@ impl PhotosExt for Device {
 }
 
 // A photo in an address: its id, and after a dot which of its edits
-fn named(n: &str) -> Option<([u8; 32], Option<i64>)> {
+pub(crate) fn named(n: &str) -> Option<([u8; 32], Option<i64>)> {
     let (id, edit) = n.split_once('.').map_or((n, None), |(i, e)| (i, Some(e)));
     Some((commonty_photos_core::fingerprint::parse(id)?, edit.map(str::parse).transpose().ok()?))
 }

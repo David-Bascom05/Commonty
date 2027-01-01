@@ -1240,8 +1240,9 @@ Decided with David 2027-01-01, not built: whatever Photos does by itself has a s
 
 ## Similar photos and comparing: the spec
 
-Decided with David 2027-01-01, not built. The rule of Duplicates stands: **nothing is ever
-deleted, merged or put in Trash by itself.** The person approves, one by one or many at once.
+Decided with David 2027-01-01. The comparing page is built (below), the rest is not. The rule of
+Duplicates stands: **nothing is ever deleted, merged or put in Trash by itself.** The person
+approves, one by one or many at once.
 
 **In the timeline**
 - Shots of one moment show as one with a small count, from the start; a switch in Photos'
@@ -1288,6 +1289,23 @@ once never takes every photo of a group; Hidden ones are in no group.
 **Done when** 100 series are gone through in five minutes by keys, moving between shots answers
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
+
+**The comparing page, as built** (`app/web/screens/photos/compare.js`, `app/photos/src/photos_compare.rs`)
+- It is handed groups of photos; **Compare** in the timeline's selecting hands it one. The marks,
+  what comes next and undo are pure (`choices.js`).
+- All photos are looked at through one place in parts of the photo. The device measures on its own
+  pictures how sharp each is beside the others and how far the hand moved between two shots
+  (`core/photos/core/src/alike.rs`, no model), so that what is in the middle of one is in the
+  middle of each. The originals of several are held decoded, 768 MB at most (256 on a phone), the
+  shown ones first; the next photo's own pixels are in the page before it is asked for.
+- Marks put nothing in Trash. The last page shows what goes; its button sends each group **as it was
+  shown**: every photo of it with a stamp of all that was known of it. The device refuses a photo
+  no group showed, leaves a group of which any photo has another stamp by now, and never takes a
+  hidden one (`core/photos/core/src/approval.rs`).
+- What went is marked with the ones kept for it. When approvals on two devices took all of a
+  group between them, the kept ones come back once a device has read both, and until then none
+  of them leaves Trash for good.
+- Not there yet: the row of faces, which needs the parts of a face.
 
 ## Search by what is in a photo: the spec
 

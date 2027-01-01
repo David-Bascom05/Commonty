@@ -9,7 +9,7 @@ import "./parts.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
-import { invoke, toast, fail } from "../../app.js";
+import { invoke, go, toast, fail } from "../../app.js";
 import { month, saidUnkept } from "./photos.js";
 import { spaceList } from "../../space.js";
 
@@ -117,8 +117,11 @@ export function librarySelect({ scroller, head, view, months }) {
   const tiles = () => scroller.querySelectorAll(".ph-tile");
   const count = el("h2");
   const add = el("c-button", { label: "Add to album", size: "small", onclick: () => chooseAlbum([...chosen], () => start(false)) });
+  // not in Hidden and Trash: nothing there is in a group
+  const compare = ["hidden", "hiddenTrash", "trash"].includes(view) ? null
+    : el("c-button", { label: "Compare", size: "small", variant: "secondary", onclick: () => go("photoCompare", { groups: [{ ids: [...chosen] }], back: ["photos", { view, at: scroller.scrollTop }] }) });
   const bar = el("div", { className: "ph-head ph-pick-bar", hidden: true },
-    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), add);
+    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), ...(compare ? [compare] : []), add);
   const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
   head.after(bar);
   const mark = (t) => {
@@ -130,6 +133,7 @@ export function librarySelect({ scroller, head, view, months }) {
     for (const t of tiles()) mark(t);
     count.textContent = `${chosen.size} selected`;
     add.disabled = !chosen.size;
+    if (compare) compare.disabled = chosen.size < 2;
   }
   function start(want) {
     on = want;
