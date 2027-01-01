@@ -5,19 +5,26 @@ description: Open a picture, read its details, mark favourites and add a caption
 
 ![One photo, large, with its details beside it](photo.png)
 
+## Go to a time
+
+- Photos stand under their days, with the town where most of a day's were taken. The month you are in is at the top.
+- The years are at the right edge. Click one to go there, or drag the bar: the month is shown beside it. On a phone it shows while you scroll.
+
 ## Find a photo
 
 Type in **Search photos**, at the top. What is found shows as you type, by month.
 
-You can type a date (`2025`, `December 2025`, `24 December`), a larger town near where it was taken, an album, a camera, a word of its caption or its name, or a kind: `videos`, `screenshots`, `RAW`, `favourites`, `heic`. More words find only photos that fit all of them, such as `boston videos 2025`.
+You can type a date (`2025`, `December 2025`, `24 December`, `yesterday`, `last summer`, `last Friday`, `summer 2025`), a larger town near where it was taken, an album, a camera, a word of its caption or its name, or a kind: `videos`, `screenshots`, `RAW`, `favourites`, `heic`. More words find only photos that fit all of them, such as `boston videos 2025`.
 
 Under the title are guesses at the word you are typing, each with how many photos it has. Click one to use it.
 
 It works without a network. Hidden photos and Trash are not searched, nor albums others share with you. A photo without a place in its file is not found by town, and small towns are not known: use [the map](map.md). It does not know what is in a picture.
 
+A winter is called by the year it begins in. Summer is in December where most of your photos are from south of the equator.
+
 ## See one
 
-1. Click a picture. The arrow keys move to the one before or after.
+1. Click a picture. The arrow keys move to the one before or after, through all your photos.
 2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
 3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
 4. Type in **Caption** to describe it. It is saved when you leave the box.
@@ -28,7 +35,7 @@ A video plays when you open it.
 ## Mark a favourite
 
 1. Open the photo.
-2. Click **Favourite** at the top. Point at a button to see its name.
+2. Click the heart at the top, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo
