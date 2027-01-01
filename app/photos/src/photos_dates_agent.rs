@@ -158,7 +158,7 @@ mod tests {
             let mut req = v; req["do"] = json!("photos.edit");
             let req: Request = serde_json::from_value(req).unwrap();
             req.check()?;
-            match d.photos_agent(req, who, g, None, &mut |_| { asked += 1; Ok(true) }) { Ok(commonty_agent::handler::Reply::Json(v)) => Ok(v), Ok(_) => panic!(), Err(e) => Err(e) }
+            match d.photos_agent(req, who, g, None, &mut |_| { asked += 1; Ok(true) }) { Ok(commonty_agent::server::Reply::Json(v)) => Ok(v), Ok(_) => panic!(), Err(e) => Err(e) }
         };
         let words = |n: usize| d.photos(&json!({ "do": "datesPlan", "ids": [hex[n]], "change": { "right": true } })).unwrap()["first"]["was"]["words"].as_str().unwrap().to_string();
         let was: Vec<String> = (0..4).map(words).collect();
