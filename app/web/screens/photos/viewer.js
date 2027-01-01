@@ -182,7 +182,7 @@ export const photo = {
     const edit = () => go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
     const out = () => away(trashed ? "restore" : "trash");
     // the photo shown, as the other parts are told of it; and what they add
-    const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });
+    const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, play: () => { play(line.now); return stage.querySelector("video"); }, swap: (e) => { if (!left) { line.swap(e); show(); } } });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
     const own = innerWidth > 720 ? adds.filter((a) => a.bar) : [], rest = adds.filter((a) => !own.includes(a));

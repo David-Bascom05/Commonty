@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 pub enum As {
     /// a Live or motion photo's video: it shows and plays as part of its picture
     Motion,
+    /// the RAW of its shot, or what it was made from (`pixel::shots`)
+    Shot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +38,7 @@ pub const MOST_MOTION_MS: u32 = 10_000;
 fn with(i: &Item) -> Option<With> {
     let w = i.other.get("with")?;
     let of = fingerprint::parse(w["of"].as_str()?)?;
-    match w["as"].as_str()? { "motion" => Some(With { of, part: As::Motion }), _ => None }
+    match w["as"].as_str()? { "motion" => Some(With { of, part: As::Motion }), "shot" => Some(With { of, part: As::Shot }), _ => None }
 }
 
 impl Item {
@@ -57,7 +59,7 @@ impl Item {
         put("people", (!f.people.is_empty()).then(|| json!(f.people)));
         put("archived", f.archived.then_some(json!(true)));
         put("bare", f.bare.then_some(json!(true)));
-        put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
+        put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion", As::Shot => "shot" } })));
     }
 }
 

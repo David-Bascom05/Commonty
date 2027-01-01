@@ -447,7 +447,9 @@ pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static> {
         Kind::Video => kept::keep_streamable(&bytes, &mp4::Faststart),
         _ => kept::keep(&bytes, &[]),
     };
-    let duration_ms = if kind == Kind::Video { mp4::duration_ms(&bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 };
+    // (of a motion photo, its film's)
+    let film = if kind == Kind::Video { Some(&bytes[..]) } else { commonty_photos_core::pixel::film(&bytes) };
+    let duration_ms = film.and_then(mp4::duration_ms).and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
     let created = if kind == Kind::Video { mp4::created(&bytes) } else { None };
     Made {
         fp: fingerprint::of(fp_key, &bytes), renditions: commonty_photos_render::make(&bytes).ok(), details: exif::read(&bytes),
@@ -579,8 +581,8 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
     let item = Item {
-        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
-        bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).or_else(|| commonty_photos_core::pixel::taken(&up.name)).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
+        bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, Kind::Jpeg if m.duration_ms > 0 => 4, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),

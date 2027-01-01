@@ -2,6 +2,8 @@
 //! device, its pictures and videos, albums and shared albums, import,
 //! backup of watched folders, mending, and the map
 // the admin's command runs on Linux and Mac only
+#[cfg(test)]
+mod e2e_shots;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
@@ -44,6 +46,7 @@ mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
+mod photos_shots;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
@@ -95,6 +98,7 @@ impl Service for Photos {
         device.photos_file_in();
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
+        photos_shots::together(device);
         // what arrived while the library was not being watched
         if photos::used_here(device) {
             photos::read_again(device);
