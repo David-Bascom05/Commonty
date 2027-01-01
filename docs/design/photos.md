@@ -1207,7 +1207,9 @@ what is exported opens as a Live Photo or motion photo on the phone it came from
 
 ## Memories: the spec
 
-Decided with David 2027-01-01, not built.
+Decided with David 2027-01-01. Built: the row, the kinds, the slideshow, making an album, never
+again, the switches. Not yet: the video and its music, the collage, `photos.memories` and the
+command, a person. Films are in none yet, and nothing tells yet whether eyes are open.
 
 - A row at the top of Photos, there only on a day that has something worth seeing. **Only
   inside Photos**: no notification, no badge, nothing on Home, and no setting for one.
@@ -1226,6 +1228,21 @@ Decided with David 2027-01-01, not built.
 
 Threats, each with a test: a day or place put away comes back in no kind, on no device; a
 photo hidden or deleted leaves a memory at once, and a video is not made with it.
+
+As built: which memories a day has is worked out from the library each time it is asked for
+(core/photos/core/src/memories.rs) and never kept, so what is hidden, deleted or put away is in
+none from that moment. A trip is 2 to 60 days more than 50 km from where the person was on
+most days of the half year before and after. An event is 20 photos or more within 8 hours. What
+just ended is shown for a week, then in later years on its days. What a device sees in a tile
+(sharpness, likeness, a receipt) is plain sums (core/photos/render/src/seen.rs), kept sealed on
+that device; a photo not looked at yet is taken as it is. Kept for the account: what was put
+away (`photos/memories-away`) and which were seen in the last 60 days (`photos/memories-seen`).
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A day or a place put away comes back in some kind | taken out of the photos before any kind is looked for, with those near it in time that have no place | `what_is_put_away_comes_back_in_no_kind` |
+| It comes back on another device | one record for the account; while it cannot be read, or a later version's is in it, there are no memories | `photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back`, `put_away_on_two_devices_apart_both_stay_away`, `what_a_later_version_put_away_is_kept_and_no_memory_is_shown_meanwhile` |
+| A hidden or deleted photo stays in one | worked out anew each time; an open slideshow asks again at every change | `photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing`, tests/web/photos_memories.test.mjs |
 
 ## Settings of Photos: the spec
 

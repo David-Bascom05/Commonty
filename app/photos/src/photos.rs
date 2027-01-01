@@ -52,6 +52,8 @@ struct Opened {
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
+    // a pass looking at them for memories (photos_memories.rs)
+    looking: Arc<crate::photos_memories::Looking>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -450,7 +452,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -517,7 +519,7 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
+pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
@@ -900,7 +902,7 @@ impl PhotosExt for Device {
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
         drop(lib);
-        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); }
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_memories::pass(self, &o.lib, &o.looking); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -970,6 +972,7 @@ impl PhotosExt for Device {
             };
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
+        if what.starts_with("memor") { return crate::photos_memories::ask(self, action); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
@@ -1091,7 +1094,8 @@ impl PhotosExt for Device {
                 // in place first, so that a pass making glances meanwhile keeps none of it
                 drop(lib);
                 // (it is hidden all the same: the next pass drops it)
-                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
+                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); }
+                    if let Err(e) = crate::photos_memories::gone(&p.read(), &i) { eprintln!("photos: what memories saw of it is not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {
