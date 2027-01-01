@@ -6,6 +6,7 @@ crate: pub mod library
 crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod switches
 crate: pub mod tv
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
@@ -306,6 +307,18 @@ crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> R
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::switches: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Switches(BTreeMap<String, Set>)
+crate::switches: impl Switches
+crate::switches: impl Switches :: pub fn on(&self, key: &str) -> bool
+crate::switches: impl Switches :: pub fn own(&self, key: &str) -> bool
+crate::switches: pub const SWITCHES: &[Switch]
+crate::switches: pub fn read(b: &dyn Blobs) -> Result<Switches, String>
+crate::switches: pub fn set(b: &dyn Blobs, key: &str, on: bool, now: i64) -> Result<Switches, String>
+crate::switches: pub struct Switch
+crate::switches: pub struct Switch :: pub built: bool
+crate::switches: pub struct Switch :: pub key: &'static str
+crate::switches: pub struct Switch :: pub name: &'static str
+crate::switches: pub struct Switch :: pub of: Option<&'static str>
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)
