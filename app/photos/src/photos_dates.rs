@@ -11,9 +11,10 @@ use commonty_photos_core::library::{Item, Place};
 use commonty_photos_store::{Photos, Shared};
 use serde_json::{json, Value};
 
-/// The corrections that can still be undone, newest last: of this sitting
+/// The corrections that can still be undone, newest last, each with who made
+/// it ("" is the person): of this sitting
 #[derive(Default)]
-struct Undos(Vec<(u64, Vec<Undo>)>, u64);
+struct Undos(Vec<(u64, String, Vec<Undo>)>, u64);
 impl OfSitting for Undos {
     const APP: &'static str = "photos";
 }
@@ -125,9 +126,9 @@ pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open
     Ok(json!({ "count": rows.len() - same, "same": same, "corrected": corrected, "placed": placed, "first": rows.first().map(row), "last": rows.last().map(row) }))
 }
 
-/// The change made. `undo` takes all of it back in one step. Where storage
+/// The change made, by the person or the program `who`. `undo` takes all of it back in one step. Where storage
 /// fails part way, what was done is said, and can be undone.
-pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String> {
+pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool, who: &str) -> Result<Value, String> {
     let b = Store(device);
     let now = now();
     let (items, changes): (Vec<Item>, Vec<Change>) = {
@@ -156,7 +157,7 @@ pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: b
     if let (0, Some(e)) = (done, &failed) { return Err(e.clone()); }
     let token = (done > 0).then(|| device.this_sitting().and_then(|s| s.memory(|u: &mut Undos| {
         u.1 += 1;
-        u.0.push((u.1, undo));
+        u.0.push((u.1, who.to_string(), undo));
         if u.0.len() > MOST_UNDOS { u.0.remove(0); }
         u.1
     }))).flatten();
@@ -164,10 +165,11 @@ pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: b
 }
 
 /// A change taken back. What was corrected since, here or on another device,
-/// stays: `kept` of them.
-pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String> {
+/// stays: `kept` of them. A program takes back only what it did itself, and
+/// only of photos it `may` still reach.
+pub fn undo(device: &Device, p: &Shared, token: u64, who: &str, may: &dyn Fn(&Photos, &[u8; 32]) -> bool) -> Result<Value, String> {
     let sitting = device.this_sitting().ok_or("locked")?;
-    let all = sitting.memory(|u: &mut Undos| u.0.iter().find(|(n, _)| *n == token).map(|(_, all)| all.clone())).flatten().ok_or("That can't be undone any more")?;
+    let all = sitting.memory(|u: &mut Undos| u.0.iter().find(|(n, by, _)| *n == token && by == who).map(|(_, _, all)| all.clone())).flatten().ok_or("That can't be undone any more")?;
     let b = Store(device);
     let now = now();
     let (mut back, mut kept) = (0, 0);
@@ -175,14 +177,14 @@ pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String> {
         let mut lib = p.write();
         for (id, was, made) in some {
             // hidden or not: it is this device's own change taken back
-            let Some(mut i) = lib.library().get(id).cloned() else { kept += 1; continue };
+            let Some(mut i) = lib.library().get(id).filter(|_| may(&lib, id)).cloned() else { kept += 1; continue };
             if !dates::undo(&mut i, was, made, now) { kept += 1; continue; }
             lib.change(&b, id, now, |l| l.correct_undo(id, was, made, now).map(drop))?;
             back += 1;
         }
     }
     // only once it is back: an undo that failed can be tried again
-    sitting.memory(|u: &mut Undos| u.0.retain(|(n, _)| *n != token));
+    sitting.memory(|u: &mut Undos| u.0.retain(|(n, _, _)| *n != token));
     Ok(json!({ "back": back, "kept": kept }))
 }
 

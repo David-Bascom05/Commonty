@@ -97,6 +97,7 @@ photos.restore { ids }                       only what this program itself moved
 photos.favourite { ids, on }
 photos.hide   { ids }                        asks every time
 photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
+photos.edit   { ids, preview?, date: { at, sure? | first | shift | zone | file | right | undo }, place: town | { lat, lon } | null }  photos-dates.md
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

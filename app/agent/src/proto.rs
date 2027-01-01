@@ -137,7 +137,11 @@ pub enum Details {
 /// (photos-render, ask.rs): a name it does not know is refused there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotosEdit {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    /// many at once, in place of `id`: for the tools that take many (date, place)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
     /// the number of the edit it is made on, as photos.list gives it, 0 for a
     /// photo as it was taken: refused where that is not what is saved now
     #[serde(default)]
@@ -1485,7 +1489,14 @@ impl Request {
             }
             PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosHide { ids } => photo_ids(ids),
             PhotosEdit(e) => {
-                photo_ids(std::slice::from_ref(&e.id))?;
+                // an undo is of what was changed, whichever that was
+                let undo = e.tools.get("date").is_some_and(|d| !d["undo"].is_null());
+                match (e.id.is_empty(), e.ids.is_empty()) {
+                    (true, true) if undo => {}
+                    (true, _) => photo_ids(&e.ids)?,
+                    (false, true) => photo_ids(std::slice::from_ref(&e.id))?,
+                    _ => return Err("say id or ids".into()),
+                }
                 if e.tools.is_empty() { return Err("say what to edit".into()); }
                 Ok(())
             }

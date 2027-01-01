@@ -9,6 +9,7 @@ crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
 crate: pub mod photos_dates
+crate: pub mod photos_dates_agent
 crate: pub mod photos_draft
 crate: pub mod photos_filing
 crate: pub mod photos_fit
@@ -176,10 +177,13 @@ crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
 crate::photos_dates: pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str>
 crate::photos_dates: pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
-crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
+crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool, who: &str) -> Result<Value, String>
 crate::photos_dates: pub fn shown(d: &Date) -> Value
 crate::photos_dates: pub fn towns(device: &Device, typed: &str) -> Value
-crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String>
+crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64, who: &str, may: &dyn Fn(&Photos, &[u8; 32]) -> bool) -> Result<Value, String>
+crate::photos_dates_agent: pub fn edit(device: &Device, p: &Shared, e: &PhotosEdit, program: &str, grant: &Grant, may: &mut dyn FnMut(usize) -> Result<(), String>) -> Result<Value, String>
+crate::photos_dates_agent: pub fn its(e: &PhotosEdit) -> bool
+crate::photos_dates_agent: pub fn seconds(said: &str) -> Result<i64, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe

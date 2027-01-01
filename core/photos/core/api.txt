@@ -66,6 +66,9 @@ crate::dates: impl From<Sure> for u8
 crate::dates: impl From<u8> for Sure
 crate::dates: impl Said
 crate::dates: impl Said :: pub fn date(&self, offset: i16) -> Date
+crate::dates: impl Sure
+crate::dates: impl Sure :: pub fn name(self) -> &'static str
+crate::dates: impl Sure :: pub fn named(name: &str) -> Option<Sure>
 crate::dates: pub const ZONES: std::ops::RangeInclusive<i16>
 crate::dates: pub fn date(i: &Item) -> Date
 crate::dates: pub fn file_date(i: &Item) -> Date

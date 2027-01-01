@@ -943,7 +943,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            let req = Request::PhotosEdit(PhotosEdit { id, ids: Vec::new(), was, preview: preview.is_some(), tools });
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
@@ -956,6 +956,30 @@ fn photos(args: &[String]) -> Result<(), String> {
                 return out.flush().map_err(|e| e.to_string());
             }
             take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
+        "date" | "place" => {
+            let mut asked = serde_json::Map::new();
+            if what == "date" {
+                for name in ["at", "first", "shift", "zone"] { if let Some(v) = named.get(name) { asked.insert(name.into(), v.as_str().into()); } }
+                if let Some(y) = named.get("about") { asked.insert("at".into(), format!("about {y}").into()); }
+                for name in ["file", "right"] { if named.contains_key(name) { asked.insert(name.into(), true.into()); } }
+                if let Some(n) = named.get("undo") { asked.insert("undo".into(), n.parse::<u64>().map_err(|_| "--undo takes the number the change gave")?.into()); }
+            }
+            if named.keys().filter(|k| *k != "preview").count() != 1 + usize::from(named.contains_key("zone") && asked.contains_key("at")) { return Err(format!("say one thing to change: {}", row("photos", args)?.line())); }
+            let asked = match (what, named.get("town"), named.get("at")) {
+                ("date", ..) => asked.into(),
+                (_, Some(t), _) => t.as_str().into(),
+                (_, _, Some(at)) => {
+                    let (lat, lon) = at.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))).ok_or("--at takes a latitude and a longitude, like 47.55,13.69")?;
+                    serde_json::json!({ "lat": lat, "lon": lon })
+                }
+                _ if named.contains_key("file") => serde_json::json!({ "file": true }),
+                _ => Value::Null,
+            };
+            let req = Request::PhotosEdit(PhotosEdit { id: String::new(), ids: plain.clone(), was: None, preview: named.contains_key("preview"), tools: [(what.to_string(), asked)].into_iter().collect() });
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
+            Ok(())
         }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };

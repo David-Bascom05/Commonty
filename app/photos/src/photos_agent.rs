@@ -126,7 +126,7 @@ pub fn allowed(s: &Sitting, program: &str) {
     for c in [originals(s), edits(s)].into_iter().flatten() { c.allowed(program); }
 }
 
-fn id_of(s: &str) -> Result<Key, String> {
+pub(crate) fn id_of(s: &str) -> Result<Key, String> {
     commonty_photos_core::fingerprint::parse(s).ok_or_else(|| "not a photo's id".into())
 }
 
@@ -137,7 +137,7 @@ fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<
     Some(lib.albums_shown(false).into_iter().filter(|(k, _, _)| albums.contains(k)).flat_map(|(_, _, items)| items).collect())
 }
 
-fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
+pub(crate) fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
     let i = lib.get(id, false)?;
     if i.trashed.is_some() {
         return None;
@@ -196,10 +196,12 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
 }
 
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
+    let when = commonty_photos_core::dates::date(i);
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
         "width": i.width, "height": i.height, "favourite": i.favourite, "caption": i.caption,
+        "date": commonty_photos_core::dates::words(&when), "sure": when.sure.name(), "offset": when.offset,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
         "edited": i.edits.is_some(), "edit": edit_of(i),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
@@ -405,6 +407,13 @@ impl PhotosAgentExt for Device {
             }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;
+                if crate::photos_dates_agent::its(&e) {
+                    return crate::photos_dates_agent::edit(self, &p, &e, program, grant, &mut |n| {
+                        let edits = edits(&s).ok_or("locked")?;
+                        (0..n).try_for_each(|_| edits.take(program, ASK_EVERY, confirm))
+                    }).map(Reply::Json);
+                }
+                if !e.ids.is_empty() { return Err("only date and place take many photos at once: say one id".into()); }
                 let i = id_of(&e.id)?;
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {

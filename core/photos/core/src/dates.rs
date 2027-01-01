@@ -30,6 +30,12 @@ impl From<u8> for Sure {
         match n { 1 => Sure::Day, 2 => Sure::Month, 3 => Sure::Season, 4 => Sure::Year, 5 => Sure::About, 6 => Sure::Decade, _ => Sure::Minute }
     }
 }
+impl Sure {
+    const NAMES: [&'static str; 7] = ["minute", "day", "month", "season", "year", "about", "decade"];
+    /// Its name, as programs are told it and say it.
+    pub fn name(self) -> &'static str { Self::NAMES[self as usize] }
+    pub fn named(name: &str) -> Option<Sure> { Self::NAMES.iter().position(|n| *n == name).map(|n| Sure::from(n as u8)) }
+}
 impl From<Sure> for u8 {
     fn from(s: Sure) -> u8 { s as u8 }
 }
