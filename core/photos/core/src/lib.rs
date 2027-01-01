@@ -7,6 +7,7 @@ pub mod auto;
 pub mod closed;
 pub mod copies;
 pub mod dates;
+pub mod given;
 pub mod exif;
 pub mod export;
 pub use commonty_storage_media::fingerprint;

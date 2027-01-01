@@ -813,7 +813,10 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 const EDITS: &[(&str, &str, &str)] = &[
     ("exposure", "adjust", "exposure"), ("vertical", "crop", "vertical"), ("horizontal", "crop", "horizontal"), ("turns", "crop", "turns"),
     ("vignette", "vignette", "amount"), ("vignette-size", "vignette", "size"), ("vignette-soft", "vignette", "soft"), ("grain", "grain", "amount"), ("grain-size", "grain", "size"),
+    ("auto", "adjust", "auto"), ("contrast", "adjust", "contrast"), ("highlights", "adjust", "highlights"), ("shadows", "adjust", "shadows"), ("whites", "adjust", "whites"), ("blacks", "adjust", "blacks"), ("temperature", "adjust", "temperature"), ("tint", "adjust", "tint"), ("vibrance", "adjust", "vibrance"), ("saturation", "adjust", "saturation"), ("clarity", "adjust", "clarity"), ("dehaze", "adjust", "dehaze"), ("sharpen", "adjust", "sharpen"), ("noise", "adjust", "noise"),
 ];
+// those that are more than a number, as JSON
+const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust")];
 
 // numbers with commas between, as many as are wanted
 fn numbers<const N: usize>(s: &str) -> Option<[f64; N]> {
@@ -1136,7 +1139,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "edit" => {
-            if plain.is_empty() { return Err("which photo?".into()); }
+            let id = plain.first().ok_or("which photo?")?.clone();
             if plain.len() > 1 && (named.contains_key("was") || named.contains_key("preview")) { return Err("--was and --preview are for one photo".into()); }
             let mut tools = serde_json::Map::new();
             for (option, tool, name) in EDITS {
@@ -1170,24 +1173,25 @@ fn photos(args: &[String]) -> Result<(), String> {
                 tools.insert("background".into(), b);
             } else if named.contains_key("subject") { return Err("--subject goes with a background".into()); }
             for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
+            for (option, tool) in SHAPES {
+                let Some(v) = named.get(*option) else { continue };
+                let v: serde_json::Value = serde_json::from_str(v).map_err(|_| format!("--{option} takes JSON"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v;
+            }
+            if let Some(like) = named.get("like") { tools.insert("like".into(), like.clone().into()); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let all: Vec<Request> = plain.iter().map(|id| Request::PhotosEdit(PhotosEdit { id: id.clone(), was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools: tools.clone() })).collect();
-            for r in &all { r.check()?; }
-            if all.len() > 1 {
-                // one at a time, each said as it is done: one refused stops none of the others
-                let mut wrong = 0;
-                for (req, id) in all.iter().zip(&plain) {
-                    match Client::connect(Service::Photos).and_then(|mut c| c.call(req)) {
-                        Ok(mut v) => { v["of"] = id.as_str().into(); say!("{v}"); }
-                        Err(e) => { wrong += 1; eprintln!("{id}: {e}"); }
-                    }
-                }
-                return if wrong == 0 { Ok(()) } else { Err(format!("{wrong} of {} not edited", all.len())) };
-            }
-            let Some(req) = all.first() else { return Ok(()) };
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), also: plain[1..].to_vec(), tools });
+            req.check()?;
             let mut c = Client::connect(Service::Photos)?;
-            let v = c.call(req)?;
+            let v = c.call(&req)?;
+            if plain.len() > 1 {
+                // each said by itself: one that failed stops none of the others
+                for copy in v["copies"].as_array().into_iter().flatten() { say!("{copy}"); }
+                let wrong = v["failed"].as_array().map_or(&[][..], Vec::as_slice);
+                for f in wrong { eprintln!("{}: {}", safe(f["of"].as_str().unwrap_or("")), safe(f["why"].as_str().unwrap_or(""))); }
+                return if wrong.is_empty() { Ok(()) } else { Err(format!("{} of {} not edited", wrong.len(), plain.len())) };
+            }
             let Some(dest) = preview else { say!("{v}"); return Ok(()) };
             eprintln!("{v}");
             picture(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))

@@ -5,7 +5,8 @@
 //! address; only the last one asked for is held.
 use crate::photos_zoom::Zoomed;
 use commonty_photos_core::recipe::Recipe;
-use commonty_photos_render::Photo;
+use commonty_photos_render::{adjust::graph, Photo};
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 type Id = [u8; 32];
@@ -24,15 +25,37 @@ impl Looks {
 
     /// This photo with the tools of `recipe`, as a number for its address.
     /// `make` and `still` are as `Zoomed::of` takes them.
-    pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String> {
+    /// `lost`: what has lost its detail is painted over.
+    pub fn draw(&self, id: &Id, recipe: &Recipe, lost: bool, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String> {
         recipe.check()?;
-        let file = bmp(&self.photo.of(id, make, &still)?.draw(recipe)?);
+        let mut drawn = self.photo.of(id, make, &still)?.draw(recipe)?;
+        if lost { graph::painted(&mut drawn); }
+        let file = bmp(&drawn);
         let mut last = self.last();
         // Hidden closed, or the editor left, while it was drawn
         if !still() || self.photo.held(id).is_none() { return Err("no longer shown".into()); }
         last.0 += 1;
         last.1 = Some((*id, Arc::new(file)));
         Ok(last.0)
+    }
+
+    /// What the window asks while the editor is open: a picture (`look`), the
+    /// graph of its light (`graph`), or what Auto sets (`auto`).
+    pub fn ask(&self, what: &str, id: &Id, recipe: &Recipe, action: &Value, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<Value, String> {
+        match what {
+            "graph" => {
+                recipe.check()?;
+                let g = graph::Graph::of(&self.photo.of(id, make, &still)?.draw(recipe)?);
+                let mut said = g.said();
+                said["levels"] = json!(g.levels.iter().map(|l| l.to_vec()).collect::<Vec<_>>());
+                Ok(said)
+            }
+            "auto" => {
+                let much = action["much"].as_f64().filter(|m| (0.0..=100.0).contains(m)).ok_or("from 0 to 100")?;
+                Ok(self.photo.of(id, make, &still)?.auto(much as f32 / 100.0).iter().map(|(n, v)| ((*n).to_string(), commonty_photos_core::tools::tidy(json!(v)))).collect::<serde_json::Map<_, _>>().into())
+            }
+            _ => Ok(json!({ "n": self.draw(id, recipe, action["lost"] == true, make, still)? })),
+        }
     }
 
     /// The picture of that number, if it is the last one and of this photo
@@ -102,22 +125,40 @@ mod tests {
         assert_eq!(read(&bmp(&img)), img);
     }
 
+    // what is lost is painted over, and only when it is asked; the graph and
+    // Auto are of this photo, and of none that may not be shown
+    #[test]
+    fn what_is_asked_of_an_open_photo() {
+        let burnt = || Ok(Photo::of(&RgbImage::from_fn(8, 4, |x, _| Rgb(if x < 2 { [255; 3] } else { [30, 30, 40] })), (8, 4)));
+        let (l, a, r) = (Looks::default(), [1; 32], Recipe::default());
+        let ask = |what: &str, with: Value, still: bool| l.ask(what, &a, &r, &with, burnt, || still);
+        let n = |v: Value| v["n"].as_u64().unwrap();
+        assert_eq!(read(&l.file(&a, n(ask("look", json!({}), true).unwrap())).unwrap()).get_pixel(0, 0).0, [255; 3]);
+        assert_eq!(read(&l.file(&a, n(ask("look", json!({ "lost": true }), true).unwrap())).unwrap()).get_pixel(0, 0).0, [255, 40, 40]);
+        let g = ask("graph", json!({}), true).unwrap();
+        assert!(g["lost"]["bright"] == 25.0 && g["levels"][0][255] == 8 && g["levels"].as_array().unwrap().len() == 4, "{g}");
+        let s = ask("auto", json!({ "much": 100 }), true).unwrap();
+        assert!(s.as_object().unwrap().len() == 9 && s["exposure"].is_number(), "{s}");
+        assert!(ask("auto", json!({ "much": 101 }), true).is_err());
+        for what in ["look", "graph", "auto"] { assert!(ask(what, json!({ "much": 1 }), false).is_err(), "{what}"); }
+    }
+
     // only the last one, of this photo, and none once it may not be shown
     #[test]
     fn the_last_look_is_the_one_held() {
         let (l, a, b) = (Looks::default(), [1; 32], [2; 32]);
         let mut r = Recipe::default();
-        let first = l.draw(&a, &r, photo, || true).unwrap();
+        let first = l.draw(&a, &r, false, photo, || true).unwrap();
         r.set("exposure", Some(Tool::new(1, serde_json::json!({ "amount": 1.0 }))));
-        let second = l.draw(&a, &r, photo, || true).unwrap();
+        let second = l.draw(&a, &r, false, photo, || true).unwrap();
         assert!(l.file(&a, first).is_none() && l.file(&b, second).is_none());
         let img = read(&l.file(&a, second).unwrap());
         assert!(img.get_pixel(0, 0)[0] > 110, "{:?}", img.get_pixel(0, 0));
-        assert!(l.draw(&a, &r, photo, || false).is_err());
+        assert!(l.draw(&a, &r, false, photo, || false).is_err());
         l.leave(&b);
         l.clear();
         assert!(l.file(&a, second).is_none());
-        let n = l.draw(&b, &r, photo, || true).unwrap();
+        let n = l.draw(&b, &r, false, photo, || true).unwrap();
         l.leave(&b);
         assert!(l.file(&b, n).is_none());
     }

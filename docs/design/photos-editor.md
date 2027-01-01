@@ -25,6 +25,17 @@ on (0: none), `preview` gives the picture and saves nothing. It has a permission
 "Edit photos", beside "Read" and "Read and add". Each thousand edits of a program is asked
 about. Tools draw on the library as it stood: however long one takes, nothing waits for it.
 
+- `adjust` takes each tool below by name, a number for a slider, and `auto` from 0 to 100, which
+  sets Auto's sliders first. It answers with what is set and `graph`: the parts of the photo
+  that are black and too bright, in hundredths, and the average light and colour. The graph is
+  of the photo with its tools, before the crop, an older filter and the marks.
+- `like: "<id>"` takes another photo's light and colour. Only tools named in
+  `core/photos/core/src/given.rs` go; what stays behind (crop, marks, masks, what was taken out) is
+  named in the answer as `left`.
+- `also: ["<id>", ...]` does the same to more photos. Each is saved as a new copy, so undoing it
+  all is taking the copies away. None is begun unless the program may edit them all. One that
+  fails after that is named with why, beside those that were made.
+
 ## Adjust: what each tool holds
 
 | Tool | Kept as |

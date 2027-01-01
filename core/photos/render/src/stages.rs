@@ -145,6 +145,8 @@ impl Photo {
         }
         Ok(self.light(recipe)?.shown())
     }
+    /// What Auto sets on this photo, `much` from 0 to 1.
+    pub fn auto(&self, much: f32) -> [(&'static str, f32); 9] { adjust::auto::auto(&self.taken.small, much) }
 }
 
 // a look's own tools, at its strength, each by the stage it has here. None of

@@ -367,8 +367,9 @@ crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self,
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
 crate::photos_look: #[derive(Default)] pub struct Looks
 crate::photos_look: impl Looks
+crate::photos_look: impl Looks :: pub fn ask(&self, what: &str, id: &Id, recipe: &Recipe, action: &Value, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<Value, String>
 crate::photos_look: impl Looks :: pub fn clear(&self)
-crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
+crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, lost: bool, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
 crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
 crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_look: impl crate::photos_parts::Part for Looks

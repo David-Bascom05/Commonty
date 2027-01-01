@@ -16,7 +16,10 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - **Straighten by itself** levels the photo by the lines in it.
    - For a building that leans, click **Perspective**. Use the two sliders, or **Correct by itself**. Or draw on the photo along what should be upright or level, up to two lines of each. Drag a line's end to move it, and click a line to change upright to level.
    - The numbers beside the shapes are the size in pixels.
-3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
+3. Under **Adjust**, pick **Light**, **Colour** or **Detail**, then a tool, and move its slider. Double-click a slider to put it back.
+   - **Auto** sets the sliders for you. **How much** makes it weaker. You can change any of them after.
+   - **Advanced** has **Curves**, a **Colour mixer** for one colour at a time, and a **Graph of light**. **Show where** marks what is too bright in red and what is black in blue.
+   - Hold the **Hold to compare** symbol beside the photo to see it as it was taken.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
    - **Match a photo** gives this photo the light and colours of another one. Pick the other photo.
    - To keep what you made, click **More**, then **Save as a look**. It is among the small pictures on all your devices. **More** also renames and deletes a look of yours. Photos that have it stay as they are.

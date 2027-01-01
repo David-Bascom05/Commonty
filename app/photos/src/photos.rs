@@ -1004,12 +1004,12 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
-        if what == "look" {
+        if matches!(what, "look" | "graph" | "auto") {
             // the editor's picture through its tools, for the address
             // "/<token>/l/<number>/<id>"
             let (i, o) = (id(action)?, opened(self)?);
             let r = recipe(&action["recipe"])?.unwrap_or_default();
-            let n = o.parts.of::<Looks>().draw(&i, &r, || {
+            return o.parts.of::<Looks>().ask(what, &i, &r, action, || {
                     let lib = p.read();
                     let item = lib.get(&i, shown).ok_or("no such photo")?;
                     let whole = (item.width, item.height);
@@ -1017,8 +1017,7 @@ impl PhotosExt for Device {
                     drop(lib);
                     Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(&picture)?, whole))
                 },
-                || p.read().check(&[i], self.hidden_open()).is_ok())?;
-            return Ok(json!({ "n": n }));
+                || p.read().check(&[i], self.hidden_open()).is_ok());
         }
         if let Some(r) = crate::photos_select::window(self, what, action, shown) { return r; }
         if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
