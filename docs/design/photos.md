@@ -1043,6 +1043,75 @@ Needs: `photos.select` and `photos.edit` as agent.md requests, a manifest
 entry for each group of tools in core/photos/monty, and phrasings in his evaluation
 set, in English and Chinese.
 
+### Markup: the spec
+
+Decided with David 2027-01-01, not built, over what the tab has today.
+
+- **Text** in any of the shared fonts (app.md, Fonts), with weight, alignment, line
+  and letter spacing, outline, shadow, a background, a curve, and several lines.
+  A text style can be saved.
+- **Stickers**: emoji and the person's own (app.md, Emoji), sets that come with the
+  app, and **cut-outs**: anything selected in a photo is saved as a sticker, with
+  an outline if wanted. They are turned, sized, mirrored, layered, and made see-through.
+  A person's stickers are on all their devices.
+- **Cover**: a solid box, or one that looks like what is round it, for numbers and
+  addresses. It is offered first where the tab finds such text; a blur can at
+  times be read back.
+- A cover and a blur are burnt into every export and every shared copy. What is
+  under them goes to nobody the photo is shared with.
+- Marks can be ordered, lined up, copied, and locked.
+
+For agents: `photos.edit { marks: [...] }` with every kind, and `photos.stickers`.
+
+### Collages: the spec
+
+Decided with David 2027-01-01, not built: a collage is a thing of its own in
+Photos, not a tool inside one photo.
+
+- **It is kept as a collage**, in the timeline and under Collages, and opens again
+  with every photo, text and sticker where it was. Its photos are the library's own,
+  used and not copied; a later edit of one can be taken over or not. Deleting a
+  photo says which collages have it, and those keep their picture of it.
+- **It starts** from any photos selected, an album, a day, or nothing. Within a second
+  there is a good one to change, not an empty page.
+- **Three ways, and from one to another without losing work**: a grid whose lines are
+  dragged; templates (holidays, birthdays, before and after, film strip, postcard,
+  calendar, long strip for chats); and free, where everything is put, turned and
+  layered by hand.
+- **Arranging is done well by itself**: faces are never cut, the best photos are larger,
+  neighbours go well together in colour, a photo's shape decides its place. Shuffle
+  gives another. What the person placed stays.
+- Shapes for posts, stories, A4, Letter, prints with bleed, wallpaper, and any size. The
+  same collage can be had in another shape and is arranged anew for it.
+- Every photo in it has the whole editor; looks and Match a photo work on all at once, so
+  that they belong together. Spacing, round corners, borders, backgrounds (a colour, a
+  blur of a photo, paper), frames, text and stickers.
+- **Several pages** make a small book or a story, and come out as a PDF or as
+  pictures.
+- **Moving ones**: motion photos and videos play in it, and it comes out as a video,
+  with music of the person's own if wanted.
+- **Together**: in a shared album those who may add can make one collage together; whose
+  change came last is shown, and nothing is lost when two work at once.
+- Out as JPEG, PNG, PDF for print at 300 dpi, or video.
+- It is pleasant with a finger on a phone and with a mouse and keys on a computer.
+
+**For agents and Monty.** `photos.collage { ids, template, size }` makes one, and every
+part can be set after that; the CLI: `commonty photos collage <id>... --size a4`.
+"Make a collage of grandma's birthday" shows the photos he would take, then the
+collage.
+
+**Threats, each with a test**: a collage with a Hidden photo is Hidden; sharing a collage
+gives its picture and not the photos in it, unless the person says so; a
+template is data, with no code and nothing fetched.
+
+**Done when** 30 photos give a first collage within a second on a phone, dragging keeps
+to 16 ms a frame, no face is cut in 200 automatic ones, the printed PDF is at
+300 dpi, and people choose ours over Google's, Apple's and Meitu's automatic ones
+at least half the time without knowing which is which.
+
+**Order**: 1 the grid, templates, text and stickers, out as a picture or PDF. 2 free
+placing, several pages, other shapes. 3 moving ones and together.
+
 ## Sharing
 
 All three in version one:

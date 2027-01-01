@@ -149,6 +149,36 @@ Decided 2026-12-08 (David): most people will not want every app.
   places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
 
+## Fonts
+
+Decided with David 2027-01-01, not built. One set of fonts for every app, as there
+is one of emoji: Photos' text and collages, Pages, the PDF editor.
+
+- **The app's own look stays as it is**: Public Sans and IBM Plex Mono. The set is
+  for what people make.
+- **About thirty families**, each there for a reason: plain sans and serif, rounded,
+  condensed, typewriter, handwriting, brush, poster, comic. Chinese has at least
+  a sans, a serif, a handwriting and a poster one; Japanese, Korean, Arabic,
+  Hebrew, Cyrillic and Greek at least a sans. A letter a font lacks is taken from
+  one that has it, the same one on every device.
+- Only fonts under the SIL Open Font License or as free, each with where it comes
+  from, its version, licence and hash, as `core/pdf/fonts/README.md` has them.
+- **One file draws everywhere.** The window and the Rust that writes the file
+  (photos-render, pdf) read the same font, so what is exported is what was
+  seen. A test draws each font in both.
+- **Small ones come with the app; large ones when first used.** A Chinese font is
+  several MB. It comes from Commonty's own release files, checked against its
+  hash, and then stays on the device. Nothing is asked of a font company or
+  another server.
+- **A person's own fonts** can be added as files, are kept sealed in their space and
+  are on all their devices. They are read as hostile files: bounded, by the
+  Rust reader first, and refused if it can't read them.
+- What was made names its font. A device without it says so and shows the nearest,
+  and changes nothing in the file.
+- One picker (`app/web/shared/fonts`): each name in its own letters, search, recent
+  ones, and the ones that hold what is typed first.
+- For agents: `fonts.list`, and a font's name wherever text is set.
+
 ## Emoji
 
 - The letters every device has are a list in the window, with one search and one
