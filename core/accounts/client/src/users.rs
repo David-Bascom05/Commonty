@@ -1330,11 +1330,17 @@ impl Users {
     // The account's mail key (commonty-mail's keys::mail_public of its
     // current generation), for the mail Worker's names table; only when it moved
     pub fn publish_mail_key(&self, account: &Key, by: &dyn Speaker, gen: u64, key: &Key) -> Result<bool, String> {
-        let seq = match self.mail_key(account)? {
-            Some((g, k, _)) if g == gen && k == *key => return Ok(false),
-            Some((_, _, s)) => s + 1,
-            None => 1,
-        };
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        let seq = if r.status == 404 {
+            // the count of one that was dropped goes on, where the service says it
+            serde_json::from_slice::<Value>(&r.body).ok().and_then(|v| v["seq"].as_u64()).unwrap_or(0)
+        } else {
+            let v = answer(r)?;
+            if v["gen"].as_u64() == Some(gen) && v["key"].as_str() == Some(hex::encode(key).as_str()) {
+                return Ok(false);
+            }
+            v["seq"].as_u64().unwrap_or(0)
+        } + 1;
         let sig = by.sign(&commonty_accounts_worker::mailside::mail_key_bytes(
             &self.owner,
             account,

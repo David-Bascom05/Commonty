@@ -635,6 +635,9 @@ pub struct Service {
     opaque: Option<Vec<u8>>,
     // each account's mail key, as one of its ways published it
     pub(crate) mail_keys: BTreeMap<Key, crate::mailside::MailKey>,
+    // of accounts whose mail key was dropped: the highest count and generation
+    // it had, for the next to go on from (mailside.rs)
+    pub(crate) mail_counts: BTreeMap<Key, (u64, u64)>,
     // how many kinds of things each device's app knows, and the day it last
     // said so, by account and way (`kinds_known`): an app from before it said
     // so counts as the first four
@@ -732,6 +735,7 @@ impl Service {
             next_event: 0,
             opaque: None,
             mail_keys: BTreeMap::new(),
+            mail_counts: BTreeMap::new(),
             kinds: BTreeMap::new(),
             dir_dirty: false,
             dir_seq: 0,
@@ -1026,6 +1030,9 @@ impl Service {
                 s.opaque = Some(b64(&v).map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("x:") {
                 s.mail_keys.insert(hex32(key).map_err(|_| bad())?, serde_json::from_str(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("y:") {
+                let (seq, gen) = v.split_once(':').ok_or_else(bad)?;
+                s.mail_counts.insert(hex32(key).map_err(|_| bad())?, (seq.parse().map_err(|_| bad())?, gen.parse().map_err(|_| bad())?));
             } else if let Some(key) = k.strip_prefix("z:") {
                 let (account, by) = key.split_once(':').ok_or_else(bad)?;
                 let (knows, day) = v.split_once(':').ok_or_else(bad)?;
@@ -1653,6 +1660,10 @@ impl Service {
             if self.mail_keys.remove(&k).is_some() {
                 w.delete.push(format!("x:{}", hex::encode(k)));
             }
+            // (no member any more: none is published for it again)
+            if self.mail_counts.remove(&k).is_some() {
+                w.delete.push(format!("y:{}", hex::encode(k)));
+            }
             if self.passwords.remove(&k).is_some() {
                 w.delete.push(format!("p:{}", hex::encode(k)));
             }
@@ -1666,8 +1677,7 @@ impl Service {
                     let still = signin::find(&state.signin, &st.account)
                         .is_some_and(|i| signin::listed(&state.signin.accounts[i].ways, &k));
                     if !still && self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
-                        self.mail_keys.remove(&st.account);
-                        w.delete.push(format!("x:{}", hex::encode(st.account)));
+                        self.drop_mail_key(&st.account, &mut w);
                     }
                 }
                 // a replaced root's mail key goes with it, as a removed way's
@@ -1679,8 +1689,7 @@ impl Service {
                         })
                     };
                     if self.mail_keys.get(&st.account).is_some_and(|m| !speaks(&m.by)) {
-                        self.mail_keys.remove(&st.account);
-                        w.delete.push(format!("x:{}", hex::encode(st.account)));
+                        self.drop_mail_key(&st.account, &mut w);
                     }
                 }
             }
@@ -2064,10 +2073,11 @@ impl Service {
         self.reg_seq.remove(account);
         self.guesses.remove(account);
         self.mail_keys.remove(account);
+        self.mail_counts.remove(account);
         self.kinds.retain(|(a, _), _| a != account);
         w.delete_prefix.push(format!("z:{hexed}:"));
         self.logins.retain(|_, l| l.account != *account);
-        for p in ["m:", "f:", "v:", "n:", "b:", "w:", "t:", "p:", "c:", "r:", "g:", "x:"] {
+        for p in ["m:", "f:", "v:", "n:", "b:", "w:", "t:", "p:", "c:", "r:", "g:", "x:", "y:"] {
             w.delete.push(format!("{p}{hexed}"));
         }
         // notices still waiting for it, and asks held from its email
@@ -2576,7 +2586,7 @@ impl Service {
                     }
                     return match hex32(account).ok().and_then(|k| self.mail_key(&k)) {
                         Some(m) => Reply::json(json!(m)),
-                        None => Reply::error(404, "no mail key"),
+                        None => self.no_mail_key(rest.trim_start_matches("mail-key/")),
                     };
                 }
                 if let Some(id) = rest.strip_prefix("mailbox/") {

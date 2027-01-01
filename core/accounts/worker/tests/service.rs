@@ -1065,6 +1065,47 @@ fn a_mail_key_only_from_a_device_one_step_at_a_time_and_gone_with_it() {
 }
 
 #[test]
+fn a_dropped_mail_keys_count_goes_on_and_an_app_that_does_not_know_it_may_begin_again() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    owner_in(&mut w);
+    for (seq, new) in [(2, 51), (3, 52), (4, 53)] {
+        w.one(add_way(OWNER, 50, seq, new, DEVICE)).unwrap();
+    }
+    let publish = |w: &mut World, by: u8, seq: u64, gen: u64| {
+        let k = [gen as u8; 32];
+        let sig = signing(by).sign(&mail_key_bytes(&fleet(), &public(OWNER), &public(by), seq, gen, &k));
+        w.post("/v1/mail-key", json!({ "account": hex::encode(public(OWNER)), "gen": gen, "key": hex::encode(k),
+            "by": hex::encode(public(by)), "seq": seq, "signature": hex::encode(sig.to_bytes()) }))
+    };
+    let path = format!("/v1/mail-key/{}", hex::encode(public(OWNER)));
+    let told = |w: &mut World| {
+        let r = w.call("GET", &path, None, b"");
+        (r.status, serde_json::from_str::<Value>(&r.body).unwrap()["seq"].as_u64())
+    };
+    assert_eq!(told(&mut w), (404, None), "none was ever published");
+    for (seq, gen) in [(1, 0), (2, 1), (3, 2)] {
+        publish(&mut w, 51, seq, gen).unwrap();
+    }
+    revoke(&mut w, OWNER, 50, 5, 51);
+    assert_eq!(told(&mut w), (404, Some(3)));
+    // kept over a restart
+    w.s = w.restarted();
+    assert_eq!(told(&mut w), (404, Some(3)));
+    refused(publish(&mut w, 52, 4, 1), "Replayed");
+    refused(publish(&mut w, 52, 1, 1), "Replayed");
+    refused(publish(&mut w, 52, 5, 2), "Replayed");
+    publish(&mut w, 52, 4, 2).unwrap();
+    assert_eq!(told(&mut w), (200, Some(4)));
+    revoke(&mut w, OWNER, 50, 7, 52);
+    // an earlier app begins again at 1; the count is not lost by it
+    publish(&mut w, 53, 1, 3).unwrap();
+    revoke(&mut w, OWNER, 50, 9, 53);
+    assert_eq!(told(&mut w), (404, Some(4)));
+    publish(&mut w, 50, 5, 3).unwrap();
+}
+
+#[test]
 fn a_refused_table_is_never_skipped() {
     use commonty_accounts_worker::mailside::{MailSide, Target, RETRY_SECS};
     let mut w = World::new();
@@ -3060,6 +3101,9 @@ fn after_ninety_days_a_closed_account_expires_its_rows_go_and_its_name_stays_hel
     use commonty_accounts_worker::closing::{Change as C, Status, CLOSE_SECONDS};
     let mut w = World::new();
     closer_in(&mut w);
+    // (a mail key of hers was dropped once)
+    w.store.0.insert(format!("y:{}", hex::encode(public(2))), "3:2".into());
+    w.s = w.restarted();
     w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
     assert!(w.store.0.keys().any(|k| k == &format!("m:{}", hex::encode(public(2)))));
     w.one(closing(C::Close, 3, 1)).unwrap();

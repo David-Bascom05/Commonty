@@ -278,6 +278,25 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     assert!(f.u.verified_mail_key(&st, &public(99)).is_err());
 }
 
+// the count goes on over a removal, so a sender who saw it takes the next key
+#[test]
+fn a_mail_key_after_a_removal_counts_on_from_the_one_before() {
+    let f = fleet_of_two();
+    let (device, other) = (key(RAVI.1), key(40));
+    f.u.add_way(&f.ravi, &device, &other, signin::DEVICE, None).unwrap();
+    for gen in 1..4 {
+        f.u.publish_mail_key(&f.ravi, &other, gen, &[gen as u8; 32]).unwrap();
+    }
+    assert_eq!(f.u.verified_mail_key(&f.u.state().unwrap(), &f.ravi).unwrap(), (3, [3; 32]));
+    f.u.remove_way(&f.ravi, &device, &public(40)).unwrap();
+    f.later(signin::WAIT + 1);
+    f.u.remove_way(&f.ravi, &device, &public(40)).unwrap();
+    assert_eq!(f.u.mail_key(&f.ravi).unwrap(), None);
+    assert!(f.u.publish_mail_key(&f.ravi, &device, 3, &[4; 32]).unwrap());
+    assert_eq!(f.u.mail_key(&f.ravi).unwrap(), Some((3, [4; 32], 4)));
+    assert_eq!(f.u.verified_mail_key(&f.u.state().unwrap(), &f.ravi).unwrap(), (3, [4; 32]));
+}
+
 #[test]
 fn a_months_tokens_are_taken_from_the_wallet_once_each() {
     use commonty_accounts::tokens::Wallet;

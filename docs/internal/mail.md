@@ -149,7 +149,10 @@ before it; `address-changed` to the old address. Accounts publish their mail
 key to the users Worker (`POST /v1/mail-key`, signed by one of their devices
 or the root, its sequence one up, its generation the same or the next; the
 app does it at unlock; a key goes when the device that published it is
-removed); the table carries it. Invite codes are checked to be the code of
+removed); the table carries it. A dropped key's count and generation are kept
+until the account is erased: the 404 names the count as `seq`, the next key
+is one up from it (or 1, from an app that does not know it), and its
+generation never an older one. Invite codes are checked to be the code of
 the invite they come with before they go into a link. The seeds of NAMES_KEY and
 USERS_KEY are the users Worker's secrets NAMES_SEED and USERS_SEED.
 `core/accounts/client/tests/mail.rs` runs both Workers under their local

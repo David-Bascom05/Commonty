@@ -152,8 +152,12 @@ impl Service {
                     return Err(Failure::SignIn(signin::SignInRefused::Replayed));
                 }
             }
+            // the count goes on after the key was dropped, and the generation
+            // is never an older one; an app that does not know the count
+            // begins at 1 again
             None => {
-                if r.seq != 1 {
+                let (seq, gen) = self.mail_counts.get(&account).copied().unwrap_or_default();
+                if (r.seq != 1 && r.seq != seq + 1) || r.gen < gen {
                     return Err(Failure::SignIn(signin::SignInRefused::Replayed));
                 }
             }
@@ -171,6 +175,26 @@ impl Service {
         self.mail_keys.insert(account, mk);
         self.dir_dirty = true;
         Ok(reply)
+    }
+
+    // The key goes, its count and generation stay: a sender takes no key that
+    // counts lower than one they saw
+    pub(crate) fn drop_mail_key(&mut self, account: &Key, w: &mut Writes) {
+        let Some(old) = self.mail_keys.remove(account) else { return };
+        let hexed = hex::encode(account);
+        w.delete.push(format!("x:{hexed}"));
+        let had = self.mail_counts.entry(*account).or_default();
+        *had = (had.0.max(old.seq), had.1.max(old.gen));
+        w.put.insert(format!("y:{hexed}"), format!("{}:{}", had.0, had.1));
+    }
+
+    // no key now, and the count of the last one for the next to go on from
+    pub(crate) fn no_mail_key(&self, account: &str) -> Reply {
+        let mut reply = Reply::error(404, "no mail key");
+        if let Some((seq, _)) = hex32(account).ok().and_then(|k| self.mail_counts.get(&k)) {
+            reply.body = json!({ "error": "no mail key", "seq": seq }).to_string();
+        }
+        reply
     }
 
     // What a Worker that lies would serve, unchecked: for the tests of
