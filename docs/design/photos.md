@@ -655,6 +655,92 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
+### Crop: the spec
+
+Decided with David 2027-01-01, not built. What Crop does today (above) stays;
+this comes to it. The other tabs get a spec of their own as they are decided.
+
+**Auto straighten.** One press levels the photo by its horizon or its upright
+lines. It is worked out on the device from the lines in the picture, with no
+model and no network, and the same photo always gives the same angle. It turns
+the dial, so the person sees the angle and can change it. Where the lines are
+too few or disagree it changes nothing and says so.
+
+**Perspective.** For buildings that lean and walls seen from the side:
+
+- Two sliders, up-down and left-right, from -100 to 100, each back to 0 by a
+  double press.
+- Auto sets both sliders and the dial, as far as the lines in the photo are
+  clear, and changes nothing where they are not.
+- **Guide lines.** The person draws along what should be upright or level: two
+  to four lines, at most two of each kind. A line counts as the kind it is
+  nearer to, and a press on it changes that. Each end can be dragged, with the
+  spot under it shown larger, and moved by the arrow keys. The photo follows
+  from the second line on; one line alone straightens. A line can be taken
+  away, and each step undone.
+- Lines that cannot all hold, or that would stretch a part of the photo more
+  than four times, are refused where they are drawn, in words, and the photo
+  stays as it was.
+- The lines are kept in the edit, to be changed later. So are the numbers
+  worked out from them: the picture is drawn from those, so a later version
+  that works lines out better changes no saved photo.
+
+**Shapes.** 4:5 beside the ones there are, and on its side.
+
+**What holds for all of it**
+
+- Order: quarter turns and mirror, perspective, straighten, crop.
+- No empty corners: the photo is drawn larger until the frame is full, and the
+  frame cannot leave it. The size in pixels shown is the export's.
+- The preview and the export use the same sums (the render's), and a test holds
+  them together.
+- Marks stay on what they mark. A blur covers after a correction at least what
+  it covered before it.
+- Every tool works with a pointer, by touch and with the keyboard. A drag is
+  drawn within 16 ms on the screen's picture.
+
+**For agents.** All of Crop can be used by a program through the Photos API
+(below), by numbers and not by pressing buttons:
+
+```
+photos.edit { id, was, crop: { turns?, flip?, shape?, frame?, straighten?, vertical?, horizontal?, guides?, auto? } }
+```
+
+- `guides` are lines as `{ kind: upright | level, from: [x, y], to: [x, y] }`,
+  `frame` a rectangle. Places go from 0 to 1 over the photo as taken and
+  upright, so an agent that looked at a picture of any size can name them.
+- `auto` is `straighten`, `perspective` or both. The answer says what was done:
+  the numbers used, the size in pixels, and for `auto` whether the lines were
+  clear enough.
+- `preview: true` gives the picture back and saves nothing, so an agent can look
+  before it saves.
+- `was` names the edit it was made on. Where the person or another device saved
+  one meanwhile it is refused, never written over.
+- An edit by a program is one step: Undo and Reset take it back like a
+  person's, and the original is never written. What a tool refuses a person it
+  refuses a program, in the same words.
+- The CLI: `commonty photos edit <id> --straighten auto`,
+  `--guide upright:0.21,0.90,0.24,0.10`, `--shape 4:5`, `--preview <file>`.
+- Open: editing as a permission of its own, beside "Read" and "Read and add".
+
+**Threats, each with a test**
+
+- A correction moves a blur off what it hid: the blur is carried through the
+  same sums, and grows rather than uncovers. Where it cannot be worked out the
+  photo is not shown.
+- A program changes photos it was not given: `photos.edit` takes ids in its
+  scope only, never Hidden or Trash.
+- A program spoils many photos: each edit can be undone, and each thousand
+  edited in one sitting is asked about, as originals are.
+- Numbers made to break the sums (not a number, lines of no length, all lines
+  through one point): refused before anything is drawn.
+
+**Done when** the preview and the export agree for every tool and for all of them
+together; made-up buildings of a known lean are corrected to within 0.2
+degrees by guide lines and 0.5 by Auto; a photo with no clear lines is left
+alone; and an agent straightens a photo from the CLI alone, by looking at it,
+drawing guides, looking at the preview and saving.
+
 ## Sharing
 
 All three in version one:
@@ -929,6 +1015,8 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
 | Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
 | Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
+| Auto straighten, perspective and guide lines (Editing, Crop) | Crop, quarter turns, mirror and straightening by hand. | Spec agreed, not built |
+| Agents edit photos (the Photos API) | A program can list, get, import and export, not edit. | Spec agreed for Crop, not built |
 | iPhone | Nothing. | Later (Open) |
 
 ## Kept on this device
