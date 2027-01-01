@@ -13,7 +13,8 @@ import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden, linkable, copyLink } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { linkable, copyLink } from "./linked.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is

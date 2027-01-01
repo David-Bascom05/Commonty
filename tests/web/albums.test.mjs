@@ -20,8 +20,8 @@ const stands = {
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
     export const month = async (view, m) => globalThis.page.months[m] ?? [];
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
-    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;
-    export const linkable = (then) => { globalThis.page.heard = then; return Boolean(globalThis.page.links); }; export const copyLink = (from) => globalThis.page.linked.push(from);`,
+    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "photos/linked.js": `export const linkable = (then) => { globalThis.page.heard = then; return Boolean(globalThis.page.links); }; export const copyLink = (from) => globalThis.page.linked.push(from);`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,

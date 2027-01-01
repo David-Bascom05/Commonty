@@ -50,7 +50,6 @@ crate::photos: impl Drop for Sending<'_>
 crate::photos: impl OfSitting for HiddenUntil
 crate::photos: impl OfSitting for Keys
 crate::photos: impl OfSitting for Open
-crate::photos: impl OfSitting for Read
 crate::photos: impl PhotosExt for Device
 crate::photos: impl Store<'_>
 crate::photos: impl<'a> Sending<'a>
@@ -281,6 +280,7 @@ crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, pho
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_view(&self, phone: &dyn Phone) -> Result<Value, String>
 crate::photos_phone: pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
+crate::photos_reading: impl OfSitting for Read
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query

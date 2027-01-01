@@ -12,7 +12,7 @@ import { el, icon } from "../../kit/dom.js";
 import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { section } from "../appsettings.js";
-import { invoke, go, fail, toast, when, size, status, take } from "../../app.js";
+import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -25,7 +25,7 @@ import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { librarySelect, addShared } from "./pick.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
-import { linkPopup, linksWith, offered } from "../../shared/links.js";
+import { linkable, linked, copyLink } from "./linked.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
@@ -991,16 +991,6 @@ const sharedViews = new Map();
 // each space's family library, by the space's id
 const libraries = new Map();
 
-// whether a link made now would open (shared/links.js), as last heard; `then`
-// is told when it is another answer, and which
-let linking = false;
-export function linkable(then) {
-  linksWith({ invoke, fail, size, when, go });
-  offered().then(({ on }) => { if (on !== linking) { linking = on; then?.(on); } });
-  return linking;
-}
-export const copyLink = (from) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("photos", from); };
-
 // One shared album: its photos, who sees it, adding and taking out photos.
 // Shown at once from what this device kept, read again behind.
 export const photoShared = {
@@ -1059,7 +1049,7 @@ export const photoShared = {
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
         // a space's library is no album of anyone's: no link to it, and its people are managed in Settings
-        v?.canManage && !space && entries.length && !selecting && linking ? act("Copy link", () => copyLink([`shared/${album}`])) : null,
+        v?.canManage && !space && entries.length && !selecting && linked() ? act("Copy link", () => copyLink([`shared/${album}`])) : null,
         v?.canManage && !space && !selecting ? asks : null,
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }

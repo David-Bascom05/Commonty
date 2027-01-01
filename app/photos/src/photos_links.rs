@@ -3,8 +3,9 @@
 //! never where it was taken. The library's own files and keys stay here. An
 //! album shared in an organisation has a link from whoever manages it: they
 //! already say who sees it.
-use crate::photos::{edited_name, library_now, library_of, whole_edit, Store};
+use crate::photos::{edited_name, library_of, whole_edit, Store};
 use crate::photos_albums::PhotosAlbumsExt;
+use crate::photos_reading::library_now;
 use commonty_app_device::device::Device;
 use commonty_app_device::links::{From, Made, Want};
 use commonty_photos_core::index::civil;
