@@ -29,8 +29,9 @@ pub struct Style<'a> {
     pub curve: f32,
 }
 
+/// A piece of an outline, in pixels
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Step { To(f32, f32), Line(f32, f32), Quad(f32, f32, f32, f32), Cubic(f32, f32, f32, f32, f32, f32), Close }
+pub enum Step { To(f32, f32), Line(f32, f32), Quad(f32, f32, f32, f32), Cubic(f32, f32, f32, f32, f32, f32), Close }
 
 /// Words in their place, ready to be drawn
 #[derive(Clone, Debug, Default)]
@@ -104,7 +105,8 @@ impl Pen<'_> {
 }
 
 impl Step {
-    pub(crate) fn map(self, f: impl Fn(f32, f32) -> (f32, f32)) -> Step {
+    /// The same with every place moved by `f`
+    pub fn map(self, f: impl Fn(f32, f32) -> (f32, f32)) -> Step {
         match self {
             Step::To(x, y) => { let p = f(x, y); Step::To(p.0, p.1) }
             Step::Line(x, y) => { let p = f(x, y); Step::Line(p.0, p.1) }

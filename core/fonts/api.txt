@@ -24,10 +24,19 @@ crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub
 crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub top: i32
 crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub width: u32
 crate::draw: pub fn draw(laid: &Laid, ink: &Ink, degrees: f32) -> Result<Drawn, String>
+crate::draw: pub fn fill(steps: &[Step], w: usize, h: usize) -> Vec<f32>
+crate::draw: pub fn grown(cover: &[f32], w: usize, h: usize, r: f32) -> Vec<f32>
+crate::draw: pub fn soft(a: &mut[f32], w: usize, h: usize, sigma: f32)
 crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align
 crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Left
 crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Middle
 crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Right
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Close
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Cubic(f32, f32, f32, f32, f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Line(f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Quad(f32, f32, f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: To(f32, f32)
 crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid
 crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub height: f32
 crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub instead: Option<&'static str>
@@ -45,6 +54,7 @@ crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub weigh
 crate::lay: impl OutlineBuilder for Pen<'_>
 crate::lay: impl Pen<'_>
 crate::lay: impl Step
+crate::lay: impl Step :: pub fn map(self, f: impl Fn(f32, f32) -> (f32, f32)) -> Step
 crate::lay: pub const MOST: usize
 crate::lay: pub fn lay(text: &str, style: &Style, shelf: &dyn Shelf) -> Result<Laid, String>
 crate::list: #[derive(Clone, Copy, Debug)] pub enum Where

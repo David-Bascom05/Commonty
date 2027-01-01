@@ -8,8 +8,8 @@ mod draw;
 mod lay;
 mod list;
 mod own;
-pub use draw::{draw, Drawn, Ink};
-pub use lay::{lay, Align, Laid, Style};
+pub use draw::{draw, fill, grown, soft, Drawn, Ink};
+pub use lay::{lay, Align, Laid, Step, Style, MOST};
 pub use list::{family, families, Family, File, Kind, Script, Where, PUBLIC_SANS, RELEASE};
 pub use own::{check, Own, OWN_MOST};
 

@@ -30,7 +30,8 @@ pub struct Drawn {
     pub rgba: Vec<u8>,
 }
 
-fn fill(steps: &[Step], w: usize, h: usize) -> Vec<f32> {
+/// How covered each pixel of a picture `w` by `h` is by the shape `steps` go round
+pub fn fill(steps: &[Step], w: usize, h: usize) -> Vec<f32> {
     let mut r = Rasterizer::new(w, h);
     let (mut at, mut start) = (point(0.0, 0.0), point(0.0, 0.0));
     let close = |r: &mut Rasterizer, at: Point, start: Point| if at != start { r.draw_line(at, start) };
@@ -64,9 +65,10 @@ fn round(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Step> {
 /// How covered each pixel within `r` of what `cover` covers is: the square of
 /// the distance to the nearest covered pixel, by rows then columns
 /// (Felzenszwalb and Huttenlocher, Distance Transforms of Sampled Functions)
-pub(crate) fn grown(cover: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
+pub fn grown(cover: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
     const FAR: f32 = 1e12;
-    let mut d: Vec<f32> = cover.iter().map(|&c| if c > 0.0 { let e = 1.0 - c; e * e } else { FAR }).collect();
+    // (less than a shade is the sums' own error, not ink)
+    let mut d: Vec<f32> = cover.iter().map(|&c| if c > 0.004 { let e = 1.0 - c; e * e } else { FAR }).collect();
     let most = w.max(h);
     let (mut f, mut v, mut z) = (vec![0.0f32; most], vec![0usize; most], vec![0.0f32; most + 1]);
     let mut line = |d: &mut [f32], from: usize, step: usize, n: usize| {
@@ -97,7 +99,7 @@ pub(crate) fn grown(cover: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
 }
 
 /// Softened by three passes of a box, near enough to a Gaussian of `sigma`
-pub(crate) fn soft(a: &mut [f32], w: usize, h: usize, sigma: f32) {
+pub fn soft(a: &mut [f32], w: usize, h: usize, sigma: f32) {
     let r = ((sigma * sigma * 4.0 + 1.0).sqrt() / 2.0 - 0.5).round() as usize;
     if r == 0 { return; }
     let mut was = vec![0.0f32; w.max(h)];

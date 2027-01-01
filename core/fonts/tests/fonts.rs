@@ -196,3 +196,17 @@ fn what_each_font_draws_is_what_the_window_was_held_to() {
     if std::env::var_os("FONTS_WRITE").is_some() { std::fs::write(at, &now).unwrap(); }
     assert!(now == std::fs::read_to_string(at).unwrap(), "the fonts are drawn otherwise: look at it, and hold the window to it again");
 }
+
+// an outline follows the letters: the corners of their box stay empty
+#[test]
+fn an_outline_follows_the_letters() {
+    for (text, font) in [("A   A", "anton"), ("o", "inter")] {
+        let laid = lay(text, &Style { font, weight: 400, size: 120.0, align: Align::Middle, line: 1.2, spacing: 0.0, curve: 0.0 }, &Bare).unwrap();
+        for degrees in [0.0, -5.0] {
+            let d = draw(&laid, &Ink { color: [0, 0, 0, 255], outline: Some(([255, 0, 0, 255], 5.0)), ..Ink::default() }, degrees).unwrap();
+            let ink = d.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+            assert!(ink * 4 < d.rgba.len() / 4 * 3, "{text} {degrees}: {ink} of {}", d.rgba.len() / 4);
+            assert_eq!(d.rgba[3], 0);
+        }
+    }
+}
