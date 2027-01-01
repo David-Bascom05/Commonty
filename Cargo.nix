@@ -12860,7 +12860,7 @@ rec {
             packageId = "objc2-image-io";
             usesDefaultFeatures = false;
             target = { target, features }: (("macos" == target."os" or null) || ("ios" == target."os" or null));
-            features = [ "std" "CGImageSource" "objc2-core-graphics" ];
+            features = [ "std" "CGImageDestination" "CGImageSource" "objc2-core-graphics" ];
           }
           {
             name = "png";
@@ -34388,7 +34388,7 @@ rec {
           "objc2-core-graphics" = [ "dep:objc2-core-graphics" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "CGImageSource" "alloc" "objc2-core-graphics" "std" ];
+        resolvedDefaultFeatures = [ "CGImageDestination" "CGImageSource" "alloc" "objc2-core-graphics" "std" ];
       };
       "objc2-io-surface" = rec {
         crateName = "objc2-io-surface";

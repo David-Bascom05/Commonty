@@ -160,7 +160,7 @@ system is asked, and after; 60 seconds and 256 MB of stream for ffmpeg.
 
 Tests: in `heic.rs` and `system/linux.rs`, with files of libheif.
 Open: Windows, macOS and Android are compiled, and were not run. See-through parts are
-not read on Linux and Windows. Writing HEIC, which macOS can do.
+not read on Linux and Windows.
 
 ## In the editor
 
@@ -228,7 +228,10 @@ JPEG, PNG, TIFF (16 bits) or AVIF, its longer side no more than asked. Programs 
 - A JPEG says when the photo was taken. PNG, TIFF and AVIF do not yet, and none says
   where: who passes a copy on does not pass on a place without knowing.
 
-HEIC is not written yet, which macOS could do.
+- HEIC is written on macOS and iOS, by ImageIO, with the same profile (`system/apple.rs`).
+  Elsewhere asking for it is an error that names AVIF. Linux has no encoder that needs no
+  licence (HEIC, above); Android's own is for Java alone; Windows has one only with
+  Microsoft's HEVC extension on some computers, which is not built.
 
 ## HDR on a screen
 

@@ -239,3 +239,17 @@ fn an_avif_written_is_read_in_its_space() {
         assert!(p.size() == (w, h) && near(at(&p.light(), 0, 0), [0.5; 3], 0.02), "{w} by {h}");
     }
 }
+
+// One colour fading into another, in the widest of a Mac's own spaces
+#[test]
+fn heic_is_written_where_the_system_does_it_and_refused_in_words_elsewhere() {
+    let (w, h) = (120u32, 80u32);
+    let pixels = (0..w * h).flat_map(|i| { let x = (i % w) as f32 / w as f32; [0.2 + 0.4 * x, 0.3, 0.6 - 0.4 * x] }).collect();
+    let light = Light { width: w, height: h, pixels };
+    let made = write(&light, Space::DisplayP3, Format::Heic(90));
+    if !commonty_photos_types::WRITES_HEIC { assert!(made.unwrap_err().contains("AVIF")); return; }
+    let back = open(&made.unwrap()).unwrap();
+    assert_eq!((back.size(), back.space()), ((w, h), Space::DisplayP3));
+    let far = back.light().pixels.iter().zip(&light.pixels).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(far < 0.05, "{far}");
+}

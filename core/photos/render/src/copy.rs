@@ -23,6 +23,7 @@ pub fn format(word: &str) -> Option<(Format, &'static str)> {
         "png" => (Format::Png, "png"),
         "tiff" | "tif" => (Format::Tiff, "tif"),
         "avif" => (Format::Avif(80), "avif"),
+        "heic" => (Format::Heic(85), "heic"),
         _ => return None,
     })
 }

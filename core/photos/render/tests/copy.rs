@@ -14,7 +14,10 @@ fn each_format_is_what_it_says_and_no_larger_than_asked() {
         assert_eq!((sniff(&f), open(&f).unwrap().size()), (kind, (200, 150)), "{word}");
         assert_eq!(open(&copy(&p, None, &Copy { side: Some(9000), ..as_a(word) }).unwrap()).unwrap().size(), (400, 300));
     }
-    assert!(format("heic").is_none() && format("").is_none());
+    assert!(format("bmp").is_none() && format("").is_none());
+    // only where the system writes it, and said in words elsewhere
+    let heic = copy(&commonty_photos_render::sample(120, 80, 40), None, &Copy { format: format("heic").unwrap().0, side: None, developed: false });
+    assert!(heic.is_ok() || heic.unwrap_err().contains("AVIF"));
 }
 
 // a green no screen of sRGB has, and steps finer than 8 bits
