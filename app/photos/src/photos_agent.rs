@@ -173,7 +173,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
     };
     let words = text.map(|t| t.to_lowercase());
     let mut out: Vec<Item> = lib.library().items.values()
-        .filter(|i| !i.hidden && i.trashed.is_none())
+        .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| !favourites || i.favourite)
@@ -339,7 +339,7 @@ impl PhotosAgentExt for Device {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }
                 for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
+                    lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
             }
