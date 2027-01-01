@@ -540,6 +540,8 @@ impl Photos {
 
     /// Entries, albums and packs the last refresh could not read
     pub fn unread(&self) -> usize { self.unread }
+    /// Whether any of the library was ever read on this device.
+    pub fn was_read(&self) -> bool { !self.stamps.is_empty() }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.

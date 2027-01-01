@@ -112,7 +112,11 @@ pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8
         if let Ok(b) = p.range(offset, len) { return Ok(b); }
         changed(&device.dir, name);
     }
-    let plan = device.with_client(|c| Ok(c.plan(name).ok()))?;
+    // by the read copy, so a sync that has the client is not waited for
+    let plan = match device.read_copy().ok().and_then(|c| c.plan(name).ok()) {
+        Some(p) => Some(p),
+        None => device.with_client(|c| Ok(c.plan(name).ok()))?,
+    };
     if let Some(p) = plan {
         if PREFIXES.iter().any(|x| name.starts_with(x)) {
             let epoch = device.session();

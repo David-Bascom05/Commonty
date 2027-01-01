@@ -296,6 +296,60 @@ pub fn read_again(device: &Device) {
     }
 }
 
+// The library's files as the read copy lists them, the small ones fetched
+// side by side before the library is held; writes go as `Store`'s
+struct FirstRead<'a> { store: Store<'a>, view: Arc<commonty_storage::client::Client>, got: std::collections::BTreeMap<String, Vec<u8>> }
+
+impl Blobs for FirstRead<'_> {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        match self.got.get(name) { Some(b) => Ok(b.clone()), None => self.view.get(name).map_err(|e| e.to_string()) }
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.store.put(name, bytes) }
+    fn delete(&self, name: &str) -> Result<(), String> { self.store.delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.store.update(name, join, change) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Ok(listed(&self.view, prefix)) }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { self.store.put_reader(name, r) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.store.get_range(name, offset, len) }
+    fn age(&self) -> Option<i64> { self.store.age() }
+}
+
+fn listed(c: &commonty_storage::client::Client, prefix: &str) -> Vec<(String, String)> {
+    c.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()
+}
+
+/// A library this device never read whole (a phone just added) is read when
+/// Photos is opened: no sync is waited for. An error while the list of files
+/// has not come yet or a box did not answer: the page asks again.
+fn first_read(device: &Device, p: &RwLock<Photos>) -> Result<(), String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let whole = || { let l = p.read().unwrap_or_else(|e| e.into_inner()); l.was_read() && l.unread() == 0 };
+    if whole() { return Ok(()); }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if whole() { return Ok(()); }
+    let view = device.read_copy()?;
+    let mut names: Vec<String> = ["photos/e/", "photos/a/"].iter().flat_map(|x| listed(&view, x)).map(|(n, _)| n).collect();
+    if names.is_empty() {
+        return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(()) };
+    }
+    let all = names.len();
+    names.push("photos/settings".into());
+    let (next, got) = (std::sync::atomic::AtomicUsize::new(0), Mutex::new(std::collections::BTreeMap::new()));
+    std::thread::scope(|sc| for _ in 0..8 {
+        sc.spawn(|| while let Some(n) = names.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+            if let Ok(b) = view.get(n) { got.lock().unwrap_or_else(|e| e.into_inner()).insert(n.clone(), b); }
+        });
+    });
+    let got = got.into_inner().unwrap_or_else(|e| e.into_inner());
+    // no box answered: not asked again one by one
+    if got.is_empty() { return Err("no box answered yet".into()); }
+    let b = FirstRead { store: Store(device), view, got };
+    let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+    lib.refresh(&b)?;
+    eprintln!("photos: read for the first time here, {all} files, {} not read", lib.unread());
+    if !lib.was_read() { return Err("not read yet".into()); }
+    Ok(())
+}
+
 fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
@@ -317,10 +371,10 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let (key, fp_key) = match ready {
         Some(k) => k,
         None => {
-            let (device_key, fp) = device.with_client(|c| {
-                let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-                Ok((c.device_key(), zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data))))
-            })?;
+            // the read copy, so a sync that has the client is not waited for
+            let c = device.read_copy()?;
+            let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+            let (device_key, fp) = (c.device_key(), zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data)));
             (cache_key(&dir, device_key.as_ref())?, fp)
         }
     };
@@ -595,6 +649,7 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
+        if what == "open" { first_read(self, &p)?; }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
