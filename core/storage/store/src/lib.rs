@@ -20,6 +20,7 @@ pub mod dropped;
 pub mod erasure;
 pub mod folder;
 pub mod health;
+pub mod held;
 pub mod homes;
 pub mod inbox;
 pub mod keeps;
