@@ -380,7 +380,7 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Changes, prints: "The photo's new edit: `edit`, its number and what was set, as JSON. With `--preview`, what would be set, on standard error.",
     },
     Command {
-        group: "photos", verb: "date", usage: "<id>... [--at <date> | --about <year> | --first <date> | --shift <time> | --zone <zone> | --file | --right] [--preview]", note: "(the file is never changed)", about: "Corrects when photos were taken, at most 1,000 at a time.",
+        group: "photos", verb: "date", usage: "<id>... [--at <date> | --about <year> | --first <date> | --shift <time> | --zone <zone> | --file | --right] [--preview] | --undo <number>", note: "(the file is never changed)", about: "Corrects when photos were taken, at most 1,000 at a time.",
         opts: &[
             opt("at", "<date>", "All were taken then, as sure as you are: `14 June 1974 15:30`, `June 1974`, `summer 1974`, `1974` or `1970s`. With `--zone`, by that clock."),
             opt("about", "<year>", "All were taken about that year."),
