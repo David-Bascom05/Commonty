@@ -147,7 +147,7 @@
 .ph-album .name { font-weight: 600; }
 .ph-album .meta { font-size: 13px; color: var(--ink-4); }
 .ph-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
-/* Import, Backup and Trash: the window's whole width and height, cards in
+/* Import and Settings: the window's whole width and height, cards in
    columns, the wide one taking what height is left */
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
@@ -155,7 +155,7 @@
 .ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
-/* Backup and Trash is higher than a low window: one page that scrolls */
+/* Settings is higher than a low window: one page that scrolls */
 .ph-page.ph-full.ph-grows { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
 .ph-grows .ph-main { height: auto; }
 .ph-cards.backup { grid-template-rows: 1fr auto; }
@@ -164,6 +164,8 @@
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
+.ph-switches { display: flex; flex-direction: column; gap: 14px; }
+.ph-switches .part { padding-left: 24px; }
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */

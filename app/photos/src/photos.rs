@@ -997,6 +997,7 @@ impl PhotosExt for Device {
             let seen = commonty_photos_render::Looked::new((item.width, item.height), || lib.image(&b, Size::Screen, &i, shown));
             return crate::photos_crop::crop(action, &seen);
         }
+        if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {
