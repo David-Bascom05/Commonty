@@ -135,7 +135,7 @@ pub(crate) fn wait(d: &Device) {
 }
 
 /// Nothing is said by itself on this device: a test asks for each round
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn hold(d: &Device) { d.this_sitting().unwrap().memory(|w: &mut Waiting| w.0 = true).unwrap(); }
 
 /// The window's requests: an album was looked at, and its switch
