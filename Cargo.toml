@@ -125,6 +125,7 @@ members = [
     "app/core",
     "app/backup",
     "app/keystore",
+    "app/ios",
     "app/authn",
     "app/device",
     "app/org",

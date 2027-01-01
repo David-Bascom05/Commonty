@@ -1,6 +1,6 @@
 //! Where the device's key is kept (docs/design/app.md): the TPM on Linux and
-//! Windows, the login keychain on Mac, the Android keystore; a PIN-sealed
-//! file where none of those can be had. Each store keeps small secrets by
+//! Windows, the login keychain on Mac, the Android keystore, an iPhone's
+//! Secure Enclave; a PIN-sealed file where none of those can be had. Each store keeps small secrets by
 //! name; what it hands back is wiped when dropped
 use std::fmt;
 use std::fs;
@@ -32,6 +32,8 @@ pub use macos::KeychainStore;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::{kept_in, AndroidStore};
+#[cfg(any(target_os = "ios", test))]
+mod enclave;
 
 pub type Secret = Zeroizing<Vec<u8>>;
 
@@ -204,7 +206,6 @@ pub(crate) fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
 fn by_id(id: &str, keys: &Path) -> Option<Box<dyn KeyStore>> {
     let _ = keys;
     match id {
-        "file" => Some(Box::new(FileStore::new(keys.to_path_buf()))),
         #[cfg(target_os = "linux")]
         "tpm" => Some(Box::new(TpmStore::open(keys.to_path_buf())?)),
         #[cfg(target_os = "linux")]
@@ -217,6 +218,11 @@ fn by_id(id: &str, keys: &Path) -> Option<Box<dyn KeyStore>> {
         "keychain" => Some(Box::new(KeychainStore)),
         #[cfg(target_os = "android")]
         "android" => Some(Box::new(AndroidStore::new(keys.to_path_buf()))),
+        #[cfg(target_os = "ios")]
+        "enclave" => Some(Box::new(enclave::EnclaveStore::with(keys.to_path_buf(), enclave::Phone))),
+        // a phone's key is in its Enclave or nowhere: never in a file under a PIN
+        #[cfg(not(target_os = "ios"))]
+        "file" => Some(Box::new(FileStore::new(keys.to_path_buf()))),
         _ => None,
     }
 }
@@ -230,6 +236,8 @@ pub const PREFERRED: &[&str] = if cfg!(target_os = "linux") {
     &["keychain"]
 } else if cfg!(target_os = "android") {
     &["android"]
+} else if cfg!(target_os = "ios") {
+    &["enclave"]
 } else {
     &["file"]
 };

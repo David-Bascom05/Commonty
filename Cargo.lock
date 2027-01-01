@@ -1763,6 +1763,7 @@ dependencies = [
  "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
+ "commonty-app-ios",
  "commonty-app-keystore",
  "commonty-buckets",
  "commonty-buckets-files",
@@ -1896,20 +1897,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-ios"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-app-keystore"
 version = "0.1.0"
 dependencies = [
  "argon2",
  "block2",
  "chacha20poly1305",
+ "commonty-app-ios",
  "getrandom 0.2.17",
+ "hkdf 0.12.4",
  "jni 0.21.1",
  "ndk-context",
  "objc2",
  "objc2-foundation",
  "objc2-local-authentication",
+ "p256 0.13.2",
  "secret-service",
  "security-framework",
+ "sha2 0.10.9",
  "tempfile",
  "tss-esapi",
  "windows",

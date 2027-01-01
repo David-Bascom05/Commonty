@@ -467,13 +467,13 @@ impl PeopleExt for Device {
 }
 
 fn scan() -> Result<Value, String> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let link = commonty_app_device::android::scan("Point the camera at your friend's code")?;
+        let link = commonty_app_device::phone::scan("Point the camera at your friend's code")?;
         Code::parse(&link).ok_or("That is not a friend's code.")?;
         Ok(json!({ "link": link }))
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         Err("no camera to read the code with here".into())
     }

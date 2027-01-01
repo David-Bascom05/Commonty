@@ -51,6 +51,10 @@ tempfile = { version = "3", optional = true }
 # crash reports' signal handlers (crash.rs), and what time it is here (second.rs)
 libc = "0.2"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# the camera, the passcode and the app on the screen, through Swift (ios.rs)
+commonty-app-ios = { path = "../ios" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # the phone's screens and services, through app/android's Kotlin (android.rs)
 jni = "0.21"

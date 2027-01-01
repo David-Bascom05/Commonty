@@ -62,7 +62,7 @@ dependency, (t) target-specific.
 | getrandom 0.2 / 0.3 / 0.4 | 16 crates; 0.4 in passwords | OS randomness; 0.4's `SysRng` is what rsa 0.10's key generation takes | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |
 | hex | 26 crates | hex encode/decode | **Keep** |
-| hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
+| hkdf 0.12 / 0.13 | accounts, feed, app-keystore (t iOS); 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
 | hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
 | image | photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
@@ -80,7 +80,7 @@ dependency, (t) target-specific.
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
 | opus 0.3 | music-play | libopus: decoding Opus files and small copies, encoding the small copy at import | **Keep**: approved by David for Music (2026-12-20); the reference codec. MIT/Apache-2.0, over `audiopus_sys` (ISC), which links the system's libopus through pkg-config (nixpkgs' `libopus`, `libopus-dev` in CI) and builds its bundled libopus (BSD-3-Clause) with CMake where there is none, as on Android's NDK. Chosen over 0.4, whose `opusic-sys` always builds its bundled copy |
-| p256 | feed, storage-net, ai-runtime | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
+| p256 | feed, storage-net, ai-runtime; 0.13 in app-keystore (t iOS) | ECDSA P-256, ECIES notify seal, TPM bindings; a secret sealed to an iPhone's Secure Enclave, which has P-256 keys alone | **Keep**: crypto; at 0.14 (crypto-bigint 0.7); the keystore's 0.13 was in the lock file already |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
 | qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |

@@ -635,12 +635,12 @@ fn may_not_use_network(d: &Device) -> bool {
     !d.settings().keep_mobile && on_mobile_data(d)
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn on_mobile_data(_: &Device) -> bool {
-    crate::android::on_mobile_data()
+    crate::phone::on_mobile_data()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn on_mobile_data(_d: &Device) -> bool {
     #[cfg(any(test, feature = "testing"))]
     return MOBILE.lock().unwrap().contains(&_d.dir);

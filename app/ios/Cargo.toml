@@ -1,0 +1,9 @@
+[package]
+name = "commonty-app-ios"
+description = "The iPhone's own parts, in Swift (Sources/), and the one door to them: the Secure Enclave, the person, the camera. Thin: what to do with an answer is decided in Rust, in the crates that ask. Empty on every other system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.90"
+
+[dependencies]

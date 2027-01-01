@@ -1305,8 +1305,8 @@ impl Device {
     fn sign_in_now(&self, way: &SignIn) -> Result<Step, String> {
         match way {
             SignIn::ScreenLock => {
-                #[cfg(target_os = "android")]
-                crate::android::lock_settings()?;
+                #[cfg(mobile)]
+                crate::phone::lock_settings()?;
                 return Ok(Step::default());
             }
             SignIn::Stop => {}

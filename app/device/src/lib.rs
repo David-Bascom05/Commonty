@@ -12,6 +12,13 @@ pub mod adding;
 pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
+#[cfg(target_os = "ios")]
+pub mod ios;
+/// The phone this is: what both kinds are asked by the same name
+#[cfg(target_os = "android")]
+pub use android as phone;
+#[cfg(target_os = "ios")]
+pub use ios as phone;
 pub mod apps;
 pub mod ask_pace;
 pub mod box_keys;

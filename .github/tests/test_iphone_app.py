@@ -40,6 +40,38 @@ class IphoneApp(unittest.TestCase):
             self.assertNotRegex(f, r"\.(mobileprovision|p12|cer|p8|xcodeproj/.*)$")
         self.assertEqual(re.findall(r'"--sign", "([^"]*)"', (ROOT / "app/ios/build.py").read_text()), ["-"])
 
+    def test_a_build_for_an_iphone_has_no_weaker_key(self):
+        swift = (ROOT / "app/ios/Sources/Enclave.swift").read_text()
+        whole = re.fullmatch(r"(.*)#if targetEnvironment\(simulator\)\n(.*)#else\n(.*)#endif\n(.*)", swift, re.S)
+        self.assertTrue(whole, "one choice, made when it is compiled")
+        before, simulated, phone, after = whole.groups()
+        self.assertIn("P256.KeyAgreement.PrivateKey()", simulated)
+        for part in (before, phone, after):
+            self.assertNotRegex(part, r"(?<!SecureEnclave\.)P256\.KeyAgreement\.PrivateKey|rawRepresentation: blob")
+        for rule in ("SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: rules)", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+                     ".userPresence", "SecureEnclave.isAvailable"):
+            self.assertIn(rule, phone)
+        # and no file under a PIN in the Enclave's place
+        store = (ROOT / "app/keystore/src/lib.rs").read_text()
+        self.assertIn('#[cfg(not(target_os = "ios"))]\n        "file" =>', store)
+        self.assertRegex(store, r'target_os = "ios"\) \{\n    &\["enclave"\]\n')
+
+    def test_nothing_is_kept_in_a_keychain(self):
+        # a keychain's items can go to iCloud's: the key's files stay in a folder no backup takes
+        for f in [*(ROOT / "app/ios").rglob("*.swift"), *(ROOT / "app/ios").rglob("*.rs"), ROOT / "app/keystore/src/enclave.rs"]:
+            self.assertNotRegex(f.read_text(), r"SecItem|kSecAttrSynchronizable|NSUbiquitous", f.name)
+        setup = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertLess(setup.index("ios::no_backup(&dir)?"), setup.index("Device::open(&dir)"), "before anything is kept")
+
+    def test_a_test_s_servers_are_named_to_a_simulator_alone(self):
+        text = (ROOT / "app/device/src/ios.rs").read_text()
+        self.assertEqual(text.count("COMMONTY_TEST_FLEET"), 1)
+        self.assertRegex(text, r'#\[cfg\(target_abi = "sim"\)\]\npub fn test_fleet\(\) -> Option<String> \{\n    let text = std::env::var\("COMMONTY_TEST_FLEET"\)')
+        self.assertRegex(text, r'#\[cfg\(not\(target_abi = "sim"\)\)\]\npub fn test_fleet\(\) -> Option<String> \{\n    None\n')
+
+    def test_both_builds_name_the_same_oldest_ios(self):
+        self.assertIn(f'const OLDEST: &str = "{build.OLDEST}";', (ROOT / "app/ios/build.rs").read_text())
+
     def test_the_newest_ios_there_is_and_a_phone_it_can_be(self):
         phone = lambda name, family="iPhone": {"name": name, "identifier": name, "productFamily": family}
         of = lambda version, phones, platform="iOS", available=True: {"version": version, "platform": platform, "isAvailable": available, "identifier": version, "supportedDeviceTypes": phones}
