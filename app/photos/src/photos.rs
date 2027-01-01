@@ -1093,6 +1093,8 @@ impl PhotosExt for Device {
                 drop(lib);
                 // (it is hidden all the same: the next pass drops it)
                 if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
+                // nor does the family library keep it (photos_giving.rs)
+                if what == "hide" && on { self.behind("photos", |s| crate::photos_giving::round(s.device())); }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {
