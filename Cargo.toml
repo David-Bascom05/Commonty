@@ -198,6 +198,8 @@ opt-level = 0
 opt-level = 0
 [profile.test.package.commonty-app-git]
 opt-level = 0
+[profile.test.package.commonty-app-ios]
+opt-level = 0
 [profile.test.package.commonty-app-keystore]
 opt-level = 0
 [profile.test.package.commonty-app-mail]

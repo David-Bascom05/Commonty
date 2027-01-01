@@ -50,6 +50,8 @@ WALKED = {
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
+    # the door to an iPhone's Swift, empty elsewhere: iphone.yml holds it
+    "commonty-app-ios": ["shell"],
     "commonty-app-backup": ["backups"],
 }
 
