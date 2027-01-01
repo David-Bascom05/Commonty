@@ -16,7 +16,7 @@ const mail = {
     asked.push(f);
     const from = paged && f.after ? Number(f.after) : 0, to = paged ? from + f.limit : mails.length;
     const page = mails.slice(from, to).filter((m) => !f.text || m === mails.at(-1));
-    return { protectionWarning: null, entries: page.map((m) => ({ ...m })), unread: 1, addresses: ["sam"], labels: [], next: to < mails.length ? String(to) : null };
+    return { entries: page.map((m) => ({ ...m })), unread: 1, addresses: ["sam"], labels: [], next: to < mails.length ? String(to) : null };
   },
   drafts: () => [{ id: "d1", to: "ann", subject: "Half a letter", at: 1_790_000_000, files: 0, versions: 1 }],
   open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),

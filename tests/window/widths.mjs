@@ -22,7 +22,7 @@ const APP = `(() => {
   const answers = {
     manage: (a) => (a.do === "tvs" ? { tvs: [{ id: "1", name: "Living room", albums: [] }] } : null),
     status: () => ({ setUp: true, unlocked: true, needsPin: false, keyStore: "the TPM", version: "1.0", username: "ann", mailDomain: "example.com", organisations: true,
-      signIn: ["recovery", "password", "securityKey", "nativePasskey"], developer: true, lockPreviews: true, homesShort: 0,
+      signIn: ["recovery", "password", "securityKey", "nativePasskey"], developer: true, lockPreviews: true,
       settings: { background: true, autostart: true, idleMinutes: 15, cacheMb: 200, crashReports: true, crashAlways: true, developer: true },
       apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords", "dictation", "translate"], uploads: { waiting: 0, error: null }, notOnBoxes: [],
       filesFolder: { path: "/home/ann/Commonty", mounted: true, problem: null },

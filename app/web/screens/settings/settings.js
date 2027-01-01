@@ -511,16 +511,6 @@ function storageTab() {
     }, 3000);
   };
   again();
-  const shared = status.sharedProtection;
-  const sharedOverdue = !shared || shared.checkedAt > Date.now() / 1000 || Date.now() / 1000 - shared.checkedAt > 2 * 86400;
-  const sharedPending = sharedOverdue || shared?.pending > 0;
-  const sharedRow = status.organisations && status.protects ? el("c-row", {
-    icon: "file", title: "Shared storage protection",
-    badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
-    badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
-    meta: sharedOverdue ? "Checked once your boxes answer." :
-      `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
-  }) : null;
   const lost = status.notOnBoxes ?? [];
   const one = lost.length === 1;
   const notOnBoxes = status.notOnBoxesUnknown ? el("c-row", {
@@ -530,13 +520,6 @@ function storageTab() {
     icon: "file", title: one ? "1 file is not on your boxes" : `${lost.length.toLocaleString()} files are not on your boxes`,
     badge: "Missing", badgeTone: "amber",
     meta: `${lost.slice(0, 20).join(", ")}${lost.length > 20 ? ` and ${(lost.length - 20).toLocaleString()} more` : ""}. Add ${one ? "it" : "them"} again if you still have ${one ? "it" : "them"}.`,
-  }) : null;
-  // said once, here, where a member can add a box
-  const homes = status.homesShort ? el("c-row", {
-    icon: "box", title: "Protection against losing a home", badge: "Best effort", badgeTone: "amber",
-    meta: status.homesShort === 1
-      ? "Your boxes are all in one home. Add boxes in two other homes to protect your files."
-      : "Your boxes are in two homes. Add a box in a third home to protect your files.",
   }) : null;
   const kept = status.unreadSaves;
   const unread = status.unreadSavesUnknown ? el("c-row", {
@@ -551,7 +534,7 @@ function storageTab() {
     section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread)),
     keptHere(section, rows, toggle),
     // about the account's boxes, not this device
-    notOnBoxes || homes || sharedRow ? section("Protection", rows(notOnBoxes, homes, sharedRow)) : null);
+    notOnBoxes ? section("Your boxes", rows(notOnBoxes)) : null);
 }
 
 function toggle(label, on, name) {

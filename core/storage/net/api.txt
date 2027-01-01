@@ -515,6 +515,8 @@ crate::listed: impl Listed :: pub fn has(&self, key: &Key) -> bool
 crate::listed: impl Listed :: pub fn heard(&self, text: &str, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn heard_from(&self, key: &Key)
 crate::listed: impl Listed :: pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>)
+crate::listed: impl Listed :: pub fn homes_line(&self, me: &Key) -> Option<&'static str>
+crate::listed: impl Listed :: pub fn homes_short(&self) -> Option<bool>
 crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed
 crate::listed: impl Listed :: pub fn missing(&self, me: &Key) -> Vec<Key>
 crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed

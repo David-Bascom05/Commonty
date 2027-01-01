@@ -910,7 +910,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                     tokio::spawn(relay(server.clone(), key.clone(), base));
                 }
                 let every = Duration::from_secs(cfg.repair_every.max(1));
+                let me = key.verifying_key().to_bytes();
                 for (s, (d, dcfg, repairer, state)) in disk_servers.into_iter().zip(repairers) {
+                    let homes = listed.clone();
                     tokio::spawn(async move {
                         loop {
                             // longer while the fleet is quiet (relay_budget.rs)
@@ -941,6 +943,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                                 eprintln!("repair (disk {d}): {}", describe(&report));
                                 // the box's report is disk 0's
                                 if d == 0 {
+                                    if let Some(line) = homes.homes_line(&me) {
+                                        eprintln!("{line}");
+                                    }
                                     let at = commonty_storage_net::wire::now();
                                     if let Err(e) = status::save_round(&dcfg, at, &report) {
                                         eprintln!("repair: status not written: {e}");

@@ -3615,11 +3615,16 @@ impl Client {
     }
 
     // The next flush commits recovery, whatever the last commit found
-    fn commit_again(&self) -> Result<(), Error> {
-        match self.dir.remove(self.dir.join(FLUSH_COMMITTED)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+    pub(crate) fn commit_again(&self) -> Result<(), Error> {
+        Ok(self.dir.remove_flushed(FLUSH_COMMITTED)?)
+    }
+
+    // Versions gone for good. The last commit still names them, so there is to
+    // be a new one: said first, as nothing else of this device changes by it
+    // and the boxes would keep them for as long as nothing is saved
+    pub(crate) fn forget_versions(&mut self, ids: &[VersionId]) -> Result<(), Error> {
+        self.commit_again()?;
+        self.change(|cat| cat.index.forget(ids))
     }
 
     // the opaque label for this owner's own name of a home (homes::label),
@@ -5583,7 +5588,7 @@ impl Client {
         }
         let n = gone.len();
         if n > 0 {
-            self.change(|cat| cat.index.forget(&gone))?;
+            self.forget_versions(&gone)?;
         }
         Ok(n)
     }
@@ -5605,7 +5610,7 @@ impl Client {
         if ids.is_empty() {
             return Err(Error::NotFound(name.to_string()));
         }
-        self.change(|cat| cat.index.forget(&ids))?;
+        self.forget_versions(&ids)?;
         self.purged_alone();
         Ok(ids.len())
     }

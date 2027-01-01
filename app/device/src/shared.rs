@@ -709,10 +709,6 @@ impl Device {
         self.shared_outbox()?;
         match failed.into_values().next() { Some(error) => Err(error), None => Ok(()) }
     }
-
-    pub(crate) fn shared_protection_status(&self)->Option<commonty_app_core::commands::SharedProtection>{
-        read_limited(&self.dir.join("shared/protection.json"),1024*1024).ok().and_then(|bytes|serde_json::from_slice(&bytes).ok())
-    }
 }
 
 impl Device {

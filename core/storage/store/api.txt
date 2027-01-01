@@ -1124,7 +1124,6 @@ crate::client::recovery_client: impl AuxiliaryManifest
 crate::client::recovery_client: impl Client
 crate::client::recovery_client: impl Client :: pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error>
 crate::client::recovery_client: impl Client :: pub fn holds_safely(&self) -> bool
-crate::client::recovery_client: impl Client :: pub fn homes_short(&self) -> Option<usize>
 crate::client::recovery_client: impl Client :: pub fn pin_recovery_home(&mut self, box_name: &str, region: &str, home: &str) -> Result<(), Error>
 crate::client::recovery_client: impl Client :: pub fn pinned_recovery_locations(&self) -> Result<BTreeMap<u64, (u64, u64)>, Error>
 crate::client::recovery_client: impl Client :: pub fn protection_established(&self) -> bool

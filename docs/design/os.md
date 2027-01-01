@@ -188,6 +188,13 @@ of whose entries check out names none. A fetch that fails changes nothing: after
 a day without a list the report says that the list of boxes could not be
 fetched, a check of its own that never stops a rollout.
 
+Where home-loss protection is on and the fleet's boxes are in fewer than three
+homes seen from outside, one box says so, the first of the signed list by key:
+its owner is mailed once, each day again with the other reminders, and once
+when there are enough. The mail and the service learn that there are too few,
+never which boxes share a home. It stops no rollout, and members are told
+nothing.
+
 A box with a battery and no mains or USB-C supply online says it runs on the
 battery, within moments of the change (a udev event). After two minutes of it
 the box's owner is mailed, once, and once when the mains has been back two

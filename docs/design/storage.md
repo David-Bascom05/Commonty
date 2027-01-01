@@ -37,9 +37,11 @@ failure and trust assumptions in the retention protocol and implementation statu
 - Prefer spreading homes across geographic regions when possible. Surviving
   the loss of an entire region is not a requirement.
 - A small fleet may start and operate at best effort, including one member
-  in one home. Saves, reads and testing remain available, with a persistent
-  warning that home-loss protection is unmet. Membership count is not the
-  threshold: capacity and its distribution across homes are.
+  in one home. Saves, reads and testing remain available. The fleet's owner
+  is told by mail that home-loss protection is unmet, when it becomes so and
+  once a day while it is, with the boxes' other alerts (os.md, Alerts).
+  Members are told nothing: they cannot change it. Membership count is not
+  the threshold: capacity and its distribution across homes are.
 - When sufficient distributed capacity becomes available, automatically
   protect existing data and verify that the pieces and recovery metadata
   satisfy the rule. The guarantee begins after that work completes, not
