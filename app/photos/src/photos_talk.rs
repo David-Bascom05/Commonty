@@ -82,6 +82,12 @@ pub(crate) fn change<T: Default + Serialize + for<'a> Deserialize<'a>, R>(d: &De
     Ok(r)
 }
 
+// a comment's time: in milliseconds, so that two written in one second keep
+// their order
+fn millis() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
+}
+
 type Waits = BTreeMap<String, Vec<Act>>;
 
 /// What the album says now, read while it is open (photos_albums.rs,
@@ -216,7 +222,7 @@ fn does(d: &Device, album: &str, on: &str, action: &Value) -> Result<(), String>
         let t = talk::talk(&known.kept, &me, waits, i64::MAX);
         let who = hex::encode(me);
         // after what it changes, by a clock that is behind too
-        let now = now() as i64;
+        let now = millis();
         let mine = || t.lines.iter().find(|l| l.by == who && l.id == id).ok_or("this comment is not yours, or is gone");
         let act = match action["act"].as_str().unwrap_or_default() {
             "like" => {
@@ -227,7 +233,9 @@ fn does(d: &Device, album: &str, on: &str, action: &Value) -> Result<(), String>
             "say" => {
                 let mut id = [0u8; 16];
                 getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
-                Act::Say { id: hex::encode(id), on: on.into(), text: text()?, at: now }
+                // after what its writer sees there, by a clock that is behind too
+                let last = t.lines.iter().filter(|l| l.on == on && l.at <= now).map(|l| l.at).max().unwrap_or(0);
+                Act::Say { id: hex::encode(id), on: on.into(), text: text()?, at: now.max(last + 1) }
             }
             "change" => { let was = mine()?.last; Act::Change { id: id.clone(), text: text()?, at: now.max(was.saturating_add(1)) } }
             "back" => { mine()?; Act::Back { id: id.clone() } }
@@ -264,14 +272,14 @@ fn view(d: &Device, album: &str, on: &str) -> Result<Value, String> {
     let waits = load::<Waits>(d, WAITS)?.remove(album).unwrap_or_default();
     let me = d.account_key()?;
     let who = hex::encode(me);
-    let t = talk::talk(&known.kept, &me, &waits, now() as i64);
+    let t = talk::talk(&known.kept, &me, &waits, millis());
     let called = |k: &String| if *k == who { "You".to_string() } else { known.names.get(k).cloned().unwrap_or_else(|| k[..8].to_string()) };
     let likes = t.likes.get(on);
     let mut names: Vec<(i64, String)> = likes.into_iter().flatten().map(|(k, at)| (*at, called(k))).collect();
     names.sort();
     let lines: Vec<Value> = t.lines.iter().filter(|l| l.on == on).map(|l| {
         let mine = l.by == who;
-        json!({ "id": l.id, "by": l.by, "name": called(&l.by), "text": l.text, "at": l.at, "edited": l.edited, "mine": mine,
+        json!({ "id": l.id, "by": l.by, "name": called(&l.by), "text": l.text, "at": l.at / 1000, "edited": l.edited, "mine": mine,
             "remove": known.say && (mine || known.manage), "waiting": mine && waits.iter().any(|a| about(a, l)) })
     }).collect();
     let unsaid = known.unsaid;
@@ -284,7 +292,7 @@ fn view(d: &Device, album: &str, on: &str) -> Result<Value, String> {
 fn counts(d: &Device, album: &str) -> Result<Value, String> {
     let known: Known = load(d, &record(album))?;
     let waits = load::<Waits>(d, WAITS)?.remove(album).unwrap_or_default();
-    let t = talk::talk(&known.kept, &d.account_key()?, &waits, now() as i64);
+    let t = talk::talk(&known.kept, &d.account_key()?, &waits, millis());
     let mut all: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (on, l) in &t.likes { all.entry(on).or_default().0 = l.len(); }
     for l in &t.lines { all.entry(&l.on).or_default().1 += 1; }
