@@ -6,7 +6,7 @@
 #![cfg(target_os = "linux")]
 #[path = "support/house.rs"]
 mod house;
-use commonty_storage::{protection, Client};
+use commonty_storage::Client;
 use house::{attach, House};
 use std::path::{Path, PathBuf};
 
@@ -32,6 +32,7 @@ fn open(t: &Path, boxes: &[House], step: u64) -> Client {
     c
 }
 
+#[cfg(not(feature = "home-loss-protection"))]
 fn bytes(dir: &Path) -> u64 {
     std::fs::read_dir(dir).map_or(0, |d| d.map(|e| {
         let p = e.unwrap().path();
@@ -39,10 +40,10 @@ fn bytes(dir: &Path) -> u64 {
     }).sum())
 }
 
+#[cfg(feature = "home-loss-protection")]
 #[test]
 #[ignore = "step 1 of .github/storage/going_back.sh"]
 fn step_1_with_the_protection() {
-    assert!(protection::ON);
     let (t, boxes) = (at(), boxes(&at()));
     let (mut c, key) = Client::init(&t.join("laptop"), "laptop").unwrap();
     std::fs::write(t.join("key"), key).unwrap();
@@ -61,10 +62,10 @@ fn step_1_with_the_protection() {
     c.put("waiting", &data(40_000, 20)).unwrap();
 }
 
+#[cfg(not(feature = "home-loss-protection"))]
 #[test]
 #[ignore = "step 2 of .github/storage/going_back.sh"]
 fn step_2_without_it() {
-    assert!(!protection::ON);
     let (t, boxes) = (at(), boxes(&at()));
     let held: u64 = (0..3).map(|i| bytes(&t.join(format!("box{i}/.retained-v1")))).sum();
     let mut c = open(&t, &boxes, 1);
@@ -95,10 +96,10 @@ fn step_2_without_it() {
     assert!(after >= held, "{after} of {held} bytes held");
 }
 
+#[cfg(feature = "home-loss-protection")]
 #[test]
 #[ignore = "step 3 of .github/storage/going_back.sh"]
 fn step_3_with_it_again() {
-    assert!(protection::ON);
     let (t, boxes) = (at(), boxes(&at()));
     let mut c = open(&t, &boxes, 2);
     for (n, want) in [("f0", b"replaced".to_vec()), ("f2", b"replaced without it".to_vec()), ("f4", data(40_000, 4)), ("waiting", data(40_000, 20)), ("new", data(40_000, 30))] {
