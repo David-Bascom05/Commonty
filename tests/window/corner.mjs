@@ -11,6 +11,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { inflateSync } from "node:zlib";
+import { stacks } from "./crash.mjs";
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 
@@ -51,20 +52,21 @@ const ANSWER = 90000;
 // a headless browser on its DevTools pipe, with a profile of its own
 export async function browser(chromium) {
   const profile = await mkdtemp(join(tmpdir(), "corner-"));
+  const dumps = join(profile, "dumps");
   const child = spawn(chromium, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio", "--no-first-run",
     // a mouse, where the machine running this has none
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, BREAKPAD_DUMP_LOCATION: dumps } });
   // Chromium's own last words, said with any error it causes
   let said = [];
   child.stderr.setEncoding("utf8").on("data", (d) => { said = [...said, ...d.split("\n").filter(Boolean)].slice(-12); });
   const words = () => (said.length ? `; it said:\n  ${said.join("\n  ")}` : "");
   const waiting = new Map();
   let id = 0, rest = "", ended = null;
-  // a browser that crashed or stopped answering is an error at once, never a wait
+  // a browser that crashed says where (crash.mjs); that or no answer is an error at once, never a wait
   const end = (why) => { ended ??= why; for (const w of waiting.values()) w.fail(new Error(`${w.method}: ${why}`)); waiting.clear(); };
-  child.once("exit", (code, signal) => setTimeout(() => end(`Chromium ended (${signal ?? `exit ${code}`})${words()}`), 50));
+  child.once("exit", (code, signal) => setTimeout(() => end(`Chromium ended (${signal ?? `exit ${code}`})${words()}${signal ? `\n${stacks(dumps)}` : ""}`), 50));
   child.once("error", (e) => end(`Chromium did not start: ${e.message}`));
   child.stdio[3].on("error", (e) => setTimeout(() => end(`Chromium's pipe: ${e.message}${words()}`), 300));
   child.stdio[4].setEncoding("utf8").on("data", (d) => {

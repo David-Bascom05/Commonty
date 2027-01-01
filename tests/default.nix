@@ -91,20 +91,19 @@ let
   };
   # a check in a real Chromium, "$chromium" in its script. It has a font, and
   # is told plainly when Chromium finds none. Every such check is made with it
-  # (.github/tests/test_browser_checks.py)
+  # (.github/tests/test_browser_checks.py). One that fails shows where a browser
+  # it started crashed, if one did (tests/window/crash.mjs)
   inBrowser =
     name: tools: script:
     pkgs.runCommand name
       {
         nativeBuildInputs = [ pkgs.nodejs ] ++ tools;
         FONTCONFIG_FILE = fonts;
+        failureHook = "[ ! -d $TMPDIR/dumps ] || node ${./window}/crash.mjs $TMPDIR/dumps";
       }
       ''
-        export HOME=$TMPDIR chromium=${pkgs.chromium}/bin/chromium
-        mkdir font
-        cp ${./window/corner.mjs} font/corner.mjs
-        cp ${./window/font.mjs} font/font.mjs
-        node font/font.mjs "$chromium"
+        export HOME=$TMPDIR chromium=${pkgs.chromium}/bin/chromium BREAKPAD_DUMP_LOCATION=$TMPDIR/dumps
+        node ${./window}/font.mjs "$chromium"
         ${script}
       '';
   # a box of each architecture must at least evaluate, whichever machine
@@ -1037,7 +1036,14 @@ in
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
   monty-corner = inBrowser "monty-corner" [ ] ''
-    node ${./window/corner.mjs} ${../app/web} "$chromium" > log
+    node ${./window}/corner.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # a browser that crashes says where, in the window tests and in the ones run
+  # by a script (tests/window/crash-test.mjs)
+  crash-stack = inBrowser "crash-stack" [ ] ''
+    node ${./window}/crash-test.mjs "$chromium" > log
     cat log
     mv log $out
   '';
@@ -1065,6 +1071,7 @@ in
   previews-window = inBrowser "previews-window" [ ] ''
     mkdir -p window web
     cp ${./window/corner.mjs} window/corner.mjs
+    cp ${./window/crash.mjs} window/crash.mjs
     cp ${./window/previews.mjs} window/previews.mjs
     cp -r ${./web/preview} web/preview
     node window/previews.mjs ${../app/web} "$chromium" > log
