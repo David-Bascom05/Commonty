@@ -54,6 +54,7 @@ struct Opened {
     compared: Arc<crate::photos_compare::Compared>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
+    looks: Arc<crate::photos_similar::Looks>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -452,7 +453,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), glances: Arc::default(), looks: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -902,7 +903,7 @@ impl PhotosExt for Device {
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
         drop(lib);
-        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); }
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_similar::pass(self, &o.lib, &o.looks, || o.glances.quiet()); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -919,6 +920,7 @@ impl PhotosExt for Device {
         if what.starts_with("compare") {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
+        if what == "similar" { return Ok(crate::photos_similar::groups(&opened(self)?.looks, &p.read())); }
         if what == "refresh" {
             p.refresh(&b)?;
             return Ok(json!({ "ok": true }));

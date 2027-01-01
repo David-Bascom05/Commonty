@@ -43,6 +43,7 @@ pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_similar;
 pub mod photos_switches;
 pub mod photos_zoom;
 

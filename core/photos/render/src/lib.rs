@@ -177,6 +177,12 @@ pub fn grey(picture: &[u8], long: u32) -> Result<commonty_photos_core::alike::Gr
     Ok(commonty_photos_core::alike::Grey::new(w, h, img.into_raw()).ok_or("an empty picture")?.smaller(long as usize))
 }
 
+/// What is kept of a tile to tell its photo from others (similar.rs).
+pub fn look(tile: &[u8]) -> Option<commonty_photos_core::similar::Look> {
+    let img = decode(tile).ok()?.into_rgb8();
+    (img.width() == img.height()).then(|| commonty_photos_core::similar::Look::of(img.width() as usize, img.as_raw()))?
+}
+
 /// A glance: `GLANCE_SIDE` by `GLANCE_SIDE` colours, red, green and blue.
 pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize];
 

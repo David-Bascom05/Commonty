@@ -21,6 +21,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_similar
 crate: pub mod photos_switches
 crate: pub mod photos_zoom
 crate: pub mod prelude
@@ -196,6 +197,7 @@ crate::photos_glance: #[derive(Default)] pub struct Glances
 crate::photos_glance: impl Glances
 crate::photos_glance: impl Glances :: pub fn asked(&self)
 crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn quiet(&self)
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
 crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
@@ -295,6 +297,18 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_similar: #[derive(Default)] pub struct Looks
+crate::photos_similar: impl Looks
+crate::photos_similar: impl Looks :: pub fn forget(&self, l: &Locals) -> Result<(), String>
+crate::photos_similar: impl Looks :: pub fn found(&self, lib: &Photos) -> Found
+crate::photos_similar: impl Looks :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool, quiet: impl Fn()) -> Result<(), String>
+crate::photos_similar: impl similar::Seen for Seen<'_>
+crate::photos_similar: pub fn groups(looks: &Looks, lib: &Photos) -> Value
+crate::photos_similar: pub fn pass(device: &Device, lib: &Shared, looks: &Looks, quiet: impl Fn())
+crate::photos_similar: pub struct Found
+crate::photos_similar: pub struct Found :: pub copies: Vec<Copies>
+crate::photos_similar: pub struct Found :: pub left: usize
+crate::photos_similar: pub struct Found :: pub series: Vec<Series>
 crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
 crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
 crate::photos_switches: pub fn tidy(device: &Device)

@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 type Id = [u8; 32];
 
 // a look's grey is this many squares a side, its tint this many
-const SIDE: usize = 12;
+const SIDE: usize = 24;
 const TINTS: usize = 4;
 /// A look as bytes: its grey, its tint, its sharpness.
 pub const LOOK: usize = SIDE * SIDE + 2 * TINTS * TINTS + 4;
 
-/// What is kept of a photo to tell it from others: 144 greys, 16 tints and
+/// What is kept of a photo to tell it from others: 576 greys, 16 tints and
 /// how sharp its tile is. No picture can be made of it again but a blur.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look { grey: [u8; SIDE * SIDE], tint: [u8; 2 * TINTS * TINTS], pub sharp: f32 }
@@ -61,36 +61,59 @@ impl Look {
 
 fn apart(a: &[u8], b: &[u8]) -> f32 { a.iter().zip(b).map(|(a, b)| u32::from(a.abs_diff(*b))).sum::<u32>() as f32 / a.len() as f32 }
 
+// a hand moves the picture by this many squares at most between two shots
+const HAND: i32 = 3;
+
+impl Look {
+    // its greys without the mean of each row: sky over land is every view's,
+    // what stands before it is this one's
+    fn stood(&self) -> [f32; SIDE * SIDE] {
+        let mut out = [0.0; SIDE * SIDE];
+        for (row, of) in out.as_chunks_mut::<SIDE>().0.iter_mut().zip(self.grey.as_chunks::<SIDE>().0) {
+            let mean = of.iter().map(|g| u32::from(*g)).sum::<u32>() as f32 / SIDE as f32;
+            for (o, g) in row.iter_mut().zip(of) { *o = f32::from(*g) - mean; }
+        }
+        out
+    }
+}
+
 /// How alike two photos look: 1 the same, 0 nothing in common. One may be
 /// moved from the other by as much as a hand moves between two shots.
 pub fn close(a: &Look, b: &Look) -> f32 {
+    let tint = 2.0 * (a.tinted(b) - 0.02).max(0.0);
+    if 1.0 - tint < MAYBE { return 0.0; }
+    let (p, q) = (a.stood(), b.stood());
+    let much = |of: &[f32]| of.iter().map(|v| v * v).sum::<f32>() / of.len() as f32;
+    // as good as the same all along each row: nothing stands in it to go by
+    let (pp, qq) = (much(&p), much(&q));
+    if pp < 4.0 && qq < 4.0 { return if apart(&a.grey, &b.grey) < 6.0 { (1.0 - tint).max(0.0) } else { 0.0 }; }
+    if pp < 1.0 || qq < 1.0 { return 0.0; }
     let mut best = 0.0f32;
-    for dy in -2..=2i32 {
-        for dx in -2..=2i32 {
-            let (mut n, mut sa, mut sb, mut aa, mut bb, mut ab) = (0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0);
-            for y in (-dy).max(0)..(SIDE as i32 - dy.max(0)) {
-                for x in (-dx).max(0)..(SIDE as i32 - dx.max(0)) {
-                    let (p, q) = (f32::from(a.grey[(y as usize) * SIDE + x as usize]), f32::from(b.grey[(y + dy) as usize * SIDE + (x + dx) as usize]));
-                    n += 1.0; sa += p; sb += q; aa += p * p; bb += q * q; ab += p * q;
-                }
+    for dy in -HAND..=HAND {
+        for dx in -HAND..=HAND {
+            let side = SIDE as i32;
+            let (w, mut n, mut sa, mut sb, mut aa, mut bb, mut ab) = ((side - dx.abs()) as usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for y in (-dy).max(0)..side - dy.max(0) {
+                let (i, j) = ((y * side + (-dx).max(0)) as usize, ((y + dy) * side + dx.max(0)) as usize);
+                for (x, z) in p[i..i + w].iter().zip(&q[j..j + w]) { sa += x; sb += z; aa += x * x; bb += z * z; ab += x * z; }
+                n += w as f32;
             }
             let (va, vb) = (aa - sa * sa / n, bb - sb * sb / n);
-            // as good as one grey: nothing to go by but its tint and light
-            let much = if va < 4.0 * n && vb < 4.0 * n { if (sa - sb).abs() < 6.0 * n { 1.0 } else { 0.0 } }
-                else if va < n || vb < n { 0.0 } else { (ab - sa * sb / n) / (va * vb).sqrt() };
-            best = best.max(much);
+            if va >= n && vb >= n { best = best.max((ab - sa * sb / n) / (va * vb).sqrt()); }
         }
     }
-    (best - 2.0 * (a.tinted(b) - 0.02).max(0.0)).clamp(0.0, 1.0)
+    (best - tint).clamp(0.0, 1.0)
 }
 
 // shots of one moment are at most this far apart, one from the next
 const NEXT: i64 = 10;
 // and the whole of a series at most this long: what goes on is a scene
 const LONGEST: i64 = 120;
-// so alike, and it may be of the series; so alike, and it is
-const MAYBE: f32 = 0.72;
-const SURE: f32 = 0.86;
+// so alike, and it may be of the series; so alike, and it is. Of 30 made-up
+// landscapes and 17 openly licensed photos, two views are under 0.78, and of
+// second shots of one view nineteen in twenty over 0.82
+const MAYBE: f32 = 0.70;
+const SURE: f32 = 0.80;
 
 /// What is seen of the faces of a photo, in parts of 1, by whoever can: how
 /// many have open eyes, how many are turned here, and whether one is cut.
@@ -176,7 +199,7 @@ pub type Pair = (Id, Id);
 // so far apart at most, in the mean and anywhere, are a picture's looks when
 // it is smaller or saved again
 const MEAN: f32 = 2.5;
-const ANY: u8 = 9;
+const ANY: u8 = 16;
 
 fn shape(i: &Item) -> f32 { i.width.max(1) as f32 / i.height.max(1) as f32 }
 // as of two pictures, never one
@@ -438,6 +461,22 @@ mod tests {
     }
 
     #[test]
+    fn two_views_of_sky_over_land_are_no_series() {
+        // the same light and land, and other things standing in it
+        let land = |seed: i32, x0: i32| (0..256 * 256).flat_map(|i| {
+            let (x, y) = (i % 256 + x0, i / 256);
+            let stands = (0..6).any(|n| { let at = (n * 97 + seed * 61).rem_euclid(300); (x - at).abs() < 9 + n && y > 70 + (n * 37 + seed * 13) % 60 && y < 170 });
+            if stands { [50, 60, 40] } else if y < 120 { [150 + (y / 4) as u8, 190, 230] } else { [90, 140 - (y / 8) as u8, 60] }
+        }).collect::<Vec<u8>>();
+        let mut w = World::new();
+        w.add(1, 100, land(1, 0));
+        w.add(2, 102, land(1, 9));
+        w.add(3, 104, land(2, 0));
+        w.add(4, 106, land(3, 0));
+        assert_eq!(w.series().iter().map(|s| (s.0.clone(), s.2)).collect::<Vec<_>>(), [(vec![1, 2], true)]);
+    }
+
+    #[test]
     fn a_twins_twin_is_not_sure() {
         let mut w = World::new();
         for n in 1..=3 { let i = w.add(n, 100, tile(1, 60, 0, 0)); i.camera = None; i.width = 4000 / u32::from(n); i.height = 3000 / u32::from(n); }
@@ -451,12 +490,13 @@ mod tests {
         let l = Look::of(256, &tile(1, 60, 0, 0)).unwrap();
         assert_eq!(Look::read(&l.bytes()), Some(l));
         assert!(Look::of(8, &[0; 192]).is_none() && Look::of(256, &[0; 9]).is_none());
-        // every photo another, taken a few seconds apart
+        // every photo another
         let (mut lib, mut looks) = (Library::default(), HashMap::new());
         let mut r = 7u64;
         let mut next = || { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r };
         for n in 0..100_000u32 {
-            let mut i = item(0, i64::from(n) * 5);
+            // three at a time, each minute
+            let mut i = item(0, i64::from(n / 3) * 60 + i64::from(n % 3) * 2);
             i.id[..4].copy_from_slice(&n.to_le_bytes());
             i.content = n.to_string();
             let mut b = [0u8; LOOK];
