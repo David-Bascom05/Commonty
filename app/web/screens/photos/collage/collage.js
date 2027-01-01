@@ -10,6 +10,7 @@ import { forgetMonths, nowIn, leftHidden } from "../photos.js";
 import { iconButton } from "../../../shared/photo/parts.js";
 import { forgetPieces, forgetStickers, newPieceId, pickStyle, pieceTools, plainWords, stickerStrip, stickerTools, wordsTools } from "../pieces.js";
 import { held } from "./model.js";
+import { moving } from "./moving.js";
 import { stage as makeStage, forgetPhotos } from "./stage.js";
 import { layout, looks, pages, photoTools, shape } from "./strips.js";
 
@@ -92,6 +93,9 @@ export const photoCollage = {
     const waits = el("div", { className: "ph-ed-waits", role: "status" });
     const strip = el("div", { className: "ph-ed-strip" }), middle = el("div", { className: "ph-ed-stage" }, waits);
     const undo = act("Undo", "undo", () => step(-1), "Ctrl+Z"), redo = act("Redo", "redo", () => step(1), "Ctrl+Shift+Z");
+    const play = act("Play", "play", () => film?.play());
+    play.hidden = true;
+    let film = null;
     const out = el("c-button", { label: "Save as", size: "tiny", variant: "secondary", onclick: () => saveAs() });
     const done = el("c-button", { label: "Done", size: "tiny", onclick: () => back() });
     const buttons = () => { undo.disabled = !it?.canUndo; redo.disabled = !it?.canRedo; out.disabled = done.disabled = !it; };
@@ -100,10 +104,12 @@ export const photoCollage = {
 
     // drawn anew, and the strip where what it says has changed
     // (`joined`: with another's changes, which take no field from under a hand)
-    const drawn = (joined) => { st.draw(); buttons(); if (!joined || !strip.contains(document.activeElement)) controls(); };
+    const drawn = (joined) => { moved(); st.draw(); buttons(); if (!joined || !strip.contains(document.activeElement)) controls(); };
+    // another collage than the one being played
+    const moved = (done_) => { if (film?.playing) film.stop(); if (done_ !== false) film?.look(); };
     const step = (way) => { if (it?.go(way)) drawn(); };
     // `f` on this page; told apart from a step while something is in hand
-    const set = (f, done_ = true) => { it.set((c) => f(c.pages.find((x) => x.id === page().id)), done_); st.draw(); buttons(); };
+    const set = (f, done_ = true) => { it.set((c) => f(c.pages.find((x) => x.id === page().id)), done_); moved(done_); st.draw(); buttons(); };
     const change = (what, ids) => it.change(what, ids).then(() => true, (e) => { wrong(e); return false; });
 
     const thing = (what) => { const q = page(); return what?.piece ? q.pieces.find((x) => x.id === what.piece) : q.tiles.find((x) => x.id === what?.tile); };
@@ -195,7 +201,8 @@ export const photoCollage = {
       };
       const phone = /Android/.test(navigator.userAgent);
       menu(out, [{ label: n > 1 ? "This page as JPEG" : "JPEG", onpick: save("jpeg", { page: one }) }, { label: n > 1 ? "This page as PNG" : "PNG", onpick: save("png", { page: one }) },
-        n > 1 && !phone ? { label: "All pages as JPEG", onpick: save("jpeg", { pages: true }) } : null, { label: "PDF to print", onpick: save("pdf") }].filter(Boolean), { label: "Save as" });
+        n > 1 && !phone ? { label: "All pages as JPEG", onpick: save("jpeg", { pages: true }) } : null, { label: "PDF to print", onpick: save("pdf") },
+        ...(film?.on ? [{ label: "Video", onpick: save("mp4") }, { label: "Video with music", onpick: save("mp4", { music: true }) }] : [])].filter(Boolean), { label: "Save as" });
     }
 
     const parts = el("c-tabs", { className: "ph-ed-parts", tabs: PARTS.map(([name, ic]) => ({ key: name, label: name, icon: ic })), active: part, onchange: (e) => { part = e.detail; if (st?.picked) st.pick(null); controls(); } });
@@ -212,7 +219,7 @@ export const photoCollage = {
       const range = e.target.matches?.("input"), stageHas = st.root.contains(e.target) || e.target === document.body;
       if (k === "tab" && stageHas && st.root === document.activeElement) hit(() => st.step(e.shiftKey ? -1 : 1));
       else if ((k === "delete" || k === "backspace") && st.picked) hit(remove);
-      else if (k === "escape") hit(() => (st.picked ? st.pick(null) : back()));
+      else if (k === "escape") hit(() => (film?.playing ? film.stop() : st.picked ? st.pick(null) : back()));
       else if (range) { /* the slider's own */ }
       else if (k.startsWith("arrow") && st.picked) hit(() => st.nudge(k === "arrowleft" ? -far : k === "arrowright" ? far : 0, k === "arrowup" ? -far : k === "arrowdown" ? far : 0));
       else if ((k === "+" || k === "=") && st.picked) hit(() => st.scaled(st.picked, 1.1));
@@ -228,6 +235,7 @@ export const photoCollage = {
       over = true;
       open = null;
       document.removeEventListener("keydown", keys);
+      film?.stop();
       st?.leave();
       strips.disconnect();
       // its picture in the library is made behind the next screen
@@ -247,6 +255,8 @@ export const photoCollage = {
       if (!p.id) { p.id = got.id; if (p.ids?.length) it.begin(); }
       st = makeStage(it, { page, wrong, edit: write, pick: () => controls(), room: () => ({ l: 20, r: 20, t: 12, b: Math.max(24, middle.getBoundingClientRect().bottom - strip.getBoundingClientRect().top + 16) }) });
       middle.prepend(st.root);
+      film = moving({ ask, it, page, button: play, middle, waits, wrong, over: () => over });
+      film.look();
       // the strip is as high as what is in it: the page has the rest
       strips.observe(strip);
       controls();
@@ -255,6 +265,6 @@ export const photoCollage = {
     }, (e) => { wrong(e); if (!over) back(); }).finally(() => { clearTimeout(late); waits.textContent = ""; });
     buttons();
     return el("div", { className: "ph-edit co-edit c-dark" },
-      el("div", { className: "ph-ed-top" }, act("Close", "x", back, "Esc"), parts, el("div", { className: "ph-ed-do" }, undo, redo, out, done)), middle, strip);
+      el("div", { className: "ph-ed-top" }, act("Close", "x", back, "Esc"), parts, el("div", { className: "ph-ed-do" }, play, undo, redo, out, done)), middle, strip);
   },
 };

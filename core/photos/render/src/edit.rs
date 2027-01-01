@@ -60,7 +60,13 @@ pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Res
 pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
     recipe.check()?;
     if recipe.uncovers() { return Err(NEWER.into()); }
-    let mut img = source(original)?;
+    drawn_on(source(original)?, recipe, whole, kept)
+}
+
+/// The same of pixels at hand: one picture of a film.
+pub fn drawn_on(mut img: RgbImage, recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
+    recipe.check()?;
+    if recipe.uncovers() { return Err(NEWER.into()); }
     if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
     let mut img = framed(img, recipe);
     adjust(&mut img, recipe);

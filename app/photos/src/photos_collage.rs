@@ -6,6 +6,7 @@
 //! moves photos; nothing is kept until it says so.
 #[allow(unused_imports)]
 use crate::prelude::*;
+use crate::photos_collage_film as film;
 use crate::photos::{library_of, save_new, whole_edit, Sending, Store, WRITERS};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use commonty_app_device::device::{now, Device};
@@ -81,6 +82,13 @@ impl<'a> From<'a> {
         match edit { Some(r) => commonty_photos_render::drawn_with(jpeg, r, whole, self).map(|i| collage::smaller(i, long.saturating_mul(2))), None => collage::read(jpeg, long.saturating_mul(2)) }
     }
 
+    /// How large a photo is, or the shape of its picture where its file does not say.
+    pub(crate) fn sized(&self, i: &Item) -> Result<(u32, u32), String> {
+        if i.width > 0 && i.height > 0 { return Ok((i.width, i.height)); }
+        let p = collage::read(&self.shared.image(&Store(self.d), pack::Size::Screen, &i.id, self.open)?, pack::Size::Screen.pixels())?;
+        Ok(p.dimensions())
+    }
+
     fn small(&self, t: &Tile) -> Result<Arc<RgbImage>, String> {
         self.seen(t)?;
         let key = (t.kept.clone().unwrap_or_else(|| t.photo.clone()), edit_key(t.edit.as_ref()));
@@ -119,7 +127,7 @@ impl<'a> From<'a> {
     }
 
     // (a collage that came from the window names photos: each must be shown)
-    fn may(&self, c: &Collage) -> Result<(), String> {
+    pub(crate) fn may(&self, c: &Collage) -> Result<(), String> {
         c.check()?;
         if !self.open && self.lib.collage_hidden(&Store(self.d), c)? { return Err("no such photo".into()); }
         Ok(())
@@ -136,10 +144,11 @@ fn tile_of(photo: &str) -> Tile {
 
 impl Shelf for From<'_> { fn read(&self, id: &str, file: &str) -> Option<Arc<[u8]>> { self.d.read(id, file) } }
 impl Kept for From<'_> {
-    fn sticker(&self, of: &str) -> Option<Arc<[u8]>> {
-        if let Some(id) = of.strip_prefix("own:") { return self.d.emoji_picture(id).ok().map(|(_, b)| b.into()); }
-        stickers::picture(&Store(self.d), of).map(Into::into)
-    }
+    fn sticker(&self, of: &str) -> Option<Arc<[u8]>> { sticker(self.d, of) }
+}
+pub(crate) fn sticker(d: &Device, of: &str) -> Option<Arc<[u8]>> {
+    if let Some(id) = of.strip_prefix("own:") { return d.emoji_picture(id).ok().map(|(_, b)| b.into()); }
+    stickers::picture(&Store(d), of).map(Into::into)
 }
 impl Sources for From<'_> {
     fn photo(&self, t: &Tile, long: u32) -> Result<RgbImage, String> {
@@ -344,6 +353,13 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             if g.width == 0 || g.height == 0 { return Ok(json!({ "left": 0, "top": 0, "width": 0, "height": 0 })); }
             Ok(json!({ "left": g.left, "top": g.top, "width": g.width, "height": g.height, "png": B64.encode(collage::png_over(g.width, g.height, g.rgba)?) }))
         }
+        // what of it plays, and a small video of a page to look at
+        "collageMoves" => { let (n, can) = film::moves(d, &given(&a["collage"], "a collage")?, open); Ok(json!({ "moves": n, "can": can })) }
+        "collagePlay" => {
+            let c: Collage = given(&a["collage"], "a collage")?;
+            let page = c.pages.iter().position(|p| a["page"] == p.id.as_str()).ok_or("no such page")? as u64 + 1;
+            Ok(json!({ "mp4": B64.encode(film::make(d, &c, film::Film { page: Some(page), music: None, small: true }, open)?) }))
+        }
         // a small one of a page, as it is or as another template makes it
         "collagePreview" => {
             let from = From::new(d, open)?;
@@ -378,7 +394,7 @@ pub fn own(d: &Device, open: bool) -> Value {
 }
 
 fn kind(a: &Value) -> Result<&'static str, String> {
-    Ok(match a["as"].as_str().unwrap_or("jpeg") { "jpeg" | "jpg" => "jpg", "png" => "png", "pdf" => "pdf", _ => return Err("a collage is saved as jpeg, png or pdf".into()) })
+    Ok(match a["as"].as_str().unwrap_or("jpeg") { "jpeg" | "jpg" => "jpg", "png" => "png", "pdf" => "pdf", "mp4" => "mp4", _ => return Err("a collage is saved as jpeg, png, pdf or mp4".into()) })
 }
 
 pub fn file_name(d: &Device, a: &Value) -> Result<String, String> {
@@ -392,6 +408,7 @@ fn named_file(c: &Collage, a: &Value) -> Result<String, String> {
 pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String> { file_open(d, a, d.hidden_open()) }
 pub(crate) fn file_open(d: &Device, a: &Value, open: bool) -> Result<(String, Vec<u8>), String> {
     let c = read(d, id_of(&a["collage"])?, open)?;
+    if kind(a)? == "mp4" { return Ok((named_file(&c, a)?, film::make(d, &c, film::Film { page: a["page"].as_u64(), music: None, small: false }, open)?)); }
     Ok((named_file(&c, a)?, made(d, &c, kind(a)?, a["page"].as_u64(), open)?))
 }
 
@@ -417,6 +434,15 @@ pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) 
     let p = c.pages.get(page.unwrap_or(1).max(1) as usize - 1).ok_or("no such page")?;
     let img = collage::draw(c, p, width, false, &from)?;
     if kind == "png" { collage::png(&img) } else { Ok(exif::with_taken(&collage::jpeg(&img, 92, dpi)?, c.made, 0)) }
+}
+
+/// The video, with a piece of music the person picked in the system's own dialog.
+#[cfg(not(target_os = "android"))]
+pub fn film_with(d: &Device, a: &Value, music: &std::path::Path) -> Result<Vec<u8>, String> {
+    let c = read(d, id_of(&a["collage"])?, d.hidden_open())?;
+    if std::fs::metadata(music).map_err(|e| e.to_string())?.len() > commonty_storage_ffmpeg::film::MUSIC_MOST as u64 { return Err("that music is too long for a video".into()); }
+    let music = Some(std::fs::read(music).map_err(|e| e.to_string())?);
+    film::make(d, &c, film::Film { page: a["page"].as_u64(), music, small: false }, d.hidden_open())
 }
 
 /// Every page as a picture of its own, into a folder the person picked.

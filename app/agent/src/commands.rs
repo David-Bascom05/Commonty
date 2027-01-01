@@ -381,7 +381,7 @@ pub const COMMANDS: &[Command] = &[
             opt("size", "<size>", "A size from `collages --sizes`, such as `a4`, or your own, such as `1200x800` or `210x100mm`."),
             opt("title", "<text>", "Its title."),
             opt("set", "<file>", "All of it, as `collages <collage>` printed it and you changed it, or `-` for standard input."),
-            opt("save", "<file>", "Saves it too: a `.pdf` of every page to print, or its first page as `.png` or `.jpg`."),
+            opt("save", "<file>", "Saves it too: a `.pdf` of every page to print, its first page as `.png` or `.jpg`, or a `.mp4` in which its videos play."),
             flag("force", "Replace a file already there."),
         ],
         does: Does::Changes, prints: "The collage's id.",

@@ -172,6 +172,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn film_with(d: &Device, a: &Value, music: &std::path::Path) -> Result<Vec<u8>, String>
 crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
 crate::photos_collage: impl Kept for From<'_>
 crate::photos_collage: impl OfSitting for Held
@@ -197,6 +198,21 @@ crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, ki
 crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
 crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
 crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
+crate::photos_collage_film: impl Kept for First<'_>
+crate::photos_collage_film: impl Kept for Now<'_>
+crate::photos_collage_film: impl Shelf for First<'_>
+crate::photos_collage_film: impl Shelf for Now<'_>
+crate::photos_collage_film: impl Sources for First<'_>
+crate::photos_collage_film: impl Sources for Now<'_>
+crate::photos_collage_film: impl commonty_app_device::sitting::OfSitting for One
+crate::photos_collage_film: pub const MOST: usize
+crate::photos_collage_film: pub const STILL: &str
+crate::photos_collage_film: pub fn make(d: &Device, c: &Collage, f: Film, open: bool) -> Result<Vec<u8>, String>
+crate::photos_collage_film: pub fn moves(d: &Device, c: &Collage, open: bool) -> (usize, bool)
+crate::photos_collage_film: pub struct Film
+crate::photos_collage_film: pub struct Film :: pub music: Option<Vec<u8>>
+crate::photos_collage_film: pub struct Film :: pub page: Option<u64>
+crate::photos_collage_film: pub struct Film :: pub small: bool
 crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
 crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
 crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>

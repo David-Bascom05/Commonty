@@ -16,6 +16,8 @@ mod e2e_here;
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
 mod e2e_collage;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_collage_film;
 #[cfg(all(test, unix))]
 mod e2e_collage_agent;
 #[cfg(all(test, unix))]
@@ -35,6 +37,7 @@ pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_collage;
 mod photos_collage_agent;
+mod photos_collage_film;
 mod photos_cutout;
 mod photos_markup;
 pub mod photos_phone;

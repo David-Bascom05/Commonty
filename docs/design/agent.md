@@ -90,7 +90,7 @@ photos.get    { id, what }                   the photo's bytes (original, edited
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
 photos.albums
-photos.collages { of?, as?, page? }          the collages, templates and sizes; `of`: one whole; `as`: that one as jpeg, png or pdf
+photos.collages { of?, as?, page? }          the collages, templates and sizes; `of`: one whole; `as`: that one as jpeg, png, pdf or mp4
 photos.collage  { of?, ids, template?, size?, title?, set? }  makes one of these photos, or changes `of`
 photos.cutout { id, selection, outline? }    what is selected, kept as one of the person's stickers
 photos.stickers                              the stickers for collages and Markup

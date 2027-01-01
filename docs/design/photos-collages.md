@@ -78,5 +78,34 @@ list of `acts.js`), or from an album: of a large one, 30 photos, its favourites 
 the rest from all through it. Photos hidden many at once take their collages with them,
 and one Undo shows all again.
 
+## Collages that move
+
+`app/photos/src/photos_collage_film.rs` makes the video; `core/storage/ffmpeg` reads the
+videos (`clip.rs`) and writes the new one (`film.rs`), both contained as for every
+picture of a video.
+
+- Videos play in their places, and motion photos whose film stands in their own file (as
+  Pixels and Samsungs keep it). An iPhone's picture and its film are two files still;
+  those play once Photos joins them.
+- Each picture of it is the page drawn whole, by the code that draws the JPEG, so text,
+  stickers, frames and a photo's own edit are in every one.
+- A page lasts as long as its longest video, from 4 to 30 seconds, and shorter ones begin
+  again. Pages come one after another. At most 12 play on a page, the largest; the rest
+  stand still. It is 1080 on its shorter side and 1920 at most on its longer, 30
+  pictures a second.
+- "Play" shows a page of it in half the size over the stage. "Save as" has "Video" and
+  "Video with music", a file the person picks. The sound of the videos is not in it.
+- For programs, `as: "mp4"` in `photos.collages`; `commonty photos collage --save x.mp4`.
+  Without music: a program names no file of the person's to read.
+- Made on a computer with ffmpeg and a sandbox for it, as a video's own picture is; the
+  buttons are not there elsewhere, phones among them.
+
+Threats, each with a test (`e2e_collage_film.rs`, `clip.rs`, `film.rs`):
+
+- A cover or blur hides one place in a still while a film moves under it: a photo with one,
+  in the collage or set on the photo since, stands still, as does one whose edit can't be read.
+- A photo that is Hidden or gone is in no video; asked again when it is done.
+- A file that says it is a video and names other files or addresses gets nothing.
+
 Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
 the whole editor for it waits for the editor to open on an edit that is handed to it.
