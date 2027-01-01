@@ -133,7 +133,7 @@ pub enum Details {
 }
 
 /// What a photo is written as for a program that asks (`photos.get`)
-pub const PHOTO_FORMATS: &[&str] = &["jpeg", "png", "tiff", "avif"];
+pub const PHOTO_FORMATS: &[&str] = &["jpeg", "png", "tiff", "avif", "heic"];
 
 /// `photos.edit`: the photo, and each tool under its own name with what is
 /// asked of it. Which tools there are, and what each takes, is the editor's
@@ -403,7 +403,7 @@ pub enum Request {
     },
     /// one photo's bytes follow the answer: its original as taken, as
     /// edited, a camera's raw file developed, or its screen or grid picture.
-    /// With a format (jpeg, png, tiff, avif) or a size, the longer side in
+    /// With a format (jpeg, png, tiff, avif; heic on a Mac) or a size, the longer side in
     /// pixels, it is a copy made so
     #[serde(rename = "photos.get")]
     PhotosGet {

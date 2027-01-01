@@ -24,6 +24,7 @@ mod profile;
 mod common;
 mod raw;
 mod system;
+pub use system::WRITES_HEIC;
 mod tiff;
 mod write;
 

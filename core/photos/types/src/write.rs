@@ -16,6 +16,8 @@ pub enum Format {
     Tiff,
     /// Quality 1 to 100, 10 bits a channel
     Avif(u8),
+    /// Quality 1 to 100. Only where the system writes it (`WRITES_HEIC`)
+    Heic(u8),
 }
 
 // steps of light's square root: closer than a 30th of a level of 255 in
@@ -76,6 +78,7 @@ pub fn write(light: &Light, space: Space, format: Format) -> Result<Vec<u8>, Str
         }
         Format::Tiff => tiff(light, space, &sixteen()),
         Format::Avif(quality) => crate::avif_write::written(&sixteen(), w, h, space, quality),
+        Format::Heic(quality) => crate::system::written(&sixteen(), (light.width, light.height), &space.icc()?, quality),
     }
 }
 
