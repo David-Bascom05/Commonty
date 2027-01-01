@@ -82,7 +82,7 @@ impl album::Space for Space<'_, '_> {
 }
 
 // an album as the window names it: its record and thing, in hex
-fn parse(album: &str) -> Result<Namespace, String> {
+pub(crate) fn parse(album: &str) -> Result<Namespace, String> {
     let ok = album.len() == 128 && album.bytes().all(|c| c.is_ascii_hexdigit());
     if !ok { return Err("say which shared album".into()); }
     let ns = Namespace { record: album[..64].to_ascii_lowercase(), service: "photos".into(), thing: album[64..].to_ascii_lowercase() };
@@ -298,6 +298,7 @@ impl PhotosAlbumsExt for Device {
                 let rung = text("rung");
                 self.thing_share(&ns, &text("person"), (action["do"] == "sharedInvite").then_some(rung.as_str()), pin)
             }
+            w if w.starts_with("sharedTalk") => self.photos_talk(action),
             _ => Err("not a Photos request".into()),
         }
     }
@@ -395,6 +396,8 @@ impl PhotosAlbumsExt for Device {
         let kept = Entries::load(self, &album);
         let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
             let way = Speak(device.as_ref());
+            // likes and comments (photos_talk.rs)
+            crate::photos_talk::hear(self, ns, c, &users, (allows(&access, &account, &thing, Rung::Write), may_manage(&account)), &name_of);
             let space = Space { c, users: &users, account, way: &way, kept: &kept };
             let entries = album::entries(&space);
             // what left the album is not kept
@@ -412,6 +415,7 @@ impl PhotosAlbumsExt for Device {
             Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
         })?;
         kept.save(self, &album);
+        crate::photos_talk::mend(self, &album);
         let name = if is_family(ns) { org_name.clone() } else { name };
         // what a locked phone names in this album's previews (notify.rs)
         #[cfg(target_os = "android")]

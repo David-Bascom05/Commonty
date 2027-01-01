@@ -6689,7 +6689,7 @@ fn text_export(action: &Value) -> Result<Value, String> {
 
 // The walk's shared album (photos_albums.rs, made up): the family's, with
 // photos Lingyun and David added; Ravi may be asked in
-struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str> }
+struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str>, talk: Vec<Value>, liked: Vec<String> }
 // the album, and the family's library
 static SHARED_WALK: Mutex<Option<[SharedWalk; 2]>> = Mutex::new(None);
 const WALK_FAMILY: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
@@ -6700,6 +6700,8 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     let [album, library] = g.get_or_insert_with(|| [900, 960].map(|from| SharedWalk {
         entries: (0..60).map(|i| (photo_id(202507, from + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
+        talk: vec![json!({ "on": photo_id(202507, from), "id": "1".repeat(32), "by": "02".repeat(32), "name": "lingyun", "text": "The best day", "at": 1_752_000_000, "edited": false, "mine": false, "remove": true, "waiting": false })],
+        liked: vec![],
     }));
     let w = if family { library } else { album };
     let (name, every) = if family { ("ourfamily", 60 * 3600) } else { ("Lake house 2025", 3600) };
@@ -6737,6 +6739,26 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         "sharedMembers" => Ok(members(w)),
         "sharedInvite" => { w.ravi = Some(if action["rung"] == "write" { "write" } else { "read" }); Ok(members(w)) }
         "sharedUninvite" => { w.ravi = None; Ok(members(w)) }
+        "sharedTalk" | "sharedTalkDo" => {
+            let on = action["on"].as_str().unwrap_or_default();
+            match action["act"].as_str() {
+                Some("like") => { w.liked.retain(|x| x != on); if action["yes"] == true { w.liked.push(on.into()); } }
+                Some("say") => { let id = format!("{:032x}", w.talk.len() + 2); w.talk.push(json!({ "on": on, "id": id, "by": "01".repeat(32), "name": "You", "text": action["text"], "at": 1_764_000_000, "edited": false, "mine": true, "remove": true, "waiting": false })); }
+                Some("change") => for l in w.talk.iter_mut().filter(|l| l["id"] == action["id"]) { l["text"] = action["text"].clone(); l["edited"] = json!(true); },
+                Some(_) => w.talk.retain(|l| l["id"] != action["id"]),
+                None => {}
+            }
+            let liked = w.liked.iter().any(|x| x == on);
+            Ok(json!({ "likes": if liked { json!(["You"]) } else { json!([]) }, "liked": liked, "say": true, "unsaid": 0, "lines": w.talk.iter().filter(|l| l["on"] == on).collect::<Vec<_>>() }))
+        }
+        "sharedTalkCounts" => {
+            let mut all = serde_json::Map::new();
+            for (on, i) in w.liked.iter().map(|x| (x.clone(), 0)).chain(w.talk.iter().map(|l| (l["on"].as_str().unwrap_or_default().to_string(), 1))) {
+                let n = all.entry(on).or_insert_with(|| json!([0, 0]));
+                n[i] = json!(n[i].as_u64().unwrap_or(0) + 1);
+            }
+            Ok(Value::Object(all))
+        }
         _ => Err("not a Photos request".into()),
     }
 }
