@@ -16,11 +16,12 @@ const acts = [];
 //   fewer or more it stands there and cannot be pressed;
 // `bar`: on a computer it has a button of its own in the bar. Without, and on
 //   a phone, it is under More;
-// `does({ ids, entries, view, at, done })`: the photos in the order they were
+// `does({ ids, entries, view, at, move, done })`: the photos in the order they were
 //   taken up, the view as `go("photos", { view, at })` takes it, and how far
-//   it is scrolled. Selecting ends once it is done, unless it gives false
-//   (the person thought better of it, or is asked first: then `done` ends
-//   it). What it throws is shown.
+//   it is scrolled; `move("archive", { on })` is what many.js knows done to
+//   them, those that leave the view gone from it at once. Selecting ends once
+//   it is done, unless it gives false (the person thought better of it, or is
+//   asked first: then `done` ends it). What it throws is shown.
 export function addAct({ title, icon, views = ALL, least = 1, most = Infinity, bar = false, does }) {
   if (!title || !icon || typeof does !== "function") throw new Error("an act has a title, an icon and what it does");
   acts.push({ title, icon, views, least, most, bar, does });

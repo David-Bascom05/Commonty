@@ -11,7 +11,8 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
-import { month, hiddenView, again, ARCHIVED } from "./photos.js";
+import { month, hiddenView, again } from "./photos.js";
+import { stays } from "./archive.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -55,15 +56,14 @@ export function selecting({ scroller, head, view, months, save, leave }) {
 
   const ids = () => [...chosen.keys()];
   // done to all of them, and the selecting ends with it
-  const does = async (what, more = {}) => {
-    if (busy || !chosen.size) return;
+  const does = async (what, more = {}) => { if (!busy && chosen.size) await put(what, more); };
+  const put = async (what, more) => {
     const these = ids(), v = view();
     busy = true;
     draw();
     // those that are not in this view any more are gone with the press
-    const stays = what === "favourite" ? v !== "favourites" || more.on : what === "archive" && v !== "timeline" && v !== "archive";
     let gone;
-    if (!stays) {
+    if (!stays(what, v, more.on)) {
       try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
       start(false);
     }
@@ -75,16 +75,14 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     if (did.length || gone) again();
   };
   const loved = () => chosen.size > 0 && [...chosen.values()].every((e) => e.flags & 1);
-  const kept = () => view() === "archive" || (chosen.size > 0 && [...chosen.values()].every((e) => e.flags & ARCHIVED));
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
-  const box = () => { const b = act("Archive", "archive", () => does("archive", { on: !kept() })); b.archives = true; return b; };
   // what the other parts of Photos add (acts.js): buttons of their own, and More
   async function added(a) {
     if (busy || !fits(a, chosen.size)) return;
     busy = true;
     draw();
     let done = false;
-    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop, done: () => start(false) }) !== false; } catch (e) { fail(e); }
+    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop, move: async (what, more = {}) => { await put(what, more); return false; }, done: () => start(false) }) !== false; } catch (e) { fail(e); }
     busy = false;
     if (done) start(false); else draw();
   }
@@ -124,8 +122,6 @@ export function selecting({ scroller, head, view, months, save, leave }) {
       if (b.act) { b.label = said(b.act.title, [...chosen.values()]); b.icon = said(b.act.icon, [...chosen.values()]); }
     }
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
-    const archive = [...acts.children].find((b) => b.archives);
-    if (archive) archive.label = kept() ? "Put back in the timeline" : "Archive";
     if (heart) heart.icon = loved() ? "heart-full" : "heart";
   }
   function start(want) {

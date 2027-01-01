@@ -22,6 +22,7 @@ import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
+import { without } from "./archive.js";
 import { saver } from "./many.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
@@ -366,25 +367,7 @@ export function month(view, m, count) {
 // a view's months, newest first: as it was last opened, else asked for
 export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
 // the screen now shown reads its photos again, as for another device's change
-// an entry's flag for one that is archived (commonty-photos-core, index.rs)
-export const ARCHIVED = 16;
 export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
-// The view's months as they are once these photos left it, in the page alone:
-// drawn in the same frame, before the device has written a thing. Answers
-// those months, and what puts them back as they were
-async function without(view, summary, entries) {
-  const gone = new Set(entries.map((e) => e.id)), had = new Map();
-  for (const m of new Set(entries.map((e) => e.month))) had.set(m, months.get(`${view}/${m}`));
-  const counts = new Map();
-  for (const [m, was] of had) {
-    if (!was) continue; // read again when it is on screen
-    const left = (await was.p).filter((e) => !gone.has(e.id));
-    counts.set(m, left.length);
-    months.set(`${view}/${m}`, { count: left.length, p: Promise.resolve(left) });
-  }
-  return { summary: summary.map((m) => ({ ...m, count: counts.get(m.month) ?? m.count })).filter((m) => m.count),
-    back: () => { for (const [m, was] of had) if (was) months.set(`${view}/${m}`, was); } };
-}
 export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
@@ -565,7 +548,7 @@ export const photos = {
     let moving = 0;
     const leave = async (entries) => {
       moving++;
-      const was = { summary, top: scroller.scrollTop, of: view }, next = await without(view, summary, entries);
+      const was = { summary, top: scroller.scrollTop, of: view }, next = await without(months, view, summary, entries);
       const draws = (s) => { if (!left && view === was.of) { shown = ""; show({ ...opens.get(view), summary: s, first: null }); scroller.scrollTop = was.top; } };
       draws(next.summary);
       return { done() { moving--; }, back() { moving++; next.back(); draws(was.summary); } };
