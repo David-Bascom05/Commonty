@@ -16,9 +16,8 @@ people's homes, so private things open only in code installed on the device.
 ## How it works
 
 - Tauri 2, one codebase for Linux, Windows, Mac and Android, all four from the
-  start. iPhone has no private access for now: every way onto an iPhone needs a
-  paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
-  the same code when there is one.
+  start. iPhone is the same code, built and tried in the simulator first
+  ("iPhone: the spec"): giving it to people needs a paid Apple account.
 - Private pages show in the app's own window. There is no local web server
   for the window: nothing for a website or another user to reach. The one
   exception is Passwords' server for the Bitwarden apps (passwords.md, The
@@ -263,6 +262,33 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
   over it, so a cut leaves the old app or the new one.
 - Going back from a version that does not start: [app-way-back.md](app-way-back.md)
   (designed, not built).
+
+## iPhone: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Built now, given out later.** The iPhone app is the same code as the other four. It is
+  built and run in Apple's simulator on GitHub's Macs, with made-up data, without an Apple
+  account. The paid account comes when the app is good enough to hand to somebody.
+- Apple's fee waiver is for registered nonprofits, accredited schools and governments, so it
+  is not counted on.
+- **In this order, and no further for now:**
+  1. The app builds and opens in the simulator, and GitHub checks that on changes to the app.
+  2. Sign-in, the device key, unlocking, and the connection to the boxes.
+  3. Photos, with backup and the share sheet.
+- Other apps show as far as the shared screens carry them. What cannot work on an iPhone is
+  not offered there: the coding agent, hosting, programs of other makers.
+- An iPhone app starts no helper programs. What runs as a process of its own elsewhere
+  (models, video tools) runs inside the app or in one of Apple's extensions, or is left out.
+  Hostile files then lose the wall a process gives, so each such reader says what bounds it.
+- The device key sits in the Secure Enclave, and nothing that opens private data goes into
+  iCloud's keychain or a backup.
+- Backup with the phone locked uses Apple's upload extension for photo libraries (iOS 26.1).
+  The same rules hold as on Android: only chosen folders, and a choice applies once it
+  shows as saved.
+
+Only a real iPhone can show backup overnight, the Secure Enclave, battery use, and the
+private connection as the system runs it. Until then these count as not tested.
 
 ## Programs on this computer
 
