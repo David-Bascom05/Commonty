@@ -96,4 +96,20 @@ mod tests {
         let l: Looked = serde_json::from_slice(&one(&[A, "bbbb"], "")).unwrap();
         assert_eq!(marks(&l), [A.to_string()].into());
     }
+
+    // a box that has the record and does not give it
+    struct Away;
+    impl Blobs for Away {
+        fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("no box answers".into()) }
+        fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { panic!("written over") }
+        fn delete(&self, _: &str) -> Result<(), String> { panic!("deleted") }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Ok(vec![(prefix.into(), "1".into())]) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    #[test]
+    fn a_record_that_does_not_come_is_not_an_empty_one() {
+        assert!(read(&Away, "a").is_err());
+        assert!(add(&Away, "a", &[A.to_string()].into(), &[A.to_string()].into()).is_err());
+    }
 }
