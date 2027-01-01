@@ -96,6 +96,8 @@ lost to a bug.
 ## Backup
 
 Version one backs up from Android and from computers. iPhone comes later.
+Uploading while the phone's Commonty is locked is designed, not built
+([add-key.md](add-key.md)).
 
 - Android: the app watches the phone's photos and uploads new ones in the
   background, with the background service the app already has; it catches up
