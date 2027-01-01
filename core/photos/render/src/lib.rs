@@ -10,6 +10,7 @@ use std::io::Cursor;
 
 mod deep;
 mod edit;
+pub mod lines;
 mod text;
 pub use deep::Deep;
 pub use edit::edited;
