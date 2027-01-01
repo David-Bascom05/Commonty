@@ -1,0 +1,98 @@
+/* Comparing photos (compare.js), over the viewer's dark ground */
+.ph-cmp { height: calc(100vh - var(--header)); background: var(--navy-deep); overflow: hidden; }
+.ph-cmp-main, .ph-cmp-list { height: 100%; display: flex; flex-direction: column; }
+.ph-cmp-main[hidden] { display: none; }
+.ph-cmp-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 0 12px; }
+.ph-cmp-bar h2 { font-size: var(--t-md); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ph-cmp-bar .ph-act:disabled { opacity: .35; cursor: default; background: transparent; }
+.ph-cmp-bar .ph-act[aria-pressed="true"] { background: var(--ink); color: var(--navy); }
+.ph-cmp-bar .ph-cmp-more { display: none; }
+.ph-cmp-bar .ph-cmp-sides { flex: none; width: auto; border: 0; margin: 0; }
+.ph-cmp-bar [hidden] { display: none; }
+
+.ph-cmp-panes { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.ph-cmp-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ph-cmp-pane .ph-stage { touch-action: none; }
+.ph-cmp-pane .ph-pic { translate: var(--by, 0) 0; transition: opacity .12s; }
+.ph-cmp-pane .ph-pic.aside { visibility: hidden; }
+.ph-cmp-pane.go .ph-pic { opacity: .3; }
+.ph-cmp-pane.go .ph-stage.blink .ph-pic { opacity: 1; }
+.ph-cmp-pane .ph-stage.none::before { content: "No picture here yet"; color: var(--ink-3); }
+.ph-stage.to-keep { box-shadow: inset -6px 0 0 var(--green); }
+.ph-stage.to-go { box-shadow: inset 6px 0 0 var(--danger); }
+/* what is said of it, between the two answers */
+.ph-cmp-foot { flex: none; display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 4px 8px; border-top: 3px solid transparent; }
+.ph-cmp-pane.focus .ph-cmp-foot { border-top-color: var(--amber); }
+.ph-cmp-facts { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; font-size: var(--t-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ph-cmp-facts .good { color: var(--accent); font-weight: 600; }
+.ph-cmp-foot .ph-act { flex: none; width: 56px; height: 48px; border: 1px solid var(--edge); }
+.ph-cmp-yes[aria-pressed="true"] { background: var(--green); border-color: var(--green); }
+.ph-cmp-no[aria-pressed="true"] { background: var(--danger); border-color: var(--danger); }
+
+.ph-cmp-strip { flex: none; position: relative; height: max(76px, var(--corner-h)); margin: 0 calc(12px + var(--corner-w)) 0 12px; overflow: auto hidden; scrollbar-width: none; display: flex; align-items: center; }
+.ph-cmp-run { position: relative; flex: none; height: 64px; margin: 0 auto; }
+.ph-cmp-cell { position: absolute; top: 2px; width: 60px; height: 60px; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--panel); cursor: pointer; }
+.ph-cmp-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph-cmp-cell[aria-selected="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.ph-cmp-cell.focus { box-shadow: 0 0 0 2px var(--amber); }
+.ph-cmp-cell.go img { opacity: .25; }
+.ph-cmp-cell.keep::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--green); }
+.ph-cmp-cell.go::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--danger); }
+
+/* what goes, group under group */
+.ph-cmp-scroll { flex: 1; min-height: 0; overflow-y: auto; border-bottom: var(--corner-h) solid transparent; }
+.ph-cmp-rows { position: relative; margin: 8px 20px; }
+.ph-cmp-group { position: absolute; left: 0; right: 0; }
+.ph-cmp-group-head { display: flex; align-items: center; height: 40px; font-size: var(--t-sm); color: var(--ink-2); }
+.ph-cmp-group-head .warn { color: var(--danger-ink); font-weight: 600; }
+.ph-cmp-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ph-cmp-thumb { position: relative; width: var(--cell); height: var(--cell); padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--panel); color: var(--ink); cursor: pointer; }
+.ph-cmp-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph-cmp-thumb.go img { opacity: .25; }
+.ph-cmp-mark { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; }
+.ph-cmp-thumb.go .ph-cmp-mark { display: flex; }
+.ph-cmp-best, .ph-cmp-tag { position: absolute; padding: 2px 5px; border-radius: 4px; background: var(--navy-deep); color: #fff; font-size: var(--t-xs); line-height: 1.3; font-variant-numeric: tabular-nums; } /* over a picture, on a light page and a dark one: always white */
+.ph-cmp-best { right: 4px; top: 4px; display: flex; color: var(--amber); }
+.ph-cmp-tag { left: 4px; bottom: 4px; }
+.ph-cmp-tag:empty { display: none; }
+.ph-cmp-thumb.go .ph-cmp-best { opacity: .4; }
+.ph-cmp-group.out .ph-cmp-thumbs { opacity: .6; }
+.ph-cmp-group-head { gap: 8px; }
+.ph-cmp-over { height: 52px; margin: 0; padding-top: 18px; font-size: var(--t-md); }
+/* picked and not on their way out: as they are, with a tick */
+.keeps .ph-cmp-thumb.go img { opacity: .6; }
+.keeps .ph-cmp-mark { inset: 4px 4px auto auto; width: 24px; height: 24px; border-radius: 50%; background: var(--green); color: #fff; } /* the tick on green */
+
+/* Clean up: a line for each kind, and the list of one */
+.ph-kinds { display: flex; flex-direction: column; max-width: 760px; }
+.ph-kind { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--edge); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ph-kind:hover:not(:disabled) { background: var(--picked); }
+.ph-kind:disabled { color: var(--ink-3); cursor: default; }
+.ph-kind .name { flex: 1; font-weight: 600; }
+.ph-kind .much { color: var(--ink-2); font-size: var(--t-sm); }
+.ph-kind .space { min-width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
+.ph-main .ph-clean-body { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 0 0 -20px; }
+.ph-clean-head .ph-act:disabled { opacity: .4; cursor: default; }
+.ph-cmp-list .ph-clean-give { padding: 0 20px; }
+.ph-clean-give[hidden], .ph-clean-head [hidden] { display: none; }
+
+/* taller than wide: under each other */
+@media (max-aspect-ratio: 1/1) {
+  .ph-cmp-panes { grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); }
+  .ph-cmp-panes[data-n="4"] { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+  .ph-cmp-bar { gap: 2px; padding: 0 6px; min-height: 52px; }
+  .ph-cmp .ph-cmp-bar :is(.ph-cmp-sides, .ph-cmp-wide, .ph-cmp-back) { display: none; }
+  .ph-cmp-bar .ph-cmp-more { display: flex; }
+  .ph-cmp-bar h2 { padding-left: 10px; }
+  /* the thumb's: both answers as large as there is room for */
+  .ph-cmp-foot { padding: 4px 6px; }
+  .ph-cmp-foot .ph-act { width: 84px; height: 52px; }
+  .ph-cmp-facts { font-size: var(--t-xs); }
+  .ph-cmp-rows { margin: 4px 12px; }
+  .ph-main .ph-clean-body { margin: 0 -4px; }
+  .ph-kind { flex-wrap: wrap; gap: 4px 14px; }
+  .ph-kind .much { order: 1; flex-basis: 100%; padding-left: 34px; }
+}
+@media (prefers-reduced-motion: reduce) { .ph-cmp-pane .ph-pic { transition: none; } }

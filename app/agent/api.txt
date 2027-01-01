@@ -312,10 +312,17 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbums
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosArchive { ids: Vec<String>, on: bool }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCompare { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosExport { album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, all: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosFavourite { ids: Vec<String>, on: bool }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosGet { id: String, what: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosHide { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosImport { name: String, size: u64, taken: Option<i64>, place: Option<String>, caption: Option<String>, album: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosList { view: Option<String>, album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, kind: Option<String>, limit: Option<u32>, after: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosPropose { keep: Vec<String>, go: Vec<String> }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosRestore { ids: Vec<String> }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosSimilar { kind: Option<String>, limit: Option<u32>, skip: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosTrash { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: AddAction { repo: String, uses: String }
@@ -331,6 +338,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ExportPhotos { count: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ForcePush { repo: String, branch: String, replaces: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String>, inside: Option<String> }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: HidePhotos { count: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: MakePublic { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManyFound { most: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManyLogins { most: u64 }
@@ -388,6 +396,7 @@ crate::proto: impl Service :: pub fn name(self) -> &'static str
 crate::proto: pub const COPY_IN_FRONT: &str
 crate::proto: pub const IN_THE_APP: &str
 crate::proto: pub const MOST_BODY: usize
+crate::proto: pub const MOST_COMPARED: usize
 crate::proto: pub const MOST_DATA_FRAME: usize
 crate::proto: pub const MOST_FILE: u64
 crate::proto: pub const MOST_IDS: usize
@@ -398,6 +407,7 @@ crate::proto: pub const MOST_PHOTO: u64
 crate::proto: pub const MOST_SIGN: usize
 crate::proto: pub const MOST_WAIT: u32
 crate::proto: pub const PASSWORDS_CLOSED: &str
+crate::proto: pub const SIMILAR: [&str; 6]
 crate::proto: pub const VERSION: u32
 crate::proto: pub fn file_name(n: &str) -> Result<(), String>
 crate::proto: pub fn hidden(c: char) -> bool

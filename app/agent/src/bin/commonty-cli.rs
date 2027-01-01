@@ -812,7 +812,7 @@ fn photos(args: &[String]) -> Result<(), String> {
     match what {
         "list" => {
             let req = Request::PhotosList {
-                view: named.contains_key("favourites").then(|| "favourites".into()),
+                view: ["favourites", "archived"].into_iter().find(|v| named.contains_key(*v)).map(|v| if v == "archived" { "archive" } else { v }.into()),
                 album: named.get("album").cloned(),
                 from: opt_date("from")?,
                 to: to_end(opt_date("to")?),
@@ -934,6 +934,54 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "similar" => {
+            let number = |k: &str| named.get(k).map(|l| l.parse().map_err(|_| format!("--{k} is a number"))).transpose();
+            let req = Request::PhotosSimilar { kind: named.get("kind").cloned(), limit: number("limit")?, skip: number("skip")? };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            for g in v["groups"].as_array().into_iter().flatten() {
+                let ids: Vec<&str> = g["photos"].as_array().into_iter().flatten().filter_map(|i| i.as_str()).collect();
+                say!("{}  {}  {}{}", g["kind"].as_str().unwrap_or(""), ids.len(), safe(g["why"].as_str().unwrap_or("")), if g["sure"] == false { "  (less sure)" } else { "" });
+                for id in ids {
+                    let said = if g["best"] == id { "  best" } else if g["go"].as_array().is_some_and(|l| l.iter().any(|x| x == id)) { "  may go" } else { "" };
+                    say!("  {id}{said}");
+                }
+            }
+            if v["more"] == true { eprintln!("(more: narrow it, raise --limit, or --skip these)"); }
+            if v["left"].as_u64().unwrap_or(0) > 0 { eprintln!("({} photos not looked at yet)", v["left"]); }
+            Ok(())
+        }
+        "compare" => {
+            let req = Request::PhotosCompare { ids: plain.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            for p in v["photos"].as_array().into_iter().flatten() {
+                say!("{}  {}  {}x{}  {} bytes  {}{}{}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64), p["width"], p["height"], p["bytes"],
+                    p["sharp"].as_f64().map_or("not measured".into(), |s| format!("sharp {s:.1}")), if p["favourite"] == true { "  favourite" } else { "" }, if p["edited"] == true { "  edited" } else { "" });
+            }
+            Ok(())
+        }
+        "propose" => {
+            let keep = named.get("keep").ok_or("say which to keep: --keep <id>")?.split(',').map(str::to_string).collect();
+            let req = Request::PhotosPropose { keep, go: plain.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} may go, once you approve it in Photos, Clean up", v["proposed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "restore" | "favourite" | "archive" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                "archive" => (Request::PhotosArchive { ids, on: !named.contains_key("off") }, "changed"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),

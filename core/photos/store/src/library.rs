@@ -270,6 +270,8 @@ pub struct Photos {
     gone: Arc<RwLock<HashMap<String, u64>>>,
     fp_key: [u8; 32],
     locals: Arc<Locals>,
+    // what shows as one in the timeline (closed.rs)
+    pub(crate) closed: crate::closed::Held,
     lib: Shared<Library>,
     packs: Shared<Packs>,
     stamps: Shared<BTreeMap<String, String>>,
@@ -729,7 +731,7 @@ impl Photos {
             local.lib.take(i.item.clone());
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.item.id), (0, i));
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), closed: Arc::default(), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -1506,16 +1508,18 @@ impl Photos {
     // The one place Hidden is kept out (photos.md, Browsing): every view,
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
-    fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
+    fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
+        let all = self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
+            View::Timeline => !i.hidden && i.trashed.is_none() && !i.archived(),
+            View::Archive => !i.hidden && i.trashed.is_none() && i.archived(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
             View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
-        }).map(core::entry).collect()
+        }).map(core::entry).collect();
+        if view == View::Timeline { crate::closed::as_one(&self.closed(), all) } else { all }
     }
 
     pub fn summary(&self, view: View, open: bool) -> Vec<index::Month> {
@@ -1529,9 +1533,9 @@ impl Photos {
         out
     }
 
-    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    /// All photos, in no order, archived ones too: Hidden and Trash never show here.
     pub fn timeline(&self) -> Vec<&Item> {
-        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none() && self.lib.lead(i).is_none()).collect()
     }
 
     /// A view's photos in the grid's order, each with its month: `summary`
@@ -1546,7 +1550,7 @@ impl Photos {
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
         let mut out: Vec<_> = self.lib.items.values()
-            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none())
+            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none() && self.lib.lead(i).is_none())
             .filter_map(|i| i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (i.id, p.lat, p.lon, i.taken)))
             .collect();
         out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
@@ -1569,6 +1573,13 @@ impl Photos {
 
     /// Whether an entry's pictures may be kept by the window's cache.
     pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
+
+    /// Change a photo and what is shown as part of it: hidden, in Trash or out of it, they are so together.
+    pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        // the photo itself last: cut off between, its parts show only as it does
+        for i in self.lib.parts(id).iter().chain([id]) { self.change(b, i, now, |l| f(l, i))?; }
+        Ok(())
+    }
 
     /// Change one entry and write that entry alone.
     pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1730,7 +1741,9 @@ impl Photos {
         Self::writable(b)?;
         self.refresh(b)?;
         // checked on each fresh entry below, not only on this view
-        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
+        // those two approvals took between them are on their way back
+        let back = commonty_photos_core::approval::lost(&self.lib);
+        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open) && !back.contains(&i.id)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
         let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {

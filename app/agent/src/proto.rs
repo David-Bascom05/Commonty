@@ -57,7 +57,7 @@ pub use commonty_accounts_limited::level::Level;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
-    /// import, add to and take out of albums, move to Trash
+    /// import, add to and take out of albums, favourite, hide, move to Trash
     pub write: bool,
     /// only these albums' photos (their ids); None is the whole library
     pub albums: Option<Vec<String>>,
@@ -421,6 +421,37 @@ pub enum Request {
     /// to Trash (asked every time)
     #[serde(rename = "photos.trash")]
     PhotosTrash { ids: Vec<String> },
+    /// out of Trash again: only what this program itself moved there since
+    /// the app was unlocked
+    #[serde(rename = "photos.restore")]
+    PhotosRestore { ids: Vec<String> },
+    #[serde(rename = "photos.favourite")]
+    PhotosFavourite { ids: Vec<String>, on: bool },
+    /// out of the timeline, and back in it: nowhere else does it change
+    #[serde(rename = "photos.archive")]
+    PhotosArchive { ids: Vec<String>, on: bool },
+    /// what belongs together in Photos' Clean up, and why: copies, series,
+    /// edited copies, blurred ones, clutter or large videos
+    #[serde(rename = "photos.similar")]
+    PhotosSimilar {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        // groups, 100 when left out, after so many
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skip: Option<u32>,
+    },
+    /// what is known of a few photos beside each other, how sharp each is too
+    #[serde(rename = "photos.compare")]
+    PhotosCompare { ids: Vec<String> },
+    /// which of a group to keep: shown to the person in Clean up, who alone
+    /// approves it. It moves nothing
+    #[serde(rename = "photos.propose")]
+    PhotosPropose { keep: Vec<String>, go: Vec<String> },
+    /// to Hidden, where no program reaches them (asked every time)
+    #[serde(rename = "photos.hide")]
+    PhotosHide { ids: Vec<String> },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -626,6 +657,10 @@ pub const MOST_BODY: usize = 200 << 10;
 pub const MOST_PHOTO: u64 = 64 << 30;
 /// ids in one photos request
 pub const MOST_IDS: usize = 1000;
+/// Photos beside each other in one request: each is measured
+pub const MOST_COMPARED: usize = 100;
+/// The kinds of Photos' Clean up (core/photos/core/src/clean.rs)
+pub const SIMILAR: [&str; 6] = ["copies", "series", "edited", "blurred", "clutter", "videos"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -667,6 +702,7 @@ pub enum Risk {
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
     TrashPhotos { count: u64 },
+    HidePhotos { count: u64 },
     /// every photo the grant reaches
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
@@ -782,6 +818,7 @@ impl Risk {
             Risk::SendMail { to, subject, reaching: Some(who) } => {
                 format!("send mail to {to} (reaching {who}): \u{201c}{subject}\u{201d}")
             }
+            Risk::HidePhotos { count } => format!("hide {count} photo{}", if *count == 1 { "" } else { "s" }),
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
@@ -987,7 +1024,9 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. }
+            | PhotosSimilar { .. } | PhotosCompare { .. } | PhotosPropose { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1005,14 +1044,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | PhotosSimilar { .. } | PhotosCompare { .. } | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosPropose { .. }
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1074,6 +1113,13 @@ impl Request {
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
+            PhotosRestore { .. } => "photos.restore",
+            PhotosFavourite { .. } => "photos.favourite",
+            PhotosArchive { .. } => "photos.archive",
+            PhotosHide { .. } => "photos.hide",
+            PhotosSimilar { .. } => "photos.similar",
+            PhotosCompare { .. } => "photos.compare",
+            PhotosPropose { .. } => "photos.propose",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1138,6 +1184,7 @@ impl Request {
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
+            Request::PhotosHide { ids } => Some(Risk::HidePhotos { count: ids.len() as u64 }),
             Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
             Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
             // an alias's member, as the program said it: the app sends only
@@ -1394,8 +1441,8 @@ impl Request {
                 Ok(())
             }
             PhotosList { view, album, from, to, text: t, kind, limit, after } => {
-                if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites")) {
-                    return Err("a view is timeline or favourites".into());
+                if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites" | "archive")) {
+                    return Err("a view is timeline, favourites or archive".into());
                 }
                 photo_choice(album.as_deref(), *from, *to, t.as_deref())?;
                 if kind.as_deref().is_some_and(|k| !matches!(k, "photo" | "video")) {
@@ -1439,7 +1486,24 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
-            PhotosTrash { ids } => photo_ids(ids),
+            PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
+            PhotosSimilar { kind, limit, .. } => {
+                if kind.as_deref().is_some_and(|k| !SIMILAR.contains(&k)) { return Err(format!("a kind is one of {}", SIMILAR.join(", "))); }
+                if limit.is_some_and(|l| l == 0 || l as usize > MOST_IDS) { return Err("a limit of 1 to 1,000".into()); }
+                Ok(())
+            }
+            PhotosCompare { ids } => {
+                photo_ids(ids)?;
+                if ids.len() > MOST_COMPARED { return Err(format!("at most {MOST_COMPARED} photos beside each other")); }
+                Ok(())
+            }
+            PhotosPropose { keep, go } => {
+                photo_ids(keep)?;
+                photo_ids(go)?;
+                let all: std::collections::BTreeSet<&String> = keep.iter().chain(go).collect();
+                if all.len() != keep.len() + go.len() || all.len() > MOST_IDS { return Err("each photo of a group once, and at most 1,000".into()); }
+                Ok(())
+            }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
@@ -1774,6 +1838,22 @@ mod tests {
         assert!(p(json!({ "do": "photos.trash", "ids": vec![id.clone(); 1001] })).is_err());
         let trash = p(json!({ "do": "photos.trash", "ids": [id] })).unwrap();
         assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
+        assert_eq!(p(json!({ "do": "photos.hide", "ids": [id] })).unwrap().risk().unwrap().words(), "hide 1 photo");
+        for what in [json!({ "do": "photos.restore", "ids": [id] }), json!({ "do": "photos.favourite", "ids": [id], "on": false }), json!({ "do": "photos.archive", "ids": [id], "on": true })] {
+            let r = p(what).unwrap();
+            assert!(r.writes() && r.risk().is_none(), "{}", r.name());
+        }
+        let other = "1".repeat(64);
+        let r = p(json!({ "do": "photos.propose", "keep": [id], "go": [other] })).unwrap();
+        assert!(r.writes() && r.risk().is_none(), "it moves nothing: the person approves it");
+        for bad in [json!({ "keep": [], "go": [id] }), json!({ "keep": [id], "go": [] }), json!({ "keep": [id], "go": [id] }), json!({ "keep": [id, id], "go": [other] })] {
+            let mut bad = bad;
+            bad["do"] = json!("photos.propose");
+            assert!(p(bad.clone()).is_err(), "{bad}");
+        }
+        assert!(!p(json!({ "do": "photos.similar", "kind": "series" })).unwrap().writes() && p(json!({ "do": "photos.similar", "kind": "all" })).is_err());
+        assert!(!p(json!({ "do": "photos.compare", "ids": [id, other] })).unwrap().writes() && p(json!({ "do": "photos.compare", "ids": vec![id.clone(); 101] })).is_err());
+        for what in ["photos.restore", "photos.hide", "photos.favourite", "photos.archive"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);

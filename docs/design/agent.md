@@ -93,6 +93,13 @@ photos.albums
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
+photos.restore { ids }                       only what this program itself moved to Trash since the unlock
+photos.favourite { ids, on }
+photos.archive { ids, on }
+photos.hide   { ids }                        asks every time
+photos.similar { kind?, limit?, skip? }      the groups of Clean up, which is best and why they are together
+photos.compare { ids }                       what is known of each, and how sharp it is
+photos.propose { keep, go }                  shown in Clean up, where the person alone approves it
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

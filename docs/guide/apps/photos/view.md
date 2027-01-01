@@ -17,7 +17,7 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 ## See one
 
-1. Click a picture. The arrow keys move to the one before or after.
+1. Click a picture. The arrow keys move to the one before or after, through all your photos.
 2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
 3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
 4. Type in **Caption** to describe it. It is saved when you leave the box.
@@ -25,10 +25,22 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 A video plays when you open it.
 
+## Similar photos as one
+
+Shots of one moment show as one photo with a small number: how many there are. So do a photo and the copy you edited.
+
+1. Click the photo. All the shots are under it; click one to see it.
+2. To show another in front, open it and click **Put on top**.
+3. To take one out, open it, click **More** and **Show by itself**.
+
+What you do to such a photo in the timeline is done to all of its shots. To put photos together yourself, [select them](select.md), then click **More** and **Show as one**.
+
+To see every photo by itself, open **Settings** in Photos and turn off "Similar photos as one".
+
 ## Mark a favourite
 
 1. Open the photo.
-2. Click **Favourite** at the top. Point at a button to see its name.
+2. Click the heart at the top, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo
@@ -48,7 +60,7 @@ What you keep opens without a connection, as it was added.
 2. Click **Keep on this device** at the top. The button turns green once all of it is here.
 3. To undo it, click the button again. The photo stays on your boxes.
 
-To keep all your photos or your favourites, open **Backup and Trash** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 
 ## If something goes wrong
 

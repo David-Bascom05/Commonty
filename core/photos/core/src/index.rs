@@ -25,6 +25,7 @@ pub const FAVOURITE: u8 = 1;
 pub const SCREENSHOT: u8 = 2;
 pub const HAS_PLACE: u8 = 4;
 pub const EDITED: u8 = 8;
+pub const ARCHIVED: u8 = 16;
 
 /// One photo or video on the timeline, by its entry's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
