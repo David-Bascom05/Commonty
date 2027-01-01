@@ -68,6 +68,8 @@ export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 // with its edits, those named; as it was taken for the editor
 export const deepUrl = (id, level, c, r, edit) => `${base}d/${level}/${c}-${r}/${id}${edit ? `.${edit}` : ""}`;
+// the editor's photo through its tools, the one drawn last (looked.js)
+export const lookUrl = (id, n) => `${base}l/${n}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -398,10 +400,12 @@ const VIEWS = [
 // asked for here on the page, and locked again once the person leaves
 // Hidden and its photos
 let hiddenOpen = false;
-let inHidden = false;
+let inHidden = false, inTrash = false;
 // Hidden, and Hidden's own Trash
 export const hiddenView = (view) => view === "hidden" || view === "hiddenTrash";
-export function nowIn(hidden) { inHidden = hidden; }
+export function nowIn(hidden, trash = false) { inHidden = hidden; inTrash = trash; }
+// a photo in Hidden or Trash is no business of Monty's (lent.js)
+export const notMontys = () => inHidden || inTrash;
 export function leftHidden() {
   inHidden = false;
   setTimeout(() => {
