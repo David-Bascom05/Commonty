@@ -1076,17 +1076,20 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 ### The flake's checks
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
-`.github/nixchecks.py`) and builds those whose derivation is not on main's
+`.github/nixchecks.py`) and builds those whose derivation is not on the
 record of what passed. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
-built itself as an artifact. After a merge `passed.yml` adds them to the
-record, a cache only main writes, for a run of this repository's `os.yml` that
-was dispatched and green, whose commits are all on main (its merges may add
-nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
-builds nothing. A run without a record, or with a check that does not evaluate,
-builds all; so does a complete run, whatever the record says. As with every
-earlier pass, who may already push here could forge one, by a planted cache of
-their branch too.
+built itself as an artifact. Every run first takes them from the last green
+runs, merged or not: runs of this repository's `os.yml`, dispatched, never a
+fork's or a pull request's, and only where all the job is made of (`DECIDES`:
+`os.yml`, `nixchecks.py` and what else that job runs) is main's. The scripts'
+own tests under `.github` run beside the building and may differ. After a merge
+`passed.yml` adds the names to the record, a cache only main writes, and where
+no green run had main's very files it builds what none of them has, once. A run
+that cannot read the runs has main's record alone. A run without a record, or
+with a check that does not evaluate, builds all; so does a complete run,
+whatever the record says. As with every earlier pass, who may already push here
+could forge one, by a planted cache of their branch too.
 
 In the same job, beside the building, run the scripts' own tests; the one that
 evaluates every check runs for a change to what an evaluation reads or to

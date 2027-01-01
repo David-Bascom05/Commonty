@@ -1,4 +1,4 @@
-"""A check is left out only where its very derivation passed in a merged run of
+"""A check is left out only where its very derivation passed in a green run of
 our own; any doubt builds it (docs/design/ci.md, The flake's checks).
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,7 @@ def green(**more):
 
 
 class Record(unittest.TestCase):
-    def record(self, run, listed, merged=True, before=(OTHER,)):
+    def record(self, run, listed, same=True, before=(OTHER,)):
         def ran(args, **_):
             if args[1] == "api":
                 return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": [run]}))
@@ -81,71 +82,103 @@ class Record(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0)
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(nixchecks.subprocess, "run", ran), \
-                mock.patch.object(nixchecks, "merged", lambda sha: merged), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"), \
+                mock.patch.object(nixchecks, "same_rules", lambda shas: set(shas) if same else set()), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"), \
                 contextlib.redirect_stdout(io.StringIO()):
             at = pathlib.Path(d, "record")
             at.write_text("\n".join(before))
             nixchecks.record(str(at))
             return at.read_text().split()
 
-    def test_a_merged_green_run_of_ours_counts_and_no_other(self):
+    def test_a_green_run_of_ours_counts_and_no_other(self):
         new = DRVS["worker"]
         self.assertEqual(self.record(green(), [new, OTHER]), [OTHER, new])
-        for why, run, merged in (("red", green(conclusion="failure"), True), ("cancelled", green(conclusion="cancelled"), True),
-                                 ("still going", green(conclusion=None), True), ("not merged", green(), False),
+        for why, run, same in (("red", green(conclusion="failure"), True), ("cancelled", green(conclusion="cancelled"), True),
+                                 ("still going", green(conclusion=None), True), ("by other rules than main's", green(), False),
                                  ("a fork's", green(head_repository={"id": 2}), True), ("a deleted fork's", green(head_repository=None), True),
                                  ("a pull request's", green(event="pull_request"), True), ("a push's", green(event="push"), True),
                                  ("another workflow's", green(path=".github/workflows/mine.yml"), True)):
-            self.assertEqual(self.record(run, [new], merged), [OTHER], why)
+            self.assertEqual(self.record(run, [new], same), [OTHER], why)
 
     def test_a_list_that_is_none_adds_nothing(self):
         for listed in (None, b"\xff\x00", ["worker", "../x.drv", "/nix/store/x.drv"], [*DRVS.values(), OTHER.replace("z", "y")]):
             self.assertEqual(self.record(green(), listed), [OTHER], listed)
 
-    def test_a_run_is_merged_when_its_commits_and_the_rules_are_main_s(self):
+    def test_a_run_counts_when_what_its_job_is_made_of_is_main_s(self):
         with tempfile.TemporaryDirectory() as d:
-            def git(*args):
-                return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            up, here = f"{d}/up", f"{d}/here"
+
+            def git(*args, at=up):
+                return subprocess.run(["git", "-C", at, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
                                       check=True, capture_output=True, text=True).stdout.strip()
 
-            def commit(name, text=""):
-                at = pathlib.Path(d, name)
+            def commit(name, text="", on=None):
+                if on:
+                    git("checkout", "-qb", on, "main")
+                at = pathlib.Path(up, name)
                 at.parent.mkdir(parents=True, exist_ok=True)
                 at.write_text(text)
                 git("add", "-A")
                 git("commit", "-qm", name)
                 return git("rev-parse", "HEAD")
 
-            git("init", "-qb", "main")
-            commit(".github/nixchecks.py")
-            git("checkout", "-qb", "change")
-            change = commit("a")
-            git("checkout", "-qb", "together", "main")
-            git("merge", "-q", "--no-ff", "-m", "together", "change")
-            together = git("rev-parse", "HEAD")
-            unmerged = commit("b")
-            git("checkout", "-qb", "slipped", together)
-            pathlib.Path(d, "c").write_text("its own")
-            git("add", "-A")
-            git("commit", "-q", "--amend", "--no-edit")
-            slipped = git("rev-parse", "HEAD")
+            subprocess.run(["git", "init", "-qb", "main", up], check=True)
+            git("config", "uploadpack.allowAnySHA1InWant", "true")
+            for f in nixchecks.DECIDES:
+                commit(f"{f}/action.yml" if f.endswith("nix-crates") else f, "main's")
+            base = git("rev-parse", "HEAD")
+            app, tests = commit("app/a", on="app"), commit(".github/tests/test_a.py", on="tests")
+            other = [commit(f"{f}/action.yml" if f.endswith("nix-crates") else f, "another", on=f"other{n}") for n, f in enumerate(nixchecks.DECIDES)]
+            more = commit(".github/actions/nix-crates/more.sh", on="more")
             git("checkout", "-q", "main")
-            with mock.patch.object(nixchecks, "ROOT", d):
-                self.assertFalse(nixchecks.merged(together))
-                git("merge", "-q", "--no-ff", "-m", "main", "change")
-                self.assertTrue(nixchecks.merged(together) and nixchecks.merged(change))
-                self.assertFalse(nixchecks.merged(unmerged) or nixchecks.merged("f" * 40))
-                # a merge that holds more than what it merges
-                self.assertFalse(nixchecks.merged(slipped))
-                commit(".github/nixchecks.py", "changed")
-                self.assertFalse(nixchecks.merged(together))
+            # as os.yml has it, one commit deep, and as passed.yml has it, whole
+            for depth in (["--depth=1"], []):
+                subprocess.run(["rm", "-rf", here], check=True)
+                subprocess.run(["git", "clone", "-q", *depth, "-b", "app", f"file://{up}", here], check=True)
+                with mock.patch.object(nixchecks, "ROOT", here):
+                    self.assertEqual(nixchecks.same_rules([base, app, tests, *other, more, "f" * 40]), {base, app, tests})
+                    self.assertEqual(nixchecks.same_rules([]), set())
+            # main moves on: what ran by its old rules counts no more
+            commit(nixchecks.DECIDES[1], "changed")
+            with mock.patch.object(nixchecks, "ROOT", here):
+                self.assertEqual(nixchecks.same_rules([base, app]), set())
+                git("remote", "set-url", "origin", f"{d}/gone", at=here)
+                self.assertEqual(nixchecks.same_rules([base]), set())
+
+    def test_the_rules_are_all_that_the_job_runs(self):
+        job = re.search(r"(?ms)^  checks:\n(.*?)^  \w[\w-]*:$", (nixchecks.ROOT / ".github/workflows/os.yml").read_text())[1]
+        used = set(re.findall(r"(?<![\w/])(?:\./)?(\.github/[\w./-]+)", re.sub(r"(?m)^ *#.*$", "", job)))
+        self.assertLess({".github/nixchecks.py", ".github/release/gate.py"}, used)
+        self.assertEqual(used - set(nixchecks.DECIDES) - {".github/"}, set())
+        for f in nixchecks.DECIDES:
+            self.assertTrue((nixchecks.ROOT / f).exists(), f)
+
+    def test_main_builds_what_no_run_has_and_adds_it(self):
+        for ended, wrote in ((0, [OTHER, DRVS["worker"]]), (1, [OTHER])):
+            def build(record, to):
+                self.assertEqual(nixchecks.names(record), [OTHER])
+                if ended == 0:
+                    nixchecks.write(to, [DRVS["worker"]])
+                return ended
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(nixchecks, "build", build):
+                at = pathlib.Path(d, "record")
+                at.write_text(OTHER)
+                self.assertEqual(nixchecks.missing(str(at)), ended)
+                self.assertEqual(at.read_text().split(), wrote)
+
+    def test_main_builds_nothing_where_a_green_run_had_its_very_files(self):
+        trees = {"HEAD": "t1", "a" * 40: "t1", "b" * 40: "t2"}
+        with mock.patch.object(nixchecks, "git", lambda _, what: subprocess.CompletedProcess([], 0, trees[what.split("^")[0]] + "\n")):
+            for shas, said in ((["b" * 40, "a" * 40], True), (["b" * 40], False), ([], False)):
+                with mock.patch.object(nixchecks, "green", lambda: [green(head_sha=s) for s in shas]):
+                    self.assertEqual(nixchecks.tested(), said)
 
     def test_only_main_records(self):
         by = {p.name: p.read_text() for p in (nixchecks.ROOT / ".github/workflows").glob("*.yml")}
-        self.assertEqual([n for n, t in by.items() if "nixchecks.py record" in t], ["passed.yml"])
+        # os.yml's reads the green runs for itself, and keeps nothing for others
+        self.assertEqual(sorted(n for n, t in by.items() if "nixchecks.py record" in t), ["os.yml", "passed.yml"])
+        self.assertNotIn("cache/save", by["os.yml"])
         self.assertIn("    if: github.ref == 'refs/heads/main'\n", by["passed.yml"])
-        # main builds and tests nothing
-        self.assertNotIn("nix-action", by["passed.yml"])
+        self.assertIn("    if: github.ref == 'refs/heads/main' && needs.passed.outputs.tested == 'false'\n", by["passed.yml"])
         self.assertNotIn("nixchecks", by["release.yml"] + by["package.yml"])
 
 
