@@ -70,14 +70,17 @@ crate::index: pub fn read_summary(b: &[u8]) -> Result<Vec<Month>, String>
 crate::index: pub fn shard(entries: &[Entry]) -> Vec<u8>
 crate::index: pub fn summary(months: &[Month]) -> Vec<u8>
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Avif
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Cr3
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Gif
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Heic
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Jpeg
+crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Jxl
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Other
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Png
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Raf
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RawTiff
+crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Tiff
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Video
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Webp
 crate::kept: pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8>
@@ -226,6 +229,7 @@ crate::raw: pub fn details(head: &[u8], preview: Option<&[u8]>) -> exif::Details
 crate::raw: pub fn drawable(j: &[u8]) -> bool
 crate::raw: pub fn form(b: &[u8]) -> Option<Form>
 crate::raw: pub fn is_raw(kind: crate::kept::Kind) -> bool
+crate::raw: pub fn plain_tiff(b: &[u8]) -> bool
 crate::raw: pub fn preview(file: &[u8]) -> Option<&[u8]>
 crate::raw: pub fn previews(head: &[u8], total: u64) -> Vec<Span>
 crate::raw: pub fn sample(jpeg: &[u8], orientation: u16, taken: &str) -> Vec<u8>
