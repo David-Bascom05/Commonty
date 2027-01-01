@@ -23,7 +23,7 @@ commonty photos trash <id>
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
-- `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first.
+- `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first: the thing is pink, and its shadow, which goes with it, is blue. Add `--keep-shadow` to leave it.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` undoes the last thing taken out.
 - `trash` asks you in the app first.
 

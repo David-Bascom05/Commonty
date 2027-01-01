@@ -1,6 +1,7 @@
 # commonty-photos-remove: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub use fill::fill
 crate: pub use gone::Gone
+crate: pub use shadow::shadow
 crate: pub use spot::spot
 crate::fill: impl Dice
 crate::fill: impl Level
@@ -12,4 +13,5 @@ crate::gone: impl Gone :: pub fn draw(&self, px: &mut[[f32; 3]], w: u32)
 crate::gone: impl Gone :: pub fn drawn(&self, p: &Picture) -> Picture
 crate::gone: impl Serialize for Gone
 crate::gone: impl<'de> Deserialize<'de> for Gone
+crate::shadow: pub fn shadow(p: &Picture, mask: &Mask) -> Result<Option<Mask>, Why>
 crate::spot: pub fn spot(p: &Picture, at: Point) -> Result<Option<Mask>, Why>

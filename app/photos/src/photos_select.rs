@@ -89,8 +89,9 @@ fn step(s: &mut Selecting, photo: &Photo, name: &str, v: &Value, how: How) -> Re
 }
 
 /// What is asked done to `selection`, or to a new one. The photo is one the
-/// caller may see: who asks has checked that. The answer, and the mask.
-pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask), String> {
+/// caller may see: who asks has checked that. The answer, the mask, and the
+/// shadow Remove takes with it.
+pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask, Option<Mask>), String> {
     let how = match how { None | Some("new") => How::New, Some("add") => How::Add, Some("take") => How::Take, _ => return Err("how is new, add or take".into()) };
     let mut all = asked.iter();
     let (Some((name, v)), None) = (all.next(), all.next()) else { return Err("one thing at a time".into()) };
@@ -119,7 +120,8 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
     };
     let (w, h) = mask.size();
     let bounds = mask.bounds().map(|(x, y, bw, bh)| json!({ "x": x as f32 / w as f32, "y": y as f32 / h as f32, "w": bw as f32 / w as f32, "h": bh as f32 / h as f32 }));
-    Ok((json!({ "selection": name, "found": found, "part": mask.part(), "box": bounds }), mask))
+    let shade = if mask.is_empty() { None } else { commonty_photos_render::shadow_of(&photo.picture, &mask)? };
+    Ok((json!({ "selection": name, "found": found, "part": mask.part(), "box": bounds, "shadow": shade.is_some() }), mask, shade))
 }
 
 /// What the editor asks; None where it is not about a selection. `hidden`:
@@ -136,8 +138,9 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
             "selecting" => { begin(device, &i, hidden)?; json!({ "ok": true }) }
             "select" => {
                 let ask = action["ask"].as_object().ok_or("say what to select")?;
-                let (mut said, mask) = select(device, &By::Window, &i, hidden, action["selection"].as_str(), action["how"].as_str(), ask)?;
+                let (mut said, mask, shade) = select(device, &By::Window, &i, hidden, action["selection"].as_str(), action["how"].as_str(), ask)?;
                 said["mask"] = json!(mask);
+                said["shadow"] = json!(shade);
                 said
             }
             // what photos.edit would do, done to the editor's edit and not saved
@@ -226,6 +229,21 @@ mod model {
             }
         });
         if began { Ok(()) } else { GETTING.store(false, Ordering::SeqCst); Err("locked".into()) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        // as large as the model and under its name, but not the model
+        #[test]
+        fn a_model_file_that_does_not_match_its_hash_is_never_opened() {
+            let dir = tempfile::tempdir().unwrap();
+            let d = commonty_app_device::testing::alone(dir.path());
+            let at = { store(&d).unwrap(); d.dir.join("models").join(SHA256) };
+            std::fs::File::create(&at).unwrap().set_len(SIZE).unwrap();
+            assert!(store(&d).unwrap().path(&file()).is_some(), "it is where the model is looked for");
+            assert!(open(&d).is_none());
+        }
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

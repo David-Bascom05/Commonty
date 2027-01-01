@@ -18,7 +18,7 @@ mod text;
 pub use deep::Deep;
 pub use edit::{edited, edited_of, source};
 pub use image::RgbImage;
-pub use remove::{marked, worked_on, WORKED_ON};
+pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
 pub use stages::Photo;
 pub use text::{layer, Layer};
 

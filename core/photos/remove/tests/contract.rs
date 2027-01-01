@@ -153,3 +153,39 @@ fn what_is_rough_is_not_filled_with_what_is_flat() {
     }
     assert_ne!(made(&p, &m, 0).unwrap(), made(&p, &m, 1).unwrap(), "another one to choose");
 }
+
+// grass with grain, a red ball on it, and light kept from a place beside its foot
+fn ball(dim: impl Fn(f32, f32) -> [f32; 3]) -> (Picture, Mask) {
+    let on = |x: f32, y: f32| (x - 300.0).hypot(y - 250.0) <= 60.0;
+    let rgb = (0..600 * 450).map(|i| {
+        let (x, y) = (i % 600, i / 600);
+        let grain = ((x as u32).wrapping_mul(7919) ^ (y as u32).wrapping_mul(104_729)).wrapping_mul(2_654_435_761) as f32 / u32::MAX as f32;
+        let d = dim(x as f32, y as f32);
+        if on(x as f32, y as f32) { [0.6, 0.05, 0.05] } else { std::array::from_fn(|k| [0.12, 0.3, 0.05][k] * (0.6 + 0.8 * grain) * d[k]) }
+    }).collect();
+    let m = Mask::new(600, 450, (0..600 * 450).map(|i| if on((i % 600) as f32, (i / 600) as f32) { 255 } else { 0 }).collect()).unwrap();
+    (Picture::new(600, 450, rgb).unwrap(), m)
+}
+
+#[test]
+fn a_things_shadow_is_found_and_nothing_else_dark() {
+    use commonty_photos_remove::shadow;
+    let lies = |x: f32, y: f32| ((x - 360.0) / 90.0).hypot((y - 312.0) / 16.0) <= 1.0;
+    let (p, m) = ball(|x, y| if lies(x, y) { [0.38, 0.4, 0.46] } else { [1.0; 3] });
+    let t = std::time::Instant::now();
+    let s = shadow(&p, &m).unwrap().expect("its shadow");
+    println!("a shadow found in {:?}", t.elapsed());
+    let (mut hit, mut all, mut wrong) = (0, 0, 0);
+    for i in 0..p.rgb.len() {
+        let (x, y) = ((i % 600) as f32, (i / 600) as f32);
+        if m.cover()[i] > 0 { assert_eq!(s.cover()[i], 0, "never the thing itself"); continue; }
+        if lies(x, y) { all += 1; hit += i32::from(s.cover()[i] >= 128); } else if s.cover()[i] >= 128 && ((x - 360.0) / 102.0).hypot((y - 312.0) / 28.0) > 1.0 { wrong += 1; }
+    }
+    assert!(hit as f32 / all as f32 > 0.93 && (wrong as f32) < 0.05 * all as f32, "{hit} of {all}, {wrong} wrong");
+    // none there; something brown there; one that is not at its foot; a dark road that goes on
+    let none = |dim: &dyn Fn(f32, f32) -> [f32; 3]| { let (p, m) = ball(dim); assert!(shadow(&p, &m).unwrap().is_none()); };
+    none(&|_, _| [1.0; 3]);
+    none(&|x, y| if lies(x, y) { [1.0, 0.25, 0.5] } else { [1.0; 3] });
+    none(&|x, y| if lies(x - 60.0, y + 190.0) { [0.4; 3] } else { [1.0; 3] });
+    none(&|_, y| if (290.0..330.0).contains(&y) { [0.4; 3] } else { [1.0; 3] });
+}

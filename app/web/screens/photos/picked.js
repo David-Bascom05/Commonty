@@ -17,7 +17,7 @@ export async function unpacked({ w, h, cover }) {
 
 // its tint, and its edge drawn whole: amber, seen on a photo of any colour by
 // the dark line beside it
-export function tinted({ w, h }, cover) {
+export function tinted({ w, h }, cover, edged = true) {
   const px = new Uint8ClampedArray(w * h * 4), on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && cover[y * w + x] >= 128;
   const wide = Math.max(1, Math.round(Math.max(w, h) / 800));
   for (let y = 0; y < h; y++) {
@@ -25,7 +25,7 @@ export function tinted({ w, h }, cover) {
       const i = y * w + x, v = cover[i];
       if (!v) continue;
       const near = (r) => !(on(x - r, y) && on(x + r, y) && on(x, y - r) && on(x, y + r));
-      const edge = v >= 128 && near(wide), dark = v >= 128 && !edge && near(wide * 2);
+      const edge = edged && v >= 128 && near(wide), dark = edged && v >= 128 && !edge && near(wide * 2);
       px.set(edge ? [255, 190, 60, 255] : dark ? [10, 25, 45, 170] : [255, 190, 60, v * 0.35], i * 4);
     }
   }

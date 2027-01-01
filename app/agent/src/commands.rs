@@ -370,11 +370,12 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3]] [--spot <x,y>] [--put-back] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("remove", "<selection>", "Takes out what `select` selected in this photo, filled from the rest of it."),
             opt("result", "1|2|3", "Which of three results, with `--remove`. 1, unless you say."),
+            flag("keep-shadow", "Leaves the shadow where it is, with `--remove`. It goes too, unless you say."),
             opt("spot", "<x,y>", "Takes out the dust, mark or wire there. Places go from 0,0 at the top left to 1,1."),
             flag("put-back", "Puts back the last thing that was taken out."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
@@ -402,7 +403,7 @@ pub const COMMANDS: &[Command] = &[
             opt("preview", "<file>", "Saves the photo with what is selected shown on it, or to standard output with `-`."),
             flag("force", "Replace a preview file already there."),
         ],
-        does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is and its `box`, as JSON. With `--preview -`, on standard error.",
+        does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is, its `box` and whether its `shadow` was found, as JSON. With `--preview -`, on standard error.",
     },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },
     // computers

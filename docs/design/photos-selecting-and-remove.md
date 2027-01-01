@@ -9,7 +9,7 @@ says what is built, what was measured and what is left.
   is what a model stands behind; `Plain` needs none and goes by colour.
 - `core/photos/look`: SAM 2.1 tiny as a `Finder`, run by `core/ai/engine`.
 - `core/photos/remove`: `spot` finds dust or a wire at a tap, `fill` makes up what
-  was behind a selection, `Gone` is that as an edit keeps it.
+  was behind a selection, `shadow` finds the shadow a thing throws, `Gone` is that as an edit keeps it.
 - `core/photos/render/src/remove.rs`: the tool `remove` of the edit, its stage and
   what `photos.edit` takes. What is taken out reaches a little past the
   selection's edge, so that no outline stays.
@@ -26,6 +26,10 @@ says what is built, what was measured and what is left.
 - `photos.select` only reads. It answers with the selection's id and the photo
   with the selection drawn on it. Hidden photos and Trash are left out, also
   while Hidden is open. Taking something out needs the leave to edit.
+- A thing's shadow is looked for by a rule: ground at its foot that is darker than
+  the ground round it by the same in every colour. It is shown in its own colour
+  and goes with the thing, unless the person presses *Shadow* or a program says
+  `shadow: false`. It is no part of the selection itself, so masks are without it.
 - The model is fetched once the person asks for it in the tab, and opened only
   when its bytes match the hash in the code. Without it, and on phones, things
   are told apart by colour, and words are refused and not guessed.
@@ -46,13 +50,19 @@ On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
 | A box | 2.4 s |
 | Taking out a person | 0.3 s |
 | A spot | 10 to 19 ms |
+| Looking for a shadow | 3 to 40 ms |
+
+On 43 things outlined by people the shadow rule marked ground beside 9: in 7 a
+shadow or the shade under it, in 2 something else dark (a bench by a backpack,
+the trees behind a bird). Some shadows were missed, mostly on rough ground. How
+many was not counted.
 
 The spec's bar for selecting (nine of ten) is not met by this model. It was not
 measured by kind (people, hair, cars, wires, signs, pets).
 
 ## Left
 
-Shadows and reflections; the ready ones and words; people behind; text; the
+Reflections; the ready ones and words; people behind; text; the
 background; sharper; a model for large places, here and on the person's
 computer; the note in an export's details; Monty. Large fills on grass are
 flatter than the grass round them.

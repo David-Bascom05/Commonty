@@ -378,9 +378,9 @@ impl PhotosAgentExt for Device {
                 let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).ok_or("no such photo") };
                 may()?;
                 // the library is not held while the photo is looked at
-                let (mut said, mask) = select(self, &By::Program(program.into()), &i, false, a.selection.as_deref(), a.how.as_deref(), &a.ask)?;
+                let (mut said, mask, shade) = select(self, &By::Program(program.into()), &i, false, a.selection.as_deref(), a.how.as_deref(), &a.ask)?;
                 let bytes = { may()?; p.read().image(&b, Size::Screen, &i, false)? };
-                let bytes = commonty_photos_render::marked(&commonty_photos_render::source(&bytes)?, &mask)?;
+                let bytes = commonty_photos_render::marked(&commonty_photos_render::source(&bytes)?, &mask, shade.as_ref())?;
                 said["size"] = bytes.len().into();
                 Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
             }

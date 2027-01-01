@@ -64,7 +64,8 @@ crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::remove: pub const WORKED_ON: u32
 crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
-crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask) -> Result<Vec<u8>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask, shade: Option<&select::Mask>) -> Result<Vec<u8>, String>
+crate::remove: pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String>
 crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
