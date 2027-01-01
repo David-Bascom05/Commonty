@@ -1,5 +1,6 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod dates
+crate: pub mod doubts
 crate: pub mod exif
 crate: pub mod facts
 crate: pub mod index
@@ -75,9 +76,25 @@ crate::dates: pub fn planned(i: &Item, change: &Change, now: i64) -> Result<Date
 crate::dates: pub fn rank(heading: u32) -> u32
 crate::dates: pub fn read(text: &str) -> Result<Said, String>
 crate::dates: pub fn settle(i: &mut Item)
+crate::dates: pub fn span(d: &Date) -> (i64, i64)
 crate::dates: pub fn undo(i: &mut Item, was: &Dates, made: &Dates, now: i64) -> bool
 crate::dates: pub fn words(d: &Date) -> String
 crate::dates: pub fn zone(w: &str) -> Option<i16>
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Beside
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Name
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: FileOnly
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: FirstDay
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Future
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Scan
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub id: [u8; 32]
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub says: Option<(Date, By)>
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub why: Why
+crate::doubts: pub fn doubts(all: &[&Item], now: i64) -> Vec<Doubt>
+crate::doubts: pub fn from_name(name: &str, offset: i16, now: i64) -> Option<Date>
+crate::doubts: pub fn why(i: &Item, now: i64) -> Option<Why>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>

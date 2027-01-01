@@ -936,6 +936,18 @@ fn photos(args: &[String]) -> Result<(), String> {
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
             Ok(())
         }
+        "restore" | "favourite" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
         _ => Err(commands::usage()),
     }
 }

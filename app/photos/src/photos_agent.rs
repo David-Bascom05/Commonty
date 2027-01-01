@@ -16,6 +16,7 @@ use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::{Upload, BIG};
 use crate::photos::Bring;
+use crate::photos_many::{self, What};
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -136,6 +137,18 @@ fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Opti
         Some(set) if !set.contains(id) => None,
         _ => Some(i.clone()),
     }
+}
+
+// What each program moved to Trash in this sitting: it may
+// take just that back, by when: one the person put there again is theirs
+#[derive(Default)]
+struct Trashed(HashMap<String, HashMap<Key, i64>>);
+impl OfSitting for Trashed {
+    const APP: &'static str = "photos";
+}
+
+fn done(did: photos_many::Did) -> Result<Reply, String> {
+    did.error.map_or_else(|| Ok(Reply::Json(json!({ "changed": did.changed.len() }))), Err)
 }
 
 fn album_ok(grant: &Grant, album: &str) -> Result<(), String> {
@@ -329,8 +342,33 @@ impl PhotosAgentExt for Device {
                 }
                 for k in &keys {
                     lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
+                    s.memory(|t: &mut Trashed| { t.0.entry(program.to_string()).or_default().insert(*k, now); });
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
+            }
+            // back out of Trash, which no program sees: only what this one put there
+            Request::PhotosRestore { ids } => {
+                write_ok(grant)?;
+                let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
+                let own = s.memory(|t: &mut Trashed| t.0.get(program).cloned()).flatten().unwrap_or_default();
+                {
+                    let lib = p.read();
+                    let given = |k: &Key| grant.albums.as_ref().is_none_or(|l| l.iter().any(|a| lib.library().albums.get(a).is_some_and(|a| a.items.contains(k))));
+                    if keys.iter().any(|k| own.get(k).is_none_or(|at| lib.get(k, false).is_none_or(|i| i.trashed != Some(*at))) || !given(k)) { return Err("no such photo".into()); }
+                }
+                done(photos_many::each(&p, &b, What::Restore, &keys, now))
+            }
+            Request::PhotosFavourite { .. } | Request::PhotosHide { .. } => {
+                write_ok(grant)?;
+                let (ids, what) = match req { Request::PhotosFavourite { ids, on } => (ids, What::Favourite(on)), Request::PhotosHide { ids } => (ids, What::Hide(true)), _ => unreachable!() };
+                let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
+                {
+                    let lib = p.read();
+                    if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
+                }
+                let did = photos_many::many(&p, &b, what, &keys, now, false)?;
+                crate::photos::tidied(self, what, &p);
+                done(did)
             }
             _ => Err("not a Photos request".into()),
         }
@@ -343,6 +381,36 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
+
+    // what a program does to many photos: a hidden or trashed one is no photo
+    // to it, and out of Trash comes only what it put there itself
+    #[test]
+    fn a_program_restores_only_what_it_trashed_and_what_it_hides_is_gone_to_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = crate::photos_undo::tests::device(tmp.path(), 4);
+        let hex: Vec<String> = ids.iter().map(|i| i.as_str().unwrap().to_string()).collect();
+        let ask = |who: &str, grant: &Grant, req: Request| match d.photos_agent(req, who, grant, None, &mut |_| Ok(true)) { Ok(Reply::Json(v)) => Ok(v), Ok(_) => panic!(), Err(e) => Err(e) };
+        let all = Grant::all();
+        let trashed = || d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+        assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 4);
+        assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 0);
+        assert!(ask("a", &Grant::read_only(), Request::PhotosFavourite { ids: hex.clone(), on: false }).is_err());
+        ask("a", &all, Request::PhotosTrash { ids: hex[..2].to_vec() }).unwrap();
+        d.photos(&json!({ "do": "trash", "id": ids[2] })).unwrap();
+        // another program, one the person trashed, and a grant of other albums
+        assert!(ask("b", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..3].to_vec() }).is_err());
+        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert!(ask("a", &Grant::read_only(), Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err());
+        assert_eq!(trashed(), 3, "nothing was restored");
+        assert_eq!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).unwrap()["changed"], 1);
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[..1].to_vec() }).is_err(), "it is not in Trash now");
+        assert_eq!(ask("a", &all, Request::PhotosHide { ids: hex[3..].to_vec() }).unwrap()["changed"], 1);
+        assert!(ask("a", &all, Request::PhotosFavourite { ids: hex[3..].to_vec(), on: false }).is_err());
+        d.lock(commonty_app_core::lock::Why::Asked);
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..2].to_vec() }).is_err(), "a lock ends it");
+    }
 
     // Many requests at once past the limit: one question, all waiting on it;
     // a Deny refuses every one after it until the program is allowed again
