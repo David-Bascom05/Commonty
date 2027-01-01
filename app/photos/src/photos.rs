@@ -514,7 +514,7 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     let edit = of.and_then(shown_as);
     let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
-        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
+        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "developed": of.is_some_and(|i| i.developed()) })
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
@@ -1018,7 +1018,10 @@ impl PhotosExt for Device {
             // original, on this device or the boxes, the library let go
             let i = id(action)?;
             let at = p.read().original_at(&i, shown)?;
-            return Ok(json!(commonty_photos_core::exif::shot(&commonty_photos_store::library::read_original(&b, &at)?)));
+            let original = commonty_photos_store::library::read_original(&b, &at)?;
+            let mut said = json!(commonty_photos_core::exif::shot(&original));
+            said["raw"] = json!(p.read().get(&i, shown).and_then(|x| crate::photos_types::raw_shows(x, &original)));
+            return Ok(said);
         }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
@@ -1092,6 +1095,12 @@ impl PhotosExt for Device {
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
+        // the library is held by nobody for it
+        if what == "edit" && !action["recipe"].is_null() {
+            let i = id(action)?;
+            checked(&p.read(), action, shown)?;
+            crate::photos_types::develop(self, &i, opened(self)?.looks.photo(&i));
+        }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
@@ -1273,7 +1282,8 @@ impl PhotosExt for Device {
         let screen = |size| o.lib.image(&Store(self), size, &i, shown);
         // the screen's picture ("s") is the editor's, as it was taken
         let whole = |size| with_edits(self, &item, screen(size)?);
-        let id = shown_as(&item).map_or(hex::encode(i), |e| format!("{}.{e}", hex::encode(i)));
+        // (one developed is not the picture that was held before it was: .0)
+        let id = shown_as(&item).or(item.developed().then_some(0)).map_or(hex::encode(i), |e| format!("{}.{e}", hex::encode(i)));
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
             Some(fit) if keep => Ok((o.fitted.get(&id, fit, whole)?.to_vec(), "image/jpeg", keep)),

@@ -16,12 +16,13 @@ pub mod light;
 pub mod stages;
 mod taken;
 mod text;
+pub use commonty_photos_types::can_develop;
 pub use copy::{copy, format, Copy};
 pub use deep::Deep;
 pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;
 pub use stages::Photo;
-pub use taken::taken;
+pub use taken::{developed, taken};
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
@@ -87,8 +88,7 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif | Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
             let photo = commonty_photos_types::open(original)?;
             let (made, gain) = (renditions(taken::screens(&photo)?)?, hdr::of(original, &photo));
-            // only what an open photo shows: the grid stays as bright as the page
-            Ok(Renditions { screen: hdr::beside(gain.as_ref(), made.screen), half: hdr::beside(gain.as_ref(), made.half), ..made })
+            Ok(hdr::shown(made, gain.as_ref()))
         }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;

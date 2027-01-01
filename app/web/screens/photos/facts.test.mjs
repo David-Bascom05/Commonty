@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exposure, lens, measure, place } from "./facts.js";
+import { exposure, lens, measure, place, raw } from "./facts.js";
 
 test("how it was taken, as a camera says it", () => {
   assert.equal(exposure({ exposure: 1 / 125, aperture: 6.3, iso: 400 }), "1/125 s, f/6.3, ISO 400");
@@ -28,4 +28,10 @@ test("the town where one is near, and always the place", () => {
   assert.equal(place({ near: "Boston", place: { lat: 42.36, lon: -71.06 } }), "Near Boston (42.3600, -71.0600)");
   assert.equal(place({ near: null, place: { lat: 30, lon: -45 } }), "30.0000, -45.0000");
   assert.equal(place({ place: null }), "");
+});
+
+test("which picture of a raw file it is", () => {
+  assert.equal(raw({ raw: "developed" }), "Developed");
+  assert.match(raw({ raw: "unread" }), /be edited yet/);
+  for (const s of [{}, { raw: null }, { raw: "later" }]) assert.equal(raw(s), "");
 });

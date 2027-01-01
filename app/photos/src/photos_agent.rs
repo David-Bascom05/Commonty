@@ -393,6 +393,7 @@ impl PhotosAgentExt for Device {
                 let (was, to, done) = made;
                 // asked before the library is held (others wait on it meanwhile)
                 edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                crate::photos_types::develop(self, &i, None);
                 let mut lib = p.write();
                 // the question may have stood long: still one it reaches
                 if reached(&lib, grant, &i).is_none() { return Err("no such photo".into()); }

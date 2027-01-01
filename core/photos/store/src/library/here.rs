@@ -47,7 +47,7 @@ impl Photos {
             // one with no picture yet has no tile either
             let tiles: Vec<_> = [Size::Grid, Size::Grid2x].iter().filter_map(|s| self.packs.at.get(&at_key(*s, i))).collect();
             if !tiles.is_empty() {
-                names.extend([screen_name(i), half_name(i)]);
+                names.extend(crate::developed::shown(item));
             }
             names.extend(tiles.into_iter().cloned());
         }

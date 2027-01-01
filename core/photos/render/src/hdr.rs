@@ -26,6 +26,11 @@ pub(crate) fn beside(gain: Option<&Gain>, picture: Vec<u8>) -> Vec<u8> {
     g.small(SHOWN).beside(&picture).unwrap_or(picture)
 }
 
+/// Only what an open photo shows has it: the grid stays as bright as the page
+pub(crate) fn shown(made: crate::Renditions, gain: Option<&Gain>) -> crate::Renditions {
+    crate::Renditions { screen: beside(gain, made.screen), half: beside(gain, made.half), ..made }
+}
+
 /// The brighter part of a photo's file: what is beside it, or in it
 pub(crate) fn of(original: &[u8], opened: &commonty_photos_types::Photo) -> Option<Gain> {
     use commonty_photos_core::kept::{sniff, Kind};

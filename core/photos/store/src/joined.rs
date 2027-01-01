@@ -94,17 +94,37 @@ pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
 /// Two copies of a pack of grid pictures: those either device added are in
 /// it, and one either took out is not
 pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
-    use commonty_photos_core::pack::{build, ids, table, tiles};
-    let was: BTreeSet<[u8; 32]> = match base { Some(p) => ids(p).ok()?.into_iter().collect(), None => BTreeSet::new() };
+    use commonty_photos_core::pack::{build, table, tiles};
+    let was: std::collections::BTreeMap<[u8; 32], Vec<u8>> = match base { Some(p) => tiles(p).ok()?.into_iter().collect(), None => Default::default() };
     let held = |p: &[u8]| table(p).ok().map(|t| t.into_iter().map(|(id, _)| id).collect::<BTreeSet<_>>());
     let (in_a, in_b) = (held(a)?, held(b)?);
-    // by id, and of two pictures of one photo the greater: one result,
-    // whichever way round
+    // by id, and of two pictures of one photo the one that is new, or of two
+    // new ones the greater: one result, whichever way round
     let mut all: std::collections::BTreeMap<[u8; 32], Vec<u8>> = Default::default();
     for (id, t) in tiles(a).ok()?.into_iter().chain(tiles(b).ok()?) {
-        if was.contains(&id) && !(in_a.contains(&id) && in_b.contains(&id)) { continue; }
+        if was.contains_key(&id) && !(in_a.contains(&id) && in_b.contains(&id)) { continue; }
         let there = all.entry(id).or_default();
-        if t > *there { *there = t; }
+        let old = was.get(&id);
+        if there.is_empty() || (old != Some(&t) && (old == Some(there) || t > *there)) { *there = t; }
     }
     Some(build(&all.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_photos_core::pack::{build, tiles};
+
+    #[test]
+    fn a_grid_picture_drawn_again_gives_way_to_none_that_was_there() {
+        let of = |t: &[u8]| build(&[([1; 32], t)]);
+        for (was, new) in [(b"aa", b"zz"), (b"zz", b"aa")] {
+            let (was, new) = (of(was), of(new));
+            for (a, b) in [(&was, &new), (&new, &was)] { assert_eq!(pack(Some(&was), a, b).unwrap(), new); }
+        }
+        // drawn again on two devices: one of the two, the same on both
+        let (x, y) = (of(b"bb"), of(b"cc"));
+        let both = pack(Some(&of(b"zz")), &x, &y).unwrap();
+        assert!(both == y && pack(Some(&of(b"zz")), &y, &x).unwrap() == both, "{:?}", tiles(&both));
+    }
 }

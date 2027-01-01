@@ -48,9 +48,11 @@ export const tileBase = () => base;
 // Which edits a photo shows with (`edit` in what the device says of it): with
 // others it is another picture, so another address
 const edits = new Map();
-export function noted(entries) { for (const e of entries) if (e.edit) edits.set(e.id, e.edit); else edits.delete(e.id); return entries; }
+// (a raw file once developed: 0 where it has no edit)
+const numbers = new Map();
+export function noted(entries) { for (const e of entries) { if (e.edit) edits.set(e.id, e.edit); else edits.delete(e.id); if (e.edit || e.developed) numbers.set(e.id, e.edit || 0); else numbers.delete(e.id); } return entries; }
 export const editOf = (id) => edits.get(id);
-const named = (id) => (edits.has(id) ? `${id}.${edits.get(id)}` : id);
+const named = (id) => (numbers.has(id) ? `${id}.${numbers.get(id)}` : id);
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${named(id)}`;
 // a screen of tiles as one small picture (commonty-photos-render, sheet):
 // each SHEET_CELL pixels square, SHEET_ACROSS to a row

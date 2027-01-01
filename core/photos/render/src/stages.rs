@@ -70,6 +70,8 @@ pub struct Photo {
     taken: Picture,
     small: Picture,
     whole: (u32, u32),
+    // a raw file from its sensor's data
+    developed: bool,
 }
 
 impl Photo {
@@ -80,8 +82,11 @@ impl Photo {
     pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
         // (a size nobody knew)
         let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
-        Self { small: taken.small(MEASURED), taken, whole }
+        Self { small: taken.small(MEASURED), taken, whole, developed: false }
     }
+    pub(crate) fn developed(self, developed: bool) -> Self { Self { developed, ..self } }
+    pub(crate) fn is_developed(&self) -> bool { self.developed }
+    pub(crate) fn whole(&self) -> (u32, u32) { self.whole }
 
     /// Through every stage, and not yet cut to what a screen shows.
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {

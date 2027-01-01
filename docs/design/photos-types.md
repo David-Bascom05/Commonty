@@ -266,3 +266,26 @@ Sources: [WebKit's flags](https://github.com/WebKit/WebKit/tree/main/Source/WTF/
 Left: the switch in Photos' settings (`dynamic-range-limit: standard` on the open photo
 where it is off), Android's colour mode while such a photo is open, and a look at each on
 a real HDR screen.
+
+## Which picture a raw file shows
+
+Until it has an edit, its camera's own picture, and the details say "Camera's picture".
+Saving the first edit, in the editor or by `photos.edit`, stores the pictures of it
+developed (`to_develop` in `photos_types.rs`, `core/photos/store/src/developed.rs`): from
+then on grid, viewer, zoom, editor and export are of one picture, and the details say
+"Developed". The camera's stays in the file, and its stored pictures beside the new ones,
+which have names of their own, because devices keep a larger picture by its name for good.
+In the window too it has another address (`.0` after its id), as each edit has.
+Taking the edit off does not change it back.
+
+- The editor's photo is what they are made from, so a save waits for no second developing.
+  A program's first edit develops the file, which takes as long as opening it in the editor.
+- With the boxes out of reach the edit is saved and drawn on the camera's picture, and the
+  next save asks again.
+- A raw file that is not read here keeps its camera's picture, and the details say that it
+  can't be edited yet. The editor's tools work on the camera's picture then, and so does
+  the export.
+- Whether it can be read is found by reading the sensor's data (`can_develop`), not by a
+  list of cameras, when the details are looked at.
+- An automatic tool a program asks for with a raw file's first edit still measures the
+  camera's picture.

@@ -216,6 +216,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": mono })).unwrap();
     assert!(entry(&id)["edit"].is_null());
     a_program_edits(&laptop, &id, &entry);
+    a_raw_file_is_developed_by_its_first_edit(&laptop, &entry);
     // the editor's photo through its tools, drawn here as the export is: the
     // last one asked for, by its number, until the editor is left
     let brighter = serde_json::json!({ "tools": { "exposure": { "v": 1, "amount": 1 } } });
@@ -1240,6 +1241,52 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
         assert_eq!(state(&laptop), before, "after another unlock ({at})");
     }
     assert!(failed > 0);
+}
+
+// Photo types (photos.md): a raw file shows its camera's picture, here red, and
+// its sensor's, here green, once it is edited; what was shown before is held
+// by name, and gives way
+fn a_raw_file_is_developed_by_its_first_edit(laptop: &Device, entry: &dyn Fn(&str) -> serde_json::Value) {
+    use commonty_photos_store::Blobs as _;
+    use serde_json::json;
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    let token = ask(json!({ "do": "session" }))["token"].as_str().unwrap().to_string();
+    let file = include_bytes!("camera.dng").to_vec();
+    let id = laptop.photos_add(vec![("camera.dng".into(), file.clone(), 1_700_000_300)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let green = || {
+        let edit = entry(&id)["edit"].as_i64();
+        let named = edit.map_or(id.clone(), |e| format!("{id}.{e}"));
+        ["g", "s", "v/160x100"].map(|size| {
+            let p = image::load_from_memory(&laptop.photo_bytes(&format!("/{token}/{size}/{named}")).unwrap().0).unwrap().into_rgb8();
+            let m = p.get_pixel(p.width() / 2, p.height() / 2).0;
+            m[1] > m[0]
+        })
+    };
+    let says = || ask(json!({ "do": "shot", "id": id }))["raw"].clone();
+    assert_eq!((green(), says()), ([false; 3], json!("camera")));
+    let brighter = json!({ "tools": { "exposure": { "v": 1, "amount": 0.5 } } });
+    ask(json!({ "do": "edit", "id": id, "recipe": brighter }));
+    assert_eq!((green(), says()), ([true; 3], json!("developed")));
+    // with no edit left it is still what it was developed as, and the file is as it came
+    ask(json!({ "do": "edit", "id": id, "recipe": null, "over": brighter }));
+    assert_eq!((green(), says()), ([true; 3], json!("developed")));
+    assert_eq!(laptop.photos_original(&json!({ "id": id })).unwrap().1, file);
+    // one stored in a way that is not read keeps its camera's, edited or not
+    let mut other = file;
+    let packing = other.windows(8).position(|w| w == [3, 1, 3, 0, 1, 0, 0, 0]).unwrap();
+    other[packing + 8..packing + 10].copy_from_slice(&[0x77, 0x77]);
+    let unread = laptop.photos_add(vec![("other.dng".into(), other, 1_700_000_400)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    ask(json!({ "do": "edit", "id": unread, "recipe": brighter }));
+    assert_eq!(ask(json!({ "do": "shot", "id": unread }))["raw"], "unread");
+    assert!(entry(&unread)["edit"].is_i64());
+    ask(json!({ "do": "trash", "id": unread }));
+    ask(json!({ "do": "emptyTrash" }));
+    // gone for good, nothing of it stays
+    let all = || { let s = crate::photos::Store(laptop); ["photos/s/", "photos/h/"].iter().map(|p| s.list(p).unwrap().len()).sum::<usize>() };
+    let before = all();
+    ask(json!({ "do": "trash", "id": id }));
+    ask(json!({ "do": "emptyTrash" }));
+    assert_eq!(before - all(), 4, "its camera's two and the two developed");
 }
 
 // what a program's request is answered, and the bytes that come with it
