@@ -37,10 +37,12 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_look;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
+mod photos_saved;
 pub mod photos_search;
 pub mod photos_zoom;
 

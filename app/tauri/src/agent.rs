@@ -263,9 +263,9 @@ impl Backend for AppBackend {
     fn grant_for(&self, q: &Question) -> Grant {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
-        // allowed again: its count of originals starts again
+        // allowed again: its counts of originals and edits start again
         let device = self.app.state::<Device>();
-        if let Some(o) = device.this_sitting().and_then(|s| commonty_app_photos::photos_agent::originals(&s)) { o.allowed(&q.program().key()); }
+        if let Some(s) = device.this_sitting() { commonty_app_photos::photos_agent::allowed(&s, &q.program().key()); }
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 

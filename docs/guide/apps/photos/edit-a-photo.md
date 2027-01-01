@@ -3,7 +3,7 @@ title: Edit a photo
 description: Crop, turn, straighten, adjust the light and colour, add a filter, and draw on a photo.
 ---
 
-Your original is never changed, so you can always go back to it.
+Your edit is saved as a copy. The photo you opened stays as it was.
 
 ![The editor: the photo with crop, adjust, filter and markup controls](edit.png)
 
@@ -20,7 +20,9 @@ Your original is never changed, so you can always go back to it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.
    - **Eraser** cuts lines you drew and takes shapes, text and blurs away whole.
    - **Blur** makes a part unreadable. Drag over it.
-6. Click **Save**.
+6. Click **Save**. If the photo is in an album, pick whether the copy goes there too or stays **Only in my library**.
+
+Open the copy to change it again. If it is in an album, the one there stays as it is and you save a new one. **Save as another** keeps it and makes one more.
 
 Point at a symbol to see its name.
 
