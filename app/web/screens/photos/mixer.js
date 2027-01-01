@@ -16,7 +16,7 @@ export function mixer(ed) {
 
   return {
     tools(changed) {
-      const picks = COLOURS.map((c) => el("button", { type: "button", className: `ph-act ph-dot ${c}`, ariaLabel: big(c), title: big(c), onclick: () => { which = c; show(); } }, el("i")));
+      const picks = COLOURS.map((c) => el("button", { type: "button", className: `ph-act ph-dot ${c}`, ariaLabel: big(c), title: big(c), onclick: () => { which = c; show(); } }, el("i")));  // a colour, where the kit's have a symbol
       const pick = iconButton("Pick a colour from the photo", "dropper", () => {
         if (drop) { drop.stop(); return; }
         drop = dropper(ed, (c) => {
