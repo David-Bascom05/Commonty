@@ -174,3 +174,4 @@ addViewAct({ title: "Save as", icon: "download", views, fits: (one) => Boolean(o
   if (from) menu(from, [["Picture", "still"], ["Film", "film"], ["Film without sound", "quiet"]].map(([label, what]) => ({ label, onpick: () => save(id, what) })).concat({ label: "GIF", onpick: () => import("./film.js").then((m) => m.gif(id, entry.film)).catch(fail) }), { label: "Save as" });
 } });
 addViewAct({ title: "Film", icon: "film", views: views.slice(0, 4), fits: (one) => Boolean(one.entry.film), does: async ({ one }) => (await import("./film.js")).plays(one) });
+addViewAct({ title: "Another moment", icon: "camera", views: views.slice(0, 3), fits: (one) => Boolean(one.entry.film), does: async ({ one }) => (await import("./film.js")).moment(one) });

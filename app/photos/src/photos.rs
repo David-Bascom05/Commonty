@@ -1136,6 +1136,11 @@ impl PhotosExt for Device {
             if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
             return Ok(json!({ "gone": gone }));
         }
+        // (it asks no more of the library than any other file that is added)
+        if what == "moment" {
+            let up = { let lib = p.read(); photos_live::moment(lib.get(&id(action)?, shown).ok_or("no such photo")?, action)? };
+            return match added_whatever_answers(self, || Ok(Bring::Whole(up.clone())))? { Added::Failed(e) => Err(e), a => Ok(added_json(&up.name, &a)) };
+        }
         let deleted = opened(self)?.deleted;
         // one thing to many photos, and what takes the last back (photos_many.rs,
         // photos_undo.rs): each answers with the word its own undoing needs

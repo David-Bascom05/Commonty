@@ -458,7 +458,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "look", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
-            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "motion", "datesPlan", "datesSet", "datesUndo", "datesDoubted", "towns", "trashKept", "trashDays", "switches", "switch", "emptyTrash", "albums",
+            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "motion", "moment", "datesPlan", "datesSet", "datesUndo", "datesDoubted", "towns", "trashKept", "trashDays", "switches", "switch", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
             "importClear", "importPick", "importStart", "importStop", "importAgain", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",

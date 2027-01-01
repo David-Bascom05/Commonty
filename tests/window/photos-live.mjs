@@ -18,6 +18,7 @@ const APP = `(() => {
     open: () => ({ token: "t", summary: answers.summary(), first: { month: 202406, entries: all }, suggest: [] }), month: () => all,
     switches: () => [{ key: "live", name: "Live Photos play by themselves", of: null, on: dev.live }],
     details: (a) => ({ ...all.find((x) => x.id === a.id), offset_minutes: 120, name: "IMG_1.HEIC", bytes: 8300000, width: 4000, height: 3000 }),
+    moment: (a) => { dev.moment = a; return { id: "ab" }; },
     motion: (a) => { dev.set = a.set; return a.set; },
     download: (a) => { dev.saved = a.what; dev.asked = a; return { saved: true }; },
     places: () => [], albums: () => [], sharedList: () => [], mapStatus: () => ({ planet: false }), datesDoubted: () => ({ count: 0 }),
@@ -117,6 +118,28 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("GIF");
   await settles("window.__dev.saved === 'gif' && window.__dev.asked.frames.length > 8", "its pictures go out as a GIF");
   hold(await p.run("new Set(window.__dev.asked.frames).size > 4"), `and they are not one picture over and over${at}`);
+
+  // another moment of it, and all of it in one picture
+  const shade = "(async () => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + window.__dev.moment.picture; await i.decode(); const c = document.createElement('canvas'); [c.width, c.height] = [i.naturalWidth, i.naturalHeight]; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const at = (x) => [...g.getImageData(x, 60, 1, 1).data.slice(0, 3)]; return JSON.stringify([c.width, at(5), at(20), at(75), at(155)]); })()";
+  const blue = ([r, , b]) => b > r + 60, orange = ([r, , b]) => r > b + 60;
+  const keep = async (name) => {
+    await p.until("document.querySelector('.ph-film-set .see canvas')", "its pictures" + at);
+    await picture(name);
+    await p.run("window.__dev.moment = null; [...document.querySelectorAll('.c-popup-foot button, .c-popup-foot c-button')].find((x) => x.textContent.trim() === 'Save as a photo').click()");
+    await settles("window.__dev.moment && !document.querySelector('.ph-film-set')", `${name} is kept`);
+    return JSON.parse(await p.run(shade));
+  };
+  await press("Another moment");
+  await p.until("document.querySelector('.ph-film-set .see canvas')", "its pictures" + at);
+  // (the square is at the left where it begins, and has crossed by its end)
+  await p.run("(() => { const s = document.querySelector('.ph-film-set c-slider input'); s.value = 0; for (const k of ['input', 'change']) s.dispatchEvent(new Event(k)); })()");
+  const begun = await keep("live-moment");
+  hold(begun[0] === 160 && blue(begun[2]) && orange(begun[4]), `the moment that was picked, in its whole size${at}: ${JSON.stringify(begun)}`);
+  await press("Another moment");
+  await p.until("document.querySelector('.ph-film-set .see canvas')", "its pictures" + at);
+  await p.run("[...document.querySelectorAll('.ph-film-set [role=tab]')].find((t) => t.textContent === 'Long exposure').click()");
+  const drawn = await keep("live-exposure");
+  hold(drawn[2][2] > begun[4][2] + 20 && drawn[2][0] > begun[2][0] + 40 && await p.run("window.__dev.moment.at === null"), `what moves is drawn out${at}: ${JSON.stringify(drawn)}`);
 
   // how it plays: back and forth, its first part cut off
   await press("Film");

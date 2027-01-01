@@ -33,6 +33,8 @@ Turn off **Live Photos play by themselves** in Photos' **Settings** to have them
 
 To have it play in a **Loop** or **Back and forth**, or only a part of it, click **More** and **Film**. The film itself stays as it was taken.
 
+To keep another moment of the film, click **More** and **Another moment**. It becomes a photo of its own beside this one. **Long exposure** draws out what moves.
+
 To save only a part of it, click **More** and **Save as**: the **Picture** with no film in it, the **Film**, or the **Film without sound**, or a **GIF**. **Download** gives the picture as your phone took it. Select photos and click **Download** to get both files of an iPhone's.
 
 ## Correct a date
