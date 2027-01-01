@@ -35,7 +35,7 @@ pub fn manifest() -> Manifest {
             view("photos.hidden", "Hidden", "Photos you hid, opened only after this device's own check", &["hidden photos", "private photos"], "photos/hidden"),
             view("photos.trash", "Trash", "Photos you deleted, kept for a while, to restore or empty", &["bin", "deleted photos", "recycle bin"], "photos/trash"),
             view("photos.import", "Import", "Add photos and videos from this device, a folder or Google Takeout", &["import photos", "add photos", "upload photos"], "photos/import"),
-            view("photos.backup", "Photos' settings", "Whether this device's photos are backed up, how long the Trash keeps photos, and what Photos does by itself", &["photos settings", "backup status", "photo backup", "backup settings"], "photos/backup"),
+            view("photos.backup", "Backup and Trash", "Whether this device's photos are backed up, and how long the Trash keeps photos", &["backup status", "photo backup", "backup settings"], "photos/backup"),
         ],
         controls: vec![
             control("photos.nav", "photos.timeline", "The Photos sidebar"),

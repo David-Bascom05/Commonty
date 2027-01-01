@@ -17,15 +17,15 @@ const { switches } = await import("../../app/web/screens/photos/switches.js");
 const lines = () => [{ key: "memories", name: "Memories", of: null, on: true }, { key: "trips", name: "Trips", of: "memories", on: false }, { key: "dates", name: "Check dates", of: null, on: true }];
 // a device that holds them, or takes none
 function page({ refuses = false, has = lines() } = {}) {
-  const asked = [], failed = [], said = [];
-  const s = switches({ fail: (e) => failed.push(e), some: (yes) => said.push(yes), ask: async (a) => {
+  const asked = [], failed = [];
+  const s = switches({ fail: (e) => failed.push(e), ask: async (a) => {
     asked.push(a);
     if (a.do === "switch") { if (refuses) throw new Error("locked"); has.find((l) => l.key === a.key).on = a.on; }
     return structuredClone(has);
   } });
-  const shown = () => s.body.children.map((l) => [l.children[0].text, l.children[1].checked]);
-  const press = (name, on) => s.body.children.find((l) => l.children[0].text === name).children[1].onchange({ detail: on });
-  return { ...s, asked, failed, said, shown, press };
+  const shown = () => s.body.children.map((l) => [l.title, l.end.checked]);
+  const press = (name, on) => s.body.children.find((l) => l.title === name).end.onchange({ detail: on });
+  return { ...s, asked, failed, shown, press };
 }
 
 test("each line is its name and a switch, and a part goes with what it is of", async () => {
@@ -45,10 +45,4 @@ test("one the device did not take goes back, and is said", async () => {
   await p.press("Check dates", false);
   assert.equal(p.failed.length, 1);
   assert.deepEqual(p.shown().at(-1), ["Check dates", true]);
-});
-
-test("with no line there is no card", async () => {
-  const p = page({ has: [] });
-  await p.start();
-  assert.deepEqual(p.said, [false]);
 });

@@ -2,7 +2,9 @@
 
 What is built of "Settings of Photos: the spec" ([photos.md](photos.md)).
 
-Built: the page (Photos, Settings) and what every switch stands on. The lines are one list
+Built: the page (**Photos settings** in the header's menu, as in every app with settings of its
+own; app/web/screens/photos/settings.js) and what every switch stands on. Backup and Trash keep
+their own page. The lines are one list
 (`SWITCHES`, core/photos/store/src/switches.rs), and the page shows those whose work is
 `built`. Whatever works by itself asks `photos_switches::on` first, and names there what
 deletes its work (`WORK`). What the person set is one small record of the account's,
