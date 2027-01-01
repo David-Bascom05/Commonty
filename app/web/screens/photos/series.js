@@ -19,6 +19,8 @@ adopt("photos-series", `
   .ph-shots img, .ph-shots canvas { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 5px; }
   .ph-shots .icon { position: absolute; right: 3px; top: 3px; color: #fff; filter: drop-shadow(0 0 2px #000); }
   .ph-left:has(> .ph-shots) > .ph-zoom { bottom: 88px; }
+  /* over the buttons at the foot, which are 60px high (shared/photo/viewer.css) */
+  @media (max-width: 720px) { .ph-shots { bottom: calc(60px + env(safe-area-inset-bottom, 0px)); padding: 10px 12px; background: none; } .ph-left:has(> .ph-shots) > .ph-zoom { bottom: 148px; } }
 `);
 
 const ask = (action) => invoke("photos", { action });
@@ -80,7 +82,7 @@ function strip(one) {
   box = el("div", { className: "ph-shots", role: "group", ariaLabel: "Similar photos" }, ...group.entries.map((e, n) => {
     const b = el("button", { type: "button", // a whole picture is the button: the kit has no tile
       ariaLabel: `${n + 1} of ${group.entries.length}${e.id === group.top ? ", on top" : ""}`, onclick: () => { if (e.id !== one.id) one.swap(e); } });
-    if (e.id === one.id) b.setAttribute("aria-current", "true");
+    if (e.id === one.id) b.ariaCurrent = "true";
     squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.cloneNode()));
     if (e.id === group.top) b.append(icon("star", 14));
     return b;

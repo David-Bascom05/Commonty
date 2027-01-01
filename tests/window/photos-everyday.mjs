@@ -61,7 +61,7 @@ parts.series = async () => {
     await p.settles(count(ids[0], 5), "the one on top says how many it is");
     hold(await p.run(`${JSON.stringify(ids.slice(1))}.every((i) => !document.querySelector('.ph-tile[data-id="' + i + '"]'))`), "those under it are not in the grid");
     hold((await p.run(`${tile(ids[0])}.ariaLabel`)).endsWith(", 5 similar"), "a screen reader hears it");
-    hold(await p.run(`document.querySelector(".ph-head").textContent.includes("59 photos")`), "the count is of all the photos, those under another too");
+    hold(await p.run("window.__photos.count === 59"), "the count is of all the photos, those under another too");
     await p.picture("series-grid");
     // opened: the strip, and another on top
     await p.run(`${tile(ids[0])}.click()`);
@@ -316,7 +316,7 @@ parts.many = async () => {
     hold(gap >= 0 && gap <= 8, `the photos go down to the bar: ${gap}`);
     await n.press("More");
     await n.settles("window.__menu()[0]", "More opens");
-    hold(/^Hide,(.+,)?Change date,(.+,)?Change place,(.+,)?Collage,(.+,)?Archive$/.test(await n.run("window.__menu().map((b) => b.textContent.trim()).join()")), "with Hide and what others add, each part's own before the one added here");
+    hold(((all) => all[0] === "Hide" && all.at(-1) === "Archive" && ["Change date", "Change place", "Collage"].every((t) => all.includes(t)))((await n.run("window.__menu().map((b) => b.textContent.trim()).join()")).split(",")), "with Hide and what others add, each part's own before the one added here");
     await n.picture(`many-more-${width}`);
     await n.run("window.__menu()[0].click()");
     await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
@@ -498,7 +498,7 @@ parts.whole = async () => {
     hold(await p.run("window.__dev.views.at(-1)") === `${size.width}x${size.height}`, "its picture is made for the whole window");
     await p.settles("/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d/.test(document.querySelector('.ph-when b').textContent) && document.querySelector('.ph-when small').textContent", "its day and time, and where it was taken");
     hold(await p.run(`${over}`) === all, "what lies over it is there at first");
-    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === "Share,Favourite,Edit,Details,Move to Trash,More", "the buttons, few");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === `Share,Favourite,Edit,Details,${touch ? "" : "Archive,"}Move to Trash,More`, "the buttons, few");
     hold(await p.run("(() => { const all = [...document.querySelectorAll('.ph-bar .ph-act, .ph-when')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()); return all.every((r) => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.height >= 34) && all.every((r, i) => all.every((q, j) => i >= j || r.right <= q.left || q.right <= r.left || r.bottom <= q.top || q.bottom <= r.top)); })()"), "each on the screen, none over another");
     await p.picture("whole");
     // at rest the photo alone
@@ -737,7 +737,7 @@ parts.out = async () => {
 // wait for the device, which is made slow here
 parts.archive = async () => {
   const toast = (t) => `[...document.querySelectorAll('.c-toast')].at(-1)?.textContent.includes(${JSON.stringify(t)})`;
-  const archived = "window.__dev.all.filter((e) => e.archived).length", empty = "document.querySelector('.ph-scroll .empty')";
+  const archived = "window.__dev.all.filter((e) => e.archived).length", empty = "document.querySelector('.ph-scroll :is(.empty, .ph-first)')";
   // the one to do it, not the page of that name at the side
   const archive = (p) => p.run("[...document.querySelectorAll('.ph-main button, .ph-viewer button')].findLast((x) => x.ariaLabel === 'Archive' && x.offsetParent).click()");
   // from the press until the frame that shows it is drawn

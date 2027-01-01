@@ -70,7 +70,7 @@ const [web, chromium, pictures] = process.argv.slice(2);
 const failed = [];
 const hold = (ok, what) => { if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
 const site = await serve(web), b = await browser(chromium);
-const SAY = "document.querySelector('.ph-dates')", HEADS = "[...document.querySelectorAll('.ph-month, .ph-row-head, .ph-sizer > *')].map((x) => x.textContent.trim()).filter(Boolean)";
+const SAY = "document.querySelector('.ph-correct')", HEADS = "[...document.querySelectorAll('.ph-month, .ph-row-head, .ph-sizer > *')].map((x) => x.textContent.trim()).filter(Boolean)";
 for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coarse: true }]) {
   const p = await page(b, { ...size, scale: 2, script: APP });
   const at = ` at ${size.width}`;
@@ -161,11 +161,12 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "and asked for again");
   await types("2019-07-01 10:00");
   await settles(change("Change 3 photos"), "how many change is on the button");
+  hold(await p.run(`${SAY}.offsetHeight > 150 && ${SAY}.offsetWidth > 200`), `all of it is seen${at}`);
   await picture("dates-many");
-  await p.run("[...document.querySelectorAll('.ph-dates [role=tab]')].at(-1).click()");
+  await p.run("[...document.querySelectorAll('.ph-correct [role=tab]')].at(-1).click()");
   await settles(`${SAY}.querySelector('c-select').checkVisibility() && !${SAY}.querySelector('c-field').checkVisibility()`, "the time zone alone");
   await picture("dates-zone");
-  await p.run("document.querySelector('.ph-dates [role=tab]').click()");
+  await p.run("document.querySelector('.ph-correct [role=tab]').click()");
   await settles(change("Change 3 photos"), "what was typed is still there");
   await press("Change 3 photos");
   await settles("window.__dev.all.filter((e) => new Date(e.taken * 1000).getUTCFullYear() === 2019).length === 3", "three are changed");

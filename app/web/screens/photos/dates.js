@@ -17,7 +17,7 @@ import { forgetMonths, photos, tileUrl } from "./photos.js";
 import { full, zone } from "./said.js";
 
 adopt("ph-dates", `
-.ph-dates { display: flex; flex-direction: column; gap: 16px; }
+.ph-correct { display: flex; flex-direction: column; gap: 16px; }
 .ph-dates-plan { display: flex; flex-direction: column; gap: 10px; min-height: 56px; font-size: var(--t-sm); }
 .ph-dates-plan.old { opacity: .5; }
 .ph-dates-row { display: flex; align-items: center; gap: 12px; }
@@ -137,7 +137,7 @@ export async function correctDates(ids, { done = null } = {}) {
   let over, made = false;
   const closed = new Promise((r) => { over = r; });
   const p = popup({ title: many ? `Date of ${counted(ids.length)}` : "Date", className: "small", onclose: () => { asked++; clearTimeout(soon); over(made); },
-    body: el("div", { className: "ph-dates" }, tabs, field, zones, shown),
+    body: el("div", { className: "ph-correct" }, tabs, field, zones, shown),
     foot: [file, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => p.close() }), go].filter(Boolean) });
   draw();
   field.focus();

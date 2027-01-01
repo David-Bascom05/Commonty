@@ -75,7 +75,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const answers = {
     session: () => ({ token: "t" }),
     open: (a) => { const s = summary(a.view); return { token: "t", summary: s, first: s.length ? { month: s[0].month, entries: month(a.view, s[0].month) } : null, suggest: [] }; },
-    towns: (a) => { const by = new Map(); for (const e of list(a.view)) if (e.town) { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); by.set(`${monthOf(e)}/${d.getUTCDate()}`, [monthOf(e), d.getUTCDate(), e.town]); } return [...by.values()]; },
+    dayTowns: (a) => { const by = new Map(); for (const e of list(a.view)) if (e.town) { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); by.set(`${monthOf(e)}/${d.getUTCDate()}`, [monthOf(e), d.getUTCDate(), e.town]); } return [...by.values()]; },
     summary: (a) => summary(a.view),
     month: (a) => month(a.view, a.month),
     importState: () => dev.importing ?? { running: false, folders: [], failures: [], total: 0, done: 0, stage: "", failed: 0 },

@@ -81,9 +81,10 @@ impl Item {
     /// Of its facts the dates alone: a timeline asks it of every photo
     pub fn dates(&self) -> Dates { self.other.get("dates").and_then(|d| Dates::deserialize(d).ok()).unwrap_or_default() }
 
-    /// Its date and place are shown by them from then on
+    /// Its date and place are shown by them from then on. What a later version
+    /// wrote in a form not known here stays where there is nothing to say
     pub fn set_dates(&mut self, d: &Dates) {
-        if d.is_empty() { self.other.remove("dates"); } else { self.other.insert("dates".into(), json!(d)); }
+        if d.is_empty() { if self.other.get("dates").is_some_and(|w| Dates::deserialize(w).is_ok()) { self.other.remove("dates"); } } else { self.other.insert("dates".into(), json!(d)); }
         dates::settle(self);
     }
 
