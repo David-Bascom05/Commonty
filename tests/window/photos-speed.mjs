@@ -1,6 +1,6 @@
 // How fast Photos opens and scrolls with 20,000 made-up photos, in numbers,
 // to set beside those of another version of the same pages:
-//   node photos-speed.mjs <app/web> <chromium>
+//   node photos-speed.mjs <app/web> <chromium>   (ONLY=computer or phone for one size)
 // Chromium's own count of the page's work (script, style, layout), a frame.
 import { browser, page, serve } from "./corner.mjs";
 import { DEVICE } from "./photos-device.mjs";
@@ -10,7 +10,7 @@ const site = await serve(web), b = await browser(chromium);
 const middle = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)];
 const r1 = (n) => Math.round(n * 10) / 10, r2 = (n) => Math.round(n * 100) / 100;
 const out = {};
-for (const [name, width, height] of [["computer", 1600, 900], ["phone", 390, 844]]) {
+for (const [name, width, height] of [["computer", 1600, 900], ["phone", 390, 844]].filter(([n]) => (process.env.ONLY ?? n) === n)) {
   const p = await page(b, { width, height, script: DEVICE({ photos: 20000, years: 10 }) });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");

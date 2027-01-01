@@ -675,7 +675,7 @@ export const photos = {
           // a video's opening read ahead only while the grid moves slowly
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
-          if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }, icon("heart-full", 20), icon("heart-full", 14)));
+          if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         }));
       }
       // or the drag ended while its month was read
