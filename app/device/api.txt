@@ -755,6 +755,7 @@ crate::ios: pub fn model() -> Result<String, String>
 crate::ios: pub fn no_backup(dir: &Path) -> Result<(), String>
 crate::ios: pub fn on_mobile_data() -> bool
 crate::ios: pub fn phone_locked() -> bool
+crate::ios: pub fn place_page()
 crate::ios: pub fn rest()
 crate::ios: pub fn scan(prompt: &str) -> Result<String, String>
 crate::ios: pub fn share(path: &Path) -> Result<bool, String>

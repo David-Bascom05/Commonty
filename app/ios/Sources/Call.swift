@@ -37,6 +37,7 @@ private let parts: [String: Part] = [
     "photos.list": { _ in try Library.list() },
     "photos.export": { try Library.export($0); return Data() },
     "share": { try Share.file(String(decoding: $0, as: UTF8.self)); return Data() },
+    "page.place": { _ in Page.place(); return Data() },
     "scan": { try Scan.code(String(decoding: $0, as: UTF8.self)) },
 ]
 

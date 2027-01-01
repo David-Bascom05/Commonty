@@ -13,6 +13,8 @@
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UILaunchScreen</key><dict/>
+  <!-- the page has one look, a light one: the clock over it is dark -->
+  <key>UIUserInterfaceStyle</key><string>Light</string>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
   <key>NSFaceIDUsageDescription</key><string>Commonty unlocks with your face.</string>
