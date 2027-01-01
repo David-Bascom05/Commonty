@@ -264,9 +264,8 @@ mod tests {
     #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn dates_not_to_be_believed_are_found_and_mended_together() {
-        use commonty_app_device::testing::alone;
+        use commonty_app_device::testing::{alone, PIN};
         use crate::photos::PhotosExt;
-        const PIN: &str = "4821";
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(&tmp.path().join("app"));
         d.unlock(Some(PIN)).unwrap();
