@@ -7,6 +7,8 @@
 //! Written from the format's schema and the operations' documentation
 //! (TensorFlow, Apache-2.0); no code of theirs is in it.
 
+use crate::rows::rows;
+
 /// Most numbers one value of a model may hold, and all of them together.
 const MOST: usize = 1 << 23;
 const MOST_ALL: usize = 1 << 28;
@@ -425,8 +427,6 @@ impl Net {
 
     /// The input's sides: one picture, its height, its width, its channels.
     pub fn input(&self) -> &[usize] { &self.shapes[self.input] }
-    /// Each output's sides, in their order.
-    pub fn outputs(&self) -> Vec<&[usize]> { self.outputs.iter().map(|&o| &self.shapes[o][..]).collect() }
 
     /// What the model makes of `input`, its outputs in their order.
     pub fn run(&self, input: &[f32]) -> Res<Vec<Vec<f32>>> {
@@ -594,16 +594,6 @@ fn both(a: &[f32], sa: &[usize], b: &[f32], sb: &[usize], out: &mut [f32], to: &
     each(to, |i, at| { let p = |k: &[usize]| at.iter().zip(k).map(|(a, k)| a * k).sum::<usize>(); out[i] = f(a[p(&ka)], b[p(&kb)]); });
 }
 
-/// Rows of `out`, each `wide` long, made by `f` from its number on a few
-/// threads when there is enough to do.
-pub(crate) fn rows<T: Send>(out: &mut [T], wide: usize, work: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    // a thread costs about as much to start as a million sums
-    let many = std::thread::available_parallelism().map_or(1, usize::from).min(8).min(work / 3_000_000 + 1);
-    let high = out.len() / wide.max(1);
-    if many < 2 || high < 2 { out.chunks_exact_mut(wide.max(1)).enumerate().for_each(|(y, r)| f(y, r)); return; }
-    let part = high.div_ceil(many);
-    std::thread::scope(|s| { for (n, rows) in out.chunks_mut(part * wide).enumerate() { let f = &f; s.spawn(move || rows.chunks_exact_mut(wide).enumerate().for_each(|(y, r)| f(n * part + y, r))); } });
-}
 
 // what one pixel's window gives LANES outputs
 #[inline(always)]
