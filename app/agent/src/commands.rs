@@ -372,6 +372,16 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "albums", usage: "", note: "", about: "Lists your albums.", opts: &[], does: Does::Reads, prints: "One album a line: its id, how many photos it has, and its name." },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
+    Command {
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        opts: &[
+            opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
+            opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
+            opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
+            flag("force", "Replace a preview file already there."),
+        ],
+        does: Does::Changes, prints: "The photo's new edit: `edit`, its number and what was set, as JSON. With `--preview`, what would be set, on standard error.",
+    },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },
     Command { group: "photos", verb: "restore", usage: "<id>...", note: "", about: "Takes photos out of Trash again, at most 1,000 at a time. Only those this program moved there since you unlocked the app.", opts: &[], does: Does::Changes, prints: "How many were restored." },
     Command { group: "photos", verb: "favourite", usage: "[--off] <id>...", note: "", about: "Makes photos favourites, at most 1,000 at a time.", opts: &[flag("off", "Takes them out of Favourites.")], does: Does::Changes, prints: "How many were changed." },

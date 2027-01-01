@@ -711,7 +711,7 @@ fn agent(action: &Value) -> Value {
         Some("answer") if ph.0 => {
             ph.0 = false;
             if action["allow"] == true {
-                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true,
+                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true, edit: action["edit"] == true,
                     albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
             }
         }

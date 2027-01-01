@@ -51,6 +51,8 @@ struct Opened {
     deleted: Arc<Mutex<Deleted>>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
+    // the editor's photo as its tools leave it (photos_look.rs)
+    looks: Arc<crate::photos_look::Looks>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
 }
@@ -465,7 +467,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -537,7 +539,7 @@ fn entries<'a>(lib: &Photos, of: impl Iterator<Item = &'a index::Entry>) -> Vec<
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
+pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
@@ -550,7 +552,7 @@ fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Optio
 // uncover what is blurred
 fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
     let Some(r) = saved_edit(device, i) else { return Ok(picture) };
-    commonty_photos_render::edited(&picture, &r).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
+    commonty_photos_render::edited_of(&picture, &r, (i.width, i.height)).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
 // a photo's own pixels are held by its id; with its edits, by this
 fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
@@ -684,7 +686,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { o.deep.clear(); }
+            if let Some(o) = open(&s) { o.deep.clear(); o.looks.clear(); }
         }
         Ok(json!({ "ok": true }))
     }
@@ -991,6 +993,22 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
+        if what == "look" {
+            // the editor's picture through its tools, for the address
+            // "/<token>/l/<number>/<id>"
+            let (i, o) = (id(action)?, opened(self)?);
+            let r = recipe(&action["recipe"])?.unwrap_or_default();
+            let n = o.looks.draw(&i, &r, || {
+                    let lib = p.read();
+                    let item = lib.get(&i, shown).ok_or("no such photo")?;
+                    let whole = (item.width, item.height);
+                    let picture = lib.image(&b, Size::Screen, &i, shown)?;
+                    drop(lib);
+                    Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(&picture)?, whole))
+                },
+                || p.read().check(&[i], self.hidden_open()).is_ok())?;
+            return Ok(json!({ "n": n }));
+        }
         if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
             // the editor's, a record of its own: the library is not held for it
             use commonty_photos_store::colours::{self, Change};
@@ -1039,7 +1057,9 @@ impl PhotosExt for Device {
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
-            opened(self)?.deep.leave(&action["edit"].as_i64().map_or(i, |e| with_edits_id(&i, e)));
+            let (o, edit) = (opened(self)?, action["edit"].as_i64());
+            o.deep.leave(&edit.map_or(i, |e| with_edits_id(&i, e)));
+            if edit.is_none() { o.looks.leave(&i); }
             return Ok(json!({ "ok": true }));
         }
         if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
@@ -1265,6 +1285,14 @@ impl PhotosExt for Device {
         if kind == "gl" {
             let v = view(&json!({ "view": rest }))?;
             return Ok((o.glances.view(&o.lib.read(), v)?, "application/octet-stream", false));
+        }
+        if kind == "l" {
+            // the editor's look of that number: never kept by the window
+            let (n, name) = rest.split_once('/').ok_or("no such picture")?;
+            let (i, _) = named(name).ok_or("no such picture")?;
+            o.lib.read().check(&[i], self.hidden_open())?;
+            let file = n.parse().ok().and_then(|n| o.looks.file(&i, n)).ok_or("no such picture")?;
+            return Ok((file.to_vec(), "image/bmp", false));
         }
         o.glances.asked();
         if kind == "d" {
