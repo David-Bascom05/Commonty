@@ -3,6 +3,7 @@
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
 pub mod index;
+pub mod items;
 pub mod kept;
 pub mod library;
 pub mod mp4;

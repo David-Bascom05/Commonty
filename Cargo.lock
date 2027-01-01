@@ -3175,6 +3175,8 @@ dependencies = [
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-media",
  "commonty-storage-net",

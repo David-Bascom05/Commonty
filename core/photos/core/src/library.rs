@@ -10,6 +10,7 @@
 //! from the entries just before freeing.
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, Entry, Media};
+use crate::items::Items;
 use crate::recipe::Recipe;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -111,7 +112,7 @@ pub struct Details {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Library {
-    pub items: BTreeMap<String, Item>,
+    pub items: Items,
     #[serde(default)]
     pub albums: BTreeMap<String, Album>,
     #[serde(default)]
@@ -121,7 +122,7 @@ pub struct Library {
 }
 fn default_trash_days() -> u32 { DEFAULT_TRASH_DAYS }
 impl Default for Library {
-    fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), details: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
+    fn default() -> Self { Self { items: Items::default(), albums: BTreeMap::new(), details: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
 }
 
 /// Where a new upload's original goes.
@@ -147,7 +148,7 @@ pub enum View {
 fn key(fp: &Fingerprint) -> String { hex::encode(fp) }
 
 impl Library {
-    pub fn get(&self, id: &[u8; 32]) -> Option<&Item> { self.items.get(&key(id)) }
+    pub fn get(&self, id: &[u8; 32]) -> Option<&Item> { self.items.of(id) }
 
     /// Where a new upload's bytes go. A stored original with the same
     /// fingerprint and size is reused only if `identical` read it back and
@@ -181,16 +182,16 @@ impl Library {
     }
 
     /// Put in an entry as stored, replacing this device's copy of it.
-    pub fn take(&mut self, item: Item) { self.items.insert(key(&item.id), item); }
+    pub fn take(&mut self, item: Item) { self.items.insert(item); }
     /// Drop this device's copy of an entry (it left storage).
-    pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item> { self.items.remove(&key(id)) }
+    pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item> { self.items.remove(id) }
 
     /// Add an entry. It never changes, merges with or removes another, even
     /// one of the same photo: each keeps its own dates, albums and edits.
     pub fn add(&mut self, item: Item) -> Result<(), String> {
-        if self.items.contains_key(&key(&item.id)) { return Err("an entry with that id is there already".into()); }
+        if self.items.of(&item.id).is_some() { return Err("an entry with that id is there already".into()); }
         if item.content.is_empty() { return Err("an entry needs its stored original".into()); }
-        self.items.insert(key(&item.id), item);
+        self.items.insert(item);
         Ok(())
     }
 
@@ -207,7 +208,7 @@ impl Library {
     }
 
     fn with(&mut self, id: &[u8; 32], f: impl FnOnce(&mut Item)) -> Result<(), String> {
-        f(self.items.get_mut(&key(id)).ok_or("no such photo")?);
+        f(self.items.get_mut(id).ok_or("no such photo")?);
         Ok(())
     }
     pub fn favourite(&mut self, id: &[u8; 32], on: bool) -> Result<(), String> { self.with(id, |i| i.favourite = on) }
@@ -264,9 +265,9 @@ impl Library {
     /// album. Their stored bytes are not touched here: see `unreferenced`.
     pub fn purge(&mut self, now: i64, all: bool) -> Vec<Item> {
         let keep = i64::from(self.trash_days) * DAY;
-        let gone: Vec<String> = self.items.iter()
-            .filter(|(_, i)| i.trashed.is_some_and(|t| all || now.saturating_sub(t) >= keep))
-            .map(|(k, _)| k.clone()).collect();
+        let gone: Vec<[u8; 32]> = self.items.values()
+            .filter(|i| i.trashed.is_some_and(|t| all || now.saturating_sub(t) >= keep))
+            .map(|i| i.id).collect();
         let out: Vec<Item> = gone.iter().filter_map(|k| self.items.remove(k)).collect();
         for a in self.albums.values_mut() { a.items.retain(|id| !out.iter().any(|i| i.id == *id)); }
         out

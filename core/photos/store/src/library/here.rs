@@ -45,11 +45,11 @@ impl Photos {
             let Some(item) = shown(i) else { continue };
             names.insert(original(&item.content));
             // one with no picture yet has no tile either
-            let tiles: Vec<_> = [Size::Grid, Size::Grid2x].iter().filter_map(|s| self.packs.at.get(&at_key(*s, i))).collect();
+            let tiles: Vec<_> = [Size::Grid, Size::Grid2x].iter().filter_map(|s| self.packs.at(*s, i)).collect();
             if !tiles.is_empty() {
                 names.extend([screen_name(i), half_name(i)]);
             }
-            names.extend(tiles.into_iter().cloned());
+            names.extend(tiles.into_iter().map(str::to_string));
         }
         Some(names.into_iter().collect())
     }

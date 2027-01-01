@@ -149,6 +149,13 @@ impl Device {
         Ok(self.home()?.app(app))
     }
 
+    /// The same for what is kept in the device's memory, which must not hold
+    /// the device: it asks again each time
+    pub fn records_lent(&self, app: &'static str) -> impl Fn() -> Result<App, String> + Send + Sync + 'static {
+        let faint = self.faint();
+        move || faint.device().ok_or("locked")?.records(app)
+    }
+
     fn home(&self) -> Result<Home, String> {
         self.open_records(false)
     }

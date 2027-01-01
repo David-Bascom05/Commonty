@@ -13,7 +13,9 @@ use commonty_app_device::device::Device;
 use commonty_shared_take::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
-use commonty_photos_store::{joined, Added, Blobs, Photos};
+use commonty_photos_store::facts::{self, Facts};
+use commonty_photos_store::letting::{Old, Originals};
+use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
@@ -53,7 +55,7 @@ struct Opened {
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
 }
-type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
+type Deleted = std::collections::BTreeSet<String>;
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
 #[derive(Default)]
@@ -137,44 +139,21 @@ pub fn recap(device: &Device) {
 
 pub struct Store<'a>(pub &'a Device);
 
-// Entries, albums and their details: records every device changes, saved
-// through core's saves, with how two sides of one are joined
-fn record(name: &str) -> Option<merged::Join> {
-    if name.contains(" (conflict from ") { return None; }
-    if name.starts_with("photos/e/") { return Some(joined::entry); }
-    if name.starts_with(store::DETAILS) { return Some(joined::details); }
-    name.starts_with(store::ALBUMS).then_some(joined::album as merged::Join)
-}
-
-// an album or its details, which go through the saves whole too
-fn of_album(name: &str) -> Option<merged::Join> {
-    record(name).filter(|_| !name.starts_with("photos/e/"))
-}
-
 impl Store<'_> {
     fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("photos") }
 }
 
+fn stamp(v: &commonty_storage::VersionId) -> String { format!("{}.{}", v.device, v.seq) }
+
 impl Blobs for Store<'_> {
-    // read with no client held while the boxes answer (plans.rs); a record
-    // changed here and not in storage yet, as changed
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        match record(name) {
-            // no mark, as nearly always: known at once, no file gone through
-            _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
-            Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
-            _ => self.saves().range(name, 0, u64::MAX),
-        }
-    }
+    // read with no client held while the boxes answer (plans.rs)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
     // a small file by Device::save_file (plain screen state into the inbox
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if let Some(join) = of_album(name) {
-            return self.saves().update_joined(name, join, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
-        }
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.saves().write(name, bytes);
         }
@@ -182,11 +161,6 @@ impl Blobs for Store<'_> {
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if of_album(name).is_some() {
-            let s = self.saves();
-            while let Some(stamp) = s.stamp(name)? { s.remove(name, stamp).map_err(|e| e.to_string())?; }
-            return Ok(());
-        }
         self.saves().delete(name)
     }
     // on this device's disk when it returns, a sync under way or not
@@ -206,23 +180,17 @@ impl Blobs for Store<'_> {
         self.saves().change_on(name, join, seen, before, mine)
     }
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
-        if of_album(name).is_some() { return self.put(name, bytes).map(|_| None); }
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.saves().put_stamped(name, bytes)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        let stamp = |v: &commonty_storage::VersionId| format!("{}.{}", v.device, v.seq);
         let named = |c: &commonty_storage::client::Client| match &c.heads_of(prefix)[..] {
             // one file, by its whole name: looked up, the others not gone through
             [one] => vec![(prefix.to_string(), stamp(&one.id))],
             _ => c.list_under(prefix).into_iter().map(|l| (l.name, stamp(&l.version))).collect(),
         };
-        // albums are listed from the read copy, which no sync holds
-        let mut all: Vec<(String, String)> = match of_album(prefix) {
-            Some(_) => named(&*self.0.read_copy()?),
-            None => self.0.with_client(|c| Ok(named(c)))?,
-        };
+        let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(named(c)))?;
         // what storage has not heard of yet: made, changed or let go here
         self.saves().overlay(prefix, &mut all)?;
         // its own names only: any other file there is the person's, never read,
@@ -239,6 +207,45 @@ impl Blobs for Store<'_> {
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
         self.0.change_age().map(|a| a as i64)
+    }
+}
+
+// a version of a file as the store names it: the device that wrote it, and its
+// number there
+fn version(v: &str) -> Result<commonty_storage::VersionId, String> {
+    let (device, seq) = v.split_once('.').and_then(|(d, s)| Some((d.parse().ok()?, s.parse().ok()?))).ok_or("not a version")?;
+    Ok(commonty_storage::VersionId { device, seq })
+}
+
+impl Originals for Store<'_> {
+    fn heard_all(&self) -> bool { self.0.heard_all() }
+    fn heard(&self) -> bool { self.0.records_heard() }
+    fn shared(&self) -> Result<std::collections::BTreeSet<[u8; 32]>, String> { self.0.shared_mine() }
+    fn versions(&self, name: &str) -> Result<Vec<String>, String> {
+        self.0.with_client(|c| Ok(c.heads_of(name).iter().map(|v| stamp(&v.id)).collect()))
+    }
+    fn let_go(&self, name: &str, v: &str) -> Result<bool, String> {
+        let v = version(v)?;
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.by("photos").with_client_mut_bg(|c| c.delete_version(name, v).map_err(|e| self.0.write_failed(e)))
+    }
+    fn history(&self, name: &str) -> Result<Vec<Old>, String> {
+        self.0.with_client(|c| match c.history(name) {
+            Ok(all) => Ok(all.into_iter().filter(|h| !h.deleted && h.path == name).map(|h| Old { version: stamp(&h.version), size: h.size }).collect()),
+            Err(commonty_storage::Error::NotFound(_)) => Ok(Vec::new()),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+    // from the boxes with no client held
+    fn old_range(&self, name: &str, v: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let v = version(v)?;
+        let plan = self.0.with_client(|c| c.plan_version(name, v).map_err(|e| e.to_string()))?;
+        plan.range(offset, len).map_err(|e| e.to_string())
+    }
+    fn put_back(&self, name: &str, v: &str) -> Result<(), String> {
+        let v = version(v)?;
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.by("photos").with_client_mut_bg(|c| c.restore(name, v).map(drop).map_err(|e| self.0.write_failed(e)))
     }
 }
 
@@ -437,7 +444,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         }
     };
     let (key, fp_key) = (*key, *fp_key);
-    let p = Arc::new(Shared::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device))?));
+    let p = Arc::new(Shared::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device), Facts::new(device.records_lent(facts::APP)))?));
     // a picture here goes only once its other copy is Stored on the boxes
     p.read().set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
@@ -514,32 +521,25 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
 }
-// none for one shown as it was taken. An edit with nothing in it is one a
-// version left something out of that it does not know (a filter), for none is
-// saved so: the record beside the entry has it whole
+// none for one shown as it was taken. An edit with nothing in it is one this
+// version does not read, for none is saved so: it is shown by nothing
 fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
-// What is saved of it, whole. The record that has it whole not read now: as
-// the entry has it, with a solid cover where something is blurred
-fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Option<commonty_photos_core::recipe::Recipe> {
-    shown_as(i)?;
-    commonty_photos_store::marks::read(&Store(device), i).ok().and_then(|e| e.edits).or_else(|| i.edits.clone())
-}
 // A picture of the photo with its edits drawn, as the editor shows it. One
 // they cannot be drawn on is shown as it was taken, never where that would
 // uncover what is blurred
 fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
-    let Some(r) = saved_edit(device, i) else { return Ok(picture) };
+    let Some(r) = whole_edit(device, i)? else { return Ok(picture) };
     commonty_photos_render::edited(&picture, &r).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
 // a photo's own pixels are held by its id; with its edits, by this
 fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
 
-/// The edits saved of it, whole: an entry may hold less of them (marks.rs).
-/// None for one without, and for a video; an error where they cannot be read
+/// The edits saved of it. None for one without, and for a video; an error
+/// where a later version saved what this one cannot read
 pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
     if shown_as(i).is_none() { return Ok(None); }
-    Ok(commonty_photos_store::marks::read(&Store(device), i)?.edits.filter(|r| !r.is_empty()))
+    Ok(photos(device)?.read().edits(&i.id)?.edits.filter(|r| !r.is_empty()))
 }
 /// What the edited photo is saved as: a JPEG beside its original
 pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
@@ -564,9 +564,8 @@ fn as_shown(i: &commonty_photos_core::library::Item, edits: Option<commonty_phot
 /// kept aside. One whose edits cannot be read now counts too.
 pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
     let p = photos(device)?;
-    let items: Vec<_> = { let l = p.read(); ids.iter().filter_map(|i| l.get(i, false).filter(|i| i.edits.is_some()).cloned()).collect() };
-    let b = Store(device);
-    Ok(items.iter().filter(|i| commonty_photos_store::marks::read(&b, i).map_or(true, |e| e.edits.iter().chain(&e.made).any(|r| r.blurs()))).count())
+    let lib = p.read();
+    Ok(ids.iter().filter(|i| lib.get(i, false).is_some() && lib.edits(i).map_or(true, |e| e.edits.iter().chain(&e.apart).any(|r| r.blurs()))).count())
 }
 
 /// What photos.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -575,7 +574,7 @@ pub trait PhotosExt {
     fn hidden_open(&self) -> bool;
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn photos_close_hidden(&self) -> Result<Value, String>;
-    fn photos_weekly(&self);
+    fn photos_daily(&self);
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>;
     fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String>;
@@ -669,21 +668,20 @@ impl PhotosExt for Device {
         Ok(json!({ "ok": true }))
     }
 
-    /// The freeing pass, when a week has gone by since it last ran here
-    /// (`Photos::weekly`, its safety rules there): after an unlock has taken
-    /// storage's state, only for a person who has used Photos on this device.
-    fn photos_weekly(&self) {
-        if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
-        // it frees originals: only on what the others wrote, taken in lately
-        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
+    /// The pass that empties Trash of what was there its time, puts back an
+    /// original that is missing and lets one go that nobody needs, once a day
+    /// (photos.md, When an original may go): only for a person who has used
+    /// Photos on this device.
+    fn photos_daily(&self) {
+        if self.photos_unlocked().is_err() || !used_here(self) { return; }
         let Ok(p) = photos(self) else { return };
-        match p.weekly(&Store(self), commonty_app_device::device::now() as i64) {
+        match p.daily(&Store(self), commonty_app_device::device::now() as i64) {
             Ok(Some(f)) => {
-                eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals);
+                eprintln!("photos: daily pass, {} left Trash, {} originals freed, {} put back, {} not found", f.left_trash, f.originals, f.back, f.lost);
                 if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
             }
             Ok(None) => {}
-            Err(e) => eprintln!("photos: weekly pass not run: {e}"),
+            Err(e) => eprintln!("photos: daily pass stopped: {e}"),
         }
     }
 
@@ -939,7 +937,7 @@ impl PhotosExt for Device {
             let deep = o.deep.of(&under, || {
                     let item = p.read().get(&i, shown).cloned().ok_or("no such photo")?;
                     let original = commonty_photos_store::library::read_original(&b, &at)?;
-                    match edit.and_then(|_| saved_edit(self, &item)) {
+                    match edit.map_or(Ok(None), |_| whole_edit(self, &item))? {
                         Some(r) => commonty_photos_render::Deep::edited(&original, &r),
                         None => commonty_photos_render::Deep::open(&original),
                     }
@@ -974,11 +972,11 @@ impl PhotosExt for Device {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {
                 let lib = p.read();
-                let i = lib.get(&id(action)?, shown).ok_or("no such photo")?.clone();
-                let draft = photos_draft::of(&lib, &i.id);
+                let i = lib.get(&id(action)?, shown).ok_or("no such photo")?.id;
+                let draft = photos_draft::of(&lib, &i);
                 (i, draft)
             };
-            let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
+            let mut d = json!(p.read().edits(&i)?);
             match draft {
                 Ok(draft) => d["draft"] = json!(draft),
                 Err(e) => d["unread"] = json!(e),
@@ -1114,8 +1112,8 @@ impl PhotosExt for Device {
             "albumRestore" => {
                 let album = album_id(action)?;
                 let deleted = || deleted.lock().unwrap_or_else(|e| e.into_inner());
-                let was = deleted().get(&album).cloned().ok_or("that album is gone")?;
-                lib.album_restore(&b, &album, was)?;
+                if !deleted().contains(&album) { return Err("that album is gone".into()); }
+                lib.album_restore(&b, &album)?;
                 // only once it is back: a restore that failed can be tried again
                 deleted().remove(&album);
                 Ok(json!({ "ok": true }))
@@ -1123,21 +1121,19 @@ impl PhotosExt for Device {
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" | "albumDiscard" => {
                 let album = album_id(action)?;
                 // what a delete may depend on is what is stored, not a page's list
-                let stored = || Blobs::get(&b, &format!("photos/a/{album}")).ok().and_then(|x| serde_json::from_slice::<commonty_photos_core::library::Album>(&x).ok());
+                let stored = if matches!(what, "albumDiscard" | "albumDelete") { lib.album_kept(&album)? } else { None };
                 // a new album left alone: it goes only if nothing was done to it
                 if what == "albumDiscard" {
-                    let untouched = lib.album_kept(&album).is_some_and(|(_, d)| d == Default::default())
-                        && stored().is_some_and(|a| a.items.is_empty() && action["name"] == a.name.as_str());
+                    let untouched = stored.is_some_and(|(a, d)| d == Default::default() && a.items.is_empty() && action["name"] == a.name.as_str());
                     if untouched { lib.album(&b, &album, |l| { l.albums.remove(&album); Ok(()) })?; }
                     return Ok(json!({ "discarded": untouched }));
                 }
                 // shared, and given up only if every photo in it went along
                 if let ("albumDelete", Some(shared)) = (what, action["shared"].as_array()) {
                     let gone: std::collections::HashSet<&str> = shared.iter().filter_map(Value::as_str).collect();
-                    let kept = stored().ok_or("no such album")?.items.iter().filter(|i| !gone.contains(hex::encode(i).as_str())).count();
+                    let kept = stored.as_ref().ok_or("no such album")?.0.items.iter().filter(|i| !gone.contains(hex::encode(i).as_str())).count();
                     if kept > 0 { return Ok(json!({ "kept": kept })); }
                 }
-                let was = (what == "albumDelete").then(|| lib.album_kept(&album)).flatten();
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
                 let now = commonty_app_device::device::now() as i64;
@@ -1148,9 +1144,8 @@ impl PhotosExt for Device {
                     "albumOrder" => l.album_order(&album, &entries),
                     _ => { l.albums.remove(&album); Ok(()) }
                 });
-                // kept as soon as the album is gone, though what follows failed
-                if let Some(was) = was.filter(|_| lib.album_kept(&album).is_none()) { deleted.lock().unwrap_or_else(|e| e.into_inner()).insert(album.clone(), was); }
                 wrote?;
+                if stored.is_some() { deleted.lock().unwrap_or_else(|e| e.into_inner()).insert(album.clone()); }
                 if what == "albumOrder" { lib.album_details(&b, &album, |d| d.by_hand = true)?; }
                 Ok(json!({ "ok": true }))
             }

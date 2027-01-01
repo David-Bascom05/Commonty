@@ -12,6 +12,8 @@ commonty-photos-codecs = { path = "../codecs" }
 commonty-photos-render = { path = "../render" }
 commonty-storage-media = { path = "../../storage/media" }
 commonty-storage = { path = "../../storage/store" }
+commonty-records = { path = "../../records/core" }
+commonty-records-store = { path = "../../records/store" }
 hex = "0.4"
 blake3 = "1"
 serde = { version = "1", features = ["derive"] }

@@ -1,49 +1,34 @@
 use super::*;
 use std::sync::Mutex;
 
-#[derive(Default)]
-struct Mem { files: Mutex<BTreeMap<String, Vec<u8>>>, n: Mutex<u64> }
-impl Blobs for Mem {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.files.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".into()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { *self.n.lock().unwrap() += 1; self.files.lock().unwrap().insert(name.into(), bytes.to_vec()); Ok(()) }
-    fn delete(&self, name: &str) -> Result<(), String> { self.files.lock().unwrap().remove(name); Ok(()) }
-    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.files.lock().unwrap().iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), hex::encode(blake3_like(v)))).collect())
-    }
-    fn age(&self) -> Option<i64> { Some(0) }
-}
-fn blake3_like(v: &[u8]) -> [u8; 8] { let mut h = [0u8; 8]; for (i, b) in v.iter().enumerate() { h[i % 8] = h[i % 8].wrapping_mul(31).wrapping_add(*b); } h }
+#[path = "../../tests/common/mod.rs"]
+mod common;
+use common::{device, jpeg, Mem};
 
-fn jpeg(seed: u32) -> Vec<u8> {
-    let img = image::RgbImage::from_fn(640, 480, |x, y| image::Rgb([(x + seed) as u8, (y * 3) as u8, (seed * 7) as u8]));
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, 85).encode(img.as_raw(), 640, 480, jpeg_encoder::ColorType::Rgb).unwrap();
-    out
-}
 fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name.into(), bytes, from: Some("test".into()), modified, given: Given::default() } }
-fn device(dir: &Path) -> Photos { Photos::open(dir, [3; 32], [9; 32]).unwrap() }
 fn ids(a: &[Added]) -> Vec<[u8; 32]> { a.iter().map(|x| match x { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() }
 const T: i64 = 1_700_000_000;
+const ALBUM: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
 fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
+    let mut one = device(&b, d1.path());
     let added = one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100), up("note.txt", b"hello".to_vec(), T + 200)], T).unwrap();
     let id = ids(&added)[0];
     let months = one.summary(View::Timeline, false);
     assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 3);
     for size in [Size::Grid, Size::Grid2x, Size::Screen, Size::Half] { assert!(one.image(&b, size, &id, false).unwrap().starts_with(&[0xff, 0xd8])); }
     assert_eq!(one.original(&b, &id, false).unwrap(), jpeg(1));
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(two.month(View::Timeline, months[0].month, false).len(), one.month(View::Timeline, months[0].month, false).len());
     // what two looked at, it keeps (within its cap): read again from its
     // disk with storage gone, after a restart
     two.image(&b, Size::Grid, &id, false).unwrap();
     two.flush_kept();
-    let three = device(d2.path());
+    let three = device(&b, d2.path());
     assert!(three.image(&Mem::default(), Size::Grid, &id, false).is_ok(), "the grid comes from this device's disk");
 }
 
@@ -51,16 +36,16 @@ fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
 fn a_change_writes_that_entry_alone_and_a_stale_device_never_overwrites_others() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
+    let mut one = device(&b, d1.path());
     let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     // two adds a photo and favourites one; one, not yet refreshed, captions the other
     let c = ids(&two.add(&b, vec![up("c.jpg", jpeg(3), T)], T + 5).unwrap())[0];
     two.change(&b, &a[0], T + 6, |l| l.favourite(&a[0], true)).unwrap();
     one.change(&b, &a[1], T + 7, |l| l.caption(&a[1], Some("hello".into()))).unwrap();
     let d3 = tempfile::tempdir().unwrap();
-    let mut three = device(d3.path());
+    let mut three = device(&b, d3.path());
     three.refresh(&b).unwrap();
     assert!(three.library().get(&c).is_some(), "two's photo was not overwritten");
     assert!(three.library().get(&a[0]).unwrap().favourite);
@@ -68,64 +53,14 @@ fn a_change_writes_that_entry_alone_and_a_stale_device_never_overwrites_others()
 }
 
 #[test]
-fn a_photo_added_while_another_device_empties_trash_survives() {
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
-    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
-    let mut two = device(d2.path());
-    two.refresh(&b).unwrap();
-    one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
-    assert_eq!(one.purge(&b, T + 2, true, false).unwrap(), 1);
-    // two has not seen the purge: the same bytes again are a new copy,
-    // never the marked original
-    let y = two.add(&b, vec![up("x again.jpg", jpeg(1), T + 3)], T + 3).unwrap();
-    assert!(matches!(y[0], Added::Entry { shared: false, .. }));
-    let y = ids(&y)[0];
-    // freeing waits GRACE, re-reads storage, and keeps everything referred to
-    assert_eq!(one.gc(&b, T + 10).unwrap(), 0);
-    assert_eq!(one.gc(&b, T + 2 + GRACE).unwrap(), 1);
-    assert_eq!(two.original(&b, &y, false).unwrap(), jpeg(1));
-    two.refresh(&b).unwrap();
-    assert!(two.library().get(&x).is_none());
-}
-
-#[test]
-fn shared_bytes_are_never_marked_while_an_entry_refers_to_them() {
-    let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(1), T), up("c.jpg", jpeg(3), T)], T).unwrap());
-    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
-    p.change(&b, &a[2], T, |l| l.trash(&a[2], T)).unwrap();
-    assert_eq!(p.purge(&b, T, true, false).unwrap(), 2);
-    assert_eq!(b.list("photos/gone/").unwrap().len(), 1, "only c's original is marked");
-    assert_eq!(p.gc(&b, T + GRACE).unwrap(), 1);
-    assert_eq!(p.original(&b, &a[1], false).unwrap(), jpeg(1));
-}
-
-#[test]
-fn a_restore_racing_a_purge_is_refused_not_left_without_its_original() {
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
-    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
-    one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
-    let mut two = device(d2.path());
-    two.refresh(&b).unwrap();
-    one.purge(&b, T + 1, true, false).unwrap();
-    assert!(two.change(&b, &x, T + 2, |l| l.restore(&x)).is_err());
-    assert!(two.library().get(&x).unwrap().trashed.is_some(), "the restore did not stick");
-}
-
-#[test]
 fn purged_tiles_leave_their_packs() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
     p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
     p.purge(&b, T, true, false).unwrap();
+    p.tidy(&b).unwrap();
     for (name, _) in b.list("photos/p/").unwrap() {
         let pack = b.get(&name).unwrap();
         let t = pack::table(&pack).unwrap();
@@ -137,27 +72,10 @@ fn purged_tiles_leave_their_packs() {
 }
 
 #[test]
-fn a_device_behind_on_storage_writes_nothing() {
-    struct Behind(Mem);
-    impl Blobs for Behind {
-        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
-        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
-        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
-        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
-        fn age(&self) -> Option<i64> { Some(LAG + 1) }
-    }
-    let b = Behind(Mem::default());
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    assert!(p.add(&b, vec![up("a.jpg", jpeg(1), T)], T).is_err());
-    assert!(b.0.files.lock().unwrap().is_empty());
-}
-
-#[test]
 fn a_grid_tile_in_memory_is_served_in_well_under_a_millisecond() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let a = ids(&p.add(&b, (0..40).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
     let month = p.summary(View::Timeline, false)[0].month;
     p.prefetch(&b, Size::Grid, month);
@@ -170,10 +88,10 @@ fn a_grid_tile_in_memory_is_served_in_well_under_a_millisecond() {
 fn hidden_photos_show_nowhere_until_hidden_is_open() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("secret.jpg", jpeg(2), T + 1)], T).unwrap());
     p.change(&b, &a[1], T, |l| l.hide(&a[1], true)).unwrap();
-    p.album(&b, "aa", |l| { l.album_new("aa", "Mixed", T)?; l.album_add("aa", &a) }).unwrap();
+    p.album(&b, ALBUM, |l| { l.album_new(ALBUM, "Mixed", T)?; l.album_add(ALBUM, &a) }).unwrap();
     p.change(&b, &a[1], T, |l| l.trash(&a[1], T)).unwrap();
     for view in [View::Timeline, View::Favourites, View::Hidden, View::HiddenTrash, View::Trash] {
         assert!(p.summary(view, false).iter().all(|m| m.count == 0 || view == View::Timeline));
@@ -195,85 +113,10 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
 }
 
 #[test]
-fn the_weekly_pass_empties_trash_past_its_time_then_frees_after_grace() {
-    let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
-    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
-    // first pass: Trash keeps it (30 days), nothing marked, nothing freed
-    assert_eq!(p.weekly(&b, T + 1).unwrap(), Some(Freed { left_trash: 0, originals: 0 }));
-    // not due again within the week
-    assert_eq!(p.weekly(&b, T + WEEK - 1).unwrap(), None);
-    // 30 days on, it leaves Trash and its original is marked, not freed
-    let month = T + 31 * 86_400;
-    assert_eq!(p.weekly(&b, month).unwrap(), Some(Freed { left_trash: 1, originals: 0 }));
-    assert_eq!(b.list("photos/gone/").unwrap().len(), 1);
-    // a week later it is freed; the other photo is untouched
-    assert_eq!(p.weekly(&b, month + WEEK).unwrap(), Some(Freed { left_trash: 0, originals: 1 }));
-    assert!(b.list("photos/gone/").unwrap().is_empty());
-    assert_eq!(p.original(&b, &a[1], false).unwrap(), jpeg(2));
-    // it remembers when it ran, across opening the library again
-    assert_eq!(device(d.path()).weekly(&b, month + WEEK + 10).unwrap(), None);
-}
-
-#[test]
-fn a_device_whose_clock_runs_ahead_frees_nothing_early() {
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
-    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
-    one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
-    one.purge(&b, T + 1, true, false).unwrap();
-    // two's clock is eight days ahead: the mark looks old enough by its date,
-    // but two has only just seen it
-    let mut two = device(d2.path());
-    let ahead = T + 1 + 8 * 86_400;
-    assert_eq!(two.gc(&b, ahead).unwrap(), 0);
-    assert_eq!(two.gc(&b, ahead + GRACE - 1).unwrap(), 0);
-    assert_eq!(two.gc(&b, ahead + GRACE).unwrap(), 1);
-}
-
-#[test]
-fn clocks_that_disagree_free_nothing() {
-    let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
-    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
-    p.purge(&b, T, true, false).unwrap();
-    // another device marked b's original from a week in this one's future
-    b.put(&format!("photos/gone/{}", "f".repeat(64)), (T + GRACE * 3).to_string().as_bytes()).unwrap();
-    assert_eq!(p.gc(&b, T + GRACE + 10).unwrap(), 0, "a's mark is old enough, but the clocks disagree");
-    assert_eq!(b.list("photos/gone/").unwrap().len(), 2);
-}
-
-#[test]
-fn a_pass_that_fails_is_tried_again() {
-    struct Late(Mem, std::sync::atomic::AtomicBool);
-    impl Blobs for Late {
-        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
-        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
-        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
-        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
-        fn age(&self) -> Option<i64> { if self.1.load(std::sync::atomic::Ordering::SeqCst) { Some(LAG + 1) } else { Some(0) } }
-    }
-    let b = Late(Mem::default(), std::sync::atomic::AtomicBool::new(false));
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
-    // behind on storage: it does nothing and stays due
-    b.1.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert!(p.weekly(&b, T + 1).is_err());
-    b.1.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert!(p.weekly(&b, T + 2).unwrap().is_some());
-}
-
-#[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, id: None };
     let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
     let one = p.library().get(&a[0]).unwrap();
@@ -291,7 +134,7 @@ fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
 fn a_file_too_large_to_hold_is_read_in_parts_and_kept_whole() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let bytes = jpeg(5);
     let path = d.path().join("huge.jpg");
     std::fs::write(&path, &bytes).unwrap();
@@ -335,7 +178,7 @@ fn video(media: usize) -> Vec<u8> {
 fn a_video_starts_from_this_device_and_streams_the_rest() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
+    let mut one = device(&b, d1.path());
     let original = video(30 << 20);
     let id = ids(&one.add(&b, vec![up("clip.mp4", original.clone(), T)], T).unwrap())[0];
     let item = one.library().get(&id).unwrap().clone();
@@ -361,12 +204,12 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     assert_eq!(&first[..], &played[..1 << 20]);
     assert!(one.video_range(&Mem::default(), &id, false, head + 10, 100).is_err(), "past the opening seconds is storage's");
     // another device reads its opening seconds once, then from its disk
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(read_all(&two, &b), played);
     // kept behind the read by the cache's own writer: on the disk first
     two.recent.flush();
-    let three = device(d2.path());
+    let three = device(&b, d2.path());
     assert_eq!(three.video_range(&Mem::default(), &id, false, 5, 100).unwrap().0, played[5..105]);
     // a seek past the end, a photo, a hidden video while Hidden is closed
     assert!(one.video_range(&b, &id, false, item.bytes, 1).is_err());
@@ -381,12 +224,12 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
 fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_ones() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut one = device(d.path());
+    let mut one = device(&b, d.path());
     let a = ids(&one.add(&b, (0..5).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i as i64)).collect(), T).unwrap());
     for (n, (lat, lon)) in [(51.5, -0.12), (31.2, 121.5), (f64::NAN, 0.0), (40.0, 200.0), (-33.9, 151.2)].into_iter().enumerate() {
         let id = a[n];
         one.change(&b, &id, T + 10, |l| {
-            let i = l.items.values_mut().find(|i| i.id == id).ok_or("no such photo")?;
+            let i = l.items.get_mut(&id).ok_or("no such photo")?;
             i.place = Some(commonty_photos_core::library::Place { lat, lon });
             Ok(())
         }).unwrap();
@@ -395,7 +238,7 @@ fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_o
     one.change(&b, &a[4], T + 12, |l| l.trash(&a[4], T + 12)).unwrap();
     // each entry reads again, on this device and another
     let d2 = tempfile::tempdir().unwrap();
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     assert_eq!((two.unread(), two.library().items.len()), (0, 5));
     // a place out of range or not a number is left off; hidden and trashed never show
@@ -427,21 +270,22 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     }
     let b = Counted::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = Photos::open_with(d1.path(), [3; 32], [9; 32], 0).unwrap();
+    let mut one = Photos::open_with(d1.path(), [3; 32], [9; 32], 0, b.0.world.facts(d1.path())).unwrap();
     let a = ids(&one.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    assert_eq!(on_disk(d1.path()), vec!["photos_state".to_string()], "nothing but the library's record");
+    assert_eq!(on_disk(d1.path()), vec!["photos_packs".to_string(), "records".to_string()], "nothing but the records and which pictures each pack holds");
     // another device, a picture cap of 0: the grid's tiles and a screen
     // picture come from storage when looked at, and are not kept
-    let mut two = Photos::open_with(d2.path(), [3; 32], [9; 32], 0).unwrap();
+    let mut two = Photos::open_with(d2.path(), [3; 32], [9; 32], 0, b.0.world.facts(d2.path())).unwrap();
+    b.0.world.sync_all();
     two.refresh(&b).unwrap();
     assert!(b.1.lock().unwrap().iter().all(|n| !n.starts_with("photos/p/")), "a refresh reads no pack whole");
     assert!(!two.held(Size::Grid, &a[0]));
     assert!(!two.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
     assert!(two.held(Size::Grid, &a[0]), "held in memory near the screen");
     assert!(!two.image(&b, Size::Screen, &a[1], false).unwrap().is_empty());
-    assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
+    assert_eq!(on_disk(d2.path()), vec!["photos_packs".to_string(), "records".to_string()]);
     // with room: kept, within the cap, and gone when the cap goes to 0
-    let three = Photos::open_with(d2.path(), [3; 32], [9; 32], 10 << 20).unwrap();
+    let three = Photos::open_with(d2.path(), [3; 32], [9; 32], 10 << 20, b.0.world.facts(d2.path())).unwrap();
     three.image(&b, Size::Screen, &a[1], false).unwrap();
     three.image(&b, Size::Grid2x, &a[2], false).unwrap();
     three.flush_kept();
@@ -451,7 +295,7 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     assert_eq!(b.1.lock().unwrap().len(), n, "read from the recent cache");
     three.settle();
     three.set_recent(0);
-    assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
+    assert_eq!(on_disk(d2.path()), vec!["photos_packs".to_string(), "records".to_string()]);
 }
 
 // A video too large to hold is kept streamable from its file read in
@@ -461,7 +305,7 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
 fn a_big_video_is_kept_streamable_and_a_changing_one_is_refused() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b, d.path());
     let v = video(2 << 20);
     let path = d.path().join("clip.mp4");
     std::fs::write(&path, &v).unwrap();
@@ -522,7 +366,7 @@ fn an_upload_sent_in_a_session_given_up_is_never_committed() {
     }
     let b = Sessions { mem: Mem::default(), open: Mutex::default(), fail: Default::default(), aborts: Aborts::default() };
     let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
+    let mut p = device(&b.mem, d.path());
     let fp = p.fp_key();
     let send = |p: &Photos, u: Upload| { let mut m = make(&fp, u); let placed = p.place(&b, &mut m)?; store(&b, m, placed) };
     let a = send(&p, up("a.jpg", jpeg(1), T)).unwrap();
@@ -537,93 +381,6 @@ fn an_upload_sent_in_a_session_given_up_is_never_committed() {
     // the import tried again: stored and committed
     let again = vec![send(&p, up("a.jpg", jpeg(1), T)).unwrap(), send(&p, up("c.jpg", jpeg(3), T)).unwrap()];
     assert_eq!(ids(&p.finish(&b, again, T).unwrap()).len(), 2);
-}
-
-// Going back to an older version works: the record this version writes
-// reads as #221's (its fields, the new ones left aside), and a refresh of
-// an older version's record keeps its packs' copies when they are current
-// rather than forgetting them all
-#[test]
-fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
-    #[derive(serde::Deserialize)]
-    struct OldPacks { names: BTreeMap<String, Vec<String>>, at: BTreeMap<String, String> }
-    #[derive(serde::Deserialize)]
-    struct OldLocal { lib: Library, packs: OldPacks, stamps: BTreeMap<String, String>, #[serde(default)] seen_marks: BTreeMap<String, i64>, #[serde(default)] last_weekly: i64 }
-    let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let a = ids(&p.add(&b, (0..4).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    p.refresh(&b).unwrap();
-    let disk = Disk::new(d.path(), [3; 32]).unwrap();
-    let old: OldLocal = serde_json::from_slice(&disk.get(STATE).unwrap()).expect("#221 reads the record");
-    assert_eq!(old.lib.items.len(), 4);
-    assert!(!old.packs.names.is_empty() && old.packs.at.len() >= 4 && !old.stamps.is_empty());
-    let _ = (old.seen_marks, old.last_weekly);
-    // an older version's record: no pack stamps
-    drop(p);
-    let mut rec: serde_json::Value = serde_json::from_slice(&disk.get(STATE).unwrap()).unwrap();
-    rec["packs"].as_object_mut().unwrap().remove("stamps");
-    disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
-    let packs: Vec<String> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("photos_p_")).collect();
-    assert!(!packs.is_empty());
-    let mut p = device(d.path());
-    p.refresh(&b).unwrap();
-    for n in &packs { assert!(d.path().join(n).exists(), "{n} was forgotten at the first refresh"); }
-    assert!(!p.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
-}
-
-// 0.14 opened the library once: it wrote the whole record down anew in its own
-// form, without the filter it does not know and with every stamp as it was
-#[test]
-fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
-    let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let a = ids(&p.add(&b, (0..3).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    let mono = || Some(commonty_photos_core::recipe::Recipe { filter: Some(commonty_photos_core::recipe::Filter { name: "Mono".into(), strength: 1.0 }), ..Default::default() });
-    p.edit(&b, &a[0], T + 10, mono()).unwrap();
-    p.refresh(&b).unwrap();
-    p.save().unwrap();
-    // one more, written down alone
-    p.edit(&b, &a[1], T + 20, mono()).unwrap();
-    drop(p);
-    let disk = Disk::new(d.path(), [3; 32]).unwrap();
-    let older = |taken_in: bool| {
-        let since: Vec<Item> = serde_json::from_slice(&disk.get(SINCE).unwrap()).unwrap();
-        let mut rec: serde_json::Value = serde_json::from_slice(&disk.get(STATE).unwrap()).unwrap();
-        rec.as_object_mut().unwrap().retain(|k, _| ["lib", "packs", "stamps", "seen_marks", "last_weekly"].contains(&k.as_str()));
-        for i in since.iter().filter(|_| taken_in) {
-            rec["lib"]["items"][hex::encode(i.id)] = serde_json::to_value(i).unwrap();
-            rec["stamps"][entry_name(&i.id)] = b.list(&entry_name(&i.id)).unwrap()[0].1.clone().into();
-        }
-        for (_, i) in rec["lib"]["items"].as_object_mut().unwrap() {
-            if let Some(r) = i["edits"].as_object_mut() { r.retain(|k, _| ["turns", "flip", "straighten", "crop", "brightness", "contrast", "warmth", "saturation", "trim", "markup"].contains(&k.as_str())); }
-        }
-        assert!(!rec.to_string().contains("Mono"));
-        disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
-    };
-    older(true);
-    let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
-    let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
-    let mut p = device(d.path());
-    assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
-    p.refresh(&b).unwrap();
-    assert!(filter(&p, 0).is_some() && filter(&p, 1).is_some());
-    drop(p);
-    // once: a later start reads none of them again
-    let mut p = device(d.path());
-    assert!(filter(&p, 0).is_some());
-    assert_eq!(known(&p), 3);
-    // and one changed before it was read again keeps it too
-    p.save().unwrap();
-    drop(p);
-    disk.put(SINCE, b"[]").unwrap();
-    older(false);
-    let mut p = device(d.path());
-    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
-    p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
-    let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
-    assert!(there.favourite && there.edits.unwrap().filter.is_some());
 }
 
 // David's library (2026-12-14): videos and HEIC from old backups, with no
@@ -643,7 +400,7 @@ fn a_video_is_dated_by_itself_and_the_grid_knows_what_it_cannot_draw() {
     let copied: i64 = 1_727_200_800; // the backup's copy, September 2024
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
+    let mut one = device(&b, d1.path());
     let a = ids(&one.add(&b, vec![up("clip.mp4", video, copied), up("IMG_1.HEIC", heic, copied), up("a.jpg", jpeg(1), copied)], T).unwrap());
     let (clip, heic, photo) = (a[0], a[1], a[2]);
     assert_eq!(one.get(&clip, false).unwrap().taken, made);
@@ -651,7 +408,7 @@ fn a_video_is_dated_by_itself_and_the_grid_knows_what_it_cannot_draw() {
     assert_eq!(one.summary(View::Timeline, false).iter().map(|m| (m.month, m.count)).collect::<Vec<_>>(), vec![(202409, 2), (201906, 1)]);
     assert!(!one.has_tile(&clip) && !one.has_tile(&heic) && one.has_tile(&photo));
     // another device reads the same from the packs' tables
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     assert!(!two.has_tile(&clip) && !two.has_tile(&heic) && two.has_tile(&photo));
 }
@@ -672,16 +429,19 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
     let (made, copied, ente): (i64, i64, i64) = (1_560_000_000, 1_727_200_800, 1_560_003_600);
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
+    let mut one = device(&b, d1.path());
     let a = ids(&one.add(&b, vec![up("old.mp4", video(made), copied), up("ente.mp4", video(made + 7), copied), up("IMG_2.HEIC", heic, copied), up("a.jpg", jpeg(1), copied)], T).unwrap());
     let (old, from_ente, heic, photo) = (a[0], a[1], a[2], a[3]);
     // as 0.13 wrote them: the copy's date, or an import record's (an hour
     // after the video's own, as Ente's can be), and never read again
-    for i in one.lib.items.values_mut() {
-        if i.id == old || i.id == heic { i.taken = copied; }
-        if i.id == from_ente { i.taken = ente; }
-        i.dated = false;
-        b.put(&entry_name(&i.id), &serde_json::to_vec(i).unwrap()).unwrap();
+    for id in &a {
+        one.change(&b, id, T, |l| {
+            let i = l.items.get_mut(id).unwrap();
+            if i.id == old || i.id == heic { i.taken = copied; }
+            if i.id == from_ente { i.taken = ente; }
+            i.dated = false;
+            Ok(())
+        }).unwrap();
     }
     assert_eq!(one.undated().len(), 3, "videos and HEIC only");
     for id in one.undated() {
@@ -692,7 +452,7 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
     let taken = |p: &Photos, id: &[u8; 32]| p.get(id, false).unwrap().taken;
     assert_eq!((taken(&one, &old), taken(&one, &from_ente), taken(&one, &heic), taken(&one, &photo)), (made, ente, copied, copied));
     // another device reads the moved date, and nothing left to do
-    let mut two = device(d2.path());
+    let mut two = device(&b, d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(taken(&two, &old), made);
     assert!(two.undated().is_empty());
@@ -715,6 +475,7 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
     // emptied from Trash, its tiles leave their pack
     one.change(&b, &old, T + 20, |l| l.trash(&old, T + 20)).unwrap();
     one.purge(&b, T + 30, true, false).unwrap();
+    one.tidy(&b).unwrap();
     assert!(!one.has_tile(&old));
 }
 
@@ -742,7 +503,7 @@ fn raw_files_get_pictures_from_their_own_preview() {
     }
     let b = Reads::default();
     let d = tempfile::tempdir().unwrap();
-    let mut one = device(d.path());
+    let mut one = device(&b.m, d.path());
     // a landscape preview, turned a quarter by the raw's orientation
     let pic = image::RgbImage::from_fn(640, 480, |x, _| image::Rgb([(x / 3) as u8, 90, 200]));
     let mut preview = Vec::new();
@@ -760,10 +521,12 @@ fn raw_files_get_pictures_from_their_own_preview() {
     // as an earlier version left one: no picture, dated by its copy, and
     // called by another kind
     let c = ids(&one.add(&b, vec![up("DSC_7000.NEF", nef(2), T)], T).unwrap())[0];
-    let hex = hex::encode(c);
-    one.packs.at.retain(|k, _| !k.ends_with(&hex));
-    let item = one.lib.items.get_mut(&hex).unwrap();
-    (item.media, item.kind, item.taken, item.width) = (0, "other".into(), when + 100 * 86_400, 0);
+    one.untiled(&b, &BTreeSet::from([c])).unwrap();
+    one.change(&b, &c, T, |l| {
+        let item = l.items.get_mut(&c).unwrap();
+        (item.media, item.kind, item.taken, item.width) = (0, "other".into(), when + 100 * 86_400, 0);
+        Ok(())
+    }).unwrap();
     assert_eq!(one.rawless(), vec![c]);
     b.whole.lock().unwrap().clear();
     *b.ranged.lock().unwrap() = 0;
@@ -779,7 +542,7 @@ fn raw_files_get_pictures_from_their_own_preview() {
     assert!(one.image(&b, Size::Grid, &c, false).unwrap().starts_with(&[0xff, 0xd8]));
     // another device sees it too
     let d2 = tempfile::tempdir().unwrap();
-    let mut two = device(d2.path());
+    let mut two = device(&b.m, d2.path());
     two.refresh(&b).unwrap();
     assert!(two.has_tile(&c) && two.library().get(&c).unwrap().media == 2);
 
@@ -789,29 +552,6 @@ fn raw_files_get_pictures_from_their_own_preview() {
     let x = ids(&one.add(&b, vec![up("DSC_7001.NEF", bare, T)], T).unwrap())[0];
     assert!(!one.has_tile(&x));
     assert!(one.raw_picture(&b, &x).unwrap().is_none());
-}
-
-#[test]
-fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = device(d1.path());
-    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
-    let mut two = device(d2.path());
-    two.refresh(&b).unwrap();
-    let name = entry_name(&a[0]);
-    let good = b.get(&name).unwrap();
-    b.put(&name, b"half an ent").unwrap();
-    one.change(&b, &a[1], T + 1, |l| l.favourite(&a[1], true)).unwrap();
-    two.refresh(&b).unwrap();
-    assert_eq!(two.unread(), 1);
-    assert!(two.library().get(&a[1]).unwrap().favourite, "the others are read");
-    assert!(two.library().get(&a[0]).is_some(), "as it was last read");
-    assert!(two.gc(&b, T + GRACE).is_err(), "it may refer to a marked original");
-    b.put(&name, &good).unwrap();
-    two.refresh(&b).unwrap();
-    assert_eq!(two.unread(), 0);
-    two.gc(&b, T + GRACE).unwrap();
 }
 
 // A store that takes `left` more writes and then no more, as a full disk
@@ -844,104 +584,66 @@ fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
     for n in 0.. {
         let b = Mem::default();
         let d = tempfile::tempdir().unwrap();
-        let mut p = device(d.path());
+        let mut p = device(&b, d.path());
         let full = Fills::after(&b, n);
         let added = p.add(&full, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T), up("c.jpg", jpeg(3), T)], T).unwrap_or_else(|e| panic!("the whole batch failed at write {n}: {e}"));
         let stored: Vec<[u8; 32]> = added.iter().filter_map(|a| match a { Added::Entry { id, .. } => Some(*id), Added::Failed(_) => None }).collect();
-        let entries = b.list("photos/e/").unwrap();
+        let entries = b.world.facts(d.path()).library().unwrap().lib.items;
         assert_eq!(entries.len(), stored.len(), "write {n}: {added:?}");
         for id in &stored {
-            assert!(has(&b, &entry_name(id)), "write {n}");
+            assert!(entries.of(id).is_some_and(|i| has(&b, &original(&i.content))), "write {n}");
             assert_eq!(in_packs(&b, id), 2, "stored without its thumbnails, write {n}");
         }
         if stored.len() == 3 { break; }
     }
 }
 
-fn parts(p: &Packs) -> serde_json::Value { serde_json::to_value(p).unwrap() }
-
 // every way the library changes here or elsewhere, in any order: what a
-// restart opens is what was there before it, though a change of one photo
-// writes that photo alone
+// restart opens is what was there before it, and both devices come to the same
 #[test]
 fn a_restart_opens_the_library_as_it_was_after_any_change() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
-    let same = |p: &Photos, dir: &Path, step: &str| {
-        let again = device(dir);
-        assert_eq!(*again.lib, *p.lib, "{step}");
-        assert_eq!(*again.stamps, *p.stamps, "{step}");
-        assert!(parts(&again.packs) == parts(&p.packs) && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
-    };
-    // enough of them for a change not to write them all
-    p.add(&b, (0..80).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap();
+    let (mut p, mut other) = (device(&b, d1.path()), device(&b, d2.path()));
     let all = ids(&p.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i) * 90 * core::DAY)).collect(), T).unwrap());
     other.refresh(&b).unwrap();
-    let (mut x, mut whole, mut n) = (5u64, 0, 6);
+    let (mut x, mut n) = (5u64, 6);
     for i in 0..400i64 {
         x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let (what, id, now) = ((x >> 33) % 10, all[(x >> 40) as usize % all.len()], T + i);
-        let record = p.disk.get(STATE).unwrap();
         let who = if (x >> 50).is_multiple_of(3) { &mut other } else { &mut p };
+        // what came with the other's last sync is taken in first
+        who.p.refresh(&b).unwrap();
         let there = who.lib.get(&id).is_some();
         match what {
-            // the original of an entry gone on the other device may be on its way out
             0..=2 if there => drop(who.change(&b, &id, now, |l| { let on = !l.get(&id).unwrap().favourite; l.favourite(&id, on) })),
             3 if there => drop(who.change(&b, &id, now, |l| l.caption(&id, Some(format!("step {i}"))))),
-            4 => drop(who.album(&b, &format!("a{}", i % 3), |l| if l.albums.contains_key(&format!("a{}", i % 3)) { l.albums.remove(&format!("a{}", i % 3)); Ok(()) } else { l.album_new(&format!("a{}", i % 3), "an album", now) })),
+            4 => drop(match who.lib.albums.keys().next().cloned().filter(|_| i % 3 == 0) {
+                Some(album) => who.album(&b, &album, |l| { l.albums.remove(&album); Ok(()) }),
+                None => { let album = format!("{i:032x}"); who.album(&b, &album, |l| { l.album_new(&album, "an album", now)?; l.album_add(&album, &all[..i as usize % 6]) }) }
+            }),
             5 => who.set_trash_days(&b, 7 + (i as u32) % 20).unwrap(),
             6 if there && i % 4 == 0 => drop(who.change(&b, &id, now, |l| l.trash(&id, now))),
-            7 if i % 5 == 0 => drop(who.purge(&b, now, true, true)),
+            7 if i % 5 == 0 => { who.purge(&b, now, true, true).unwrap(); who.tidy(&b).unwrap(); }
             8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
-            9 if i % 9 == 0 => drop(who.weekly(&b, now + i * core::DAY).unwrap()),
-            _ => p.refresh(&b).unwrap(),
+            _ => who.refresh(&b).unwrap(),
         }
-        whole += u32::from(p.disk.get(STATE).unwrap() != record);
-        same(&p, d1.path(), &format!("step {i}, {what}"));
-        same(&other, d2.path(), &format!("step {i}, {what}, the other"));
-        // from here as an older version would: it knows of no file beside
+        let dir = who.dir.clone();
+        b.world.stop(&dir);
+        let again = device(&b, &dir);
+        assert!(*again.lib == *who.lib && *again.packs == *who.packs, "step {i}, {what}");
+        *who = again;
         if i % 40 == 0 {
-            let d = tempfile::tempdir().unwrap();
-            let old = device(d.path());
-            old.disk.put(STATE, &p.disk.get(STATE).unwrap()).unwrap();
-            let mut old = device(d.path());
-            old.refresh(&b).unwrap();
             p.refresh(&b).unwrap();
-            assert!(*old.lib == *p.lib && *old.stamps == *p.stamps && parts(&old.packs) == parts(&p.packs), "step {i}: read again from an older record");
+            other.refresh(&b).unwrap();
+            assert_eq!(*p.lib, *other.lib, "step {i}");
         }
     }
-    assert!(whole < 150, "the whole record written {whole} times of 400");
 }
 
-// Reading the library again takes steps by the photos, not by their square
-// (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
+// Storage is asked as often for many photos as for few
 #[test]
-#[allow(clippy::mutable_key_type)] // the counter in a name has no part in its order
-fn reading_again_grows_with_the_photos_not_their_square() {
-    use std::cell::Cell;
-    #[derive(Clone)]
-    struct Name<'a>(u32, &'a Cell<u64>);
-    impl Ord for Name<'_> {
-        fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.1.set(self.1.get() + 1); self.0.cmp(&o.0) }
-    }
-    impl PartialOrd for Name<'_> { fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } }
-    impl PartialEq for Name<'_> { fn eq(&self, o: &Self) -> bool { self.cmp(o).is_eq() } }
-    impl Eq for Name<'_> {}
-    let steps = [1_000u32, 16_000].map(|n| {
-        let compared = Cell::new(0);
-        let listed: Vec<_> = (0..n).filter(|i| i % 10 != 3).map(|i| (Name(i, &compared), ())).collect();
-        let mut noted: BTreeMap<_, _> = (0..n).map(|i| (Name(i, &compared), ())).collect();
-        compared.set(0);
-        only_listed(&mut noted, &listed);
-        let steps = compared.get();
-        assert!(noted.keys().map(|k| k.0).eq((0..n).filter(|i| i % 10 != 3)));
-        steps
-    });
-    // 16 times the photos: 16 times the steps, and a little for the deeper tree
-    assert!(steps[1] < steps[0] * 32, "{steps:?}");
-
-    // and storage is asked as often for many photos as for few
+fn reading_again_asks_as_much_for_many_photos_as_for_few() {
     #[derive(Default)]
     struct Asked(Mem, Mutex<Vec<String>>);
     impl Blobs for Asked {
@@ -954,7 +656,7 @@ fn reading_again_grows_with_the_photos_not_their_square() {
     let asked = [2, 12].map(|n| {
         let b = Asked::default();
         let d = tempfile::tempdir().unwrap();
-        let mut p = device(d.path());
+        let mut p = device(&b.0, d.path());
         ids(&p.add(&b, (0..n).map(|i| up(&format!("{i}.txt"), vec![i as u8; 9], T + i64::from(i))).collect(), T).unwrap());
         p.refresh(&b).unwrap();
         b.1.lock().unwrap().clear();
@@ -965,56 +667,12 @@ fn reading_again_grows_with_the_photos_not_their_square() {
 }
 
 #[test]
-fn a_change_is_written_alone_and_is_there_after_a_sudden_stop() {
-    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut one = device(dir.path());
-    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
-    let whole = one.disk.get(STATE).unwrap();
-    one.change(&b, &a[0], T + 1, |l| l.hide(&a[0], true)).unwrap();
-    assert_eq!(one.disk.get(STATE).unwrap(), whole, "20,000 photos written again for one change");
-    // stopped, opened, changed again, stopped: both are there, the hidden one hidden
-    let mut two = device(dir.path());
-    assert_eq!(two.month(View::Timeline, two.summary(View::Timeline, false)[0].month, false).len(), 1, "a hidden photo shows again");
-    two.change(&b, &a[1], T + 2, |l| l.favourite(&a[1], true)).unwrap();
-    let mut three = device(dir.path());
-    assert!(three.lib.get(&a[0]).unwrap().hidden && three.lib.get(&a[1]).unwrap().favourite);
-    // once the whole is written, nothing is noted beside it
-    three.save().unwrap();
-    assert_eq!(three.disk.get(SINCE).unwrap(), b"[]");
-    let four = device(dir.path());
-    assert!(four.lib.get(&a[0]).unwrap().hidden && four.lib.get(&a[1]).unwrap().favourite);
-    // an older note says nothing over a newer record, and brings back nothing gone
-    let mut old = four.lib.get(&a[0]).unwrap().clone();
-    (old.hidden, old.changed) = (false, T);
-    let mut gone = old.clone();
-    (gone.id, gone.changed) = ([5; 32], T + 50);
-    four.disk.put(SINCE, &serde_json::to_vec(&vec![old, gone]).unwrap()).unwrap();
-    let five = device(dir.path());
-    assert!(five.lib.get(&a[0]).unwrap().hidden && five.lib.get(&[5; 32]).is_none());
-}
-
-#[test]
-fn a_note_written_late_takes_nothing_newer_away() {
-    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut one = device(dir.path());
-    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
-    let early = one.note();
-    one.change(&b, &a, T + 1, |l| l.favourite(&a, true)).unwrap();
-    early.keep().unwrap();
-    assert!(device(dir.path()).lib.get(&a).unwrap().favourite, "changed after the note was taken");
-    let early = one.note();
-    one.change(&b, &a, T + 2, |l| l.hide(&a, true)).unwrap();
-    one.save().unwrap();
-    early.keep().unwrap();
-    assert!(device(dir.path()).lib.get(&a).unwrap().hidden, "an older note written over a newer record");
-}
-
-#[test]
 fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let (mut one, mut two) = (device(&b, d1.path()), device(&b, d2.path()));
     let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    b.world.sync_all();
     let look = two.look().read(&b).unwrap();
     assert_eq!(two.take(look), Some(true));
     assert_eq!(two.lib.items.len(), 2);
@@ -1034,7 +692,8 @@ fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
 #[test]
 fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
     let dir = tempfile::tempdir().unwrap();
-    let before = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let b = Mem::default();
+    let before = device(&b, dir.path()).p;
     let mut change = before.clone();
     change.turn += 1;
     change.let_go("photos/s/gone");
@@ -1043,38 +702,28 @@ fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
     assert!(kept(&before, "photos/s/other") && kept(&change, "photos/s/gone"));
 }
 
-// a change is made on a copy; one that broke off after it was written down
-// leaves the library before it, whose next note must not count as older
-#[test]
-fn a_note_after_a_copy_that_was_let_go_is_still_written() {
-    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut one = device(dir.path());
-    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
-    let mut copy = one.clone();
-    for _ in 0..3 { copy.save().unwrap(); }
-    drop(copy);
-    one.change(&b, &a, T + 1, |l| l.hide(&a, true)).unwrap();
-    one.save().unwrap();
-    assert!(one.disk.get(SINCE).is_none_or(|s| s == b"[]"), "noted alone still: the whole was taken for an older one");
-    assert!(device(dir.path()).lib.get(&a).unwrap().hidden);
-}
-
 // Trash emptied moves other photos' tiles to other packs before the change is
 // in place: a tile asked for then comes, and is not blank
 #[test]
 fn a_tile_that_moves_with_a_change_under_way_comes_all_the_same() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut one = device(dir.path());
+    let mut one = device(&b, dir.path());
     let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
     let tile = one.image(&b, Size::Grid, &a, false).unwrap();
     let month = month_of(one.get(&a, false).unwrap());
-    let lib = crate::Shared::new(one);
+    let lib = crate::Shared::new(one.p);
     let ((moved, has_moved), (go, let_go)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
     std::thread::scope(|s| {
         let (lib, b, tile) = (&lib, &b, &tile);
         s.spawn(move || {
             let mut change = lib.write();
-            change.write_packs(b, Size::Grid, month, Vec::new(), 7, vec![(a, tile.clone())]).unwrap();
+            let was = change.packs.at(Size::Grid, &a).unwrap().to_string();
+            b.delete(&was).unwrap();
+            change.let_go(&was);
+            change.packs.drop(&was);
+            let name = format!("photos/p/g/{month}-7");
+            b.put(&name, &pack::build(&[(a, tile)])).unwrap();
+            change.pack_now(b, &name, &b.get(&name).unwrap()).unwrap();
             moved.send(()).unwrap();
             let _ = let_go.recv();
         });
@@ -1094,10 +743,10 @@ fn a_tile_that_moves_with_a_change_under_way_comes_all_the_same() {
 #[test]
 fn a_photo_without_a_tile_waits_for_no_change() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut one = device(dir.path());
+    let mut one = device(&b, dir.path());
     let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
-    one.packs.at.remove(&at_key(Size::Grid, &a));
-    let lib = crate::Shared::new(one);
+    one.untiled(&b, &BTreeSet::from([a])).unwrap();
+    let lib = crate::Shared::new(one.p);
     let (said, hears) = std::sync::mpsc::channel();
     std::thread::scope(|s| {
         let change = lib.write();
@@ -1109,47 +758,18 @@ fn a_photo_without_a_tile_waits_for_no_change() {
     });
 }
 
-// What the released app 0.14 does with an album: it lists "photos/a/" and
-// reads and writes a name, photos and a date, nothing else
-#[test]
-fn an_older_app_rewriting_an_album_leaves_its_details() {
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct Old { name: String, items: Vec<String>, #[serde(default)] created: i64 }
-    let b = Mem::default();
-    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut new = device(d1.path());
-    let photos = ids(&new.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100)], T).unwrap());
-    let album = "a".repeat(32);
-    new.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos[..1]) }).unwrap();
-    new.album_details(&b, &album, |d| { d.about = "Cabin".into(); d.by_hand = true; d.cover = Some(hex::encode(photos[0])); }).unwrap();
-    let details = new.album_kept(&album).unwrap().1;
-    // 0.14 sees the one album, renames it and adds a photo
-    assert_eq!(b.list("photos/a/").unwrap().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [format!("photos/a/{album}")]);
-    let mut old: Old = serde_json::from_slice(&b.get(&format!("photos/a/{album}")).unwrap()).unwrap();
-    old.name = "Maine".into();
-    old.items.push(hex::encode(photos[1]));
-    b.put(&format!("photos/a/{album}"), &serde_json::to_vec(&old).unwrap()).unwrap();
-    let mut two = device(d2.path());
-    two.refresh(&b).unwrap();
-    let (was, kept) = two.album_kept(&album).unwrap();
-    assert_eq!((was.name.as_str(), was.items.len(), kept), ("Maine", 2, details));
-    // and deletes it: only its own file, so the details are left and no album comes back
-    b.delete(&format!("photos/a/{album}")).unwrap();
-    two.refresh(&b).unwrap();
-    assert!(two.albums_shown(false).is_empty() && two.unread() == 0);
-}
-
 #[test]
 fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_not_read() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let (mut one, mut two) = (device(&b, d1.path()), device(&b, d2.path()));
     let photos = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
     let album = "e".repeat(32);
     one.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos) }).unwrap();
     two.refresh(&b).unwrap();
     one.album_details(&b, &album, |d| d.about = "Cabin".into()).unwrap();
     two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
-    let kept = two.album_kept(&album).unwrap().1;
+    two.refresh(&b).unwrap();
+    let kept = two.album_kept(&album).unwrap().unwrap().1;
     assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
 }

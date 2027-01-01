@@ -1,5 +1,6 @@
 // What a TV gets of Photos (docs/design/tv.md), over real storage: the albums
 // it was given, its keys open them and nothing beside them
+mod common;
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::tv::{Keys, List, Making, Pictures, Shelf};
@@ -12,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 const T: i64 = 1_700_000_000;
+const SUMMER: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+const OTHER: &str = "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e";
 
 struct Files(Mutex<Client>);
 impl Blobs for Files {
@@ -36,18 +39,18 @@ fn jpeg(seed: u32) -> Vec<u8> {
     out
 }
 
-// `a` and `b` in the album "summer", `c` in "other"
+// `a` and `b` in the album SUMMER, `c` in OTHER
 fn world() -> (World, [[u8; 32]; 3]) {
     let dir = tempfile::tempdir().unwrap();
     let boxed = Arc::new(MemStore::new(1 << 30));
     let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
     c.attach(100, "r", "h", "box", boxed.clone());
     let files = Files(Mutex::new(c));
-    let mut photos = Photos::open(&dir.path().join("photos"), [1; 32], [2; 32]).unwrap();
+    let mut photos = Photos::open(&dir.path().join("photos"), [1; 32], [2; 32], common::World::default().facts(&dir.path().join("photos"))).unwrap();
     let up = |name: &str, seed| Upload { name: name.into(), bytes: jpeg(seed), from: None, modified: T, given: Given::default() };
     let ids: Vec<[u8; 32]> = photos.add(&files, vec![up("a.jpg", 7), up("b.jpg", 13), up("c.jpg", 29)], T).unwrap().iter()
         .map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect();
-    for (album, of) in [("summer", &ids[..2]), ("other", &ids[2..])] {
+    for (album, of) in [(SUMMER, &ids[..2]), (OTHER, &ids[2..])] {
         photos.album(&files, album, |l| { l.album_new(album, album, T)?; l.album_add(album, of) }).unwrap();
     }
     let mut w = World { _dir: dir, files, photos, boxed, key: ShelfKey::from_bytes([5; 32]), on_box: BTreeMap::new(), before: List::default(), drawn: 0 };
@@ -81,7 +84,7 @@ impl World {
     fn none(&mut self, albums: &[&str]) -> Shelf { self.shelve(albums, || panic!("nothing has edits")) }
     fn item(&self, name: &str) -> Vec<u8> { self.key.open_item(name, &self.on_box[name]).unwrap() }
     fn edit(&mut self, id: &[u8; 32]) {
-        self.photos.change(&self.files, id, T + 5, |l| l.edit(id, Some(Recipe { turns: 1, ..Recipe::default() }))).unwrap();
+        self.photos.edit(&self.files, id, T + 5, Some(Recipe { turns: 1, ..Recipe::default() })).unwrap();
         self.sync();
     }
 }
@@ -92,7 +95,7 @@ fn ids(s: &Shelf) -> Vec<String> { s.list.albums.iter().flat_map(|a| &a.photos).
 fn a_tvs_keys_open_the_photos_of_its_albums_and_no_other() {
     let (mut w, [a, b, c]) = world();
     assert_eq!(w.none(&[]), Shelf::default(), "none given, none there");
-    let s = w.none(&["summer", "gone"]);
+    let s = w.none(&[SUMMER, "gone"]);
     assert_eq!((s.list.albums.len(), ids(&s), s.waiting.len()), (1, vec![hex::encode(a), hex::encode(b)], 0));
     assert_eq!(w.on_box.keys().cloned().collect::<BTreeSet<_>>(), s.items);
     let keys = Keys::decode(&w.item(&s.list.albums[0].keys)).unwrap();
@@ -103,16 +106,16 @@ fn a_tvs_keys_open_the_photos_of_its_albums_and_no_other() {
     let got = RefReader::new(w.files.0.lock().unwrap().owner(), stores).range_keyed(&f, 0, shared::length(&f).unwrap()).unwrap();
     assert_eq!(got, w.files.get(&format!("photos/s/{}", hex::encode(a))).unwrap(), "the picture the person keeps, not a copy");
     let told = serde_json::to_string(&s.list).unwrap();
-    assert!(!told.contains("a.jpg") && !told.contains("other") && !told.contains(&hex::encode(c)));
+    assert!(!told.contains("a.jpg") && !told.contains(OTHER) && !told.contains(&hex::encode(c)));
 }
 
 #[test]
 fn a_photo_in_trash_or_hidden_is_on_no_tv() {
     let (mut w, [a, b, _]) = world();
     w.photos.change(&w.files, &a, T, |l| l.trash(&a, T)).unwrap();
-    assert_eq!(ids(&w.none(&["summer"])), [hex::encode(b)]);
+    assert_eq!(ids(&w.none(&[SUMMER])), [hex::encode(b)]);
     w.photos.change(&w.files, &b, T, |l| l.hide(&b, true)).unwrap();
-    assert_eq!(ids(&w.none(&["summer"])), Vec::<String>::new());
+    assert_eq!(ids(&w.none(&[SUMMER])), Vec::<String>::new());
 }
 
 #[test]
@@ -121,11 +124,11 @@ fn a_photo_with_edits_goes_as_drawn_or_not_at_all() {
     w.edit(&a);
     // its edits do not read, or were not drawn: it waits, the other goes
     for bad in [Err("its edits do not read".to_string()), Ok((b"unedited".to_vec(), None))] {
-        let s = w.shelve(&["summer"], || bad.clone());
+        let s = w.shelve(&[SUMMER], || bad.clone());
         assert_eq!((ids(&s), s.waiting.iter().map(|w| w.0.clone()).collect::<Vec<_>>()), (vec![hex::encode(b)], vec![hex::encode(a)]));
         assert!(!w.on_box.keys().any(|n| w.item(n) == b"unedited"));
     }
-    let s = w.shelve(&["summer"], || Ok((b"small".to_vec(), Some(b"whole".to_vec()))));
+    let s = w.shelve(&[SUMMER], || Ok((b"small".to_vec(), Some(b"whole".to_vec()))));
     let p = &s.list.albums[0].photos[0];
     assert_eq!((w.item(p.tile.as_ref().unwrap()), w.item(p.drawn.as_ref().unwrap())), (b"small".to_vec(), b"whole".to_vec()));
     let keys = Keys::decode(&w.item(&s.list.albums[0].keys)).unwrap();
@@ -135,16 +138,16 @@ fn a_photo_with_edits_goes_as_drawn_or_not_at_all() {
 #[test]
 fn a_picture_is_drawn_again_only_when_its_photo_changed() {
     let (mut w, [a, ..]) = world();
-    let s = w.none(&["summer"]);
+    let s = w.none(&[SUMMER]);
     assert_eq!(w.drawn, 2);
-    assert_eq!((w.none(&["summer"]), w.drawn), (s.clone(), 2), "the same, and nothing made");
+    assert_eq!((w.none(&[SUMMER]), w.drawn), (s.clone(), 2), "the same, and nothing made");
     w.edit(&a);
     let two = || Ok((b"small".to_vec(), Some(b"whole".to_vec())));
-    w.shelve(&["summer"], two);
+    w.shelve(&[SUMMER], two);
     assert_eq!(w.drawn, 3);
     // one a box lost is made again
     let tile = s.list.albums[0].photos[1].tile.clone().unwrap();
     w.on_box.remove(&tile);
-    w.shelve(&["summer"], two);
+    w.shelve(&[SUMMER], two);
     assert!(w.drawn == 4 && w.on_box.contains_key(&tile));
 }

@@ -488,7 +488,7 @@ leaving, joining and staying away.
 
 **Apps that merge whole files today** (`commonty_storage::merged::update`,
 PR #483: Movies and Photos) move here, and their calls to it go: a record is
-never kept both ways. Photos moves without an import (photos.md, On Records); what
+never kept both ways. Photos moves without an import (photos-records.md); what
 follows is for the others. The import reads every version with that merge, and the
 old file is still written until all of a person's devices have updated. An
 app's own tie rule (Movies: restored beats moved to Trash) has to be kept by

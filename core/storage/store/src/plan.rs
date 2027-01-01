@@ -228,6 +228,16 @@ impl Client {
         Ok(Arc::new(self.file_plan(&v, &self.plan_ctx(), &mut HashMap::new())?))
     }
 
+    /// The same of one of a path's versions, as its history names it: one
+    /// deleted since reads as long as the history has it
+    pub fn plan_version(&self, path: &str, version: crate::VersionId) -> Result<Arc<FilePlan>, Error> {
+        if self.is_revoked() {
+            return Err(Error::Refused("locked".into()));
+        }
+        let v = self.version_of(path, version)?;
+        Ok(Arc::new(self.file_plan(v, &self.plan_ctx(), &mut HashMap::new())?))
+    }
+
     /// The plans of every file whose name starts with one of `prefixes`.
     /// The catalog alone; files it cannot place are left out.
     pub fn plans(&self, prefixes: &[&str]) -> Plans {

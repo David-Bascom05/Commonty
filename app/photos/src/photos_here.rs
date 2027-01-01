@@ -9,8 +9,8 @@ pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, Stri
     let store = crate::photos::Store(device);
     let library = crate::photos::library_of(device)?;
     let lib = library.read();
-    if lib.is_empty() && !store.list("photos/e/")?.is_empty() {
-        // else what is kept would be let go of as gone
+    if !lib.begun()? && !store.list("photos/o/")?.is_empty() {
+        // its records are not here yet: else what is kept would be let go of as gone
         return Err("the library is not read here yet".into());
     }
     let Some(files) = lib.files_of(&what) else { return Ok(None) };

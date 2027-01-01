@@ -73,14 +73,17 @@ impl Service for Photos {
     fn keep_keys(&self, sitting: &Sitting, client: &Client) {
         photos::keep_keys(sitting, client);
     }
+    fn records(&self) -> Option<hooks::Indexing> {
+        Some(commonty_photos_store::facts::indexes)
+    }
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
     }
     fn after_unlock(&self, device: &Device) {
-        // the weekly freeing pass, with storage just taken (photos.rs)
-        device.photos_weekly();
+        // Trash, and the originals nobody needs (photos.rs)
+        device.photos_daily();
         // photos picked before a lock or a stop (photos_adding.rs)
         device.photos_add_resume();
         // new files in the watched folders go up (photos_backup.rs)

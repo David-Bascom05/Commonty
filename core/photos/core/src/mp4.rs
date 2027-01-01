@@ -32,6 +32,8 @@ fn boxes(b: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
 // may hold in all: a crafted file cannot run the stack or the clock out
 const MOST_DEPTH: usize = 8;
 const MOST_BOXES: usize = 1 << 16;
+// an index larger than this is no video's (`streamed` reads none larger)
+const MOST_MOOV: u64 = 256 << 20;
 
 // add `delta` to every chunk offset (stco, co64) inside a moov box, in place
 fn shift(moov: &mut [u8], delta: i64) -> Option<()> {
@@ -211,7 +213,7 @@ pub fn streamed(r: &mut (impl std::io::Read + std::io::Seek), len: u64) -> Optio
     let (_, ms, ml) = found[mi];
     let (_, ds, _) = found[di];
     // the index is read whole: a crafted size never sizes more than this
-    if ml > 256 << 20 { return None; }
+    if ml > MOST_MOOV { return None; }
     let mut moov = vec![0u8; usize::try_from(ml).ok()?];
     r.seek(SeekFrom::Start(ms)).ok()?;
     r.read_exact(&mut moov).ok()?;
@@ -230,6 +232,36 @@ pub fn streamed(r: &mut (impl std::io::Read + std::io::Seek), len: u64) -> Optio
 /// it does not walk.
 pub fn unshift(moov: &mut [u8], ml: u64) -> bool {
     i64::try_from(ml).ok().and_then(|d| shift(moov, -d)).is_some()
+}
+
+/// One stretch of a kept video's original: so many bytes of its body from
+/// there, or these.
+#[derive(Debug, PartialEq)]
+pub enum Part { At(u64, u64), Bytes(Vec<u8>) }
+
+/// What a body `Faststart` made rebuilds its original from, in order, for one
+/// too large to hold: `read` gives bytes of the body, `len` is the original's.
+pub fn parts(read: &mut dyn FnMut(u64, u64) -> Result<Vec<u8>, String>, len: u64) -> Result<Vec<Part>, String> {
+    let bad = || "a damaged streamable video".to_string();
+    let number = |b: &[u8]| b.try_into().ok().map(u64::from_be_bytes).ok_or_else(bad);
+    let ms = number(&read(0, 8)?)?;
+    let mut at = 0u64;
+    for _ in 0..MOST_BOXES {
+        let head = read(8 + at, 16)?;
+        let size = u64::from(u32::from_be_bytes(head.get(..4).ok_or_else(bad)?.try_into().map_err(|_| bad())?));
+        if head.get(4..8) == Some(b"moov") {
+            // no larger than an index is: it is held whole
+            if !(8..=MOST_MOOV).contains(&size) || ms < at || ms.checked_add(size).is_none_or(|e| e > len) { return Err(bad()); }
+            let mut moov = read(8 + at, size)?;
+            if moov.len() as u64 != size || !unshift(&mut moov, size) { return Err(bad()); }
+            let media = 8 + at + size;
+            return Ok(vec![Part::At(8, at), Part::At(media, ms - at), Part::Bytes(moov), Part::At(media + ms - at, len - ms - size)]);
+        }
+        let size = if size == 1 { number(head.get(8..16).ok_or_else(bad)?)? } else { size };
+        if size < 8 { return Err(bad()); }
+        at = at.checked_add(size).filter(|a| *a < len).ok_or_else(bad)?;
+    }
+    Err(bad())
 }
 
 pub struct Faststart;
@@ -292,6 +324,18 @@ pub(crate) mod tests {
         let fast = Faststart.shrink(&v).unwrap();
         assert!(streamed(&mut std::io::Cursor::new(&fast[8..]), (fast.len() - 8) as u64).is_none());
         assert!(streamed(&mut std::io::Cursor::new(&v), v.len() as u64 + 3).is_none());
+    }
+
+    #[test]
+    fn a_kept_video_rebuilds_read_in_parts() {
+        let v = [sample(), bx(b"free", &[1; 9])].concat();
+        let fast = Faststart.shrink(&v).unwrap();
+        let read = |b: &[u8], at: u64, n: u64| { let at = (at as usize).min(b.len()); b[at..(at + n as usize).min(b.len())].to_vec() };
+        let all = parts(&mut |at, n| Ok(read(&fast, at, n)), v.len() as u64).unwrap();
+        let back: Vec<u8> = all.into_iter().flat_map(|p| match p { Part::At(at, n) => read(&fast, at, n), Part::Bytes(b) => b }).collect();
+        assert_eq!(back, v);
+        for cut in 0..40 { let _ = parts(&mut |at, n| Ok(read(&fast[..cut], at, n)), v.len() as u64); }
+        assert!(parts(&mut |at, n| Ok(read(&fast, at, n)), 30).is_err());
     }
 
     fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {

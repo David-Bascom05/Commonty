@@ -109,6 +109,18 @@ impl PhotosMendExt for Device {
     // Photos whose grid picture was lost, given it again from their screen
     // picture; whether the pass went to its end
     fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
+        // one put back after it was deleted for good has no picture at all
+        let bare = match p.read().unpictured(b) { Ok(ids) => ids, Err(e) => { eprintln!("photos: pictures not looked at: {e}"); return false; } };
+        for (n, id) in bare.into_iter().enumerate() {
+            if self.photos_unlocked().is_err() { return false; }
+            if n > 0 { std::thread::sleep(PAUSE); }
+            let original = match p.read().original(b, &id, true) {
+                Ok(o) => o,
+                Err(e) => { eprintln!("photos: a picture not made again: {e}"); continue; }
+            };
+            let _one = crate::photos::writer();
+            if let Err(e) = p.add_frame(b, &id, &original) { eprintln!("photos: a picture not made again: {e}"); }
+        }
         let ids = match p.read().undrawn(b) { Ok(ids) => ids, Err(e) => { eprintln!("photos: grid pictures not looked at: {e}"); return false; } };
         let mut made = 0usize;
         for (n, id) in ids.into_iter().enumerate() {

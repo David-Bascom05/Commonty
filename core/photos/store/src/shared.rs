@@ -5,7 +5,8 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{Freed, Note, RawPicture, Ready};
+use crate::letting::{Freed, Originals};
+use crate::library::{Note, RawPicture, Ready};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
@@ -107,32 +108,26 @@ impl Shared {
         self.made_of(b, MADE_TRIES, |_, b| Photos::months_read(b, &months), |p, b| p.commit(b, ready, now))
     }
 
-    /// `Photos::purge` the same way: a photo leaves only if all that takes is
-    /// read. One that is not stays, and keeps no other.
+    /// `Photos::purge`, then `tidy` with the packs read before the library is
+    /// held. Deleted is deleted: pictures left now go with a later pass.
     pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        match self.purged(b, now, all, open)? {
-            (gone, 0) => Ok(gone),
-            _ => Err("some photos could not be read now, so they stay in Trash".into()),
-        }
+        let gone = self.write().purge(b, now, all, open)?;
+        if gone > 0 { if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); } }
+        Ok(gone)
     }
-    fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<(usize, usize), String> {
-        self.refresh(b)?;
-        self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
-            // how long photos stay in Trash is set there
-            if !read.listed(vec!["photos/settings".into()])?.iter().all(|n| read.got(n)) { return Err("how long Trash is kept could not be read".into()); }
-            p.purge_read(read, now, all, open, &|n| read.got(n))
-        })
-    }
+    fn tidy(&self, b: &dyn Blobs) -> Result<(), String> { self.made_of(b, PASS_TRIES, |p, _| p.tidy_reads(), |p, read| p.tidy(read)) }
 
-    /// `Photos::weekly` the same way: an original is freed only if every
-    /// record that may refer to it was read in this pass. A photo that
-    /// changes all the while, or does not leave Trash, keeps no other.
-    pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String> {
-        if !self.read().weekly_due(now) { return Ok(None); }
-        let (left_trash, stay) = self.purged(b, now, false, false)?;
-        if stay > 0 { eprintln!("photos: {stay} stay in Trash until they can be read"); }
-        let originals = self.made_of(b, PASS_TRIES, |p, b| p.gc_reads(b), |p, read| { let n = p.gc_read(read, now, &|n| read.was(n))?; p.weekly_done(now)?; Ok(n) })?;
-        Ok(Some(Freed { left_trash, originals }))
+    /// Once a day: what is over its time in Trash goes, and the originals no
+    /// photo needs; an original a photo put back needs comes back.
+    pub fn daily(&self, b: &dyn Originals, now: i64) -> Result<Option<Freed>, String> {
+        if !self.read().pass_due(now) { return Ok(None); }
+        self.refresh(b)?;
+        let left_trash = self.write().purge(b, now, false, true)?;
+        if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); }
+        let p = self.read();
+        let freed = p.letting().run(b, now)?;
+        p.pass_done(now)?;
+        Ok(Some(Freed { left_trash, ..freed }))
     }
 
     /// `Photos::add_frame` the same way.
@@ -169,16 +164,13 @@ const PASS_TRIES: usize = 3;
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more
 struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool }
-struct Had { stamp: Option<String>, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>>, was: Option<Vec<u8>> }
+struct Had { stamp: Option<String>, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
 const WHOLE: (u64, u64) = (0, u64::MAX);
 
 impl Read<'_> {
     fn whole<T>(&self, name: &str, of: impl FnOnce(&Had) -> Option<T>) -> Option<T> { self.had.lock().unwrap_or_else(|e| e.into_inner()).get(name).and_then(of) }
-    // of a file as it is now: asked for, whatever came; and there
+    // of a file as it is now: asked for, whatever came
     fn asked(&self, name: &str) -> bool { self.whole(name, |h| h.parts.get(&WHOLE).map(|_| ())).is_some() }
-    fn got(&self, name: &str) -> bool { self.whole(name, |h| h.parts.get(&WHOLE)?.as_ref().ok().map(|_| ())).is_some() }
-    // as last read here, though it may have changed since
-    fn was(&self, name: &str) -> Option<Vec<u8>> { self.whole(name, |h| h.parts.get(&WHOLE).and_then(|p| p.as_ref().ok()).or(h.was.as_ref()).cloned()) }
     // those of them that are in storage, their stamps noted
     fn listed(&self, names: Vec<String>) -> Result<Vec<String>, String> {
         let want: BTreeSet<String> = names.into_iter().collect();
@@ -191,15 +183,14 @@ impl Read<'_> {
         let mut had = self.had.lock().unwrap_or_else(|e| e.into_inner());
         for (name, stamp) in listed {
             if had.get(name).is_some_and(|h| h.stamp.as_ref().is_none_or(|s| s == stamp)) { continue; }
-            let was = had.remove(name).and_then(|mut h| h.parts.remove(&WHOLE).and_then(Result::ok).or(h.was));
-            had.insert(name.clone(), Had { stamp: Some(stamp.clone()), parts: BTreeMap::new(), was });
+            had.insert(name.clone(), Had { stamp: Some(stamp.clone()), parts: BTreeMap::new() });
         }
     }
     // written through here: read back as that, whatever its stamp is now
     fn wrote(&self, name: &str, bytes: Option<&[u8]>) {
         let mut had = self.had.lock().unwrap_or_else(|e| e.into_inner());
         match bytes {
-            Some(b) => { had.insert(name.into(), Had { stamp: None, parts: [(WHOLE, Ok(b.to_vec()))].into(), was: None }); }
+            Some(b) => { had.insert(name.into(), Had { stamp: None, parts: [(WHOLE, Ok(b.to_vec()))].into() }); }
             None => { had.remove(name); }
         }
     }

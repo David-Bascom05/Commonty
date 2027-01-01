@@ -202,6 +202,7 @@ pub trait PhotosAlbumsExt {
     fn shared_family(&self, record: &str) -> Result<Value, String>;
     fn shared_refresh(&self) -> Result<Value, String>;
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
+    fn shared_mine(&self) -> Result<std::collections::BTreeSet<Key>, String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
     fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
@@ -361,6 +362,33 @@ impl PhotosAlbumsExt for Device {
         let list = json!(cards);
         self.shared_cache_put("albums", &list)?;
         Ok(list)
+    }
+
+    /// The photos of this account that are in a shared album or a family
+    /// library: their members read the original where it lies. An error, where
+    /// one album cannot be read now: what is not known is never let go
+    fn shared_mine(&self) -> Result<std::collections::BTreeSet<Key>, String> {
+        let mut mine = std::collections::BTreeSet::new();
+        // nobody is shared with from a device of no account
+        if self.bound().is_none() { return Ok(mine); }
+        let (account, users) = (self.account_key()?, self.users()?);
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        for o in self.org(&Org::List)?.as_array().ok_or("the organisations were not read")? {
+            if let Some(e) = o["error"].as_str() { return Err(format!("an organisation was not read: {e}")); }
+            let record = key_of(o["id"].as_str().ok_or("an organisation was not read")?)?;
+            for ns in users.content_namespaces(&record, Service::Photos, &account, &Speak(device.as_ref()))? {
+                self.with_shared_device(ns, false, |c, _| {
+                    for e in c.entries() {
+                        let Some(id) = e.name.strip_prefix("e/") else { continue };
+                        // who wrote it says whose it is; where nothing does, it may be
+                        if c.author(&e.name)?.is_some_and(|by| by != account) { continue; }
+                        mine.insert(commonty_photos_core::fingerprint::parse(id).ok_or("an album's entry has no photo's name")?);
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(mine)
     }
 
     /// An album the live change feed says changed (feed.rs): read again,

@@ -1,6 +1,7 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod exif
 crate: pub mod index
+crate: pub mod items
 crate: pub mod kept
 crate: pub mod library
 crate: pub mod mp4
@@ -68,6 +69,22 @@ crate::index: pub fn read_shard(b: &[u8]) -> Result<Vec<Entry>, String>
 crate::index: pub fn read_summary(b: &[u8]) -> Result<Vec<Month>, String>
 crate::index: pub fn shard(entries: &[Entry]) -> Vec<u8>
 crate::index: pub fn summary(months: &[Month]) -> Vec<u8>
+crate::items: #[derive(Clone, Debug, PartialEq)] pub struct Items(Vec<Arc<Part>>)
+crate::items: impl Default for Items
+crate::items: impl FromIterator<Arc<Item>> for Items
+crate::items: impl Items
+crate::items: impl Items :: pub fn contains_key(&self, hex: &str) -> bool
+crate::items: impl Items :: pub fn get(&self, hex: &str) -> Option<&Item>
+crate::items: impl Items :: pub fn get_mut(&mut self, id: &Id) -> Option<&mut Item>
+crate::items: impl Items :: pub fn insert(&mut self, item: Item) -> Option<Arc<Item>>
+crate::items: impl Items :: pub fn is_empty(&self) -> bool
+crate::items: impl Items :: pub fn len(&self) -> usize
+crate::items: impl Items :: pub fn of(&self, id: &Id) -> Option<&Item>
+crate::items: impl Items :: pub fn remove(&mut self, id: &Id) -> Option<Item>
+crate::items: impl Items :: pub fn values(&self) -> impl Iterator<Item = &Item>
+crate::items: impl Serialize for Items
+crate::items: impl std::ops::Index<&str> for Items
+crate::items: impl<'d> Deserialize<'d> for Items
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Cr3
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Gif
@@ -135,7 +152,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub albums: BTreeMap<String, Album>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub details: BTreeMap<String, Details>
-crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub items: BTreeMap<String, Item>
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub items: Items
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub trash_days: u32
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep :: New(String)
@@ -176,6 +193,9 @@ crate::library::hex32: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Resu
 crate::library::hex32: pub fn serialize<S: Serializer>(fp: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::library::hex32s: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Vec<[u8; 32]>, D::Error>
 crate::library::hex32s: pub fn serialize<S: Serializer>(fps: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error>
+crate::mp4: #[derive(Debug, PartialEq)] pub enum Part
+crate::mp4: #[derive(Debug, PartialEq)] pub enum Part :: At(u64, u64)
+crate::mp4: #[derive(Debug, PartialEq)] pub enum Part :: Bytes(Vec<u8>)
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>
@@ -183,6 +203,7 @@ crate::mp4: pub fn created_head(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn duration_ms(b: &[u8]) -> Option<u64>
 crate::mp4: pub fn moov_created(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn moov_duration_ms(b: &[u8]) -> Option<u64>
+crate::mp4: pub fn parts(read: &mut dyn FnMut(u64, u64) -> Result<Vec<u8>, String>, len: u64) -> Result<Vec<Part>, String>
 crate::mp4: pub fn playable_at(codec: u8) -> u64
 crate::mp4: pub fn streamable(b: &[u8]) -> bool
 crate::mp4: pub fn streamed(r: &mut(impl std::io::Read + std::io::Seek), len: u64) -> Option<Streamed>

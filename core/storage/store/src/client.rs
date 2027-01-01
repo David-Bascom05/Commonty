@@ -5480,12 +5480,15 @@ impl Client {
 
     /// One of a path's versions, as its history names it, opened for reading
     pub fn reader_of(&self, name: &str, version: VersionId) -> Result<crate::reader::FileReader<'_>, Error> {
+        crate::reader::FileReader::new(self, self.version_of(name, version)?)
+    }
+
+    pub(crate) fn version_of(&self, name: &str, version: VersionId) -> Result<&Version, Error> {
         let path = clean_path(name)?;
-        let v = self.cat.index.versions.of_path(path.as_bytes())
+        self.cat.index.versions.of_path(path.as_bytes())
             .into_iter()
             .find(|v| v.id == version && !v.deleted && !contains_id(&self.cat.index.forgotten, &v.id))
-            .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))?;
-        crate::reader::FileReader::new(self, v)
+            .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))
     }
 
     // History
