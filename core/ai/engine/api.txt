@@ -86,6 +86,7 @@ crate: pub mod backend
 crate: pub mod graph
 crate: pub mod net
 crate: pub mod onnx
+crate: pub mod reading
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -130,8 +131,9 @@ crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub shape:
 crate::graph: pub fn count(shape: &[usize]) -> Option<usize>
 crate::net: impl Drop for Net
 crate::net: impl Net
-crate::net: impl Net :: pub fn open(file: &Graph, input: [usize; 4], threads: u32) -> Result<Net, String>
-crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Vec<Out>, String>
+crate::net: impl Net :: pub fn open(file: Graph, input: [usize; 4], threads: u32, stop: Arc<AtomicBool>) -> Result<Net, String>
+crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Option<Vec<Out>>, String>
+crate::net: impl Net :: pub fn shape(&mut self, input: [usize; 4]) -> Result<(), String>
 crate::net: impl Node
 crate::net: impl Plan
 crate::net: impl<'a> Reading<'a>
@@ -142,3 +144,9 @@ crate::net: unsafe impl Send for Net
 crate::onnx: impl<'a> Fields<'a>
 crate::onnx: pub const MOST_BYTES: usize
 crate::onnx: pub fn read(bytes: &[u8]) -> Result<Graph, String>
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: u32, stop: &Arc<AtomicBool>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub letters: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub reads: &'a[u8]

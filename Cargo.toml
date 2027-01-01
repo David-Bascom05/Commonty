@@ -38,6 +38,7 @@ members = [
     "core/ai/engine",
     "core/ai/faces",
     "core/ai/device",
+    "core/ai/reading",
     "core/ai/box",
     "core/voice",
     "core/voice/mic",
