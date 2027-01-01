@@ -187,6 +187,8 @@ and app/photos/src/photos_copies.rs.
   the editor's menu names the shared ones the photo is in, where the person may
   add, as they were last read: "In Lake, with family". Where one does not take the
   copy, the copy is in the library all the same and the person is told why.
+- **A copy opened again** that is in an album, a shared one too, stays as it is: an
+  edit of it is one more copy, and Save asks where that one goes.
 - **Only in my library** holds for good. Each copy's short mark is kept as a family
   library's are (`photos/given/`, under a name no library has), so that it goes
   into none by itself, also once its original is deleted and it is a file of its
@@ -225,6 +227,4 @@ Open:
 
 - A program (`photos.edit`, `to: album:<id>`) saves into the library's own albums
   only. What lets one add to an album other people see is to be decided first.
-- A copy that is opened again is changed itself, and Save does not ask. Its earlier
-  picture stays in a shared album, and the new one goes there by Add photos.
 - Save names the organisation, not each person who sees the album.
