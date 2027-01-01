@@ -10,7 +10,7 @@
 .ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
 /* (the green of the dark ground: kit.css, .c-dark) */
-.ph-act.here { color: #7CCBA2; }
+.ph-act.here { color: #7CCBA2; } /* green that reads on the viewer's navy, as the film player's */
 .ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .ph-stage.zoomed { touch-action: none; cursor: grab; }
 .ph-stage.panning { cursor: grabbing; }
