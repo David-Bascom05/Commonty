@@ -1,6 +1,6 @@
 // Correcting when photos were taken, one or many (docs/design/photos.md,
 // Dates and places: the spec). One entry, from anywhere:
-//   correctDates(ids, { done })
+//   correctDates(ids, { done }): whether anything was changed, once it is closed
 // What will change is asked of the device and shown before it does; `done` is
 // told after the change and after its undo. Loaded by its first use
 "use strict";
@@ -52,7 +52,7 @@ async function changed(done) {
 export async function correctDates(ids, { done = null } = {}) {
   let first;
   // nothing moved: as they are now
-  try { first = await ask("datesPlan", ids, { shift: 0 }); } catch (e) { fail(e); return; }
+  try { first = await ask("datesPlan", ids, { shift: 0 }); } catch (e) { fail(e); return false; }
   const many = ids.length > 1, was = first.first.was;
   let way = many ? "first" : "date", plan = null, asked = 0, soon = 0;
 
@@ -112,6 +112,7 @@ export async function correctDates(ids, { done = null } = {}) {
     if (file) file.disabled = true;
     try {
       const r = await ask("datesSet", ids, c);
+      made = r.done > 0;
       p.close();
       await changed(done);
       if (r.failed) { fail(r.failed); if (!r.done) return; }
@@ -128,10 +129,13 @@ export async function correctDates(ids, { done = null } = {}) {
   field.addEventListener("input", look);
   field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !go.disabled) { e.preventDefault(); go.click(); } });
   zones.addEventListener("change", look);
-  const p = popup({ title: many ? `Date of ${counted(ids.length)}` : "Date", className: "small", onclose: () => { asked++; clearTimeout(soon); },
+  let over, made = false;
+  const closed = new Promise((r) => { over = r; });
+  const p = popup({ title: many ? `Date of ${counted(ids.length)}` : "Date", className: "small", onclose: () => { asked++; clearTimeout(soon); over(made); },
     body: el("div", { className: "ph-dates" }, tabs, field, zones, shown),
     foot: [file, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => p.close() }), go].filter(Boolean) });
   draw();
   field.focus();
   field.input.select();
+  return closed;
 }

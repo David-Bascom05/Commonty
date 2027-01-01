@@ -111,8 +111,14 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Select");
   await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
   await picture("dates-selected");
-  await press("Date");
+  await press("More");
+  await press("Change date");
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "the first and the last");
+  await press("Cancel");
+  await settles(`!${SAY} && document.querySelectorAll('.ph-tile.picked').length === 3`, "given up, they stay selected");
+  await press("More");
+  await press("Change date");
+  await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "and asked for again");
   await types("2019-07-01 10:00");
   await settles(change("Change 3 photos"), "how many change is on the button");
   await picture("dates-many");

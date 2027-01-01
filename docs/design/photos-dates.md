@@ -3,7 +3,7 @@
 What is built of "Dates and places: the spec" in [photos.md](photos.md), and how.
 
 **Built:** correcting dates and time zones, one or many, with undo, from the viewer and from
-photos selected in the grid (`app/web/screens/photos/dates.js`).
+photos selected in the grid (`app/web/screens/photos/dates.js`; `corrections.js` offers it there).
 **Open:** places, Check dates, the corrected copy, albums, agents.
 
 ## How it is kept
