@@ -198,6 +198,9 @@
   .ph-timeline .ph-head { padding-right: 0; flex-wrap: nowrap; gap: 8px; }
   .ph-timeline .ph-head > h1 { min-width: 0; font-size: var(--t-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ph-timeline .ph-head > :is(.ph-count, .ph-note):empty { display: none; }
+  /* what could not be read, with its two buttons, takes a line of its own */
+  .ph-timeline .ph-head:has(> .ph-note .c-again) { flex-wrap: wrap; }
+  .ph-timeline .ph-note:has(.c-again) { order: 9; flex: 0 0 100%; display: flex; align-items: center; gap: 4px; }
   .ph-timeline .ph-sizer { margin-right: 0; }
   .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
   .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; gap: 0; }

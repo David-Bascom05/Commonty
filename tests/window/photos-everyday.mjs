@@ -758,6 +758,12 @@ parts.trouble = async () => {
   await p.run("window.__dev.fail = null; document.querySelector('.ph-note .c-again').click()");
   await p.settles("document.querySelector('.ph-note').textContent === ''", "and it goes");
   await p.close();
+  const small = await photos(PHONE, { photos: 800, years: 2 });
+  await small.run("window.__dev.fail = 'open'; dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['photos'] } }))");
+  await small.settles("document.querySelector('.ph-note .c-again')", "on a phone too");
+  hold(await small.run("(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.ph-note').firstChild); const a = r.getBoundingClientRect(), b = document.querySelector('.ph-note .c-again').getBoundingClientRect(); return r.getClientRects().length === 1 && a.right <= b.left && b.right <= innerWidth; })()"), "the words and Try again beside each other");
+  await small.picture("trouble");
+  await small.close();
 };
 
 // sending photos to others: one list for the photo shown and for many, with
