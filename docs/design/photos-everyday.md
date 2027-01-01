@@ -164,3 +164,19 @@ photos.favourite   ids, on       marks favourites
 photos.hide        ids           asks each time, by how many
 photos.restore     ids           only what it moved to Trash itself since the unlock
 ```
+
+## By the keyboard, and as a screen reader has it
+
+- The grid is one Tab stop. The arrows, Home, End and the Page keys go from
+  photo to photo through the whole view, drawn yet or not; up and down keep to
+  their column. Enter opens, Space takes. Back from a photo the keys go on from
+  the one last looked at (`keys.js`).
+- The ring is drawn inside the tile, 3 px navy with a white line, so it is seen
+  on any photo and no edge cuts it.
+- A tile is called by all that is known in a line: "Video, 42 seconds, Nov 24,
+  2025, 4:12 PM, New York, favourite". Months and days are headings. The rows
+  stand in the page in the order they are seen.
+- A right click, or the menu key, has what the bars offer, in words: for the
+  tile, for all that are taken when it is one of them, and on the open photo.
+  A held finger selects and has no menu (`rightclick.js`).
+- Not yet: a day taken by the keyboard alone, and the caption in a tile's name.

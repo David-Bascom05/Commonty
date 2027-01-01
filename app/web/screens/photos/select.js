@@ -18,6 +18,7 @@ import { many } from "./many.js";
 import { onPhone } from "./phone.js";
 import { SURE } from "./said.js";
 import { actsFor, fits, said } from "./acts.js";
+import { opensMenu } from "./rightclick.js";
 
 adopt("photos-select", `
 /* as high as the head it stands in for: the grid stays where it is */
@@ -112,6 +113,31 @@ export function selecting({ scroller, head, view, months, save }) {
       act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
+  // the right click on a tile: what the bar offers, for it alone, or for all
+  // that are taken when it is one of them
+  function lines(t) {
+    const mine = on && chosen.has(t.entry.id), of = mine ? [...chosen.values()] : [t.entry], them = of.map((e) => e.id), v = view();
+    const then = () => { if (mine) start(false); };
+    const put = async (what, more = {}) => { const did = await many(what, them, { ...more, undone: again }); if (!did.length) return; then(); again(); };
+    const line = (label, icon, onpick) => ({ label, icon, onpick: () => Promise.resolve(onpick()).catch(fail) });
+    const open = on ? [] : [line("Open", "photos", () => t.click())];
+    const rest = actsFor(v).filter((a) => fits(a, of.length)).map((a) => line(said(a.title, of), said(a.icon, of), async () => { if (await a.does({ ids: them, entries: of, view: v, at: scroller.scrollTop }) !== false) then(); }));
+    if (v === "trash" || v === "hiddenTrash") return [...open, line("Restore", "undo", () => put("restore")), ...rest];
+    const saves = onPhone() ? [] : [line("Download", "download", async () => { if (await save(them)) then(); })];
+    const trash = line("Move to Trash", "trash", () => put("trash"));
+    if (hiddenView(v)) return [...open, ...saves, line("Unhide", "lock", () => put("hide", { on: false })), ...rest, trash];
+    const these = { ids: them, entries: of }, all = of.every((e) => e.flags & 1);
+    return [...open, line("Add to album", "plus", () => chooseAlbum(them, then)), ...(shares(these) ? [line("Share", "invite", () => share(these, then))] : []),
+      line(all ? "Take out of Favourites" : "Favourite", "heart", () => put("favourite", { on: !all })), ...saves, line("Hide", "lock", () => put("hide")), ...rest, trash];
+  }
+  // (a finger that is held selects: no menu then, the window's own neither)
+  scroller.addEventListener("contextmenu", (e) => {
+    const t = e.target.closest(".ph-tile");
+    if (!t?.entry || busy) return;
+    if (!finger) press = null;
+    opensMenu(e, t, finger ? [] : lines(t));
+  });
+
   // a day's ring: pressed once all of the day is taken
   // (the ring is made as the mouse comes to a day, or as selecting starts: a
   // grid that only scrolls carries none)
@@ -127,7 +153,7 @@ export function selecting({ scroller, head, view, months, save }) {
   }
   function ring(e) {
     if (e.querySelector(".ph-day-ring")) return;
-    e.prepend(el("button", { type: "button", className: "ph-day-ring", ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) })); // a tile's ring, for a day: the kit has none
+    e.prepend(el("button", { type: "button", className: "ph-day-ring", tabIndex: -1, ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) })); // a tile's ring, for a day: the kit has none
   }
   // all of a day taken, or let go when it was
   async function day({ month: m, count: n, start: from, n: size }) {

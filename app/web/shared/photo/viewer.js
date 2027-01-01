@@ -191,6 +191,8 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
 
   const api = {
     root, stage, info,
+    // the hand is a finger, as far as it is known
+    get touched() { return left.classList.contains("touch"); },
     // whether there is one before it, and one after
     ends(before, after) { back.hidden = !before; on.hidden = !after; foot?.draw(); },
     // a decoded picture; `size` its original's, where it is known

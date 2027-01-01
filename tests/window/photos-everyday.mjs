@@ -608,6 +608,83 @@ parts.strip = async () => {
   }
 };
 
+// The grid by the keyboard and as a screen reader has it, and the right click
+parts.keys = async () => {
+  const p = await photos(WIDE, { photos: 800, years: 2 });
+  const tile = "document.activeElement?.closest('.ph-tile')", has = `window.__dev.all.findIndex((e) => e.id === ${tile}?.dataset.id)`;
+  const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
+  const at = (n, why) => p.settles(`${has} === ${shown.at(n)} && (() => { const r = ${tile}.getBoundingClientRect(), s = document.querySelector('.ph-scroll').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()`, why);
+  // the first thing after the grid's head is a photo, and the next Tab leaves it
+  hold(await p.run("document.querySelectorAll('.ph-scroll [tabindex=\"0\"], .ph-scroll button:not([tabindex=\"-1\"])').length") === 0, "one Tab stop, the grid");
+  await p.run("document.body.focus()");
+  await p.key("ArrowDown");
+  await at(0, "a key with nothing chosen: the first photo");
+  await p.picture("keys");
+  await p.key("ArrowRight"); await p.key("ArrowRight");
+  await at(2, "the arrow goes on");
+  hold(await p.run("document.querySelector('.ph-scroll').tabIndex") === -1, "Shift and Tab goes past the grid");
+  await p.key("ArrowRight");
+  await at(3, "and on");
+  const col = await p.run(`[...${tile}.parentNode.children].indexOf(${tile})`);
+  await p.key("ArrowDown");
+  await p.settles(`${has} > ${shown[3]} && [...${tile}.parentNode.children].indexOf(${tile}) === Math.min(${col}, ${tile}.parentNode.children.length - 1)`, "down keeps to its column");
+  await p.key("End");
+  await at(-1, "End: the last one, its month read and drawn");
+  await p.key("PageUp");
+  await p.settles(`${has} < ${shown.at(-1)} && ${has} > 0`, "a screen back");
+  await p.key("Home");
+  await at(0, "Home: the first");
+  // up and down the page the rows stand in order
+  for (const top of [3000, 1500, 200, 2600, 0]) { await p.run(`document.querySelector('.ph-scroll').scrollTop = ${top}`); await p.rest(); await p.rest(); }
+  hold(await p.run("(() => { const t = [...document.querySelectorAll('.ph-sizer > *')].map((r) => parseFloat(r.style.top)); return t.length > 5 && t.every((x, i) => !i || x >= t[i - 1]); })()"), "the rows stand in the page as on the screen");
+  // Space takes, Enter opens, Escape comes back to it
+  await p.key("ArrowRight");
+  await p.key(" ");
+  await p.settles("/^1 selected/.test(document.querySelector('.ph-many h2').textContent)", "Space takes it");
+  await p.key("Escape");
+  const was = await p.run(has);
+  await p.run(`${tile}.click()`);
+  await p.settles("document.querySelector('.ph-pic img')", "it opens");
+  await p.key("ArrowRight");
+  await p.settles(`${AT} !== ${was}`, "the next");
+  const seen = await p.run(AT);
+  await p.key("Escape");
+  await p.settles("document.querySelector('.ph-tile canvas, .ph-tile img')", "the grid");
+  await p.key("ArrowRight");
+  await p.settles(`${has} === ${shown[shown.indexOf(seen) + 1]}`, "the keys go on from the one last looked at");
+  // what a screen reader is told
+  await p.settles("[...document.querySelectorAll('.ph-tile')].some((t) => /^Photo, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d.*, Lisbon/.test(t.ariaLabel))", "a photo is called by its day, time and town");
+  const names = await p.run("[...document.querySelectorAll('.ph-tile')].map((t) => [t.ariaLabel, t.entry.media, t.entry.flags & 1])");
+  hold(names.every(([n, m, f]) => n.startsWith(m === 1 ? "Video, " : "Photo, ") && /, favourite$/.test(n) === Boolean(f)) && names.some(([, , f]) => f), `a video is called one, and a favourite: ${names[0][0]}`);
+  // the right click: what the bar offers, in words
+  const lines = "window.__menu().map((b) => b.textContent.trim()).join()";
+  const right = async (q, n) => { const [x, y] = await q.run(`(() => { const r = document.querySelectorAll(${JSON.stringify(n)})[0].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`); for (const type of ["mousePressed", "mouseReleased"]) await q.send("Input.dispatchMouseEvent", { type, x, y, button: "right", clickCount: 1 }); };
+  await right(p, ".ph-row .ph-tile");
+  await p.settles(`/^Open,Add to album,(Favourite|Take out of Favourites),Download,Hide,(.+,)?Move to Trash$/.test(${lines})`, "a right click has the photo's own menu");
+  await p.picture("keys-menu");
+  const gone = await p.run("document.querySelector('.ph-row .ph-tile').dataset.id");
+  await p.run("window.__menu().at(-1).click()");
+  await p.settles(`window.__dev.all.find((e) => e.id === ${JSON.stringify(gone)}).trashed`, "and does it");
+  await p.settles("document.querySelector('.ph-tile') && [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Undo')", "with its Undo");
+  // on one of several that are taken it is for them all
+  await p.settles(`document.querySelector('.ph-row .ph-tile').entry && document.querySelector('.ph-row .ph-tile').dataset.id !== ${JSON.stringify(gone)}`, "drawn again");
+  await p.run("(() => { const t = document.querySelectorAll('.ph-tile'); t[0].focus(); })()"); await p.key(" ");
+  await p.run("document.querySelectorAll('.ph-tile')[1].focus()"); await p.key(" ");
+  await p.settles("/^2 selected/.test(document.querySelector('.ph-many h2').textContent)", "two taken");
+  await right(p, ".ph-row .ph-tile");
+  await p.settles(`${lines}.startsWith('Add to album,')`, "no Open for two");
+  const trashed = await p.run("window.__dev.all.filter((e) => e.trashed).length");
+  await p.run("window.__menu().at(-1).click()");
+  await p.settles(`window.__dev.all.filter((e) => e.trashed).length === ${trashed + 2} && document.querySelector('.ph-many').hidden`, "both go, and selecting ends");
+  // on the open photo
+  await p.rest();
+  await p.run("document.querySelector('.ph-row .ph-tile').click()");
+  await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "open");
+  await right(p, ".ph-pic");
+  await p.settles(`/^(.+,)?(Favourite|Take out of Favourites),Edit,Download,.*Hide,Move to Trash$/.test(${lines})`, "a right click on the open photo too");
+  await p.close();
+};
+
 // sending photos to others: one list for the photo shown and for many, with
 // the ways other parts add
 parts.share = async () => {

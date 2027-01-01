@@ -33,7 +33,8 @@ import { firstRun, going } from "./out.js";
 import { trashDays } from "./trash.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
-import { day, heading as monthName } from "./said.js";
+import { day, heading as monthName, told as inWords, SURE } from "./said.js";
+import { walks } from "./keys.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -534,6 +535,7 @@ export const photos = {
     if (view === "timeline") { head.querySelector(".grow").after(backup.el); backup.start(); }
     if (empty) { empty.before(trashDays()); head.classList.add("ph-two"); }
     const years = rail({ scroller, name: monthName });
+    const walk = walks({ scroller, layout: () => layout, row: (i) => rows.get(i), draw: () => draw() });
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, el("div", { className: "ph-box" }, scroller, years.bar)));
 
     let layout = []; // { top, height, kind: "head"|"days"|"row", month, label, days, start, n }
@@ -618,6 +620,7 @@ export const photos = {
       // back where it was left, or where the photo last looked at is when that
       // is off the screen
       if (p.see && scroller.clientHeight) {
+        walk.at(p.see.month, p.see.index);
         const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + x.n);
         if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
         p.see = null;
@@ -657,13 +660,14 @@ export const photos = {
         return e;
       });
     }
+    const townOf = (m, e) => (towns && !(e.sure > SURE.month) ? towns.get(`${m}/${new Date((e.taken + (e.offset ?? 0) * 60) * 1000).getUTCDate()}`) : undefined);
     // the days' towns, once the first screen has drawn: it waits for none
     const readTowns = () => {
       const of = view;
       invoke("photos", { action: { do: "towns", view } }).then((all) => {
         if (left || of !== view) return;
         towns = new Map(all.map(([m, d, town]) => [`${m}/${d}`, town]));
-        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i]));
+        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i])); else for (const t of rowEl.children) if (t.entry) t.ariaLabel = inWords(t.entry, townOf(layout[i].month, t.entry));
       }, (e) => console.info("photos: towns", e));
     };
     // the month at the top of the grid, in the head; the other views keep
@@ -681,7 +685,7 @@ export const photos = {
 
     // a tile, before it is known whose
     function place() {
-      const b = el("button", { type: "button", className: "ph-tile" });
+      const b = el("button", { type: "button", className: "ph-tile", tabIndex: -1 });
       b.style.width = b.style.height = `${tile}px`;
       return b;
     }
@@ -713,7 +717,7 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${day(e)}`;
+        b.ariaLabel = inWords(e, townOf(r.month, e));
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
@@ -828,8 +832,9 @@ export const photos = {
       for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); if (r.tiles) dropTiles(r.tiles); }
       const rough = far && typeof createImageBitmap !== "undefined";
       if (!rough) sharpen();
+      let before = null; // the row over it: in the page they stand in order
       for (let i = from; i <= to; i++) {
-        if (rows.has(i)) continue;
+        if (rows.has(i)) { before = rows.get(i); continue; }
         const r = layout[i];
         const rowEl = el("div", { className: { head: "ph-month", days: "ph-dates", row: "ph-row" }[r.kind] });
         rowEl.style.top = `${r.top}px`;
@@ -837,7 +842,8 @@ export const photos = {
         if (r.kind === "head") { rowEl.textContent = r.label; rowEl.role = "heading"; rowEl.ariaLevel = "2"; }
         else if (r.kind === "days") rowEl.append(...dates(r));
         else rowEl.filled = fill(rowEl, r, rough);
-        sizer.append(rowEl);
+        if (before) before.after(rowEl); else sizer.prepend(rowEl);
+        before = rowEl;
         rows.set(i, rowEl);
       }
       if (rough) sheets([...rows.values()].filter((x) => x.filled));
@@ -1040,7 +1046,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel.leave(); backup.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); walk.leave(); backup.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

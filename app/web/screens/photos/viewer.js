@@ -20,6 +20,7 @@ import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { closes, opens, pressedAt } from "./grow.js";
 import { along } from "./along.js";
+import { opensMenu } from "./rightclick.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
@@ -249,6 +250,15 @@ export const photo = {
       letGo: (id) => { invoke("photos", { action: { do: "deepDone", id, edit: asked.get(id) } }).catch(() => {}); }, // only tells the app its tiles may go
     });
     const { root, stage, info } = eye;
+    // the right click on it: what the bar and More offer, in words
+    root.addEventListener("contextmenu", (e) => {
+      if (!stage.contains(e.target) || e.target.closest("video")) return;
+      const row = (label, icon, onpick) => ({ label, icon, onpick }), now = one(), loved = Boolean(now.entry.flags & 1);
+      opensMenu(e, stage, p.readOnly || eye.touched ? [] : [...(sends ? [row("Share", "invite", sends)] : []),
+        ...adds.filter((a) => a.has(now)).map((a) => row(said(a.title, [now.entry]), said(a.icon, [now.entry]), () => does(a))),
+        row(loved ? "Take out of Favourites" : "Favourite", "heart", () => heart.click()), row("Edit", "pen", edit), ...less(),
+        trashed ? row("Restore", "undo", out) : row("Move to Trash", "trash", out)]);
+    });
     const noBar = () => root.querySelector(".ph-controls")?.remove();
     photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
