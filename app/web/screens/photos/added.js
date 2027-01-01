@@ -1,12 +1,10 @@
-// What "Add photos" says when it is done: how many are in, and of those that
-// are not, how many, which (three by name) and why
+// What the parts of Photos add to what can be done with selected photos
+// (acts.js), in one list: this is the order of More.
 "use strict";
 
-export function addedText(results) {
-  const failed = results.filter((r) => !r.id);
-  const added = `${results.length - failed.length} added`;
-  if (!failed.length) return [added];
-  const names = failed.slice(0, 3).map((r) => r.name).join(", ");
-  const more = failed.length > 3 ? ` and ${failed.length - 3} more` : "";
-  return [`${added}, ${failed.length} not added (${names}${more}): ${failed[0].error}`, "error"];
-}
+import { addAct } from "./acts.js";
+import { go } from "../../app.js";
+
+const SHOWN = ["timeline", "favourites", "search", "archive"];
+addAct({ title: "Date", icon: "calendar", views: SHOWN, does: ({ ids, done }) => { import("./dates.js").then((m) => m.correctDates(ids, { done })); return false; } });
+addAct({ title: "Compare", icon: "board", least: 2, views: SHOWN, does: ({ ids, view, at }) => { go("photoCompare", { groups: [{ ids }], back: ["photos", { view, at }] }); } });
