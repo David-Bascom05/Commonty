@@ -33,7 +33,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : far(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),
     el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
-  const foot = small ? strip({ beside: small, go }) : null;
+  const foot = small ? strip({ beside: small, go: (n, quick) => { wake(); go(n, quick); } }) : null;
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom, foot?.el);
   const root = el("div", { className: "ph-viewer" }, left, info);
   back.hidden = on.hidden = true;
@@ -119,9 +119,10 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   // The bar and the buttons: there while something moves, and for as long as
   // one of them has the keyboard or the mouse on it, or its menu is open.
   // Not seen they are still there for a screen reader, which brings them back
-  let rest = 0;
+  // (a button the mouse pressed has the focus too, and nobody's keyboard)
+  let rest = 0, byKeys = false;
   const OURS = ".ph-bar button, .ph-step, .ph-zoom button, .ph-strip";
-  const used = () => left.querySelector(OURS.replace(/[^,]+/g, "$&:focus-visible")) || left.querySelector(OURS.replace(/[^,]+/g, "$&[aria-expanded=true]"))
+  const used = () => foot?.busy || (byKeys && left.querySelector(OURS.replace(/[^,]+/g, "$&:focus"))) || left.querySelector(OURS.replace(/[^,]+/g, "$&[aria-expanded=true]"))
     || (!left.classList.contains("touch") && left.querySelector(OURS.replace(/[^,]+/g, "$&:hover"))) || document.querySelector("[role=menu]:not([hidden]), .c-veil");
   const sleep = () => { clearTimeout(rest); if (used()) rest = setTimeout(sleep, REST); else left.classList.remove("awake"); };
   const wake = () => { left.classList.add("awake"); clearTimeout(rest); rest = setTimeout(sleep, REST); };
@@ -138,7 +139,10 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     byHand(false);
     wake();
   });
+  let pressed = -Infinity;
   left.addEventListener("pointerdown", (e) => {
+    pressed = e.timeStamp;
+    byKeys = false;
     byHand(e.pointerType === "touch");
     if (e.pointerType !== "touch" || e.target.closest("button, .ph-strip")) { tapped = null; wake(); return; }
     tapped = e.isPrimary ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
@@ -153,7 +157,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   // the tap that brought them presses none of them: its click comes after it,
   // and finds the button that stands there by then
   left.addEventListener("click", (e) => { if (e.timeStamp - woken < 400) { e.stopPropagation(); e.preventDefault(); } woken = -Infinity; }, true);
-  left.addEventListener("focusin", wake);
+  left.addEventListener("focusin", (e) => { byKeys = e.timeStamp - pressed > 50; wake(); });
   left.addEventListener("wheel", wake, { passive: true });
   wake();
   // Escape: out of the photo, whatever has the focus and however it is looked

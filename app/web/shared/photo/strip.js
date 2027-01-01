@@ -24,10 +24,17 @@ export function strip({ beside, go }) {
   const box = make("ph-strip"), row = make("ph-strip-row"), here = new Map(); // id -> its square
   box.ariaHidden = "true";
   box.append(row);
-  let off = 0, finger = null, run = 0, turned = 0;
+  let off = 0, finger = null, run = 0, turned = 0, gone = false;
 
+  // drawn first once the photo itself has been: it waits for nothing here
+  let begun = false;
   function draw() {
-    const k = sides(box.clientWidth || innerWidth), seen = new Set();
+    if (begun) { drawn(); return; }
+    requestAnimationFrame(() => setTimeout(() => { if (!begun) { begun = true; drawn(); } }));
+  }
+  function drawn() {
+    if (gone) return;
+    const k = sides(innerWidth), seen = new Set();
     for (let n = -k; n <= k; n++) {
       const one = beside(n);
       if (!one) continue;
@@ -115,5 +122,5 @@ export function strip({ beside, go }) {
     clearTimeout(calm);
     calm = setTimeout(rest, 160);
   }, { passive: false });
-  return { el: box, draw, leave() { cancelAnimationFrame(run); clearTimeout(calm); finger = null; here.clear(); } };
+  return { el: box, draw, get busy() { return Boolean(finger || run); }, leave() { begun = true; gone = true; cancelAnimationFrame(run); clearTimeout(calm); finger = null; here.clear(); } };
 }

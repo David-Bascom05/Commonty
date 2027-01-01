@@ -20,10 +20,13 @@ export function asTile(at, tile) {
 }
 const WHOLE = { transform: "none", clipPath: "inset(0px 0px)" };
 
-// `box`, just drawn in its place, out of its tile
+// `box`, just drawn in its place, out of its tile. Its place is read from
+// what it was given: measured, the page would be laid out once more before
+// the photo is seen
 export function opens(box, tile) {
   if (!box || !tile || calm()) return;
-  box.animate([asTile(box.getBoundingClientRect(), tile), WHOLE], { duration: TIME, easing: EASE });
+  const [left, top, width, height] = ["left", "top", "width", "height"].map((k) => parseFloat(box.style[k]));
+  box.animate([asTile({ left, top, width, height }, tile), WHOLE], { duration: TIME, easing: EASE });
 }
 
 // The picture `img` seen at `at`, over the page that comes in its place, back

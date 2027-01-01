@@ -454,6 +454,14 @@ parts.whole = async () => {
       hold(await p.run(over) === all, "and they stay as long as it is");
       await p.run("document.activeElement.blur()");
       await p.settles(`${over} === 'false,false,false'`, "then go");
+      // one the mouse pressed is not the keyboard's, whatever key comes after
+      const plus = await p.run("(() => { const r = document.querySelector('.ph-zoom [aria-label=\"Zoom in\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+      await p.move(...plus);
+      for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: plus[0], y: plus[1], button: "left", clickCount: 1 });
+      await p.settles("document.querySelector('.ph-stage.zoomed')", "the mouse on + zooms");
+      await p.key("0");
+      await p.move(...middle);
+      await p.settles(`${over} === 'false,false,false'`, "pressed by the mouse they go all the same");
     }
     // the header is there again in the grid
     await p.key("Escape");
@@ -544,11 +552,13 @@ parts.hands = async () => {
   await q.close();
 };
 
+// the one the strip is at, its details not read yet
+const HERE = "window.__dev.all.findIndex((e) => e.id === document.querySelector('.ph-when b')?.dataset.id)";
 // The small photos along the foot of an open one: the one shown in the middle,
 // a press goes to one, a drag and the wheel run along them, and none when the
 // bars are gone
 parts.strip = async () => {
-  for (const size of [DESK, PHONE]) {
+  for (const size of [WIDE, PHONE]) {
     const p = await photos(size, { photos: 400, years: 1 }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
     await p.run("document.querySelectorAll('.ph-tile')[4].click()");
@@ -564,14 +574,19 @@ parts.strip = async () => {
     if (size.coarse) {
       await p.finger([x + 100, y], [x - 120, y], { ms: 500, hold: true });
       await wait(150);
-      hold(await p.run(AT) === shown[11], "dragged past five: five on, while the finger is down");
+      hold(await p.run(HERE) === shown[11], "dragged past five: five on, while the finger is down");
+      await wait(2600);
+      hold(await p.run("getComputedStyle(document.querySelector('.ph-strip')).opacity === '1'"), "it is there as long as the finger is");
       await p.lift();
       await at(11, "and it stays there");
       await p.finger([x + 150, y], [x - 150, y], { ms: 80 });
       await p.settles(`${AT} > ${shown[20]}`, "thrown it runs on");
       await wait(1500);
       hold(await p.run(`${middle} && document.querySelector('.ph-strip-row').style.transform === ''`), "and comes to rest on one");
-      // back to the first, as far as it goes
+      // back to the first, as far as it goes; its bars are gone by now
+      await p.settles("!document.querySelector('.ph-left.awake')", "at rest the bars go");
+      await p.tap(x, 300);
+      await p.settles("document.querySelector('.ph-left.awake')", "a tap brings the strip");
       for (let i = 0; i < 8; i++) { await p.finger([x - 150, y], [x + 150, y], { ms: 60 }); await wait(250); }
       await at(0, "thrown back it ends at the first");
     } else {
@@ -583,6 +598,7 @@ parts.strip = async () => {
     }
     await p.settles("document.querySelector('.ph-pic img, .ph-stage video, .ph-cannot') && document.querySelector('.ph-fact')", "what it stops at is shown, with its details");
     hold(await p.run("document.querySelector('.ph-strip').getAttribute('aria-hidden') === 'true' && !document.querySelector('.ph-strip button, .ph-strip [tabindex]')"), "a screen reader has the arrows instead");
+    if (!size.coarse) await p.move(x, 300);
     await p.settles("getComputedStyle(document.querySelector('.ph-strip')).opacity === '0'", "it goes with the bars");
     await p.close();
   }

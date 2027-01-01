@@ -96,7 +96,14 @@ with 20,000 made-up photos.
   slides, grows or follows.
 - The ones beside it are decoded ahead on both sides, five in the way last
   gone, within a limit in bytes that depends on the device's memory.
-- Not yet: the strip of small photos, and shared albums in this viewer.
+- A strip of small photos lies along the foot with the bars, the one shown in
+  the middle. Dragged, thrown or turned with the wheel it runs along them: on
+  the way each is shown by its picture alone, one read at a time and the newest
+  next, and its details, its video and what is ahead come where it stops. The
+  strip's pictures are the grid's own small ones. It is drawn after the photo
+  has been, never before. To a screen reader and the keyboard it is not there:
+  the arrows do the same (`strip.js`).
+- Not yet: shared albums in this viewer.
 
 **Where one is in time**
 
