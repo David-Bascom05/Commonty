@@ -155,15 +155,50 @@ fn planned(device: &Device, sitting: &Sitting, phone: &dyn Phone) -> Result<(), 
         // with the folders just seen
         crate::photos_locked::chosen(device, phone)?;
         let (s, sent): (Settings, Watched) = (read(device, SETTINGS)?, read(device, SENT)?);
-        let pending = sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone()).ok_or("locked")?.0;
+        let pending = sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone()).ok_or("locked")?;
         for (l, size) in listed.iter().filter_map(|l| Some((l, l.size?))) {
             let path = l.folder.join(&l.name);
-            if s.off.contains(&l.folder) || sent.has(&path, size, l.modified) || pending.contains(&(path, size, l.modified)) { continue; }
+            if s.off.contains(&l.folder) || sent.has(&path, size, l.modified) { continue; }
+            let this = (path, size, l.modified);
+            if pending.all.contains(&this) && !pending.begun.contains(&this) { continue; }
             plan.files += 1;
             plan.bytes += size;
         }
     }
     phone.plan(&plan)
+}
+
+// the person's change. `writing`: right before the setting is written, with
+// the old choice gone (tests)
+pub(crate) fn set(device: &Device, phone: &dyn Phone, action: &Value, writing: impl FnOnce()) -> Result<Value, String> {
+    device.photos_unlocked()?;
+    let sent: Watched = read(device, SENT)?;
+    let folder = action["at"].as_u64().and_then(|at| sent.folders().get(at as usize)).cloned();
+    // the camera's own folder is one of the list, to turn off as any other,
+    // also on a phone that has taken no photo yet
+    if action["on"] == true { change(device, SENT, |w: &mut Watched| w.add(vec!["DCIM/Camera".into()]))?; }
+    // "saved" is said once it holds for a locked phone too
+    // and a file the unlocked backup has begun stops first
+    let changed = || if let Some(sitting) = device.this_sitting() { sitting.memory(|c: &mut Changes| c.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)); };
+    changed();
+    let set = crate::photos_locked::chosen_anew(device, phone, || { writing(); change(device, SETTINGS, |s: &mut Settings| {
+        if let Some(v) = action["on"].as_bool() { s.on = v; }
+        if let Some(v) = action["wifi"].as_bool() { s.wifi = v; }
+        if let Some(v) = action["charging"].as_bool() { s.charging = v; }
+        match (folder, action["chosen"].as_bool()) {
+            (Some(f), Some(true)) => { s.off.remove(&f); }
+            (Some(f), Some(false)) => { s.off.insert(f); }
+            _ => {}
+        }
+    }).map(|_| ()) });
+    // and one begun since, by what was set until just now
+    changed();
+    set?;
+    // its jobs as they are to be now: one that runs ends
+    if let Some(sitting) = device.this_sitting() {
+        if let Err(e) = planned(device, &sitting, phone) { eprintln!("photos: sending while locked is not planned yet: {e}"); }
+    }
+    device.phone_backup_view(phone)
 }
 
 pub trait PhotosPhoneExt {
@@ -203,32 +238,7 @@ impl PhotosPhoneExt for Device {
     }
 
     /// `on`, `wifi`, `charging`, or the folder `at` with `chosen`.
-    fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String> {
-        self.photos_unlocked()?;
-        let sent: Watched = read(self, SENT)?;
-        let folder = action["at"].as_u64().and_then(|at| sent.folders().get(at as usize)).cloned();
-        // the camera's own folder is one of the list, to turn off as any other,
-        // also on a phone that has taken no photo yet
-        if action["on"] == true { change(self, SENT, |w: &mut Watched| w.add(vec!["DCIM/Camera".into()]))?; }
-        // "saved" is said once it holds for a locked phone too
-        // and a file the unlocked backup has begun stops first
-        if let Some(sitting) = self.this_sitting() { sitting.memory(|c: &mut Changes| c.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)); }
-        crate::photos_locked::chosen_anew(self, phone, || change(self, SETTINGS, |s: &mut Settings| {
-            if let Some(v) = action["on"].as_bool() { s.on = v; }
-            if let Some(v) = action["wifi"].as_bool() { s.wifi = v; }
-            if let Some(v) = action["charging"].as_bool() { s.charging = v; }
-            match (folder, action["chosen"].as_bool()) {
-                (Some(f), Some(true)) => { s.off.remove(&f); }
-                (Some(f), Some(false)) => { s.off.insert(f); }
-                _ => {}
-            }
-        }).map(|_| ()))?;
-        // its jobs as they are to be now: one that runs ends
-        if let Some(sitting) = self.this_sitting() {
-            if let Err(e) = planned(self, &sitting, phone) { eprintln!("photos: sending while locked is not planned yet: {e}"); }
-        }
-        self.phone_backup_view(phone)
-    }
+    fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String> { set(self, phone, action, || ()) }
 
     /// Send what is new in the chosen folders. Quiet when it is off, when the
     /// phone is not on Wi-Fi or charging as asked, or while a pass goes on.
@@ -262,12 +272,13 @@ impl PhotosPhoneExt for Device {
             // read after it: the folders just seen are in both
             let changes = sitting.memory(|c: &mut Changes| c.clone()).ok_or("locked")?.0;
             let was = changes.load(std::sync::atomic::Ordering::SeqCst);
-            let goes: crate::photos::Goes = Arc::new(move || changes.load(std::sync::atomic::Ordering::SeqCst) == was);
+            let here = sitting.clone();
+            let goes: crate::photos::Goes = Arc::new(move || here.now() && changes.load(std::sync::atomic::Ordering::SeqCst) == was);
             let (set, mut sent) = (read(self, SETTINGS)?, read::<Watched>(self, SENT)?);
             let app = Backup { device: self, sitting: &sitting, phone, set, goes };
             if app.may() { sent.pass(now, &InGallery { listed: &listed, app: &app, whole: is.whole }, &app); }
             // set otherwise while it ran: once more, as it is set now
-            Ok::<_, String>(!sitting.now() || read::<Settings>(self, SETTINGS)? == app.set)
+            Ok::<_, String>(!sitting.now() || ((app.goes)() && read::<Settings>(self, SETTINGS)? == app.set))
         };
         loop {
             match once() {
@@ -342,7 +353,7 @@ impl From for InGallery<'_> {
     fn files(&self, folder: &Path) -> Option<Vec<New>> {
         if self.app.set.off.contains(folder) { return None; }
         // sent while locked, and waiting to be filed in (photos_locked.rs)
-        let pending = self.app.sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone())?.0;
+        let pending = self.app.sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone())?.all;
         let waits = |l: &Listed| l.size.is_some_and(|n| pending.contains(&(l.folder.join(&l.name), n, l.modified)));
         Some(self.listed.iter().filter(|l| l.folder == folder && !waits(l)).map(|l| {
             let open = self.app.phone.open(&l.uri);

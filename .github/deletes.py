@@ -19,6 +19,8 @@ CALL = re.compile(
     r"|(?<![\w.:])remove\s*\(\s*root\b"
     r"|\b(?:dir|saves)\s*\.\s*remove\s*\("
     # a service's rows, a database's rows, a disk's snapshot
+    # a key in Android's Keystore, called by name
+    r"|\"deleteEntry\""
     r"|\.\s*delete\s*\.\s*(?:push|extend|insert)\s*\(|\bDELETE FROM |\"destroy\""
 )
 # what only tests and the app's own walks through itself run

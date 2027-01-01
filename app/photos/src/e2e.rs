@@ -822,12 +822,14 @@ pub(crate) type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<(
 pub(crate) struct APhone { pub(crate) dir: tempfile::TempDir, pub(crate) listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, pub(crate) now: std::sync::Mutex<crate::photos_phone::Now>, pub(crate) lists: std::sync::atomic::AtomicUsize,
     // told of the next file opened, which waits for an answer
     pub(crate) opened: Arc<std::sync::Mutex<Option<Told>>>,
+    // told when it is asked how it is, after so many times more
+    pub(crate) asked: std::sync::Mutex<Option<(usize, Told)>>,
     // what it was told of sending by itself, and a Keystore that fails
     pub(crate) plan: std::sync::Mutex<crate::photos_phone::Plan>, pub(crate) no_key: std::sync::atomic::AtomicBool,
     // whether its key may be let go of, and was
     pub(crate) may_forget: std::sync::atomic::AtomicBool, pub(crate) forgot: std::sync::atomic::AtomicBool }
 impl APhone {
-    pub(crate) fn new() -> APhone { APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default(), plan: Default::default(), no_key: Default::default(), may_forget: Default::default(), forgot: Default::default() } }
+    pub(crate) fn new() -> APhone { APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default(), asked: Default::default(), plan: Default::default(), no_key: Default::default(), may_forget: Default::default(), forgot: Default::default() } }
     pub(crate) fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
         std::fs::write(self.dir.path().join(name), bytes).unwrap();
         let one = crate::photos_phone::Listed { folder: folder.into(), name: name.into(), uri: name.into(), size: Some(bytes.len() as u64), modified: 1_700_000_000 };
@@ -847,7 +849,17 @@ impl crate::photos_phone::Phone for APhone {
         Ok(())
     }
     fn plan(&self, plan: &crate::photos_phone::Plan) -> Result<(), String> { *self.plan.lock().unwrap() = plan.clone(); Ok(()) }
-    fn now(&self) -> Result<crate::photos_phone::Now, String> { Ok(self.now.lock().unwrap().clone()) }
+    fn now(&self) -> Result<crate::photos_phone::Now, String> {
+        let mut asked = self.asked.lock().unwrap();
+        let this = match asked.as_mut() {
+            Some((0, _)) => asked.take(),
+            Some((n, _)) => { *n -= 1; None }
+            None => None,
+        };
+        drop(asked);
+        if let Some((_, (tell, wait))) = this { tell.send(()).unwrap(); wait.recv().unwrap(); }
+        Ok(self.now.lock().unwrap().clone())
+    }
     fn list(&self) -> Result<Vec<crate::photos_phone::Listed>, String> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.listed.lock().unwrap().clone())

@@ -224,12 +224,16 @@ crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: All
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Busy
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Ended
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Later
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: NoBox
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Off
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Stopped
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Waits
+crate::photos_locked: impl Drop for Held
+crate::photos_locked: impl Held
 crate::photos_locked: impl Its
 crate::photos_locked: impl Keys for Sealing
+crate::photos_locked: impl Known
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
 crate::photos_locked: impl Place<'_>
@@ -252,6 +256,7 @@ crate::photos_locked: pub trait Keys
 crate::photos_locked: pub trait Keys :: fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>
 crate::photos_locked: pub trait Keys :: fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, String>
 crate::photos_locked: pub trait PhotosLockedExt
+crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_left(&self, phone: &dyn Phone)
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, phone: &dyn Phone, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
 crate::photos_mend: impl Drop for Done

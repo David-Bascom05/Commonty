@@ -78,5 +78,6 @@ fn a_locked_phone_backs_up() {
         std::thread::sleep(Duration::from_millis(100));
     };
     stands.rt.shutdown_background();
-    assert!(went.success(), "the phone's photos are not all in the library");
+    let said = |name: &str| if at.join(name).exists() { std::fs::read_to_string(at.join(name)).unwrap() } else { String::new() };
+    assert!(went.success(), "photos.sh ended at step {:?} ({went}): {}", said("step").trim(), said("stopped").trim());
 }

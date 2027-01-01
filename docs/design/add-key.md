@@ -110,8 +110,14 @@ adder sends nothing: its budget is for urgent frames.
   the file's length does, the file has changed: the item is given up, and the
   file begins again as a new item with a new name and a new content key. So
   one key never seals two contents as the same part.
-- The parts of an item given up have no header. An unlocked device clears them
-  once the grant they came under has ended.
+- The parts of an item given up have no header. Its own phone, unlocked, puts
+  the item on the list as given up and clears them. Any other device of the
+  account clears parts with no header once every box of the account has
+  answered, none has the header, and the last grant of their add key ended two
+  days ago: no box takes more of them then.
+- A large file that was cut off goes on across unlocks: with eight parts or
+  more at a box it stays as it is while the grant holds, and the next run goes
+  on. One with fewer the unlocked phone sends itself, from its beginning.
 
 Each part goes to three boxes, in different homes where there are that many,
 or to all the account can use when they are fewer. While unlocked the phone
@@ -223,11 +229,22 @@ given up is cleared like one filed in.
   (Android 14 and later): planned while the app is on the screen, with a
   notification, and not held to ten minutes. It does not wait a random time, so
   it takes no photo of the last hour; those go with the job that does.
-- It then waits a random time of up to an hour before it sends, so a box does
-  not see to the minute when a photo was taken.
+- That job waits a random time of up to an hour before it sends, so a box does
+  not see to the minute when a photo was taken. It takes no photo from after it
+  was planned: when it was held up, by Wi-Fi or by Android, those wait a random
+  time of their own. While the phone is unlocked photos go up at once.
+- When the unlocked phone's own backup wants to begin, a run ends at its next
+  part and lets it.
+- When this device is no longer the account's, or is set up anew, the records,
+  the Keystore key and the jobs go. The grant at the boxes ends by itself; with
+  the key gone nothing on the phone can use it.
 - Android gives a job about 10 minutes at a time and may put it off for hours
   on a phone lying still. After "Force stop" nothing runs until the app is
   opened, and after a restart nothing until the phone is first unlocked.
+- The record of what was sent names no file: it is a list of hashes of path,
+  size and time, under a random key of its own. It keeps files deleted since
+  too. Android can bring one back out of its trash, and its photo may have been
+  deleted for good: without the list it would be sent as new.
 - The job reads the settings, the record of what was sent, the grant and the
   boxes' addresses. Those are sealed with a random key, and that key with the
   Keystore key above, which would take minutes for the records themselves. A
@@ -240,7 +257,7 @@ given up is cleared like one filed in.
 
 | Threat | Met by | What is left |
 | --- | --- | --- |
-| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit and never the account's last room, until the device is removed. The thief learns the storage name, the boxes' addresses and what was not sent yet, which is on the phone anyway |
+| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit and never the account's last room, until the device is removed. The thief learns the storage name, the boxes' and relays' addresses, the account's chain with its devices' public keys, the names of the chosen folders, and name, size, time and SHA-256 of each file that waits to be filed in. Of one sent before they can only test a guess: this path, size and time, was it sent. A file that only one box has can be opened, as the phone keeps its content key for a second one. Code that runs as the app can also put back an older choice of folders and networks |
 | A box makes up a photo | the header is signed by the add key, the grant by the device | none |
 | A box drops, swaps or changes parts | hashes in the signed header; three boxes; the phone sends again what never reached the library | a late photo |
 | A box brings back an item filed in before | its name is on the list of items filed in, also after the photo was deleted for good | none |

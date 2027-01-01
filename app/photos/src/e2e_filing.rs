@@ -78,6 +78,14 @@ impl Two {
         self.put(&all);
         (item.id, all)
     }
+    // a part of a phone that was never heard of again, its grant until `ends`
+    pub(crate) fn half_sent(&self, ends: u64) {
+        let phone = SigningKey::from_bytes(&[8; 32]);
+        let (owner, device) = self.laptop.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
+        let g = Grant { owner, device: device.public(), adder: phone.public(), gen: 0, number: 1, ends, bytes: 1 << 30, parts: 1000, half: 1 << 30 };
+        self.store.put(&format!("{ADDERS}/{}", hex::encode(phone.public())), &g.sign(device.as_ref()).unwrap()).unwrap();
+        self.store.put(&drop_name(&phone.public(), &[5; 16], Some(0)), b"a part").unwrap();
+    }
     pub(crate) fn put(&self, all: &[(String, Vec<u8>)]) { for (n, b) in all { self.store.put(n, b).unwrap(); } }
     pub(crate) fn left(&self) -> usize { self.store.list("drops/").unwrap().len() }
     // passes until it is so

@@ -131,6 +131,11 @@ impl Watched {
         self.sent.get(path).is_some_and(|b| (b.0, b.1) == (size, modified))
     }
 
+    /// Every file taken: where it was, its size and its time
+    pub fn files(&self) -> impl Iterator<Item = (&Path, u64, i64)> {
+        self.sent.iter().map(|(p, f)| (p.as_path(), f.0, f.1))
+    }
+
     /// The file at this place was taken in another way, as it is now
     pub fn note(&mut self, path: PathBuf, size: u64, modified: i64, sha256: String) {
         self.sent.insert(path, (size, modified, sha256));

@@ -16,16 +16,25 @@ mkdir -p "$TMPDIR"
 cd "$TMPDIR"
 # shellcheck source=tests/android/emulator.sh
 . "$here/emulator.sh"
-# shellcheck source=tests/android/phone.sh
-. "$here/phone.sh"
-
+# the step under way, for whoever reads why it stopped (backup.rs says it too)
+step() { echo "$*" > "$at/step"; say "photos: $*"; }
 failed() {
-  say "photos: $*"
+  trap - ERR
+  say "photos: stopped at: $(cat "$at/step"): $*"
+  echo "$(cat "$at/step"): $*" > "$at/stopped"
+  focus >&2 || true
   dump >&2 || true
   $adb shell dumpsys jobscheduler $pkg 2>/dev/null | head -250 >&2 || true
   $adb logcat -d -v time -s Commonty:V RustStdoutStderr:I AndroidRuntime:E DEBUG:F 2>/dev/null | tail -150 >&2 || true
   exit 1
 }
+# a command that fails by itself, wherever it is
+set -E
+trap 'failed "line $LINENO: $BASH_COMMAND"' ERR
+step "the emulator started and the app installed"
+# shellcheck source=tests/android/phone.sh
+. "$here/phone.sh"
+
 
 ports=$(grep -o '127\.0\.0\.1:[0-9]*' "$at/test-fleet.json" | cut -d: -f2 | sort -u)
 on_network() { local p; for p in $ports; do $adb reverse "tcp:$p" "tcp:$p" >&2; done; }
@@ -119,7 +128,12 @@ plans() { most=120 until_ok "a change in the gallery plans the sending" planned 
 # the random while is not waited for, and a job Android would put off is run
 # now; what the app itself holds to (Wi-Fi, battery saver) still counts
 run_send() { $adb logcat -c; $adb shell cmd jobscheduler run -f $pkg $SEND >&2; }
-sends() { run_send; most=${3:-120} until_ok "the job ending: $2" job_said $SEND "$2" || failed "$1: the job did not end so: $2"; }
+# "later": a photo came after the job was planned, and goes with the next one
+sends() {
+  run_send
+  most=${3:-120} until_ok "the job ending: $2" job_said $SEND "($2|later)" || failed "$1: the job did not end so: $2"
+  ! job_said $SEND later || { plans "$1, a later photo"; run_send; most=120 until_ok "the next one ending: $2" job_said $SEND "$2" || failed "$1: the next job did not end so: $2"; }
+}
 # everything on the phone is in the computer's library, byte for byte, and nothing twice
 all_there() {
   local want have
@@ -146,7 +160,9 @@ lock_phone() {
 app_gone() { ! $adb shell pidof $pkg; }
 
 on_network
+step "a PIN set, and the phone locked and unlocked with it"
 set_pin
+step "signed in, and the backup turned on"
 photo 1
 most=60 until_ok "the gallery listing it" in_gallery photo-1.png
 sign_in
@@ -156,6 +172,7 @@ all_there "unlocked"
 planned $CHANGED || failed "nothing watches the gallery"
 planned $LOOK || failed "no look is planned"
 
+step "locked"
 # locked, with the app still there: the gallery's change alone plans it
 lock_phone
 photo 2
@@ -164,6 +181,7 @@ sends "locked" all
 all_there "locked"
 most=60 until_ok "the gallery watched again" planned $CHANGED || failed "nothing watches the gallery any more"
 
+step "closed"
 # closed: no process of the app's own is there, and none is started
 $adb shell am kill $pkg
 most=30 until_ok "the app gone" app_gone || failed "the app is still there"
@@ -173,6 +191,7 @@ sends "closed" all
 all_there "closed"
 app_gone || failed "the job started the app itself"
 
+step "a large video, its network cut off"
 # a large video goes on where its network was cut off: 23 parts and a header,
 # at two boxes
 some_sent() { [ "$(parts)" -ge $((before + 6)) ]; }
@@ -190,6 +209,7 @@ sends "cut off" all 300
 [ "$(parts)" = $((before + 48)) ] || failed "cut off: $(parts) parts, not $((before + 48))"
 all_there "cut off at $half parts"
 
+step "a file deleted while it is sent"
 # deleted while it is sent: it holds back no other
 before=$(parts)
 video gone.mp4 90
@@ -198,11 +218,12 @@ run_send
 most=120 until_ok "some of the second video sent" some_sent
 $adb shell rm /sdcard/DCIM/Camera/gone.mp4
 photo 4
-most=180 until_ok "the job ending" job_said $SEND "(all|no box)" || failed "a deleted file: the job does not end"
+most=180 until_ok "the job ending" job_said $SEND "(all|later|no box)" || failed "a deleted file: the job does not end"
 plans "after a deleted file"
 sends "after a deleted file" all
 still_there "deleted while it was sent"
 
+step "battery saver"
 # battery saver: nothing goes until it is off
 $adb shell cmd battery unplug
 $adb shell settings put global low_power 1
@@ -215,18 +236,20 @@ $adb shell cmd battery reset
 sends "battery saver off" all
 still_there "battery saver"
 
+step "a full phone"
 # no room left on the phone: what can't be noted is not sent, and goes later
 photo 6
 plans "a full phone"
 $adb shell "su 0 sh -c 'dd if=/dev/zero of=/data/local/tmp/full bs=1M; dd if=/dev/zero of=/data/local/tmp/full2 bs=4k'" >&2 || true
 run_send
-most=120 until_ok "the job ending on a full phone" job_said $SEND "(error|all)" || failed "a full phone: the job does not end"
+most=120 until_ok "the job ending on a full phone" job_said $SEND "(error|all|later)" || failed "a full phone: the job does not end"
 $adb shell su 0 rm /data/local/tmp/full /data/local/tmp/full2
 $adb shell su 0 sync
 plans "room again"
 sends "room again" all
 still_there "a full phone"
 
+step "restarted"
 # restarted, and unlocked by its PIN alone: the app is not opened
 $adb reboot
 most=60 until_ok "the phone going down" not_dumped "mWakefulness" power || true
@@ -245,6 +268,7 @@ sends "restarted" all
 app_gone || failed "the app was started"
 still_there "restarted, and the app not opened"
 
+step "many at once"
 # many at once: begun with the app on the screen, they go on as a transfer a
 # person began, with the app locked
 # (older than an hour: it leaves newer ones to the job that waits)
@@ -261,6 +285,7 @@ lock_phone
 most=300 until_ok "the transfer's end" job_said $FIRST all || failed "the transfer did not end"
 still_there "many at once"
 
+step "installed again"
 # installed again: what the library has gets no second entry
 have=$(library)
 $adb uninstall $pkg >&2

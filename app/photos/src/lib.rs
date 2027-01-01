@@ -100,6 +100,11 @@ impl Service for Photos {
             photos::read_again(device);
         }
     }
+    // what a phone kept to send while locked, its key and its jobs
+    fn revoked(&self, _device: &Device) {
+        #[cfg(target_os = "android")]
+        photos_locked::PhotosLockedExt::phone_locked_left(_device, &photos_phone::ThisPhone::unlocked(&_device.dir));
+    }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         photos_here::kept_files(device, id)
     }

@@ -47,6 +47,7 @@ pub extern "system" fn Java_org_commonty_app_PhotosJob_send<'a>(mut env: JNIEnv<
     });
     let said = match ran {
         Ok(Ran::All) => "all".into(),
+        Ok(Ran::Later) => "later".into(),
         Ok(Ran::Off) => "off".into(),
         Ok(Ran::Ended) => "ended".into(),
         Ok(Ran::Busy) => "busy".into(),

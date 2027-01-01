@@ -9,7 +9,10 @@
 // minute when a photo was taken. FIRST: many files at once, begun with the app
 // on the screen, as Android 14's transfer a person began, which may go on for
 // hours where a plain job gets ten minutes. It does not wait, so it leaves the
-// photos of the last hour to SEND.
+// photos of the last hour to SEND. SEND takes none from after it was planned:
+// those get a random while of their own, also when it was held up.
+// Only the app ends these jobs, when the person turns the backup off: a run
+// that finds it off may have met a setting being changed.
 package org.commonty.app
 
 import android.app.Notification
@@ -66,19 +69,20 @@ class PhotosJob : JobService() {
     private fun run(params: JobParameters, set: Settings) {
         val id = params.jobId
         val first = id == FIRST
-        val how = if (first) firstOne(params) else once(id, 0)
+        val how = if (first) firstOne(params) else once(id, params.extras.getLong(BEFORE))
         // stopped by Android, which has planned it again by itself
         if (running.remove(id, params).not()) return
         // a photo came while this ran: the next one in place of its end
         val more = !first && again
         if (!first) again = false
         when (how) {
-            // off: nothing is to start again until the person turns it on
-            "off" -> { jobFinished(params, false); cancel(this) }
-            "all", "ended" -> if (more && how == "all") soon(this, set) else jobFinished(params, false)
+            "all" -> if (more) soon(this, set) else jobFinished(params, false)
+            "later" -> if (first) { jobFinished(params, false); later(this, set) } else soon(this, set)
+            "ended" -> jobFinished(params, false)
             // no box, or not as the person set it: Android waits longer each time
             else -> jobFinished(params, true)
-        }    }
+        }
+    }
 
     private fun once(id: Int, before: Long): String {
         val how = try { send(applicationContext, applicationInfo.dataDir, id, before) } catch (e: Throwable) { "error: $e" }
@@ -201,24 +205,24 @@ class PhotosJob : JobService() {
         private fun JobInfo.Builder.asSet(set: Settings) =
             setRequiredNetworkType(if (set.wifi) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY).setRequiresCharging(set.charging)
 
-        private fun plan(context: Context, job: JobInfo): Boolean {
-            val done = try { scheduler(context).schedule(job) == JobScheduler.RESULT_SUCCESS } catch (e: Exception) {
-                Log.w(TAG, "photos: job ${job.id}: ${e.message}")
+        // one that Android does not take holds back no other
+        private fun plan(context: Context, id: Int, job: () -> JobInfo) {
+            val done = try { scheduler(context).schedule(job()) == JobScheduler.RESULT_SUCCESS } catch (e: Exception) {
+                Log.w(TAG, "photos: job $id: ${e.message}")
                 false
             }
-            if (!done) Log.w(TAG, "photos: job ${job.id} was not taken")
-            return done
+            if (!done) Log.w(TAG, "photos: job $id was not taken")
         }
 
         private fun watch(context: Context, set: Settings) {
             val below = JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
-            plan(context, job(context, CHANGED, set)
+            plan(context, CHANGED) { job(context, CHANGED, set)
                 .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, below))
                 .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, below))
                 // many photos one after the other are one change
                 .setTriggerContentUpdateDelay(10_000)
                 .setTriggerContentMaxDelay(5 * MINUTE)
-                .build())
+                .build() }
         }
 
         // SEND, unless it is planned already
@@ -228,12 +232,13 @@ class PhotosJob : JobService() {
 
         // after its random while
         private fun soon(context: Context, set: Settings) {
-            plan(context, job(context, SEND, set).asSet(set)
+            val extras = set.extras().apply { putLong(BEFORE, System.currentTimeMillis() / 1000) }
+            plan(context, SEND) { job(context, SEND, set).asSet(set).setExtras(extras)
                 .setMinimumLatency(Random.nextLong(MOST_WAIT))
                 .setBackoffCriteria(10 * MINUTE, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .setRequiresBatteryNotLow(true)
                 .setPersisted(true)
-                .build())
+                .build() }
         }
 
         fun cancel(context: Context) {
@@ -250,7 +255,7 @@ class PhotosJob : JobService() {
             val old = s.getPendingJob(LOOK)?.let { Settings(it.extras) }
             if (old == null || old.wifi != set.wifi || old.charging != set.charging) {
                 if (old != null) cancel(context)
-                plan(context, job(context, LOOK, set).setPeriodic(LOOK_EVERY).setPersisted(true).build())
+                plan(context, LOOK) { job(context, LOOK, set).setPeriodic(LOOK_EVERY).setPersisted(true).build() }
             }
             if (s.getPendingJob(CHANGED) == null) watch(context, set)
             val (files, bytes) = json.getInt("files") to json.getLong("bytes")
@@ -258,12 +263,12 @@ class PhotosJob : JobService() {
             if (files > 0) later(context, set)
             if (Build.VERSION.SDK_INT >= 34 && (files >= MANY_FILES || bytes >= MANY_BYTES) && Phone.front && s.getPendingJob(FIRST) == null) {
                 val extras = set.extras().apply { putLong(BEFORE, (System.currentTimeMillis() - MOST_WAIT) / 1000) }
-                plan(context, job(context, FIRST, set).asSet(set).setExtras(extras)
+                plan(context, FIRST) { job(context, FIRST, set).asSet(set).setExtras(extras)
                     .setUserInitiated(true)
                     .setEstimatedNetworkBytes(JobInfo.NETWORK_BYTES_UNKNOWN.toLong(), bytes)
                     .setBackoffCriteria(MINUTE, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .setPersisted(true)
-                    .build())
+                    .build() }
             }
         }
     }

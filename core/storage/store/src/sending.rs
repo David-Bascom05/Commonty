@@ -82,6 +82,11 @@ impl Upload {
         self.at.values().sum()
     }
 
+    /// How many parts the box that is furthest holds
+    pub fn furthest(&self) -> u64 {
+        self.at.values().max().copied().unwrap_or(0)
+    }
+
     /// Whether the phone still holds the key of its parts
     pub fn opens(&self) -> bool {
         self.item.is_some()
@@ -99,7 +104,7 @@ impl Upload {
     /// As far as this run gets. `boxes` are those the last grant chose, by
     /// place; one that fails is left out until the next run. `kept` is called
     /// after every step, to keep the upload as it is then, and says whether
-    /// there is time for another.
+    /// another may follow: the header too, without which it is no photo.
     pub fn go(
         &mut self,
         adder: &dyn KeySigner,
@@ -148,8 +153,8 @@ impl Upload {
             return Ok(Sent::Changed);
         }
         left.retain(|(p, _)| self.at.get(p) == Some(&parts));
-        if !left.is_empty() {
-            self.head(&item, adder, inbox, &mut left, kept)?;
+        if !left.is_empty() && !self.head(&item, adder, inbox, &mut left, kept)? {
+            return Ok(Sent::Going);
         }
         let whole = self.whole_at();
         if whole >= 2 {
@@ -167,6 +172,8 @@ impl Upload {
         Ok(if self.item.is_none() || (all && whole == 1) { Sent::All } else { Sent::Going })
     }
 
+    // the header to each box; false when there was no time for one: a file is
+    // a photo from the first on
     fn head(
         &mut self,
         item: &Item,
@@ -174,7 +181,7 @@ impl Upload {
         inbox: (u64, &Key),
         left: &mut Vec<(u64, &dyn DropBox)>,
         kept: &mut dyn FnMut(&Upload) -> Result<bool, Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let (name, parts) = (drop_name(&adder.public(), &self.id, None), self.parts());
         if let Some(old) = self.head.take_if(|h| h.gen != inbox.0) {
             // nothing more is sealed to a generation that is over. A box may
@@ -193,7 +200,9 @@ impl Upload {
                 let bytes = seal_header(item, adder, &self.about, &self.fixed, &self.sealed, inbox)?;
                 self.head = Some(Head { gen: inbox.0, bytes: bytes.clone() });
                 // kept before any box has it: each gets the same bytes
-                kept(self)?;
+                if !kept(self)? {
+                    return Ok(false);
+                }
                 bytes
             }
         };
@@ -202,7 +211,7 @@ impl Upload {
                 self.at.insert(*p, parts + 1);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// As the phone keeps it, only under a key of its own: the content key is
