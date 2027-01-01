@@ -81,12 +81,14 @@ crate: pub fn cpu_supported() -> Result<(), String>
 crate: pub fn gpu() -> Option<(String, u64)>
 crate: pub fn gpu_report() -> String
 crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
+crate: pub mod any
 crate: pub mod asr_lang
 crate: pub mod backend
 crate: pub mod graph
 crate: pub mod net
 crate: pub mod onnx
 crate: pub mod sam
+crate: pub mod reading
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -96,6 +98,20 @@ crate: unsafe impl Send for Asr
 crate: unsafe impl Send for Llama
 crate: unsafe impl Send for Vad
 crate: unsafe impl Send for Whisper
+crate::any: impl Build<'_>
+crate::any: impl Const
+crate::any: impl Default for Window
+crate::any: impl Drop for Net
+crate::any: impl Net
+crate::any: impl Net :: pub fn of(bytes: &[u8], threads: usize, hurry: Arc<AtomicI32>) -> Result<Net, String>
+crate::any: impl Net :: pub fn open(path: &Path, threads: usize, hurry: Arc<AtomicI32>) -> Result<Net, String>
+crate::any: impl Net :: pub fn run(&mut self, shape: [usize; 4], input: &[f32]) -> Result<Option<Out>, String>
+crate::any: impl Window
+crate::any: pub struct Net
+crate::any: pub struct Out
+crate::any: pub struct Out :: pub data: Vec<f32>
+crate::any: pub struct Out :: pub shape: Vec<usize>
+crate::any: unsafe impl Send for Net
 crate::asr_lang: pub fn windows(pcm: &[f32]) -> Vec<(usize, usize)>
 crate::asr_lang: pub use commonty_ai_runtime::asr_lang::
 crate::backend: #[derive(Default)] pub struct Ggml
@@ -104,6 +120,35 @@ crate::backend: impl Ggml
 crate::backend: impl Ggml :: pub fn give_start(&self, bytes: &[u8])
 crate::backend: impl Ggml :: pub fn new() -> Ggml
 crate::backend: impl Ggml :: pub fn take_start(&self) -> Option<Vec<u8>>
+crate::form: #[derive(Debug, Clone, Default)] pub struct Graph
+crate::form: #[derive(Debug, Clone, Default)] pub struct Graph :: pub consts: HashMap<String, Const>
+crate::form: #[derive(Debug, Clone, Default)] pub struct Graph :: pub input: String
+crate::form: #[derive(Debug, Clone, Default)] pub struct Graph :: pub nodes: Vec<Node>
+crate::form: #[derive(Debug, Clone, Default)] pub struct Graph :: pub output: String
+crate::form: #[derive(Debug, Clone, Default)] pub struct Node
+crate::form: #[derive(Debug, Clone, Default)] pub struct Node :: pub attributes: HashMap<String, Attribute>
+crate::form: #[derive(Debug, Clone, Default)] pub struct Node :: pub inputs: Vec<String>
+crate::form: #[derive(Debug, Clone, Default)] pub struct Node :: pub op: String
+crate::form: #[derive(Debug, Clone, Default)] pub struct Node :: pub outputs: Vec<String>
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: F(f32)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: I(i64)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Is(Vec<i64>)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: S(String)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: T(Const)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Data
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Data :: F(std::sync::Arc<Vec<f32>>)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub enum Data :: I(Vec<i64>)
+crate::form: #[derive(Debug, Clone, PartialEq)] pub struct Const
+crate::form: #[derive(Debug, Clone, PartialEq)] pub struct Const :: pub data: Data
+crate::form: #[derive(Debug, Clone, PartialEq)] pub struct Const :: pub shape: Vec<usize>
+crate::form: impl From<graph::Tensor> for Const
+crate::form: impl Node
+crate::form: impl Node :: pub fn float(&self, name: &str, default: f32) -> f32
+crate::form: impl Node :: pub fn int(&self, name: &str, default: i64) -> i64
+crate::form: impl Node :: pub fn ints(&self, name: &str) -> Option<&[i64]>
+crate::form: impl Node :: pub fn text(&self, name: &str) -> &str
+crate::form: pub fn of(file: graph::Graph) -> Result<Graph, String>
 crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph
 crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub given: BTreeMap<String, Tensor>
 crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub inputs: Vec<(String, Vec<Option<usize>>)>
@@ -172,3 +217,9 @@ crate::sam: unsafe impl Send for Model
 crate::sam: unsafe impl Send for Seen
 crate::sam: unsafe impl Sync for Model
 crate::sam: unsafe impl Sync for Seen
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: usize, hurry: &Arc<AtomicI32>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a Path
+crate::reading: pub struct Files<'a> :: pub letters: &'a Path
+crate::reading: pub struct Files<'a> :: pub reads: &'a Path

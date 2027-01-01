@@ -30,6 +30,9 @@ let
       COMMONTY_TEST_SAM_MODEL = models.sam;
       COMMONTY_TEST_ASR_MODEL = models.asr;
       COMMONTY_TEST_ASR_PROJECTOR = models.asrProjector;
+      COMMONTY_TEST_TEXT_FINDS = models.textFinds;
+      COMMONTY_TEST_TEXT_READS = models.textReads;
+      COMMONTY_TEST_TEXT_LETTERS = models.textLetters;
       COMMONTY_TEST_FACE_FINDER = models.faceFinder;
       COMMONTY_TEST_FACE_POINTS = models.facePoints;
       COMMONTY_TEST_SFACE = models.sface;

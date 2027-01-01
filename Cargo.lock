@@ -1588,7 +1588,9 @@ dependencies = [
 name = "commonty-ai-engine"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-reading",
  "commonty-ai-runtime",
+ "png",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
