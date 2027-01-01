@@ -96,6 +96,13 @@ fn sign_up(app: &AppHandle) -> Result<(), String> {
     }
     shot("signin-5-check");
     press(&w, "Create account")?;
+    // the phone asks for the person before the account is made
+    std::thread::sleep(Duration::from_secs(4));
+    shot("signin-5-asked");
+    if app.state::<Device>().is_unlocked() {
+        return Err("the account was made, and the person had not answered".into());
+    }
+    println!("signin: asks for the person");
     until(&w, "Home", "says('Files') && says('Photos') && says('Mail')")?;
     shot("signin-6-home");
     println!("signin: signed up and on Home");
