@@ -61,14 +61,14 @@ impl See<'_> {
 // one after another, what is measured on as well: a stage sees what those
 // before it made. `kept` is what was measured of `small`; without it the small one
 // is taken through the last stage too, and given back
-fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, kept: Option<&Kept>, taken: &Begun, masks: Option<&crate::masks::Memo>) -> Result<Picture, String> {
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, (kept, masks): (Option<&Kept>, Option<&crate::masks::Memo>), (taken, taken_small): (&Picture, &Picture)) -> Result<Picture, String> {
     let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut small = std::borrow::Cow::Borrowed(small);
     for (i, s) in stages.iter().enumerate() {
-        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, taken: &taken.p, taken_small: &taken.small, kept: kept.filter(|_| i == 0), masks })?;
+        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, taken, taken_small, kept: kept.filter(|_| i == 0), masks })?;
         if kept.is_none() || i + 1 < stages.len() {
             let mut next = small.as_ref().clone();
-            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, taken: &taken.small, taken_small: &taken.small, kept: kept.filter(|_| i == 0), masks })?;
+            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, taken: taken_small, taken_small, kept: kept.filter(|_| i == 0), masks })?;
             small = std::borrow::Cow::Owned(next);
         }
     }
@@ -117,7 +117,7 @@ impl Photo {
         let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, made)) = before.as_ref().filter(|(was, _)| *was == set) { return Ok(Some(made.clone())); }
         let mut p = self.taken.p.clone();
-        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, None, &self.taken, None)?;
+        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, (None, None), (&self.taken.p, &self.taken.small))?;
         let made = Arc::new(Begun { p, small, around: Kept::default() });
         *before = Some((set, made.clone()));
         Ok(Some(made))
@@ -130,7 +130,7 @@ impl Photo {
         let mut px = std::mem::take(&mut *self.spare.lock().unwrap_or_else(|e| e.into_inner()));
         px.clone_from(&b.p.px);
         let mut p = Picture { width: b.p.width, height: b.p.height, px };
-        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, Some(&b.around), &self.taken, Some(&self.masks))?;
+        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, (Some(&b.around), Some(&self.masks)), (&self.taken.p, &self.taken.small))?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
@@ -201,7 +201,7 @@ mod tests {
         let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
         let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
         let small = p.clone();
-        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None, &Begun { p: Picture::default(), small: small.clone(), around: Kept::default() }, None).unwrap();
+        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, (None, None), (&small, &small)).unwrap();
         assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
     }
 
