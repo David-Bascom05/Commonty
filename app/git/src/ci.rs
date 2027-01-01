@@ -1195,11 +1195,70 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// The jobs queued on this device, for the loop that sends them
+pub struct Queued {
+    seen: u64,
+    /// some are queued, and the turn was not free yet
+    waits: bool,
+}
+
+impl Queued {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Queued {
+        Queued { seen: commonty_git::changes::wait_queued(None, std::time::Duration::ZERO), waits: false }
+    }
+
+    /// Waits for `most`, or till a job is queued and can be sent: then true,
+    /// with the sender's turn taken, once for all that was queued by then
+    pub fn wait(&mut self, most: std::time::Duration) -> bool {
+        use commonty_git::changes::wait_queued;
+        let ends = std::time::Instant::now() + most;
+        loop {
+            let left = ends.saturating_duration_since(std::time::Instant::now());
+            if !self.waits {
+                let count = wait_queued(Some(self.seen), left);
+                self.waits = count != self.seen;
+            }
+            // a round under way may have looked before the job was there
+            if self.waits && ci_turn(now()) {
+                self.waits = false;
+                self.seen = wait_queued(None, std::time::Duration::ZERO);
+                return true;
+            }
+            if left.is_zero() {
+                return false;
+            }
+            if self.waits {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(200)));
+            }
+        }
+    }
+}
+
+/// A round of the sender for this sitting, its turn taken by `Queued::wait`
+pub fn send_now(device: &Device) {
+    let began = device.behind("git", |s| {
+        if let Err(e) = s.device().ci_tick(false) {
+            eprintln!("CI: {e}");
+        }
+        ci_done();
+    });
+    if !began {
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1269,6 +1328,29 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::time::{Duration, Instant};
+        let long = Duration::from_secs(60);
+        let mut queued = Queued::new();
+        assert!(ci_turn(now()), "a round is under way");
+        commonty_git::changes::tell_queued();
+        assert!(!queued.wait(Duration::from_millis(300)), "not beside another round");
+        ci_done();
+        let began = Instant::now();
+        assert!(queued.wait(long), "sent once the round is over, though told before");
+        ci_done();
+        assert!(!ci_due(now()), "and the next look is a while away");
+        // while it waits, however short ago the last was
+        let waits = std::thread::spawn(move || (queued.wait(long), queued));
+        std::thread::sleep(Duration::from_millis(100));
+        commonty_git::changes::tell_queued();
+        let (sent, mut queued) = waits.join().unwrap();
+        assert!(sent && began.elapsed() < long);
+        ci_done();
+        assert!(!queued.wait(Duration::from_millis(50)), "once for each");
     }
 
     #[test]

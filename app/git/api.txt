@@ -30,9 +30,14 @@ crate::ci: impl Ci<'_> :: pub fn run_private_job(&self, repo: &str, branch: &str
 crate::ci: impl Ci<'_> :: pub fn stop_private_job(&self, job: &str) -> Result<(), String>
 crate::ci: impl CiExt for Device
 crate::ci: impl Offer
+crate::ci: impl Queued
+crate::ci: impl Queued :: pub fn new() -> Queued
+crate::ci: impl Queued :: pub fn wait(&mut self, most: std::time::Duration) -> bool
 crate::ci: impl std::ops::Deref for Ci<'_>
 crate::ci: pub fn ci_done()
 crate::ci: pub fn ci_due(now: u64) -> bool
+crate::ci: pub fn send_now(device: &Device)
+crate::ci: pub struct Queued
 crate::ci: pub trait CiExt
 crate::ci: pub trait CiExt :: fn ask_runner_owners(&self)
 crate::ci: pub trait CiExt :: fn ci_tick(&self, scan: bool) -> Result<(), String>

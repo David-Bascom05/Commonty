@@ -145,7 +145,12 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
             eprintln!("git: {repo}: {path}: {why}");
         }
     }
-    Ok(queue.list().iter().filter(|s| queued.contains(&s.job)).count())
+    let left = queue.list().iter().filter(|s| queued.contains(&s.job)).count();
+    // only now: what is proven already is out of the queue again
+    if left > 0 {
+        crate::changes::tell_queued();
+    }
+    Ok(left)
 }
 
 /// A pass, and the jobs it raises
