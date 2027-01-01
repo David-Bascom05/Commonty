@@ -1,0 +1,125 @@
+# commonty-photos-people: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)] pub struct Place
+crate: #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub h: f32
+crate: #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub w: f32
+crate: #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub x: f32
+crate: #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub y: f32
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Spot
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Spot :: pub photo: Photo
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Spot :: pub place: Place
+crate: impl Place
+crate: impl Place :: pub fn same(&self, o: &Place) -> bool
+crate: impl Place :: pub fn shared(&self, o: &Place) -> f32
+crate: pub mod clothes
+crate: pub mod group
+crate: pub mod said
+crate: pub mod shown
+crate: pub type Photo = String
+crate::clothes: pub fn under(rgb: &[u8], w: usize, h: usize, face: &Place) -> Vec<f32>
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Limits
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Limits :: pub maybe: f32
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Limits :: pub surely: f32
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Question
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Question :: pub like: f32
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Question :: pub one: usize
+crate::group: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Question :: pub two: usize
+crate::group: #[derive(Debug, Clone, Default)] pub struct One
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub at: i64
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub clear: f32
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub clothes: Vec<f32>
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub event: usize
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub not: Vec<usize>
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub numbers: Vec<f32>
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub photo: usize
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub place: Place
+crate::group: #[derive(Debug, Clone, Default)] pub struct One :: pub who: Option<usize>
+crate::group: #[derive(Debug, Clone, Default, PartialEq)] pub struct Groups
+crate::group: #[derive(Debug, Clone, Default, PartialEq)] pub struct Groups :: pub groups: Vec<Group>
+crate::group: #[derive(Debug, Clone, Default, PartialEq)] pub struct Groups :: pub questions: Vec<Question>
+crate::group: #[derive(Debug, Clone, PartialEq)] pub struct Group
+crate::group: #[derive(Debug, Clone, PartialEq)] pub struct Group :: pub faces: Vec<usize>
+crate::group: #[derive(Debug, Clone, PartialEq)] pub struct Group :: pub who: Option<usize>
+crate::group: impl Eq for Pair
+crate::group: impl Limits
+crate::group: impl Look
+crate::group: impl Ord for Pair
+crate::group: impl Part
+crate::group: impl PartialEq for Pair
+crate::group: impl PartialOrd for Pair
+crate::group: pub fn group(ones: &[One], limits: Limits, apart: &BTreeSet<(usize, usize)>, go: &mut dyn FnMut() -> bool) -> Option<Groups>
+crate::group: pub fn measured<'a>(photos: impl Iterator<Item = Vec<&'a[f32]>>) -> Limits
+crate::said: #[derive(Debug, Clone, Default, PartialEq)] pub struct People(pub BTreeMap<Id, Person>)
+crate::said: #[derive(Debug, Clone, Default, PartialEq)] pub struct Word
+crate::said: #[derive(Debug, Clone, Default, PartialEq)] pub struct Word :: pub not: Vec<Id>
+crate::said: #[derive(Debug, Clone, Default, PartialEq)] pub struct Word :: pub who: Option<Id>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub apart: BTreeMap<Id, Said<bool>>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub cover: Said<Option<Spot>>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub faces: BTreeMap<String, Face>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub hidden: Said<bool>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub into: Said<Option<Id>>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub name: Said<String>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Person :: pub other: Map<String, Value>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Said<T>
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Said<T> :: pub at: i64
+crate::said: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Said<T> :: pub is: T
+crate::said: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face
+crate::said: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub at: i64
+crate::said: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub is: bool
+crate::said: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub spot: Spot
+crate::said: impl People
+crate::said: impl People :: pub fn all(&self) -> BTreeMap<Id, Vec<&Person>>
+crate::said: impl People :: pub fn apart(&self) -> BTreeSet<(Id, Id)>
+crate::said: impl People :: pub fn cover(&self, id: &str) -> Option<Spot>
+crate::said: impl People :: pub fn forget(&mut self, gone: &dyn Fn(&Photo) -> bool)
+crate::said: impl People :: pub fn hidden(&self, id: &str) -> bool
+crate::said: impl People :: pub fn hide_person(&mut self, id: &str, hidden: bool, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn is(&mut self, id: &str, faces: &[Spot], now: i64)
+crate::said: impl People :: pub fn is_not(&mut self, id: &str, faces: &[Spot], now: i64)
+crate::said: impl People :: pub fn join(&mut self, one: &str, other: &str, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn name(&self, id: &str) -> String
+crate::said: impl People :: pub fn part(&mut self, one: &str, other: &str, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn rename(&mut self, id: &str, name: &str, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn root(&self, id: &str) -> Id
+crate::said: impl People :: pub fn show_as(&mut self, id: &str, cover: Spot, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn unjoin(&mut self, id: &str, now: i64) -> Result<(), String>
+crate::said: impl People :: pub fn words(&self, photo: &Photo, places: &[Place]) -> (Vec<Word>, Vec<Id>)
+crate::said: impl Person
+crate::said: impl Person :: pub fn join(base: Option<&Person>, a: Person, b: Person) -> Person
+crate::said: impl<T: Clone + PartialEq + Serialize> Said<T>
+crate::said: pub const LONGEST: usize
+crate::said: pub fn named(name: &str) -> String
+crate::said: pub type Id = String
+crate::shown: #[derive(Debug, Clone, Default)] pub struct Looked
+crate::shown: #[derive(Debug, Clone, Default)] pub struct Looked :: pub at: Option<(f64, f64)>
+crate::shown: #[derive(Debug, Clone, Default)] pub struct Looked :: pub faces: Vec<Found>
+crate::shown: #[derive(Debug, Clone, Default)] pub struct Looked :: pub photo: Photo
+crate::shown: #[derive(Debug, Clone, Default)] pub struct Looked :: pub taken: i64
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Found
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Found :: pub clear: f32
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Found :: pub clothes: Vec<f32>
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Found :: pub numbers: Vec<f32>
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Found :: pub place: Place
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Shown
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Shown :: pub groups: Vec<Group>
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Shown :: pub lost: BTreeMap<Id, BTreeSet<Photo>>
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Shown :: pub questions: Vec<(String, String)>
+crate::shown: #[derive(Debug, Clone, Default, PartialEq)] pub struct Shown :: pub seen: Vec<Seen>
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Group
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Group :: pub faces: Vec<usize>
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Group :: pub who: Option<Id>
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Seen
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Seen :: pub clear: f32
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Seen :: pub nth: usize
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Seen :: pub spot: Spot
+crate::shown: #[derive(Debug, Clone, PartialEq)] pub struct Seen :: pub taken: i64
+crate::shown: impl Shown
+crate::shown: impl Shown :: pub fn faces_in(&self, g: &Group, photos: &BTreeSet<Photo>) -> Vec<Spot>
+crate::shown: impl Shown :: pub fn follow(&mut self, said: &People)
+crate::shown: impl Shown :: pub fn group(&self, key: &str) -> Option<&Group>
+crate::shown: impl Shown :: pub fn key(&self, g: &Group) -> String
+crate::shown: impl Shown :: pub fn of(photos: &[Looked], said: &People, limits: Limits, go: &mut dyn FnMut() -> bool) -> Option<Shown>
+crate::shown: impl Shown :: pub fn photos(&self, g: &Group) -> BTreeSet<&Photo>
+crate::shown: impl Shown :: pub fn tied(&self, g: &Group) -> Vec<Spot>
+crate::shown: impl Shown :: pub fn without(&mut self, gone: &dyn Fn(&Photo) -> bool)
+crate::shown: pub fn events(photos: &[Looked]) -> Vec<usize>

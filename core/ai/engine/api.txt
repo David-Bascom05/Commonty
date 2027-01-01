@@ -83,6 +83,10 @@ crate: pub fn gpu_report() -> String
 crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
 crate: pub mod asr_lang
 crate: pub mod backend
+crate: pub mod graph
+crate: pub mod net
+crate: pub mod onnx
+crate: pub mod reading
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -100,3 +104,50 @@ crate::backend: impl Ggml
 crate::backend: impl Ggml :: pub fn give_start(&self, bytes: &[u8])
 crate::backend: impl Ggml :: pub fn new() -> Ggml
 crate::backend: impl Ggml :: pub fn take_start(&self) -> Option<Vec<u8>>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub given: BTreeMap<String, Tensor>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub inputs: Vec<(String, Vec<Option<usize>>)>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub nodes: Vec<Node>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub outputs: Vec<String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub said: BTreeMap<String, String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub attributes: BTreeMap<String, Attribute>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub from: Vec<String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub op: String
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub to: Vec<String>
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Real(f32)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Reals(Vec<f32>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Tensor(Tensor)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Text(String)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Whole(i64)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Wholes(Vec<i64>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers :: Real(Vec<f32>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers :: Whole(Vec<i64>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub numbers: Numbers
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub shape: Vec<usize>
+crate::graph: pub fn count(shape: &[usize]) -> Option<usize>
+crate::net: impl Drop for Net
+crate::net: impl Net
+crate::net: impl Net :: pub fn of_one_size(mut self) -> Net
+crate::net: impl Net :: pub fn open(file: Graph, input: [usize; 4], threads: u32, stop: Arc<AtomicBool>) -> Result<Net, String>
+crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Option<Vec<Out>>, String>
+crate::net: impl Net :: pub fn shape(&mut self, input: [usize; 4]) -> Result<(), String>
+crate::net: impl Node
+crate::net: impl<'a> Plan<'a>
+crate::net: impl<'a> Reading<'a>
+crate::net: pub struct Net
+crate::net: pub struct Net :: pub said: BTreeMap<String, String>
+crate::net: pub type Out = (String, Vec<usize>, Vec<f32>)
+crate::net: unsafe impl Send for Net
+crate::onnx: impl<'a> Fields<'a>
+crate::onnx: pub const MOST_BYTES: usize
+crate::onnx: pub fn read(bytes: &[u8]) -> Result<Graph, String>
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: u32, stop: &Arc<AtomicBool>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub letters: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub reads: &'a[u8]

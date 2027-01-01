@@ -13,8 +13,10 @@ vulkan = []
 
 [dependencies]
 commonty-ai-runtime = { path = "../runtime" }
+commonty-ai-reading = { path = "../reading" }
 
 [dev-dependencies]
+png = "0.18"
 tempfile = "3"
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
