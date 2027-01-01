@@ -180,6 +180,9 @@ impl fmt::Display for RelaySpec {
 pub enum Kind {
     Box,
     Device,
+    /// A TV an owner let in: no device, and served only what its pass names
+    /// (docs/design/tv.md)
+    Tv,
 }
 
 /// What the signed records say a key is: a box (named in the storage
@@ -272,6 +275,8 @@ pub enum Path {
 pub enum Error {
     /// the peer's key is in no signed record, or it refused ours
     Refused(String),
+    /// the peer answered, and does not speak this protocol (an older version)
+    NoProtocol,
     /// no path to the peer
     Unreachable(String),
     /// the connection or the transport has ended
@@ -283,6 +288,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Refused(s) => write!(f, "refused: {s}"),
+            Error::NoProtocol => write!(f, "the peer does not speak this protocol"),
             Error::Unreachable(s) => write!(f, "unreachable: {s}"),
             Error::Closed(s) => write!(f, "closed: {s}"),
             Error::Io(e) => write!(f, "{e}"),
@@ -303,6 +309,7 @@ impl From<Error> for io::Error {
         match e {
             Error::Io(e) => e,
             Error::Refused(s) => io::Error::new(io::ErrorKind::PermissionDenied, s),
+            Error::NoProtocol => io::Error::new(io::ErrorKind::NotConnected, e),
             Error::Unreachable(s) => io::Error::new(io::ErrorKind::NotConnected, s),
             Error::Closed(s) => io::Error::new(io::ErrorKind::ConnectionAborted, s),
         }
@@ -339,6 +346,10 @@ pub trait Connection: Send + Sync {
     fn heard(&self) -> Option<u64> {
         None
     }
+    /// None where there is no line
+    fn line(&self) -> Option<Line> {
+        None
+    }
     fn close(&self, reason: &str);
     /// resolves once the connection has ended, from either side
     fn closed(&self) -> BoxFuture<'_, ()>;
@@ -358,6 +369,23 @@ pub trait Transport: Send + Sync {
     /// None once the transport is closed
     fn accept(&self) -> BoxFuture<'_, Option<Conn>>;
     fn close(&self) -> BoxFuture<'_, ()>;
+}
+
+/// The two protocols whose connections carry datagrams: the private
+/// networks' (commonty_network::ALPN), and a device's way out through its
+/// owner's box (commonty_network::out). On any other they are thrown away as
+/// they come.
+pub const NETWORKS: &[u8] = b"commonty/net/1";
+pub const WAY_OUT: &[u8] = b"commonty/way-out/1";
+
+/// What a connection says of the line it goes over
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// how long the peer's answers take
+    pub answer: std::time::Duration,
+    /// bytes sent so far, and those of them that were lost
+    pub sent: u64,
+    pub lost: u64,
 }
 
 /// The close code a node sends a key it refuses.

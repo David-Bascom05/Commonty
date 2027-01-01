@@ -86,7 +86,7 @@ impl Transport for MemTransport {
                 .cloned()
                 .ok_or_else(|| Error::Unreachable(to.key.to_string()))?;
             if !inbox.alpns.iter().any(|a| a == alpn) {
-                return Err(Error::Refused("no such protocol".into()));
+                return Err(Error::NoProtocol);
             }
             let Some(us) = inbox.trust.check(&self.key).await else {
                 return Err(Error::Refused("the peer's records do not name us".into()));

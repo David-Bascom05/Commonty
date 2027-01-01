@@ -8,10 +8,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+mod alone;
+pub use alone::{alone, Alone, LONGEST};
 mod file;
 #[cfg(any(target_os = "linux", windows, test))]
 mod long;
-pub use file::{FileStore, STRONG_KIB, STRONG_PASSES};
+pub use file::{stretch, FileStore, STRONG_KIB, STRONG_PASSES};
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(target_os = "linux")]
@@ -96,6 +98,15 @@ pub trait KeyStore: Send + Sync {
     fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>;
     /// the secret kept under `name`, if there is one
     fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>>;
+    /// The secret under `name` forgotten, if there is one. A store that keeps
+    /// nothing under the PIN has nothing to do
+    fn delete_key(&self, name: &str) -> Result<()> {
+        check_name(name)
+    }
+    /// What a `put` cut short left goes. No other may be under way
+    fn tidy(&self) -> Result<()> {
+        Ok(())
+    }
     /// The person, here now, before something an unlocked app alone may
     /// not do (revoking, a new way in, handing over, letting programs in):
     /// asked every time. A store whose key wants the PIN is that check
@@ -144,6 +155,42 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     f.write_all(bytes)?;
     f.sync_all()?;
     fs::rename(&tmp, path)?;
+    sync_folder(dir)
+}
+
+/// The file gone from its folder, on the disk when this returns
+pub(crate) fn remove_private(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    }
+    path.parent().map_or(Ok(()), sync_folder)
+}
+
+// a name given or taken away, on the disk; a file system that has no such
+// step is asked for none
+fn sync_folder(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    match fs::File::open(dir)?.sync_all() {
+        Err(e) if !matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported) => return Err(e.into()),
+        _ => {}
+    }
+    let _ = dir;
+    Ok(())
+}
+
+/// The files `write_private` never gave their name
+pub(crate) fn tidy_private(dir: &Path) -> Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in entries {
+        let e = e?;
+        if e.file_name().to_str().is_some_and(|n| n.starts_with('.') && n.ends_with(".new")) {
+            remove_private(&e.path())?;
+        }
+    }
     Ok(())
 }
 

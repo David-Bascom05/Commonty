@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer for the whole computer takes the private networks' service
+     away with the app, for everybody; an update keeps it -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <CustomAction Id="RemoveNetworkService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[INSTALLDIR]commonty-network-setup.exe&quot; remove-all" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveNetworkService" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+    <!-- a fragment is taken in when something in it is asked for -->
+    <ComponentGroup Id="NetworkService" />
+  </Fragment>
+</Wix>

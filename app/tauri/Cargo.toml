@@ -18,12 +18,14 @@ path = "src/main.rs"
 [features]
 # models on this device on the graphics card, through Vulkan (docs/design/ai.md): the Linux packages
 vulkan = ["commonty-app-ai/vulkan"]
+stand-in = ["commonty-app-translate/stand-in", "commonty-translate/stand-in"]
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = ["isolation"] }
 commonty-app-core = { path = "../core" }
 
 [dependencies]
+commonty-shared-take = { path = "../shared/take" }
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 # security keys and passkeys, talked to by the app itself
@@ -32,20 +34,33 @@ commonty-app-authn = { path = "../authn" }
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-files = { path = "../files" }
+# the walk's own spreadsheet (walk_files.rs)
+commonty-sheets = { path = "../../core/sheets" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
+commonty-shared-notify = { path = "../shared/notify" }
 commonty-shared-pdf = { path = "../shared/pdf" }
+commonty-shapes = { path = "../../core/shapes" }
 commonty-pdf = { path = "../../core/pdf" }
+# the search inside the walk's own files (walk_files.rs)
+commonty-words = { path = "../../core/words" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-people = { path = "../people" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
+commonty-app-nas = { path = "../nas" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+# Dictation: settings, history, the library (docs/design/dictation.md)
+commonty-app-dictation = { path = "../dictation" }
+commonty-voice = { path = "../../core/voice" }
+commonty-app-translate = { path = "../translate" }
+commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }
@@ -73,6 +88,7 @@ num-bigint = "0.5"
 # the join code as a QR code, drawn by the window
 qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-app-backup = { path = "../backup" }
 commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-photos-render = { path = "../../core/photos/render" }
@@ -149,6 +165,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Memory",
     "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",
+    # backups: the battery, and whether the network costs by the byte
+    "Win32_System_Power",
+    "Networking_Connectivity",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -181,3 +200,9 @@ rsa = "0.10"
 # a box on the loopback network, for the app's connections
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 ed25519-dalek = "2"
+
+# a computer shows no translator; its walk runs the engine with scripted
+# words (walk_translate.rs), as the emulator's build does (`stand-in`)
+[target.'cfg(not(target_os = "android"))'.dependencies.commonty-translate]
+path = "../../core/translate"
+features = ["stand-in"]

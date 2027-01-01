@@ -11,6 +11,8 @@ rust-version.workspace = true
 home-loss-protection = ["commonty-storage/home-loss-protection"]
 
 [dependencies]
+commonty-nas = { path = "../../nas" }
+commonty-records-store = { path = "../../records/store" }
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
@@ -19,11 +21,15 @@ commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts = { path = "../../accounts/client" }
 # guests' passes at the relay (src/relay_gate.rs)
 commonty-accounts-guests = { path = "../../accounts/guests" }
+# TVs' passes (src/tv.rs)
+commonty-accounts-limited = { path = "../../accounts/limited" }
 # the one transport between boxes and devices (docs/design/transport.md)
 commonty-transport = { path = "../../transport", features = ["relay"] }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../feed" }
+commonty-people = { path = "../../people" }
 commonty-network = { path = "../../network" }
+commonty-compute-core = { path = "../../compute/core" }
 # converting a video for its owner (docs/design/movies.md, Playing)
 commonty-storage-convert = { path = "../convert" }
 hex = "0.4"
@@ -48,6 +54,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+bytes = "1"
+commonty-records = { path = "../../records/core" }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"
 tempfile = "3"

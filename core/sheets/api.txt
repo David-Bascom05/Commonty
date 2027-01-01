@@ -1,0 +1,238 @@
+# commonty-sheets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Order
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Order :: Dmy
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Order :: Mdy
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Order :: Ymd
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Refused(pub &'static str)
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value :: Bool(bool)
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value :: Empty
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value :: Error(Arc<str>)
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value :: Number(f64)
+crate: #[derive(Clone, Debug, PartialEq, Default)] pub enum Value :: Text(Arc<str>)
+crate: impl std::error::Error for Refused
+crate: impl std::fmt::Display for Refused
+crate: pub fn sum(bytes: &[u8]) -> u32
+crate: pub use book::
+crate: pub use charts::
+crate: pub use filter::
+crate: pub use find::Seek
+crate: pub use formula::Area
+crate: pub use made::empty
+crate: pub use merge::Merge
+crate: pub use shift::Lines
+crate: pub use size::Size
+crate: pub use styles::
+crate: pub use tabs::Tab
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub at: Option<(usize, u32, u32)>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub cells: Vec<Shown>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub file: Option<Vec<u8>>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub kept: usize
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub redo: bool
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub stale: usize
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub styles: Vec<Made>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub undo: bool
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub unsaved: bool
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub column: u32
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub kept: bool
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub row: u32
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub sheet: usize
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub stale: bool
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub style: u32
+crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub value: Value
+crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said
+crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub fixed: Option<Refused>
+crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub style: u32
+crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub text: String
+crate::book: impl Book
+crate::book: impl Book :: pub fn copy(&mut self, sheet: usize, area: Area, cut: bool) -> Result<(), Refused>
+crate::book: impl Book :: pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>, borders: Option<Borders>, now: f64) -> Result<Changed, Refused>
+crate::book: impl Book :: pub fn fill(&mut self, sheet: usize, a: Area, across: bool, now: f64) -> Result<Changed, Refused>
+crate::book: impl Book :: pub fn formula(&self, sheet: usize, row: u32, column: u32) -> Option<String>
+crate::book: impl Book :: pub fn kept(&mut self, mark: u64)
+crate::book: impl Book :: pub fn mark(&self) -> u64
+crate::book: impl Book :: pub fn open(bytes: Vec<u8>) -> Result<Book, Refused>
+crate::book: impl Book :: pub fn paste(&mut self, sheet: usize, to: Area, now: f64) -> Result<Changed, Refused>
+crate::book: impl Book :: pub fn redo(&mut self) -> Changed
+crate::book: impl Book :: pub fn said(&self, sheet: usize, row: u32, column: u32, order: Order, now: f64) -> Said
+crate::book: impl Book :: pub fn set(&mut self, sheet: usize, cells: &[(u32, u32, String)], order: Order, now: f64) -> Result<Changed, Refused>
+crate::book: impl Book :: pub fn sheet(&self, name: &str) -> Option<usize>
+crate::book: impl Book :: pub fn sheet_name(&self, sheet: usize) -> &str
+crate::book: impl Book :: pub fn shown(&self) -> Changed
+crate::book: impl Book :: pub fn undo(&mut self) -> Changed
+crate::book: impl Book :: pub fn unsaved(&self) -> bool
+crate::book: impl Book :: pub fn value(&self, sheet: usize, row: u32, column: u32) -> Value
+crate::book: impl Column
+crate::book: impl Formula
+crate::book: impl Sheet
+crate::book: pub struct Book
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place :: pub from: Corner
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Place :: pub to: Corner
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Areas
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Bars
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Columns
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dots
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lines
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pie
+crate::charts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Ring
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Add { area: Area, kind: Kind, place: Place }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Delete { chart: String }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Kind { chart: String, kind: Kind }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Put { chart: String, place: Place }
+crate::charts: #[derive(Clone, Debug, PartialEq)] pub enum Chart :: Title { chart: String, text: String }
+crate::charts: impl Book
+crate::charts: impl Book :: pub fn chart(&mut self, sheet: usize, what: &Chart, now: f64) -> Result<(Changed, Option<String>), Refused>
+crate::charts: impl Files<'_>
+crate::charts: impl Place
+crate::charts: pub type Corner = (u32, f64, u32, f64)
+crate::eval: impl Eval<'_>
+crate::eval: impl Many
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub blank: bool
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub texts: Vec<String>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub area: Area
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub column: Option<u32>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub hidden: Vec<(u32, u32)>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub keep: Option<Keep>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub sheet: usize
+crate::filter: impl Book
+crate::filter: impl Book :: pub fn filter(&mut self, f: &Filter, now: f64) -> Result<Changed, Refused>
+crate::filter: impl Book :: pub fn to_filter(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused>
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub case: bool
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub what: String
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Seek :: pub whole: bool
+crate::find: impl Book
+crate::find: impl Book :: pub fn find(&self, sheet: usize, seek: &Seek, order: Order, now: f64) -> Result<(Vec<(u32, u32)>, bool), Refused>
+crate::find: impl Book :: pub fn replace(&mut self, sheet: usize, cells: &[(u32, u32)], seek: &Seek, with: &str, order: Order, now: f64) -> Result<(Changed, usize, usize), Refused>
+crate::find: impl Sought
+crate::follow: impl Move
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub bottom: u32
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub left: u32
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub right: u32
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub top: u32
+crate::formula: impl Area
+crate::formula: impl Area :: pub fn holds(&self, r: u32, c: u32) -> bool
+crate::formula: impl Coord
+crate::formula: impl Expr
+crate::formula: impl Reader<'_>
+crate::formula: impl Ref
+crate::functions: impl Eval<'_>
+crate::functions: impl Wants
+crate::graph: impl Around<'_>
+crate::graph: impl Graph
+crate::graph: impl Lines
+crate::load: impl Column
+crate::made: pub fn empty() -> Result<Vec<u8>, Refused>
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Apart
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Center
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: One
+crate::merge: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Merge :: Rows
+crate::merge: impl Book
+crate::merge: impl Book :: pub fn freeze(&mut self, sheet: usize, rows: u32, columns: u32, now: f64) -> Result<Changed, Refused>
+crate::merge: impl Book :: pub fn merge(&mut self, sheet: usize, a: Area, how: Merge, now: f64) -> Result<(Changed, usize), Refused>
+crate::note: impl Book
+crate::note: impl Book :: pub fn note(&mut self, sheet: usize, row: u32, column: u32, words: &str, now: f64) -> Result<Changed, Refused>
+crate::package: impl Package
+crate::save: impl Book
+crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>
+crate::series: impl Began
+crate::series: impl Book
+crate::series: impl Book :: pub fn series(&mut self, sheet: usize, from: Area, to: Option<Area>, other: bool, now: f64) -> Result<(Changed, Area), Refused>
+crate::series: impl Goes
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub at: u32
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub columns: bool
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub count: u32
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub gone: bool
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub sheet: usize
+crate::shift: impl Book
+crate::shift: impl Book :: pub fn lines(&mut self, by: Lines, now: f64) -> Result<Changed, Refused>
+crate::shift: impl Lines
+crate::shift: impl Mover<'_>
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub columns: bool
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub hidden: Option<bool>
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub sheet: usize
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub sizes: Vec<(u32, u32, Option<f64>)>
+crate::size: impl Book
+crate::size: impl Book :: pub fn size(&mut self, by: &Size, now: f64) -> Result<Changed, Refused>
+crate::sort: impl Book
+crate::sort: impl Book :: pub fn sort(&mut self, sheet: usize, a: Area, column: u32, down: bool, now: f64) -> Result<Changed, Refused>
+crate::sort: impl Book :: pub fn to_sort(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused>
+crate::sort: impl By
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub across: Option<Option<Across>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub bold: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub colour: Option<Option<Colour>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub edges: Edges
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub format: Option<u32>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub ground: Option<Option<Colour>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub italic: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub size: Option<u16>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub under: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Center
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Left
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Right
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: All
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Bottom
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Left
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: None
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Outside
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Right
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Thick
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Borders :: Top
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Date
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Dollars
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Euros
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Fewer
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: General
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: More
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Number
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Percent
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Pounds
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Text
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Time
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Line
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Line :: Medium
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Line :: Thin
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub code: Option<String>
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub like: u32
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub look: Look
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub style: u32
+crate::styles: impl Across
+crate::styles: impl Across :: pub fn name(self) -> &'static str
+crate::styles: impl Borders
+crate::styles: impl Look
+crate::styles: impl Styles
+crate::styles: impl<'a> List<'a>
+crate::styles: pub type Colour = [u8; 3]
+crate::styles: pub type Edges = [Option<Option<Line>>; 4]
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Add { after: usize }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Delete { sheet: usize }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Move { sheet: usize, to: Option<usize> }
+crate::tabs: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tab :: Rename { sheet: usize, name: String }
+crate::tabs: impl Book
+crate::tabs: impl Book :: pub fn tab(&mut self, what: &Tab, now: f64) -> Result<Changed, Refused>
+crate::tabs: impl Held
+crate::tabs: impl Renames<'_>
+crate::tabs: impl Tabs<'_>
+crate::tree: impl<'a> Node<'a>
+crate::work: impl Book
+crate::work: impl Run
+crate::xml: impl<'a> Tag<'a>
+crate::xml: impl<'a> Tags<'a>

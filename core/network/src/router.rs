@@ -13,25 +13,34 @@ use crate::rules::{self, Network};
 use bytes::{Bytes, BytesMut};
 use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, SendHalf, Transport};
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Semaphore, OwnedSemaphorePermit};
 
-pub const ALPN: &[u8] = b"commonty/net/1";
+pub const ALPN: &[u8] = commonty_transport::NETWORKS;
 
 /// The `owner` of a peer let in only because a network carries it: a node
 /// that serves other protocols takes nothing else from it (`only_network`).
 pub const NET_ONLY: &str = "commonty/net only";
 
 /// Whether a connection must be refused: a peer let in only for the
-/// networks, on any protocol but theirs.
+/// networks, on any protocol but theirs and an owner's way out, which asks
+/// for itself whose key it is (a device that is locked goes on using it).
 pub fn only_network(peer: &Peer, alpn: &[u8]) -> bool {
-    peer.owner == NET_ONLY && alpn != ALPN
+    peer.owner == NET_ONLY && alpn != ALPN && alpn != crate::out::link::ALPN
 }
 
-const QUEUE: usize = 512;
+// packets on their way to all peers, at most
+const QUEUE: usize = 2048;
+// packets waiting for one local node
+const PORT: usize = 512;
+// and to one peer: a connection of our own stack sends its whole window
+// (userspace, WINDOW) at once, and what finds no room here is lost
+const LINK: usize = 256;
 // packets held for a peer while it is dialed
 const PENDING: usize = 64;
 const DIAL: Duration = Duration::from_secs(15);
@@ -40,6 +49,8 @@ const PER_PEER: usize = 2;
 const READERS: usize = 64;
 const READERS_PER_CONNECTION: usize = 2;
 const LOCAL_PORTS: usize = 64;
+// questions for names asked elsewhere at once: past that one is lost, and asked again
+const ASKED: usize = 64;
 const FRAME_TIME: Duration = Duration::from_secs(30);
 
 /// a node with no port here is asked to wake at most once in this long
@@ -49,6 +60,10 @@ pub const WAKE_EVERY: Duration = Duration::from_secs(5);
 /// and no port is attached for it (an asleep game server: games.md, Where
 /// they run). Called on the packet's path: it must not block.
 pub type Wake = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Asks another server a question for a name that is not ours; None: nobody
+/// answered. Not cut short here, so it gives up by itself.
+pub type Elsewhere = Arc<dyn Fn(Bytes) -> Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send>> + Send + Sync>;
 
 #[derive(Default)]
 struct View {
@@ -97,6 +112,8 @@ pub struct Router {
     readers: Arc<Semaphore>,
     wake: RwLock<Option<Wake>>,
     woken: Mutex<HashMap<String, std::time::Instant>>,
+    elsewhere: RwLock<Option<Elsewhere>>,
+    asked: Arc<Semaphore>,
     /// packets refused (by rule, by address or as unknown), for tests and logs
     pub refused: std::sync::atomic::AtomicU64,
     /// connections closed because their key carries no node ours may reach
@@ -132,6 +149,8 @@ impl Router {
             readers: Arc::new(Semaphore::new(READERS)),
             wake: RwLock::new(None),
             woken: Mutex::new(HashMap::new()),
+            elsewhere: RwLock::new(None),
+            asked: Arc::new(Semaphore::new(ASKED)),
             refused: Default::default(),
             not_on_network: Default::default(),
             said_not_on_network: Mutex::new(None),
@@ -191,10 +210,17 @@ impl Router {
     }
 
     /// What the records make of a key, for the transport's trust: a peer
-    /// only while it carries a node one of ours may reach.
+    /// only while it carries a node one of ours may reach, or is the own key of
+    /// a device whose network key does (packets come from that one alone).
     pub fn knows(&self, key: &NodeKey) -> Option<Peer> {
         let v = self.view();
-        rules::peers(&v.nets, &self.me, key).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: NET_ONLY.to_string() })
+        (rules::peers(&v.nets, &self.me, key) || rules::device_peers(&v.nets, &self.me, key)).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: NET_ONLY.to_string() })
+    }
+
+    /// Whether a key is the own key of a device that may reach a node here,
+    /// never a network key: who may ask what is not a packet
+    pub fn device(&self, key: &NodeKey) -> bool {
+        rules::device_peers(&self.view().nets, &self.me, key)
     }
 
     /// The port of a node this key carries, replacing any it had.
@@ -205,7 +231,7 @@ impl Router {
         let mut locals = self.locals.lock().unwrap_or_else(|e| e.into_inner());
         let key = (net.tag(), node.to_string());
         if locals.len() >= LOCAL_PORTS && !locals.contains_key(&key) { return None; }
-        let (tx, rx) = mpsc::channel(QUEUE);
+        let (tx, rx) = mpsc::channel(PORT);
         locals.insert(key, tx);
         Some(Port { net: *net, node: node.to_string(), rx })
     }
@@ -220,6 +246,37 @@ impl Router {
     /// has no port for (`Wake`); the packet itself is dropped as before.
     pub fn set_wake(&self, wake: Wake) {
         *self.wake.write().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+    }
+
+    /// Where the system asks this node's name server for every name: who
+    /// knows those that are neither under `.internal` nor a private address's. Without it they are refused.
+    pub fn set_elsewhere(&self, to: Elsewhere) {
+        *self.elsewhere.write().unwrap_or_else(|e| e.into_inner()) = Some(to);
+    }
+
+    // whether `q`, from the local node `node` at `from`, is another server's
+    // to answer; the answer comes from `dst`, where it was asked
+    fn asks_elsewhere(self: &Arc<Self>, tag: Tag, node: &str, q: &[u8], (dst, from): (IpAddr, (IpAddr, u16))) -> bool {
+        if !dns::is_elsewhere(q) {
+            return false;
+        }
+        let Some(to) = self.elsewhere.read().unwrap_or_else(|e| e.into_inner()).clone() else { return false };
+        let Ok(permit) = self.asked.clone().try_acquire_owned() else {
+            self.refuse();
+            return true;
+        };
+        let (me, node, q) = (self.clone(), node.to_string(), Bytes::copy_from_slice(q));
+        tokio::spawn(async move {
+            let _permit = permit;
+            let a = to(q.clone()).await;
+            // the networks as they are now, all of them
+            let v = me.view();
+            let own = |a: IpAddr| v.nets.iter().any(|n| n.id.contains(a) && (a.is_ipv6() || n.nodes.iter().any(|x| x.v4.is_some())));
+            if let Some(r) = dns::from_elsewhere(&q, a, &own).and_then(|a| packet::make_udp(dst, 53, from.0, from.1, &a)) {
+                me.deliver(&tag, &node, r.into());
+            }
+        });
+        true
     }
 
     fn deliver(&self, tag: &Tag, node: &str, p: Bytes) {
@@ -277,6 +334,9 @@ impl Router {
         if dst == IpAddr::V6(n.id.dns6()) || dst == IpAddr::V4(n.id.dns4()) {
             if n.nodes[a].has(src) {
                 if let Some((sport, 53, q)) = packet::udp(&p) {
+                    if self.asks_elsewhere(tag, node, q, (dst, (src, sport))) {
+                        return;
+                    }
                     let names = v.names.get(&(tag, node.to_string())).cloned().unwrap_or_default();
                     if let Some(r) = dns::answer(&names, q).and_then(|a| packet::make_udp(dst, 53, src, sport, &a)) {
                         self.deliver(&tag, node, r.into());
@@ -382,7 +442,7 @@ impl Router {
             self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
             conn.close("network connection budget exhausted"); self.refuse(); return;
         };
-        let (out, queue) = mpsc::channel(PENDING);
+        let (out, queue) = mpsc::channel(LINK);
         let link = Arc::new(Link { conn: conn.clone(), out, _permit: connection_permit });
         {
             let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
@@ -574,7 +634,7 @@ mod tests {
             routers.push(r);
         }
         let net = Network::new(NetId::of("member", &[10;32]), Kind::Member, "alice", (1..=2).map(|k| Entry {
-            name: format!("node{k}"), owner: "alice".into(), carrier: NodeKey([k;32]), role: Role::Full, hosted: false,
+            name: format!("node{k}"), owner: "alice".into(), carrier: NodeKey([k;32]), device: None, role: Role::Full, hosted: false,
         }).collect());
         for r in &routers { r.set(vec![net.clone()]); }
         let conn = routers[0].transport.dial(&NodeAddr::new(routers[1].key()), ALPN).await.unwrap();
@@ -589,6 +649,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_whole_window_sent_at_once_finds_room() {
+        let (router, _peer, conn, remote) = connected_pair().await;
+        let key = remote.key();
+        router.take(conn);
+        let peer = if key == router.key() { NodeKey([2; 32]) } else { key };
+        // no yielding: nothing is written meanwhile
+        for _ in 0..crate::userspace::WINDOW.div_ceil(packet::MTU - 60) {
+            router.to_peer(peer, vec![0; packet::MTU + 8].into());
+        }
+        assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    // a system that asks one server for every name (Android's VPN)
+    #[tokio::test]
+    async fn names_that_are_not_ours_are_asked_elsewhere_and_ours_never() {
+        let (router, _peer, _conn, _remote) = connected_pair().await;
+        let net = NetId::of("member", &[10; 32]);
+        let me = router.view().nets[0].nodes.iter().find(|n| n.carrier == router.key()).unwrap().clone();
+        let mut port = router.attach(&net, &me.key()).unwrap();
+        let ask = |name: &str, nth: u8| {
+            let mut q = vec![7, nth, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+            for l in name.split('.') {
+                q.push(l.len() as u8);
+                q.extend(l.as_bytes());
+            }
+            q.extend([0, 0, 1, 0, 1]);
+            router.send(&net, &me.key(), packet::make_udp(me.v6.into(), 4000 + nth as u16, net.dns6().into(), 53, &q).unwrap().into());
+        };
+        let mut said = async || {
+            let p = tokio::time::timeout(Duration::from_secs(5), port.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(packet::addrs(&p), Some((net.dns6().into(), me.v6.into())));
+            let (53, to, a) = packet::udp(&p).unwrap() else { panic!("not from the name server") };
+            assert_eq!((a[0], to), (7, 4000 + a[1] as u16));
+            (a[1], a[3] & 15, a.len())
+        };
+        // nobody was named: refused, as wherever the system asks us for ours alone
+        ask("site.test", 1);
+        assert_eq!(said().await.1, 5);
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let h = heard.clone();
+        router.set_elsewhere(Arc::new(move |q| {
+            h.lock().unwrap().push(q[1]);
+            Box::pin(async move {
+                // longer than a packet of the network's, and one without an answer
+                (q[1] != 3).then(|| [&[0, 0, 0x81, 0x80][..], &q[4..], &[0; 3000]].concat())
+            })
+        }));
+        ask("site.test", 2);
+        assert!(matches!(said().await, (2, 0, 3000..)));
+        ask("site.test", 3);
+        assert_eq!(said().await.1, 2, "failed, which is said at once");
+        for (name, nth, code) in [("node1.internal", 4, 0), ("nobody.internal", 5, 3), ("internal", 6, 3)] {
+            ask(name, nth);
+            let (n, c, _) = said().await;
+            assert_eq!((n, c), (nth, code), "{name}");
+        }
+        assert_eq!(*heard.lock().unwrap(), [2, 3]);
+        until(|| router.asked.available_permits() == ASKED).await;
+    }
+
+    #[tokio::test]
+    async fn a_strangers_name_leads_to_no_node_of_ours() {
+        let (router, _peer, _conn, _remote) = connected_pair().await;
+        let net = router.view().nets[0].clone();
+        let me = net.nodes.iter().find(|n| n.carrier == router.key()).unwrap().clone();
+        let other = net.nodes.iter().find(|n| n.carrier != router.key()).unwrap().v6;
+        let mut port = router.attach(&net.id, &me.key()).unwrap();
+        for (a, code) in [("2606:2800::14".parse().unwrap(), 0), (other, 5)] {
+            router.set_elsewhere(Arc::new(move |q| {
+                let a = [&[0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0][..], &q[12..], &[0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 1, 0, 16], &a.octets()].concat();
+                Box::pin(async move { Some(a) })
+            }));
+            let q = [&[7, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], b"\x04shop\x04test\0\0\x1c\0\x01"].concat();
+            router.send(&net.id, &me.key(), packet::make_udp(me.v6.into(), 4000, net.id.dns6().into(), 53, &q).unwrap().into());
+            let p = tokio::time::timeout(Duration::from_secs(5), port.rx.recv()).await.unwrap().unwrap();
+            assert_eq!(packet::udp(&p).unwrap().2[3] & 15, code, "{a}");
+        }
+    }
+
+    #[tokio::test]
+    async fn questions_nobody_answers_are_only_so_many() {
+        let (router, _peer, _conn, _remote) = connected_pair().await;
+        router.set_elsewhere(Arc::new(|_| Box::pin(std::future::pending())));
+        let q = [&[7, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], b"\x04test\0\0\x01\0\x01"].concat();
+        let at = IpAddr::from([100, 64, 0, 1]);
+        for _ in 0..ASKED + 10 {
+            assert!(router.asks_elsewhere([0; 8], "node1.alice", &q, (at, (at, 1))));
+        }
+        assert_eq!(router.asked.available_permits(), 0);
+        assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 10);
+    }
+
+    #[tokio::test]
     async fn stream_writer_is_fifo_and_queue_reservations_are_bounded() {
         let (router, _peer, conn, remote) = connected_pair().await;
         router.take(conn);
@@ -597,15 +751,15 @@ mod tests {
         let peer_key = NodeKey([2;32]);
         // No yielding: the real writer cannot consume anything yet. Excess
         // packets must be rejected synchronously, without creating tasks.
-        for i in 0..PENDING + 100 {
+        for i in 0..LINK + 100 {
             let mut f = vec![0; packet::MTU + 8];
             f[..8].copy_from_slice(&(i as u64).to_be_bytes());
             router.to_peer(peer_key, f.into());
         }
-        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        assert_eq!(router.packets.available_permits(), QUEUE - LINK);
         assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 100);
         let mut incoming = remote.accept().await.unwrap();
-        for i in 0..PENDING {
+        for i in 0..LINK {
             let n = incoming.recv.read_u16().await.unwrap() as usize;
             let mut data = vec![0; n];
             incoming.recv.read_exact(&mut data).await.unwrap();
@@ -613,8 +767,8 @@ mod tests {
         }
         until(|| router.packets.available_permits() == QUEUE).await;
         // Queue a fresh batch and cancel before the writer can consume it.
-        for _ in 0..PENDING { router.to_peer(peer_key, vec![0; packet::MTU + 8].into()); }
-        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        for _ in 0..LINK { router.to_peer(peer_key, vec![0; packet::MTU + 8].into()); }
+        assert_eq!(router.packets.available_permits(), QUEUE - LINK);
         router.shutdown();
         until(|| router.packets.available_permits() == QUEUE && router.connections.available_permits() == CONNECTIONS).await;
     }

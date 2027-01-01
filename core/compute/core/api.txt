@@ -12,12 +12,15 @@ crate::egress: pub const MINING_PORTS: [u16; 9]
 crate::egress: pub const V4_PRIVATE: [([u8; 4], u8); 15]
 crate::egress: pub const V6_PRIVATE: [([u16; 2], u8); 8]
 crate::egress: pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String
+crate::egress: pub fn names_update(table: &str, names: &[IpAddr]) -> String
 crate::egress: pub fn nft(table: &str, uids: (u32, u32)) -> String
+crate::egress: pub fn nft_way_out(table: &str, uid: u32) -> String
 crate::egress: pub fn on_link(routes4: &str, routes6: &str) -> Result<(Vec<String>, Vec<String>), String>
 crate::egress: pub fn public(a: IpAddr) -> bool
 crate::egress: pub fn public_v4(a: Ipv4Addr) -> bool
 crate::egress: pub fn public_v6(a: Ipv6Addr) -> bool
 crate::egress: pub fn verdict(to: IpAddr, port: u16, mining: bool) -> Verdict
+crate::egress: pub fn whole_home(net: &str) -> String
 crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice
 crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice :: Any
 crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice :: MineOnly

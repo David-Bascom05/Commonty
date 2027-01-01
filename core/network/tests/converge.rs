@@ -23,7 +23,7 @@ use commonty_storage::account::{Account, Member};
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::mem::Hub as Switch;
 use commonty_transport::{Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRng, TestRunner};
 use serde_json::json;
@@ -61,7 +61,7 @@ fn first_chain(keys: &Keys, device: &SigningKey) -> Account {
 // The fleet's history: who the records' sources are, and what each says, in
 // its own order
 // (source, step) as they were made
-const MADE: [(usize, usize); 10] = [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (2, 1), (4, 0), (4, 1), (5, 0), (6, 0)];
+const MADE: [(usize, usize); 12] = [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (2, 1), (4, 0), (4, 1), (5, 0), (6, 0), (7, 0), (7, 1)];
 
 struct History {
     signers: Signers,
@@ -124,6 +124,11 @@ impl History {
         };
         let invites = kept::Invites { thing: thing.clone(), version: 1, managers: vec![], invited: vec![hex::encode(public(&bob))] };
 
+        // alice's laptop says it knows network keys, then which it has
+        let net_key = |own: Option<&SigningKey>, number| {
+            commonty_network::netkey::sign(a, public(&alice_laptop), |m| alice_laptop.sign(m).to_bytes(), own, number).encode()
+        };
+
         History {
             signers: Signers { owner: fleet, admins, names: public(&names), controller: public(&controller) },
             sources: vec![
@@ -134,6 +139,7 @@ impl History {
                 ("controller", vec![vec![place("db", "computer", 50, "")], vec![place("craft", "game-server", 51, &thing)]]),
                 ("alice's invite list", vec![vec![kept::sign_invites(&alice_laptop, &invites).encode()]]),
                 ("guests ledger", vec![vec![kept::sign_guests(&names, &Ledger::of(1, &Guests::default())).encode()]]),
+                ("alice's network key", vec![vec![net_key(None, now())], vec![net_key(Some(&key(121)), now() + 1)]]),
             ],
         }
     }
@@ -245,6 +251,7 @@ fn name(r: &[u8]) -> String {
         Some(Rec::Guests { .. }) => "guests".into(),
         Some(Rec::Invites { .. }) => "invites".into(),
         Some(Rec::Placement(_)) => "placement".into(),
+        Some(Rec::NetKey { .. }) => "network key".into(),
         None => "junk".into(),
     }
 }
@@ -305,7 +312,7 @@ fn a_chain_under_a_replaced_key_waits_for_the_log() {
     let h = History::new();
     let order = told_as(
         &h,
-        &[("users log", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("users log", false, true), ("alice's chain", false, true), ("acme's access record", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("guests ledger", false, true)],
+        &[("users log", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("users log", false, true), ("alice's chain", false, true), ("acme's access record", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("alice's network key", false, true), ("alice's network key", false, true), ("guests ledger", false, true)],
     );
     check(&h, &h.truth(), &order).unwrap();
 }
@@ -315,7 +322,7 @@ fn a_chain_under_a_replaced_key_waits_for_the_log() {
 #[test]
 fn an_access_page_before_its_log_waits_for_it() {
     let h = History::new();
-    let order = told_as(&h, &[("acme's access record", false, true), ("users log", false, true), ("users log", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("guests ledger", false, true)]);
+    let order = told_as(&h, &[("acme's access record", false, true), ("users log", false, true), ("users log", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("alice's network key", false, true), ("alice's network key", false, true), ("guests ledger", false, true)]);
     check(&h, &h.truth(), &order).unwrap();
 }
 
@@ -324,7 +331,15 @@ fn an_access_page_before_its_log_waits_for_it() {
 #[test]
 fn an_invite_list_before_its_signers_chain_waits_for_it() {
     let h = History::new();
-    let order = told_as(&h, &[("users log", false, true), ("users log", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("guests ledger", false, true)]);
+    let order = told_as(&h, &[("users log", false, true), ("users log", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("alice's network key", false, true), ("alice's network key", false, true), ("guests ledger", false, true)]);
+    check(&h, &h.truth(), &order).unwrap();
+}
+
+// a network key before its device's chain, and an older one after a newer
+#[test]
+fn a_network_key_before_its_devices_chain_waits_for_it() {
+    let h = History::new();
+    let order = told_as(&h, &[("alice's network key", false, true), ("alice's network key", false, true), ("users log", false, true), ("users log", false, true), ("alice's chain", true, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("guests ledger", false, true)]);
     check(&h, &h.truth(), &order).unwrap();
 }
 

@@ -72,11 +72,12 @@ pub fn shown(place: Place, ask: &Value, mut answer: Value) -> Value {
 }
 
 /// The asker's place at the game server this box carries as `node`, if
-/// the router's records have the asker's device on that server's network
+/// the router's records have the asker's device on that server's network.
+/// The device's own key: a network key is nobody here
 pub fn place_of(keeper: &Keeper, router: &Router, peer: &NodeKey, node: &str, now: u64) -> Place {
     let me = router.key();
     let on = router.networks().iter().filter(|n| n.kind == Kind::Game).any(|n| {
-        n.nodes.iter().any(|s| s.hosted && s.carrier == me && s.key() == node) && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.carrier != me)
+        n.nodes.iter().any(|s| s.hosted && s.carrier == me && s.key() == node) && n.nodes.iter().any(|d| d.device == Some(*peer) && *peer != me)
     });
     if !on {
         return Place::Nobody;

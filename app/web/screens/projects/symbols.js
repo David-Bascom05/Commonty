@@ -19,14 +19,18 @@ export const initials = (name) => (name ?? "?").split(/\s+/u).map((w) => w[0]).j
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function shortDate(d) {
   const [y, m, day] = d.split("-").map(Number);
-  const thisYear = new Date().getUTCFullYear();
-  return `${day} ${MONTHS[m - 1]}${y !== thisYear ? ` ${y}` : ""}`;
+  // the year only where the day could be another year's: over half a year away
+  const far = Math.abs(Date.UTC(y, m - 1, day) - Date.now()) > 183 * 864e5;
+  return `${day} ${MONTHS[m - 1]}${far ? ` ${y}` : ""}`;
 }
 // the person's own day, as core writes one; `days` from now
 export function dayFrom(days, now = new Date()) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
+
+// the Monday of this week: a first cycle that starts there is under way at once
+export const thisMonday = (now = new Date()) => dayFrom(-((now.getDay() + 6) % 7), now);
 
 // ---- the marks ----
 
@@ -63,7 +67,7 @@ function days(now) {
 
 // ---- the properties ----
 // `key`: its field; `hot`: the key that opens it; `mark(m, v)`, `word(m, v)`:
-// how a value looks and what it says ("" for none; `short`: beside the mark); `items(m, r)`: its list
+// how a value looks and what it says ("" for none; `short`: beside the mark; `few`: in a row); `items(m, r)`: its list
 export const SYMBOLS = {
   Status: { key: "status", hot: "S", mark: (m, v) => markOfStatus(m, statusOf(m, v)), word: (m, v) => statusOf(m, v)?.name ?? "",
     items: (m) => m.statuses.map((s) => ({ value: s.id, label: s.name, mark: () => markOfStatus(m, s) })) },
@@ -77,7 +81,7 @@ export const SYMBOLS = {
     items: (m) => [{ value: null, label: "No project", icon: "minus" }, ...m.projects.map((p) => ({ value: p.id, label: p.name, icon: projectIcon(p) }))] },
   Milestone: { key: "milestone", mark: () => icon("milestone", 16), word: (m, v) => nameIn(m?.milestones, v),
     items: (m, r) => [{ value: null, label: "No milestone", icon: "minus" }, ...m.milestones.filter((x) => x.project === r?.project).map((x) => ({ value: x.id, label: x.name, icon: "milestone", hint: x.date ? shortDate(x.date) : undefined }))] },
-  Cycle: { key: "cycle", mark: () => icon("cycle", 16), word: (m, v) => { const c = m?.cycles.find((x) => x.id === v); return c ? `Cycle ${c.number}` : ""; },
+  Cycle: { key: "cycle", mark: () => icon("cycle", 16), word: (m, v) => { const c = m?.cycles.find((x) => x.id === v); return c ? `Cycle ${c.number}` : ""; }, few: (m, v) => String(m.cycles.find((x) => x.id === v).number),
     items: (m) => [{ value: null, label: "No cycle", icon: "minus" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number}`, icon: "cycle", hint: c.start && c.end ? `${shortDate(c.start)} to ${shortDate(c.end)}` : undefined }))] },
   Estimate: { key: "estimate", hot: "E", mark: () => icon("estimate", 16), word: (m, v) => (v === null || v === undefined ? "" : m?.scale.find((s) => s.value === v)?.word ?? String(v)),
     items: (m) => [{ value: null, label: "No estimate", icon: "minus" }, ...m.scale.map((s) => ({ value: s.value, label: s.word, icon: "estimate" }))] },
@@ -100,7 +104,7 @@ export const PROJECT_SYMBOLS = {
   Lead: { key: "lead", mark: (m, v) => (v ? face(personIn(m, v)) : icon("nobody", 20)), word: (m, v) => (v ? personIn(m, v) : ""),
     items: (m, p) => [{ value: null, label: "No lead", icon: "nobody" }, ...people(m, p)] },
   Members: { key: "members", many: true, mark: (m, v) => (v?.length ? el("span", { className: "pj-marks" }, ...v.slice(0, 4).map((a) => face(personIn(m, a)))) : icon("team", 16)),
-    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => `${v.length} member${v.length === 1 ? "" : "s"}`, items: people },
+    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => (v.length > 4 ? `+${v.length - 4}` : ""), items: people },
   Start: { key: "start", ...dated("Start"), items: (m, p) => [{ value: null, label: "No start", icon: "minus" }, ...days(p.start)] },
   Target: { key: "target", ...dated("Target"), items: (m, p) => [{ value: null, label: "No target", icon: "minus" }, ...days(p.target)] },
 };
@@ -108,7 +112,8 @@ export const PROJECT_SYMBOLS = {
 export const itemsOf = (p, m, r) => digits(p.items(m, r));
 
 // The symbol of one property. `words`: "set" says a value beside the mark,
-// "always" the property's name where there is none, "" nothing. `still`: shown,
+// "few" the least that says it, "always" the property's name where there is
+// none, "" nothing. `still`: shown,
 // not pressed. `of`: what several issues have ({ value }, or { values } where
 // they differ, or labels some have). Its name and its tooltip say all of it,
 // whatever is seen
@@ -128,7 +133,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.ariaLabel = `${name}: ${word || "none"}`;
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
-  else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: p.short?.(m, value) ?? word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
+  else b.replaceChildren(p.mark(m, value), ...(words && word ? [(words === "few" ? p.few : p.short)?.(m, value) ?? word].filter(Boolean).map((text) => el("span", { className: "w", text })) : words === "always" ? [el("span", { className: "w", text: name })] : []));
 }
 
 // up to three that look different: a day's is a calendar, whichever day

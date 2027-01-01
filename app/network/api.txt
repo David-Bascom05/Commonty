@@ -1,0 +1,228 @@
+# commonty-app-network: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod door
+crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod given
+crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod own
+crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod service
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub allowed: fn() -> bool
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub ask: fn() -> bool
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub names: fn(&[u8]) -> Option<Vec<u8>>
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub serve: fn(&Path, &Path, &str) -> Result<(), String>
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub service: bool
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub start: fn(&str) -> Option<i32>
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub stop: fn()
+crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
+crate: #[cfg(target_os = "linux")] pub mod limits
+crate: #[cfg(target_os = "linux")] pub mod notice
+crate: #[cfg(target_os = "linux")] pub mod signin
+crate: #[cfg(target_os = "linux")] pub mod way_out
+crate: #[cfg(target_os = "linux")] pub use system::helper
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
+crate: #[derive(Debug)] pub enum Joined
+crate: #[derive(Debug)] pub enum Joined :: InApp
+crate: #[derive(Debug)] pub enum Joined :: System(String, Held)
+crate: #[derive(Debug, Default)] pub struct Held(Option<tokio::task::AbortHandle>)
+crate: #[derive(Default)] pub struct Joins
+crate: impl Bound
+crate: impl Drop for Held
+crate: impl Held
+crate: impl Joins
+crate: impl Joins :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate: impl Joins :: pub fn forward_at(&self, name: &str, port: u16, local: Option<u16>) -> Result<Forward, String>
+crate: impl Joins :: pub fn in_app_only(&self, only: bool)
+crate: impl Joins :: pub fn keep(&self, router: Arc<Router>) -> impl std::future::Future<Output = ()> + Send + 'static
+crate: impl Joins :: pub fn leave(&self)
+crate: impl Joins :: pub fn made_by_others() -> Joins
+crate: impl Joins :: pub fn open(&self, dir: &Path)
+crate: impl Joins :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
+crate: impl Joins :: pub fn set_system(&self, on: bool) -> Result<(), String>
+crate: impl Joins :: pub fn settings(&self) -> Settings
+crate: impl Joins :: pub fn status(&self, router: Option<&Arc<Router>>) -> Value
+crate: impl Joins :: pub fn unforward(&self, local: u16) -> Result<(), String>
+crate: impl Ports
+crate: impl Settings
+crate: impl Settings :: pub fn read(dir: &Path) -> std::io::Result<Settings>
+crate: pub const MOST_FORWARDS: usize
+crate: pub const SETTINGS_FILE: &str
+crate: pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>)
+crate: pub fn forward_name_ok(n: &str) -> bool
+crate: pub fn system_offered() -> bool
+crate: pub mod drive
+crate::door: #[cfg(target_os = "android")] pub fn address(app: &Path) -> PathBuf
+crate::door: #[cfg(target_os = "linux")] pub fn address() -> io::Result<PathBuf>
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: #[cfg(target_os = "linux")] WayOut { through: Option<String> }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Connect { name: String, port: u16 }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: End { forget: bool }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Forward { name: String, port: u16, local: Option<u16> }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: State
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: System { on: bool }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Unforward { local: u16 }
+crate::door: pub fn ask(at: &Path, a: &Ask) -> io::Result<Result<Value, String>>
+crate::door: pub fn connect(at: &Path, name: &str, port: u16) -> io::Result<Result<(Halves, Closer), String>>
+crate::door: pub fn forward(at: &Path, name: &str, port: u16, local: Option<u16>) -> io::Result<Result<Forward, String>>
+crate::drive: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod carrying
+crate::drive: #[cfg(not(any(target_os = "linux", target_os = "android")))] impl Drive
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub offered: bool
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub on: bool
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub started: bool
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub until_restart: bool
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub waits: Vec<String>
+crate::drive: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shown :: pub why: Option<String>
+crate::drive: #[derive(Default)] pub struct Drive
+crate::drive: impl Default for State
+crate::drive: impl Drive
+crate::drive: impl Drive :: pub fn connect(&self, joins: &Joins, rt: tokio::runtime::Handle, name: &str, port: u16) -> Result<Opened, String>
+crate::drive: impl Drive :: pub fn forward(&self, joins: &Joins, _: &Keeper, _: &Key, name: &str, port: u16) -> Result<crate::Forward, String>
+crate::drive: impl Drive :: pub fn leaves_the_vpn(&self, joins: &Joins)
+crate::drive: impl Drive :: pub fn open(&self, dir: &Path)
+crate::drive: impl Drive :: pub fn record(&self, keeper: &Keeper, mine: &Mine) -> Option<Vec<u8>>
+crate::drive: impl Drive :: pub fn set_system(&self, joins: &Joins, on: bool) -> Result<(), String>
+crate::drive: impl Drive :: pub fn shown(&self) -> Shown
+crate::drive: impl Drive :: pub fn status(&self, joins: &Joins, router: Option<&Arc<commonty_network::Router>>) -> serde_json::Value
+crate::drive: impl Drive :: pub fn switch(&self, on: bool) -> Result<(), String>
+crate::drive: impl Drive :: pub fn turn(&self, t: &Turn)
+crate::drive: impl Drive :: pub fn unforward(&self, joins: &Joins, local: u16) -> Result<(), String>
+crate::drive: impl Drive :: pub fn up(&self) -> bool
+crate::drive: impl Opened
+crate::drive: impl Opened :: pub fn carry(self, from: Box<dyn Read + Send>, into: Box<dyn Write + Send>)
+crate::drive: impl Opened :: pub fn poke(self, most: Duration)
+crate::drive: pub const FILE: &str
+crate::drive: pub enum Opened
+crate::drive: pub enum Opened :: #[cfg(any(target_os = "linux", target_os = "android"))] Service(commonty_agent::ipc::Halves, carrying::Ends)
+crate::drive: pub enum Opened :: App(tokio::runtime::Handle, Arc<Stack>, std::net::SocketAddr)
+crate::drive: pub struct Turn<'a>
+crate::drive: pub struct Turn<'a> :: pub by: &'a(dyn Fn(&[u8]) -> [u8; 64] + Sync)
+crate::drive: pub struct Turn<'a> :: pub joins: &'a Joins
+crate::drive: pub struct Turn<'a> :: pub keeper: &'a Arc<Keeper>
+crate::drive: pub struct Turn<'a> :: pub lets_known: &'a(dyn Fn() -> bool + Sync)
+crate::drive: pub struct Turn<'a> :: pub mine: Mine
+crate::drive: pub struct Turn<'a> :: pub offer: &'a(dyn Fn() + Sync)
+crate::drive: pub struct Turn<'a> :: pub others: Vec<(Key, String)>
+crate::drive: pub struct Turn<'a> :: pub still: &'a(dyn Fn() -> bool + Sync)
+crate::drive: pub struct Turn<'a> :: pub unlocked: bool
+crate::drive: pub struct Turn<'a> :: pub way: carrying::Way<'a>
+crate::drive::carrying: #[cfg(target_os = "android")] impl Starts for InPhone
+crate::drive::carrying: #[cfg(target_os = "android")] pub struct InPhone
+crate::drive::carrying: #[cfg(target_os = "linux")] impl Starts for Session
+crate::drive::carrying: #[cfg(target_os = "linux")] pub struct Session
+crate::drive::carrying: impl Carrying
+crate::drive::carrying: impl Carrying :: #[cfg(target_os = "android")] pub fn at(&self, socket: PathBuf)
+crate::drive::carrying: impl Carrying :: pub fn able(&self) -> bool
+crate::drive::carrying: impl Carrying :: pub fn in_memory(&self) -> bool
+crate::drive::carrying: impl Carrying :: pub fn one_vpn(&self) -> bool
+crate::drive::carrying: impl Default for Carrying
+crate::drive::carrying: impl Drive
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in(&self, homes: &[String], sits: impl Fn() -> bool + Send + 'static) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn sign_in_ends(&self)
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn signing_in(&self) -> bool
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out(&self, by: &NodeKey) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_ends(&self) -> Result<(), String>
+crate::drive::carrying: impl Drive :: #[cfg(target_os = "linux")] pub fn way_out_now(&self) -> Option<Value>
+crate::drive::carrying: impl Drive :: pub fn begin(&self) -> Result<(), String>
+crate::drive::carrying: impl Drive :: pub fn connect(&self, joins: &Joins, rt: tokio::runtime::Handle, name: &str, port: u16) -> Result<Opened, String>
+crate::drive::carrying: impl Drive :: pub fn forward(&self, joins: &Joins, keeper: &Keeper, device: &Key, name: &str, port: u16) -> Result<Forward, String>
+crate::drive::carrying: impl Drive :: pub fn lock(&self)
+crate::drive::carrying: impl Drive :: pub fn set_system(&self, joins: &Joins, on: bool) -> Result<(), String>
+crate::drive::carrying: impl Drive :: pub fn starting(starts: Box<dyn Starts>, socket: PathBuf, taken: Duration) -> Drive
+crate::drive::carrying: impl Drive :: pub fn status(&self, joins: &Joins, router: Option<&Arc<Router>>) -> Value
+crate::drive::carrying: impl Drive :: pub fn switch(&self, on: bool) -> Result<(), String>
+crate::drive::carrying: impl Drive :: pub fn unforward(&self, joins: &Joins, local: u16) -> Result<(), String>
+crate::drive::carrying: impl Drive :: pub fn up(&self) -> bool
+crate::drive::carrying: impl Drop for Ends
+crate::drive::carrying: impl Way<'_>
+crate::drive::carrying: pub const TAKEN: Duration
+crate::drive::carrying: pub fn allow(release: &str)
+crate::drive::carrying: pub fn started(args: &[String]) -> Result<(), String>
+crate::drive::carrying: pub struct Carrying
+crate::drive::carrying: pub struct Ends(Arc<Mutex<Through>>, u64)
+crate::drive::carrying: pub struct Way<'a>
+crate::drive::carrying: pub struct Way<'a> :: pub at: &'a(dyn Fn(&NodeKey) -> ABox + Sync)
+crate::drive::carrying: pub struct Way<'a> :: pub boxes: Vec<ABox>
+crate::drive::carrying: pub struct Way<'a> :: pub pinned: Vec<RelaySpec>
+crate::drive::carrying: pub struct Way<'a> :: pub relays: Vec<String>
+crate::drive::carrying: pub struct Way<'a> :: pub rt: tokio::runtime::Handle
+crate::drive::carrying: pub struct Way<'a> :: pub signers: Signers
+crate::drive::carrying: pub struct Way<'a> :: pub transport: Arc<dyn Transport>
+crate::drive::carrying: pub trait Starts: Send + Sync
+crate::drive::carrying: pub trait Starts: Send + Sync :: fn able(&self) -> bool
+crate::drive::carrying: pub trait Starts: Send + Sync :: fn one_vpn(&self) -> bool
+crate::drive::carrying: pub trait Starts: Send + Sync :: fn start(&self, folder: &Path, socket: &Path, key: Option<&[u8; 32]>) -> Result<(), String>
+crate::given: #[derive(Clone, Debug)] pub struct Given
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub boxes: Vec<ABox>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub games: BTreeSet<NetId>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub mine: Mine
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub pinned: Vec<RelaySpec>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub relays: Vec<String>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub signers: Signers
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox :: pub at: NodeAddr
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox :: pub name: String
+crate::given: impl Given
+crate::given: impl Given :: pub fn read(own: &Own) -> io::Result<Given>
+crate::given: impl Given :: pub fn write(&self, own: &Own) -> io::Result<bool>
+crate::given: impl Written
+crate::given: pub const KEY: &str
+crate::given: pub fn records(own: &Own) -> io::Result<PathBuf>
+crate::limits: pub fn hands_nothing_on(c: &mut std::process::Command) -> &mut std::process::Command
+crate::limits: pub fn not_the_persons(needs: &[&Path]) -> io::Result<()>
+crate::limits: pub fn offered() -> bool
+crate::limits: pub fn only(own: &[&Path]) -> io::Result<()>
+crate::limits: pub fn signed_out() -> bool
+crate::limits: pub use calls::no_way_to_others
+crate::limits::calls: pub fn no_way_to_others() -> io::Result<()>
+crate::notice: impl Now
+crate::notice: impl Watch
+crate::notice: pub fn started(args: &[String]) -> Result<(), String>
+crate::own: #[derive(Clone, Debug)] pub struct Own(PathBuf)
+crate::own: impl Own
+crate::own: impl Own :: pub fn file(&self, name: &str) -> io::Result<PathBuf>
+crate::own: impl Own :: pub fn make(app: &Path) -> io::Result<Own>
+crate::own: impl Own :: pub fn open(folder: &Path) -> io::Result<Own>
+crate::own: impl Own :: pub fn path(&self) -> &Path
+crate::own: pub const ENDS: &str
+crate::own: pub fn beside(app: &Path) -> Option<PathBuf>
+crate::service: #[cfg(target_os = "linux")] pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String>
+crate::service: pub enum KeyAt
+crate::service: pub enum KeyAt :: Given
+crate::service: pub enum KeyAt :: Sealed
+crate::service: pub fn without_the_kernel(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String>
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over :: Off
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Over :: SignedIn
+crate::signin: #[derive(Default)] pub struct SignIn
+crate::signin: impl SignIn
+crate::signin: impl SignIn :: pub fn end(&self)
+crate::signin: impl SignIn :: pub fn open(&self) -> bool
+crate::signin: pub const SIGNED_IN: &str
+crate::signin: pub fn started(homes: &[String]) -> Result<(), String>
+crate::signin: pub fn told() -> bool
+crate::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
+crate::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
+crate::system: pub fn anothers() -> bool
+crate::system: pub fn ask_again()
+crate::system: pub fn carries(_: &NetId, _: std::net::Ipv6Addr) -> bool
+crate::system: pub fn carries(id: &NetId, v6: std::net::Ipv6Addr) -> bool
+crate::system: pub fn close() -> Result<(), String>
+crate::system: pub fn helper(args: &[String]) -> Result<(), String>
+crate::system: pub fn iface(id: &NetId) -> String
+crate::system: pub fn made(_: &Router, _: &NetId, _: &str) -> bool
+crate::system: pub fn made(router: &Router, id: &NetId, node: &str) -> bool
+crate::system: pub fn make(_: &NetId, _: std::net::Ipv6Addr, _: Option<std::net::Ipv4Addr>) -> bool
+crate::system: pub fn make(id: &NetId, v6: std::net::Ipv6Addr, v4: Option<std::net::Ipv4Addr>) -> bool
+crate::way_out: impl WayOut
+crate::way_out: impl WayOut :: pub fn again(&self, boxes: &[NodeAddr])
+crate::way_out: impl WayOut :: pub fn end(&self) -> Result<(), String>
+crate::way_out: impl WayOut :: pub fn is(&self) -> Option<(NodeKey, Is)>
+crate::way_out: impl WayOut :: pub fn new(own: Own, transport: Arc<dyn Transport>, rt: tokio::runtime::Handle) -> WayOut
+crate::way_out: impl WayOut :: pub fn through(&self, at: NodeAddr) -> Result<(), String>
+crate::way_out: pub fn chosen(own: &Own) -> Option<NodeKey>
+crate::way_out: pub fn end() -> Result<(), String>
+crate::way_out: pub fn on() -> bool

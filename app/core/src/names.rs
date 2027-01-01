@@ -9,6 +9,8 @@
 //! - a person's file whose name would be an app's is kept under a reserved
 //!   one, a `~` before it (`mail/a.txt` at `~mail/a.txt`), and shown without.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 /// Every name the apps keep in the account's storage: the one list of them.
 /// An app that keeps files adds its lines here. In a line, `{n}` is a number,
 /// `{hex32}` that many hex digits, `{made}` 16 to 128 of
@@ -17,7 +19,7 @@
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
     // (before the line that has all of the folder: a picture in a text is Projects')
-    ("projects", &[".commonty/projects/{hex32}/f/{hex32}"]),
+    ("projects", &[".commonty/projects/{hex32}/f/{hex32}", ".commonty/projects/{hex32}/s/{hex16}/{n}", ".commonty/projects/{hex32}/g/{hex32}/{hex16}/{n}"]),
     ("commonty", &[".commonty/**"]),
     ("mail", &["mail/**"]),
     ("git", &["git/**"]),
@@ -53,6 +55,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "movies/o/{hex32}",
             "movies/p/{id}/{hex32}",
             "movies/s/{hex32}/{n}",
+            "movies/s/{hex32}/{hex24}-made",
             "movies/t/{hex32}",
             "movies/v/{hex32}",
         ],
@@ -75,6 +78,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "music/p/free",
             "music/p/radio",
             "music/p/settings",
+            "music/p/covers",
             "music/p/queue",
             "music/p/pl/{made}",
             "music/p/marks/{id}",
@@ -86,6 +90,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
         "ai",
         &[
             "ai/settings",
+            "ai/monty",
             "ai/keys",
             "ai/apps",
             "ai/drafts/{made}",
@@ -93,10 +98,15 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "ai/salts/{made}",
             "ai/chats/{made}/meta",
             "ai/chats/{made}/{made}",
+            "ai/memory/{made}",
+            "ai/projects/{made}/about",
+            "ai/projects/{made}/{made}",
             "ai/writing/{hex16}",
             "ai/programs/{hex16}",
+            "ai/chatgpt/{hex16}",
         ],
     ),
+    ("nas", &["nas/{hex64}"]),
     ("monty", &["monty/memory.json", "monty/corrections.json"]),
     ("projects", &["projects/you", "projects/teams/{hex32}/{hex16}/{n}", "projects/money/{hex32}/{hex16}/{n}"]),
 ];
@@ -169,6 +179,30 @@ pub fn numbered(name: &str, n: usize) -> String {
     }
 }
 
+/// One folder's or file's name out of words a person typed or a file came
+/// with: no slash, nothing unprintable; None where nothing is left
+pub fn one_name(words: &str) -> Option<String> {
+    let name: String = words.chars().filter(|c| !c.is_control()).map(|c| if c == '/' || c == '\\' { '-' } else { c }).collect();
+    let name = name.trim();
+    (!name.trim_matches('.').is_empty()).then(|| name.to_string())
+}
+
+/// `names` in their order, those of one name told apart by a number, the
+/// first keeping the plain one; whatever the case, as a computer's folders
+/// may not know one from the other
+pub fn told_apart(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let (mut taken, mut next) = (BTreeSet::new(), BTreeMap::new());
+    names.into_iter().map(|plain| {
+        let mut name = plain.clone();
+        let n = next.entry(plain.to_lowercase()).or_insert(2);
+        while !taken.insert(name.to_lowercase()) {
+            name = numbered(&plain, *n);
+            *n += 1;
+        }
+        name
+    }).collect()
+}
+
 /// The name a person's file at `stored` is shown under
 pub fn shown(stored: &str) -> String {
     match stored.strip_prefix(MARK) {
@@ -192,7 +226,16 @@ pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Ite
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+
+    #[test]
+    fn names_that_are_the_same_are_told_apart() {
+        let of = |n: &[&str]| told_apart(n.iter().map(|n| n.to_string()));
+        assert_eq!(of(&["a/x.mp3", "a/X.mp3", "b/x.mp3", "a/x.mp3"]), ["a/x.mp3", "a/X (2).mp3", "b/x.mp3", "a/x (3).mp3"]);
+        // one is called as another's number would be
+        assert_eq!(of(&["x (2).mp3", "x.mp3", "x.mp3"]), ["x (2).mp3", "x.mp3", "x (3).mp3"]);
+        assert_eq!(one_name(" Face/Off\n").as_deref(), Some("Face-Off"));
+        assert_eq!([one_name(".."), one_name(" "), one_name("")], [None, None, None]);
+    }
 
     fn all(stored: &[&str]) -> Vec<Option<String>> {
         persons(stored.iter().map(|n| (*n, *n))).collect()
@@ -236,11 +279,12 @@ mod tests {
         let (h24, h32, h64) = ("c".repeat(24), "a".repeat(32), "0".repeat(64));
         let own = [
             "photos/state".into(), "photos/colours".into(), format!("photos/marks/{h64}"), format!("photos/a/{h32}"), format!("photos/o/{h64}"), format!("photos/o/{h64}-1"), format!("photos/gone/{h64}-12"), "photos/p/g2/202512-0".into(),
-            "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/p/me/{h32}"),
+            "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/s/{h32}/{h24}-made"), format!("movies/p/me/{h32}"),
             "music/settings".into(), format!("music/t/{h32}"), format!("music/art/{h24}"), "music/m/01234567-89ab-cdef-0123-456789abcdef".into(),
             "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),
             "mail/index.json".into(), "git/notes/tips/x".into(), ".commonty/apps".to_string(),
             "projects/you".into(), format!("projects/teams/{h32}/0123456789abcdef/0"), format!("projects/money/{h32}/0123456789abcdef/12"), "projects/you (conflict from desk)".into(), "projects/you (conflict from Ann's a/b (old))".into(),
+            format!("nas/{h64}"), format!("nas/{h64} (conflict from desk)"),
             "monty/memory.json".into(), "monty/corrections.json".into(), "monty/memory (conflict from desk).json".into(),
         ];
         for n in &own {
@@ -255,6 +299,7 @@ mod tests {
             "music/song.mp3", "music/t/notes.txt", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3", "music/art/cover", "music/settings.txt",
             "music/song (conflict from desk).mp3", "music/p/h/desk/2026-123",
             "projects/house/plan.pdf", "projects/teams/notes", "projects/teams/house/0123456789abcdef/3", "projects/you (conflict from desk).d/a", "projects/teams/house/a/b/3", "projects/you.txt",
+            "nas/films.txt", "nas/backup/a",
             "monty/notes.txt", "monty/memory.txt", "monty/a/memory.json", "Monty/memory.json"] {
             assert_eq!(keeper(n), None, "{n}");
             assert_eq!(all(&[n]), [Some(n.to_string())]);

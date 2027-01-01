@@ -1,0 +1,6 @@
+.nas .nas-one, .nas .nas-steps { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.nas .nas-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.nas .nas-steps c-codebox code { max-height: 260px; overflow: auto; white-space: pre; }
+.nas .nas-made { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nas .nas-code { font-size: var(--t-lg); letter-spacing: .06em; }
+.nas .nas-foot { min-height: 20px; font-size: var(--t-sm); color: var(--ink-4); font-variant-numeric: tabular-nums; }

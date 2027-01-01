@@ -29,13 +29,13 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// No frame-src: frames fall back to default-src, which Tauri extends with
-/// its own isolation frame's origin (a scheme new in every build, so it
-/// cannot be written here). `frame-src 'none'` would block that frame.
+/// No frame-src: it must name Tauri's own isolation frame, whose origin (a
+/// scheme new in every build) cannot be written here. The app adds the whole
+/// line as it starts (`frame_src`, app/tauri/src/live.rs).
 /// `img-src photo:`: Photos' pictures, served by the app itself from this
 /// device (photos.rs); nothing remote. `connect-src photo:` and
 /// `media-src blob:`: its videos, whose bytes the page reads from the same
-/// place and plays through a MediaSource (screens/photos/video.js).
+/// place and plays through a MediaSource (shared/video/video.js).
 /// `img-src pdf:`: a PDF's pages as pictures, drawn by the app itself
 /// (commonty-shared-pdf); nothing remote.
 /// `img-src data:`: a message's own images, which the app decodes and hands
@@ -53,6 +53,14 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
+}
+
+/// What a frame in the window may load: Tauri's own isolation frame, and the
+/// app's page that holds a website the person asked to see
+/// (docs/design/pages.md, Live content; app/tauri/src/live.rs). No website
+/// itself, as mail's frame has this policy too, and not `'self'`
+pub fn frame_src(isolation: &str, live: &str) -> String {
+    format!("; frame-src {isolation} {live}")
 }
 
 type Policy = BTreeMap<String, BTreeSet<String>>;
@@ -286,17 +294,56 @@ pub const VENDORED: &[Vendored] = &[
 /// A new worker is reviewed and listed here first. The file viewers'
 /// (docs/design/previews.md), reviewed 2026-12-25: a file's bytes and its
 /// kind go in, a picture's numbers or a sentence shown as text come out;
-/// tests/web/preview.test.mjs holds the worker to reaching nothing else
+/// tests/web/preview.test.mjs holds the worker to reaching nothing else.
+/// Reviewed again 2026-12-26: a row's number for a line found, the sum of the
+/// bytes, chosen cells as words for the clipboard, a changed sheet's size
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
         ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
+        ("shared/preview/paper-worker.js", "postMessage(", 5),
         ("shared/preview/picture-worker.js", "postMessage(", 1),
         ("shared/preview/plan-worker.js", "postMessage(", 3),
         ("shared/preview/read/given.js", "postMessage(", 1),
+        ("shared/preview/sheets-worker.js", "postMessage(", 11),
         ("shared/preview/solid-worker.js", "postMessage(", 1),
-        ("shared/preview/table-worker.js", "postMessage(", 3),
+        ("shared/preview/table-worker.js", "postMessage(", 4),
     ];
+
+/// The one file of the app's that makes a frame, for a website the person asked
+/// to see (docs/design/pages.md, Live content). It is held to `live_frame`, and
+/// pinned by its bytes besides: changed, it is read again before its sum is
+/// written here
+pub const LIVE: (&str, &str) = ("shared/embed-frame.js", "d4d634cb1bff5f33efc6d7f40ee32546f33acecbbc8953ce79e4b3db54a6530e");
+
+/// What LIVE's file says, each exactly once: what is true of the frame it makes.
+/// `allow-same-origin` leaves the frame the origin of its address, which the
+/// second line holds to the app's `live:` pages, never the window's own
+const FRAME_SAYS: &[(&str, &str)] = &[
+    ("one frame", "document.createElement(\"iframe\")"),
+    ("its address one of live.rs's", "if (!/^(live:\\/\\/localhost|http:\\/\\/live\\.localhost)\\/[0-9a-f]{32}$/.test(src)) throw "),
+    ("a fixed sandbox", "f.setAttribute(\"sandbox\", \"allow-scripts allow-same-origin\");"),
+    ("no referrer", "f.setAttribute(\"referrerpolicy\", \"no-referrer\");"),
+    ("never on Android", "function made(src, title) {\n  if (/android/i.test(navigator.userAgent)) throw "),
+    ("https alone", "if (!url.startsWith(\"https://\")) throw "),
+    ("made by a press alone", "onclick: async () => {\n  try {\n    if (!url.startsWith(\"https://\")) throw new Error(\"Only a website over https can be shown here\");\n    put(made(await ask(url), title));\n"),
+    ("a site's messages stopped before any other listener", "window.addEventListener(\"message\", (e) => { if (strange(e.source)) e.stopImmediatePropagation(); }, true);"),
+];
+/// How often it may use a word that could make it another frame, or a second
+/// way to one. `setAttribute` twice: the sandbox and the referrer, so no `allow`
+const FRAME_WORDS: &[(&str, usize)] = &[
+    ("createElement", 1), ("iframe", 1), ("sandbox", 1), ("allow-", 2), ("setAttribute", 2), (".allow", 0), (".src =", 1), (".src=", 0),
+    ("made(", 2), ("export", 1), ("import ", 1), ("import(", 0), ("contentWindow", 1), ("addEventListener", 1),
+    ("mail-html", 0), ("srcdoc", 0), ("contentDocument", 0), ("innerHTML", 0), ("outerHTML", 0), ("insertAdjacentHTML", 0), ("document.write", 0),
+    ("createContextualFragment", 0), ("DOMParser", 0), ("postMessage", 0), ("window.open", 0), ("eval(", 0), ("Function(", 0), ("__TAURI", 0),
+];
+
+/// Problems with the file that makes a website's frame
+fn live_frame(name: &str, text: &str) -> Vec<String> {
+    let says = FRAME_SAYS.iter().filter(|(_, line)| text.matches(line).count() != 1).map(|(what, _)| format!("{name} does not hold to: {what}"));
+    let words = FRAME_WORDS.iter().map(|(w, n)| (w, n, text.matches(w).count())).filter(|(_, n, found)| *n != found);
+    says.chain(words.map(|(w, n, found)| format!("{name} uses {w} {found} times, reviewed {n}"))).collect()
+}
 
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {
     use sha2::{Digest, Sha256};
@@ -325,7 +372,7 @@ fn vendored(v: &Vendored, text: &str) -> Vec<String> {
 /// (the app's one script, by the frame's policy; no same origin, no forms,
 /// popups or navigation), its document only what the app cleaned (srcdoc,
 /// never a source); no other frame, object or embed; and the page's code
-/// never makes a frame, loosens the sandbox, reaches into the frame (its
+/// (but LIVE's one file) never makes a frame, loosens the sandbox, reaches into the frame (its
 /// window only compared with a message's sender), posts to it or writes
 /// markup. `scripts` are every script of the page by its path under the
 /// page's folder; a VENDORED one is held to its review instead
@@ -365,6 +412,13 @@ fn audit_page_with(html: &str, scripts: &[(&str, &str)], worker_calls: &[(&str, 
     }
     let mut js = String::new();
     for (name, text) in scripts {
+        if *name == LIVE.0 {
+            use sha2::{Digest, Sha256};
+            let sum: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            no(sum != LIVE.1, format!("{name} is not the reviewed file (sha256 {sum})"));
+            live_frame(name, text).into_iter().for_each(|why| no(true, why));
+            continue;
+        }
         match VENDORED.iter().find(|v| v.name == *name) {
             Some(v) => vendored(v, text).into_iter().for_each(|why| no(true, why)),
             None => {
@@ -470,6 +524,50 @@ mod tests {
         assert!(!problems(|c, _| c["app"]["security"]["csp"] = Value::Null).is_empty());
         let p = problems(|c, _| c["app"]["security"]["dangerousDisableAssetCspModification"] = json!(true));
         assert!(!p.is_empty());
+    }
+
+    #[test]
+    fn only_the_reviewed_file_makes_a_frame() {
+        let live = include_str!("../../web/shared/embed-frame.js");
+        assert_eq!(audit_page(PAGE, &[("app.js", CODE), (LIVE.0, live)]), Vec::<String>::new());
+        // a byte more
+        assert!(!audit_page(PAGE, &[("app.js", CODE), (LIVE.0, &format!("{live} "))]).is_empty());
+        // a second file with the same bytes, of the same name elsewhere, or with a frame of its own
+        for (name, code) in [("shared/other.js", live), ("shared/live.js", live), ("screens/pages/embed-frame.js", live), ("screens/pages/live.js", "const f = document.createElement(\"iframe\");"), ("screens/pages/live.js", "el(\"iframe\")")] {
+            assert!(!audit_page(PAGE, &[("app.js", CODE), (LIVE.0, live), (name, code)]).is_empty(), "{name}: {code}");
+        }
+        assert_eq!(frame_src("isolation-x://localhost", "live://localhost"), "; frame-src isolation-x://localhost live://localhost");
+    }
+
+    // each by the rules alone, whatever sum is written beside the name
+    #[test]
+    fn the_file_with_the_frame_is_held_to_its_rules() {
+        let live = include_str!("../../web/shared/embed-frame.js");
+        assert_eq!(live_frame("x", live), Vec::<String>::new());
+        let sandbox = "\"allow-scripts allow-same-origin\"";
+        for more in ["allow-top-navigation", "allow-top-navigation-by-user-activation", "allow-popups", "allow-forms", "allow-modals", "allow-downloads", "downloads"] {
+            let bad = live_frame("x", &live.replace(sandbox, &format!("\"allow-scripts allow-same-origin {more}\"")));
+            assert!(bad.iter().any(|b| b.contains("a fixed sandbox")), "{more}: {bad:?}");
+        }
+        for (from, to) in [
+            ("  f.setAttribute(\"sandbox\", \"allow-scripts allow-same-origin\");\n", ""),
+            (sandbox, "words"),
+            ("\"no-referrer\"", "\"origin\""),
+            ("  f.title = title;", "  f.title = title;\n  f.setAttribute(\"allow\", \"camera\");"),
+            ("  f.title = title;", "  f.title = title;\n  f.allow = \"camera\";"),
+            ("  f.title = title;", "  f.title = title;\n  f.removeAttribute(\"sandbox\");"),
+            ("  f.title = title;", "  f.title = title;\n  f.srcdoc = title;"),
+            ("(live:\\/\\/localhost|", "(live:\\/\\/localhost|tauri:\\/\\/localhost|"),
+            ("/android/i", "/never/i"),
+            ("startsWith(\"https://\")", "startsWith(\"http\")"),
+            ("function made(", "export function made("),
+            ("const shown = new Set();", "const shown = new Set();\nmade(\"x\", \"y\");"),
+            ("const shown = new Set();", "const shown = new Set([document.getElementById(\"mail-html\")]);"),
+            ("if (strange(e.source)) e.stop", "if (false) e.stop"),
+        ] {
+            assert!(live.contains(from), "{from}");
+            assert!(!live_frame("x", &live.replacen(from, to, 1)).is_empty(), "{from} -> {to}");
+        }
     }
 
     #[test]

@@ -3,8 +3,8 @@
 // from the signed records the caller already holds).
 
 use crate::{
-    Conn, Connection, Error, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
-    Transport, Trust, REFUSED,
+    Conn, Connection, Error, Line, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
+    Transport, Trust, NETWORKS, REFUSED, WAY_OUT,
 };
 use ::iroh::endpoint::{
     presets, AfterHandshakeOutcome, BeforeConnectOutcome, EndpointHooks, QuicTransportConfig,
@@ -29,6 +29,7 @@ use tokio::sync::{mpsc, Mutex};
 // peer never holds the accept queue
 const HANDSHAKE: Duration = Duration::from_secs(20);
 
+#[derive(Clone)]
 pub struct Config {
     // the node's Ed25519 secret: a box's storage key, a device's device key
     pub secret: [u8; 32],
@@ -304,8 +305,10 @@ impl IrohTransport {
             .stream_receive_window(VarInt::from_u32(128 << 10))
             .receive_window(VarInt::from_u32(512 << 10))
             .send_window(512 << 10)
-            .datagram_receive_buffer_size(Some(64 << 10))
-            .datagram_send_buffer_size(64 << 10)
+            // a private network's connection sends 256 KiB at once
+            // (commonty-network, userspace)
+            .datagram_receive_buffer_size(Some(256 << 10))
+            .datagram_send_buffer_size(256 << 10)
             .keep_alive_interval(Duration::from_secs(15))
             .build();
         let mut b = Endpoint::builder(presets::Minimal)
@@ -488,9 +491,15 @@ async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tok
         conn.close(VarInt::from_u32(REFUSED), b"not in the signed records");
         return None;
     };
+    let alpn = conn.alpn().to_vec();
+    if !with_datagrams(&alpn) {
+        // ends with the connection, which its owner closes
+        let c = conn.clone();
+        tokio::spawn(async move { while c.read_datagram().await.is_ok() {} });
+    }
     Some(Arc::new(IrohConn {
         _permit: permit,
-        alpn: conn.alpn().to_vec(),
+        alpn,
         conn,
         key,
         peer,
@@ -530,6 +539,9 @@ impl Transport for IrohTransport {
             let addr = endpoint_addr(&to, &ours)?;
             let conn = tokio::time::timeout(HANDSHAKE, self.ep.connect(addr, alpn)).await
                 .map_err(|_| Error::Unreachable("connection handshake timed out".into()))?.map_err(|e| {
+                if no_protocol(&e) {
+                    return Error::NoProtocol;
+                }
                 let s = e.to_string();
                 if s.contains("rejected") || s.contains(&REFUSED.to_string()) {
                     Error::Refused(s)
@@ -552,6 +564,18 @@ impl Transport for IrohTransport {
     }
 }
 
+// the peer ended the handshake with TLS's no_application_protocol (120), which
+// QUIC carries as 0x100 and the alert
+fn no_protocol(e: &::iroh::endpoint::ConnectError) -> bool {
+    use ::iroh::endpoint::{ConnectError, ConnectingError, ConnectionError};
+    let source = match e {
+        ConnectError::Connection { source, .. } => source,
+        ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. } => source,
+        _ => return false,
+    };
+    matches!(source, ConnectionError::ConnectionClosed(c) if u64::from(c.error_code) == 0x100 + 120)
+}
+
 struct IrohConn {
     _permit: tokio::sync::OwnedSemaphorePermit,
     conn: ::iroh::endpoint::Connection,
@@ -564,6 +588,14 @@ impl Drop for IrohConn {
     fn drop(&mut self) {
         self.conn.close(VarInt::from_u32(0), b"connection owner dropped");
     }
+}
+
+fn with_datagrams(alpn: &[u8]) -> bool {
+    alpn == NETWORKS || alpn == WAY_OUT
+}
+
+fn no_datagrams() -> Error {
+    Error::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, "this protocol has no datagrams"))
 }
 
 fn closed(e: impl std::fmt::Display) -> Error {
@@ -605,19 +637,34 @@ impl Connection for IrohConn {
     }
 
     fn send_datagram(&self, data: Bytes) -> Result<(), Error> {
+        if !with_datagrams(&self.alpn) {
+            return Err(no_datagrams());
+        }
         self.conn.send_datagram(data).map_err(closed)
     }
 
     fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>> {
-        Box::pin(async move { self.conn.read_datagram().await.map_err(closed) })
+        Box::pin(async move {
+            if !with_datagrams(&self.alpn) {
+                return Err(no_datagrams());
+            }
+            self.conn.read_datagram().await.map_err(closed)
+        })
     }
 
     fn max_datagram(&self) -> Option<usize> {
-        self.conn.max_datagram_size()
+        self.conn.max_datagram_size().filter(|_| with_datagrams(&self.alpn))
     }
 
     fn heard(&self) -> Option<u64> {
         Some(self.conn.stats().udp_rx.datagrams)
+    }
+    fn line(&self) -> Option<Line> {
+        // the connection's counts go on over a change of path, whose answers
+        // are the new one's
+        let answer = self.conn.paths().iter().find(|p| p.is_selected())?.stats().rtt;
+        let all = self.conn.stats();
+        Some(Line { answer, sent: all.udp_tx.bytes, lost: all.lost_bytes })
     }
     fn path(&self) -> Path {
         let paths = self.conn.paths();

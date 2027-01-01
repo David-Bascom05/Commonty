@@ -7,6 +7,7 @@
 //   privnet device <seed> <relay-url> <cert.der> <out> [claim]
 //   privnet forward <seed> <relay-url> <cert.der> <listen> <name> <port>
 //   privnet vm <attach.sock> <network-hex> <node> <netns> <tap>  inside the VM's netns
+//   privnet way ...                                      how fast it carries (way.rs)
 // Nothing is placed by hand: `issue` is what the users Worker, members'
 // devices and the controller say (a real users log, account chains and an
 // access record from the Worker's own logic, the guests ledger under the
@@ -19,6 +20,8 @@
 // has an admin remove bob (the log's next page). `claim` is a node that
 // adds itself to alice's network, as a stranger would; `vm` is QEMU's side
 // of a VM's link, a TAP device in a network namespace.
+mod way;
+
 use commonty_accounts::transport::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::access::Kind as AccessKind;
@@ -239,8 +242,7 @@ fn run_issue(a: &[String]) {
     // acme, alice's organisation, with bob a member
     let acme = u.found(&a, &dev("21"), "acme").unwrap();
     let record = u.access_create(&a, &dev("21"), &acme, AccessKind::Work).unwrap();
-    let (_, next) = u.access_state(&record, &a, &dev("21")).unwrap();
-    u.access_change(&record, next, &a, &dev("21"), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
+    u.comes_in(&record, (&a, &dev("21")), (&public(&bob), &dev("22")), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
     let access = u.access_read(&record, &a, &dev("21")).unwrap().changes;
     // gus may join alice's game server: her invite link, which he takes;
     // the users Worker orders both and signs the ledger with the names key
@@ -445,9 +447,9 @@ async fn run_box(a: &[String]) {
 // a node that puts itself on alice's network, as no record says
 fn claim(mut nets: Vec<Network>, me: NodeKey) -> Vec<Network> {
     let alice = commonty_network::addr::NetId::of("member", &public(&people()[0].account()));
-    let me_entry = NetEntry { name: "intruder".into(), owner: "alice".into(), carrier: me, role: Role::Full, hosted: false };
+    let me_entry = NetEntry { name: "intruder".into(), owner: "alice".into(), carrier: me, device: None, role: Role::Full, hosted: false };
     for n in nets.iter_mut().filter(|n| n.id == alice) {
-        let mut entries: Vec<NetEntry> = n.nodes.iter().map(|x| NetEntry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
+        let mut entries: Vec<NetEntry> = n.nodes.iter().map(|x| NetEntry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, device: x.device, role: x.role, hosted: x.hosted }).collect();
         entries.push(me_entry.clone());
         *n = Network::new(n.id, n.kind, &n.label, entries);
     }
@@ -645,6 +647,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("vm") => return run_vm(&args[1..]),
+        Some("way") if args[1] == "far" => return way::far(&args[2..]),
+        Some("way") if args[1] == "close" => return commonty_network::out::closed::close(args[2].parse().unwrap()).unwrap(),
         Some("issue") => return run_issue(&args[1..]),
         Some("tell-early") => return run_tell_early(&args[1]),
         _ => {}
@@ -655,7 +659,11 @@ fn main() {
         Some("box") => rt.block_on(run_box(&args[1..])),
         Some("device") => rt.block_on(run_device(&args[1..])),
         Some("forward") => rt.block_on(run_forward(&args[1..])),
-        _ => eprintln!("privnet relay|issue|box|device|forward|vm ..."),
+        Some("way") if args[1] == "home" => rt.block_on(way::home(&args[2..])),
+        Some("way") if args[1] == "signin" => rt.block_on(way::signin(&args[2..])),
+        Some("way") if args[1] == "through" => rt.block_on(way::through(&args[2..])),
+        Some("way") => rt.block_on(way::run(&args[1..])),
+        _ => eprintln!("privnet relay|issue|box|device|forward|vm|way ..."),
     }
 }
 

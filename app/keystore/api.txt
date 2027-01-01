@@ -19,6 +19,7 @@ crate: pub const PREFERRED: &[&str]
 crate: pub fn check_name(name: &str) -> Result<()>
 crate: pub fn open(dir: &Path) -> Box<dyn KeyStore>
 crate: pub trait KeyStore: Send + Sync
+crate: pub trait KeyStore: Send + Sync :: fn delete_key(&self, name: &str) -> Result<()>
 crate: pub trait KeyStore: Send + Sync :: fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>>
 crate: pub trait KeyStore: Send + Sync :: fn id(&self) -> &'static str
 crate: pub trait KeyStore: Send + Sync :: fn kind(&self) -> &'static str
@@ -26,13 +27,26 @@ crate: pub trait KeyStore: Send + Sync :: fn needs_pin(&self) -> bool
 crate: pub trait KeyStore: Send + Sync :: fn presence(&self, reason: &str) -> Result<()>
 crate: pub trait KeyStore: Send + Sync :: fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>
 crate: pub trait KeyStore: Send + Sync :: fn ready(&self) -> Result<()>
+crate: pub trait KeyStore: Send + Sync :: fn tidy(&self) -> Result<()>
 crate: pub type Result<T> = std::result::Result<T, Error>
 crate: pub type Secret = Zeroizing<Vec<u8>>
+crate: pub use alone::
 crate: pub use file::
+crate::alone: pub const LONGEST: usize
+crate::alone: pub fn alone(dir: &Path) -> Option<Box<dyn Alone>>
+crate::alone: pub trait Alone: Send + Sync
+crate::alone: pub trait Alone: Send + Sync :: fn forget(&self, name: &str) -> Result<()>
+crate::alone: pub trait Alone: Send + Sync :: fn get(&self, name: &str) -> Result<Option<Secret>>
+crate::alone: pub trait Alone: Send + Sync :: fn put(&self, name: &str, secret: &[u8]) -> Result<()>
+crate::android: impl AloneInKeystore
+crate::android: impl AloneInKeystore :: pub fn new(dir: PathBuf) -> AloneInKeystore
 crate::android: impl AndroidStore
+crate::android: impl AndroidStore :: pub fn for_tv(dir: PathBuf) -> AndroidStore
 crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
 crate::android: impl KeyStore for AndroidStore
+crate::android: impl crate::Alone for AloneInKeystore
 crate::android: pub fn kept_in() -> Result<String>
+crate::android: pub struct AloneInKeystore
 crate::android: pub struct AndroidStore
 crate::file: impl FileStore
 crate::file: impl FileStore :: pub fn new(dir: PathBuf) -> FileStore
@@ -40,6 +54,7 @@ crate::file: impl FileStore :: pub fn with_cost(dir: PathBuf, kib: u32, passes: 
 crate::file: impl KeyStore for FileStore
 crate::file: pub const STRONG_KIB: u32
 crate::file: pub const STRONG_PASSES: u32
+crate::file: pub fn stretch(pin: &str, salt: &[u8], kib: u32, passes: u32) -> Result<Zeroizing<[u8; 32]>>
 crate::file: pub struct FileStore
 crate::hello: pub const NOT_SET_UP: &str
 crate::hello: pub fn available() -> bool
@@ -53,10 +68,14 @@ crate::secret: impl KeyStore for SecretStore
 crate::secret: impl SecretStore
 crate::secret: impl SecretStore :: pub fn open(dir: PathBuf) -> Option<SecretStore>
 crate::secret: pub struct SecretStore
+crate::tpm: impl AloneInTpm
+crate::tpm: impl AloneInTpm :: pub fn open(dir: PathBuf) -> Option<AloneInTpm>
 crate::tpm: impl KeyStore for TpmStore
 crate::tpm: impl TpmStore
 crate::tpm: impl TpmStore :: pub fn open(dir: PathBuf) -> Option<TpmStore>
 crate::tpm: impl TpmStore :: pub fn with_tcti(dir: PathBuf, tcti: &str) -> Result<TpmStore>
+crate::tpm: impl crate::Alone for AloneInTpm
+crate::tpm: pub struct AloneInTpm(TpmStore)
 crate::tpm: pub struct TpmStore
 crate::windows: impl DpapiStore
 crate::windows: impl DpapiStore :: pub fn new(dir: PathBuf) -> DpapiStore

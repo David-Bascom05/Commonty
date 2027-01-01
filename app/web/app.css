@@ -9,13 +9,15 @@ body.frame-app #view { overflow: auto; }
 /* Tauri's isolation frame: its own style element is refused by the content policy */
 #__tauri_isolation__ { display: none !important; }
 
-.banner { height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--ok-bg); color: var(--ok-ink); font-size: 14px; font-weight: 600; }
+.banner { min-height: 44px; padding: 7px 12px; flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; text-align: center; background: var(--ok-bg); color: var(--ok-ink); font-size: 14px; font-weight: 600; }
 .banner c-button > button { height: 30px; padding: 0 12px; }
-.banner.offline { height: 40px; gap: 10px; background: var(--wait-bg); color: var(--wait-ink); }
+.banner.offline { min-height: 40px; padding: 5px 12px; gap: 5px 10px; background: var(--wait-bg); color: var(--wait-ink); }
 .banner.offline c-button > button { color: var(--wait-ink); text-decoration: underline; }
 
-/* over everything, open dialogs too, while a locking computer waits for the last words */
-#cover { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--ground); }
+/* nothing shows, open dialogs neither, while a locking computer waits for the
+   last words. No popover: Android's older web views have none, and one laid
+   out as a plain box lay over every screen and took each tap */
+body.covered * { visibility: hidden !important; }
 
 /* a white card on the ground, as lists and forms sit in */
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }

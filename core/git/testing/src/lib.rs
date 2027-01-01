@@ -58,6 +58,7 @@ pub struct FileBackend {
     storage: PathBuf,
     local: Local,
     deny: AtomicBool,
+    away: AtomicBool,
     // what was asked, in its own words
     pub asked: Mutex<Vec<String>>,
     // one request at a time, as the app holds its one client
@@ -71,7 +72,10 @@ impl Backend for FileBackend {
     fn show_unlock(&self) {}
     fn ask(&self, q: &Question) -> bool {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).push(q.words());
-        !self.deny.load(Ordering::SeqCst)
+        !self.deny.load(Ordering::SeqCst) && !self.away.load(Ordering::SeqCst)
+    }
+    fn unanswered(&self, _: &Question) -> bool {
+        self.away.load(Ordering::SeqCst)
     }
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         if req.service() != Service::Git {
@@ -134,7 +138,7 @@ impl TestAgent {
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),
             local,
-            deny: AtomicBool::new(false),
+            deny: AtomicBool::new(false), away: AtomicBool::new(false),
             asked: Mutex::new(Vec::new()),
             busy: Mutex::new(()),
         });
@@ -146,6 +150,11 @@ impl TestAgent {
     /// Every question answered No from now on
     pub fn deny(&self, no: bool) {
         self.backend.deny.store(no, Ordering::SeqCst);
+    }
+
+    /// Nobody there to answer from now on
+    pub fn away(&self, away: bool) {
+        self.backend.away.store(away, Ordering::SeqCst);
     }
 
     /// What was asked so far
@@ -211,6 +220,9 @@ pub struct MemoryOrder {
     pub placed: Mutex<Option<Vec<String>>>,
     // the Worker away: every request fails
     pub away: AtomicBool,
+    // what was ordered so far, each: public or not. Going public is ordered
+    // before anything of it is written
+    pub ordered: Mutex<Vec<bool>>,
 }
 
 impl commonty_git::order::Order for MemoryOrder {
@@ -228,6 +240,7 @@ impl commonty_git::order::Order for MemoryOrder {
         let mut heads = self.heads.lock().unwrap_or_else(|e| e.into_inner());
         let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
         heads.insert(*repo, next);
+        self.ordered.lock().unwrap_or_else(|e| e.into_inner()).push(public);
         Ok(next)
     }
     fn migrated(&self) -> Result<(), String> {

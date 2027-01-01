@@ -40,45 +40,15 @@ let
   sdkRoot = "${sdk}/libexec/android-sdk";
   ndk = "${sdkRoot}/ndk/${ndkVersion}";
 
-  # Rust as the Rust project ships it, with the standard library for both
-  # phones' processors: nixpkgs' rustc has no Android std
-  rustVersion = "1.95.0";
-  component =
-    name: target: hash:
-    pkgs.fetchurl {
-      url = "https://static.rust-lang.org/dist/${name}-${rustVersion}-${target}.tar.xz";
-      inherit hash;
-    };
-  rust = pkgs.stdenv.mkDerivation {
-    pname = "rust-android";
-    version = rustVersion;
-    srcs = [
-      (component "rustc" "x86_64-unknown-linux-gnu" "sha256-hCaj0XClh59WgvX73QJKF3mzlR57q6aFry1twypt/BU=")
-      (component "cargo" "x86_64-unknown-linux-gnu" "sha256-507dLPfQ8fE4O08A65DIQ3ULxInizPchTmR2Z4qQdCU=")
-      (component "clippy" "x86_64-unknown-linux-gnu" "sha256-rHebyYOd1HGAgGsTPk4lY8SjRxYoTNW4/t6O8on0Uso=")
-      (component "rust-std" "x86_64-unknown-linux-gnu" "sha256-BH6nCYgD01APoQcunO5Tkml+IVJVWeRFgSiiv4dKo4I=")
-      (component "rust-std" "aarch64-linux-android" "sha256-3l6PpdlVgJiR7qd2goEfyQvnBfeIg72UBx6Y9ac40Fs=")
-      (component "rust-std" "x86_64-linux-android" "sha256-d7jivkpueEpjzXfelEhkyARN301cfVb2Y62oo4qDGcQ=")
+  # with the standard library for the phones', the TVs' and the emulator's
+  # processors
+  rust = import ../core/rust-project.nix { inherit pkgs; } {
+    name = "rust-android";
+    targets = [
+      "aarch64-linux-android"
+      "armv7-linux-androideabi"
+      "x86_64-linux-android"
     ];
-    sourceRoot = ".";
-    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-    buildInputs = [
-      pkgs.zlib
-      pkgs.stdenv.cc.cc.lib
-    ];
-    dontConfigure = true;
-    dontBuild = true;
-    dontStrip = true;
-    # only the compiler's own programs and libraries run here; the Android
-    # libraries are linked into the phone's, never loaded on this machine
-    dontAutoPatchelf = true;
-    installPhase = ''
-      for d in */; do
-        bash "$d/install.sh" --prefix=$out --disable-ldconfig > /dev/null
-      done
-      addAutoPatchelfSearchPath $out/lib ${pkgs.zlib}/lib ${pkgs.stdenv.cc.cc.lib}/lib
-      autoPatchelf -- $out/bin $out/lib/*.so* $out/libexec $out/lib/rustlib/x86_64-unknown-linux-gnu/bin
-    '';
   };
 
   # tauri.conf.json's 0.N.0, and a version code Android compares: 0.5.0 is 5000
@@ -131,13 +101,19 @@ let
     sed 's/\$PACKAGE/${package}/g' ${vendored "tauri"}/mobile/proguard-tauri.pro > $out/proguard-tauri.pro
   '';
 
-  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
-  emulatorSdk =
+  # the emulator and one system, for tests/android: an Android 13 phone's (the
+  # test phone's), and Android TV's, whose 64-bit image starts with Android 16
+  emulatorSdk = emulated "33" "google_apis";
+  tvSdk = emulated "36" "android-tv";
+  # the oldest the app runs on, Android 9
+  oldSdk = emulated "28" "google_apis";
+  emulated =
+    platform: image:
     (apkgs.androidenv.composeAndroidPackages {
-      platformVersions = [ "33" ];
+      platformVersions = [ platform ];
       includeEmulator = true;
       includeSystemImages = true;
-      systemImageTypes = [ "google_apis" ];
+      systemImageTypes = [ image ];
       abiVersions = [ "x86_64" ];
       includeNDK = false;
       includeCmake = false;
@@ -145,6 +121,7 @@ let
 
   targets = {
     arm64-v8a = "aarch64-linux-android";
+    armeabi-v7a = "armv7-linux-androideabi";
     x86_64 = "x86_64-linux-android";
   };
 
@@ -159,11 +136,15 @@ let
       # built only once this is: the emulator's system image unpacks into the
       # same build space, and the two at once outgrow it
       after ? null,
+      # the translator's scripted words, for the emulator test's build alone
+      standIn ? false,
     }:
     let
       target = targets.${abi};
       env = lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target);
       under = builtins.replaceStrings [ "-" ] [ "_" ] target;
+      # the NDK's own name for the target's compiler
+      clang = builtins.replaceStrings [ "armv7-" ] [ "armv7a-" ] target;
     in
     pkgs.stdenv.mkDerivation {
       pname = "commonty-app-android-${abi}${lib.optionalString lint "-clippy"}";
@@ -182,8 +163,8 @@ let
         runHook preBuild
         export HOME=$TMPDIR
         tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
-        export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
-        export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
+        export CC_${under}=$tc/${clang}28-clang CXX_${under}=$tc/${clang}28-clang++ AR_${under}=$tc/llvm-ar
+        export CARGO_TARGET_${env}_LINKER=$tc/${clang}28-clang
         # the NDK's toolchain takes its ABI as a CMake setting, never from the environment
         mkdir -p $TMPDIR/cmake
         printf 'set(ANDROID_ABI ${abi})\nset(ANDROID_PLATFORM android-28)\ninclude(${ndk}/build/cmake/android.toolchain.cmake)\n' > $TMPDIR/cmake/android.toolchain.cmake
@@ -191,6 +172,10 @@ let
         # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
+        # thin, where the other systems' releases have the whole program in one
+        # piece (Cargo.toml, profile.app): that one step outgrew 13 GB of
+        # memory here. Thin takes about half, for a library a sixth larger
+        export CARGO_PROFILE_APP_LTO=thin
         export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
         mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
         export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$TMPDIR/kotlin TAURI_ANDROID_PROJECT_PATH=$TMPDIR/project
@@ -198,7 +183,7 @@ let
           if lint then
             "cargo clippy --offline --frozen --no-deps --target ${target} -p commonty-app -p commonty-app-keystore -p commonty-app-authn -p commonty-app-core --lib -- -D warnings"
           else
-            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib"
+            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib${lib.optionalString standIn " --features stand-in"}"
         }
         runHook postBuild
       '';
@@ -220,6 +205,11 @@ let
             cp target/${target}/app/libcommonty_app.so $out/${abi}/
           '';
     };
+
+  # the live translator's own libraries (core/translate): the GPU's half and
+  # the listener's
+  translate = import ../core/translate/native/package.nix { inherit pkgs lib ndk; };
+  listen = import ../core/translate/native/listen.nix { inherit pkgs lib ndk; };
 
   gradle = apkgs.gradle;
   settings = pkgs.writeText "tauri.settings.gradle" (
@@ -266,7 +256,9 @@ let
         "-Pcommonty.versionName=${version}"
         "-Pcommonty.versionCode=${versionCode}"
       ];
-      gradleBuildTask = "assemble${lib.toUpper (lib.substring 0 1 buildType)}${lib.substring 1 (-1) buildType}";
+      gradleBuildTask = "assemble${
+        lib.toUpper (lib.substring 0 1 buildType)
+      }${lib.substring 1 (-1) buildType}";
       # updating deps.json runs the whole build, which fetches what it uses
       gradleUpdateTask = finalAttrs.gradleBuildTask;
       preBuild = ''
@@ -283,8 +275,20 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { inherit after; }}/${abi} app/src/main/jniLibs/
+          cp -r ${
+            rustLib abi {
+              inherit after;
+              standIn = abi == "x86_64";
+            }
+          }/${abi} app/src/main/jniLibs/
         '') abis}
+        ${
+          # the translator runs on a phone's GPU; an emulator has none, and says so
+          lib.optionalString (lib.elem "arm64-v8a" abis) ''
+            chmod -R u+w app/src/main/jniLibs
+            cp ${translate}/arm64-v8a/*.so ${listen}/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          ''
+        }
         chmod -R u+w app
       '';
       installPhase = ''
@@ -299,12 +303,51 @@ let
         binaryBytecode
       ];
     });
+
+  # a small app of the emulator tests' own
+  testApp =
+    name: src:
+    pkgs.stdenv.mkDerivation {
+      pname = "commonty-test-${name}";
+      version = "1";
+      inherit src;
+      nativeBuildInputs = [
+        gradle
+        apkgs.jdk17
+      ];
+      # the app's pinned Maven files hold all it uses
+      inherit ((apk { abis = [ ]; })) mitmCache;
+      env = {
+        ANDROID_HOME = sdkRoot;
+        ANDROID_SDK_ROOT = sdkRoot;
+        JAVA_HOME = apkgs.jdk17.home;
+      };
+      gradleFlags = [
+        "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
+        "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
+      ];
+      gradleBuildTask = "assembleDebug";
+      preBuild = "export HOME=$TMPDIR";
+      installPhase = ''
+        mkdir -p $out
+        cp app/build/outputs/apk/debug/app-debug.apk $out/${name}.apk
+      '';
+    };
 in
 {
-  inherit rust sdk emulatorSdk;
-  inherit rustLib;
+  inherit
+    rust
+    sdk
+    emulatorSdk
+    tvSdk
+    oldSdk
+    ;
+  inherit rustLib translate listen;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
+  # what a TV whose Android is 32-bit installs, unsigned: many are, also on
+  # 64-bit processors. A release's and the daily run's (android-tv.yml), no change's
+  tv = apk { abis = [ "armeabi-v7a" ]; };
   # what the emulator runs
   check = apk {
     abis = [ "x86_64" ];
@@ -312,32 +355,16 @@ in
     after = emulatorSdk;
   };
   # a UnifiedPush distributor for the emulator test only (tests/android/distributor)
-  testDistributor = pkgs.stdenv.mkDerivation {
-    pname = "commonty-test-distributor";
-    version = "1";
-    src = ../tests/android/distributor;
-    nativeBuildInputs = [
-      gradle
-      apkgs.jdk17
-    ];
-    # the app's pinned Maven files hold all it uses
-    inherit ((apk { abis = [ ]; })) mitmCache;
-    env = {
-      ANDROID_HOME = sdkRoot;
-      ANDROID_SDK_ROOT = sdkRoot;
-      JAVA_HOME = apkgs.jdk17.home;
-    };
-    gradleFlags = [
-      "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
-      "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
-    ];
-    gradleBuildTask = "assembleDebug";
-    preBuild = "export HOME=$TMPDIR";
-    installPhase = ''
-      mkdir -p $out
-      cp app/build/outputs/apk/debug/app-debug.apk $out/distributor.apk
-    '';
-  };
+  testDistributor = testApp "distributor" ../tests/android/distributor;
+  # and the smallest app with a VPN like ours (tests/android/vpn.sh)
+  # with the app's own code for names
+  vpnTrial = testApp "vpn" (
+    pkgs.runCommand "vpn-trial" { } ''
+      cp -r ${../tests/android/vpn} $out
+      chmod -R u+w $out
+      install -D ${./android/app/src/main/java/org/commonty/app/Names.java} $out/app/src/main/java/org/commonty/app/Names.java
+    ''
+  );
   # the same, for a real phone (the test phone; arm64)
   phone = apk {
     abis = [ "arm64-v8a" ];

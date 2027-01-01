@@ -103,6 +103,63 @@ pub fn keep_owner_space(file: &Path, owner: &str, space: &str) -> Result<(), Str
     crate::save_value(file, &next)
 }
 
+/// Where the storage service reads whose box this is
+pub const OWNER_FILE: &str = "/run/commonty-control/owner.json";
+
+/// The owner's space told to the storage service (commonty-storage-net's
+/// home.rs), or taken back once the box has no owner: a file of the group
+/// `socket` has, read by nobody else
+#[cfg(unix)]
+pub fn share_owner_space(out: &Path, socket: &Path, space: Option<&str>) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let Some(space) = space else {
+        return match std::fs::remove_file(out) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    let bytes = serde_json::to_vec(&serde_json::json!({ "space": space }))?;
+    if commonty_storage::kept::read(out)?.as_deref() == Some(&bytes[..]) {
+        return Ok(());
+    }
+    let group = std::fs::metadata(socket)?.gid();
+    let tmp = out.with_extension("new");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(&bytes)?;
+    std::os::unix::fs::fchown(&f, None, Some(group))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o640))?;
+    std::fs::rename(&tmp, out)
+}
+
+#[cfg(not(unix))]
+pub fn share_owner_space(_: &Path, _: &Path, _: Option<&str>) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Where the storage service reads whose devices this box's AI answers
+/// (os/services/ai): the owner's space, while the box is in someone's fleet
+pub const AI_OWNER: &str = "/run/commonty-ai-owner/space";
+
+/// Says it, or that there is none; nothing on a box without AI (no folder)
+pub fn say_owner(file: &Path, space: Option<&str>) -> Result<(), String> {
+    if !file.parent().is_some_and(Path::is_dir) {
+        return Ok(());
+    }
+    let Some(space) = space.filter(|s| hex64(s)) else {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    let new = file.with_extension("new");
+    std::fs::write(&new, space).map_err(|e| e.to_string())?;
+    // for the folder's group, whatever the service's mask
+    #[cfg(unix)]
+    std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o640)).map_err(|e| e.to_string())?;
+    std::fs::rename(&new, file).map_err(|e| e.to_string())
+}
+
 /// The owner's space from the copy its device sealed to this box at joining
 /// (commonty_control_worker::boxowner), handed back by the controller with
 /// the digest of the record the box joined under: taken only when it opens
@@ -190,6 +247,38 @@ mod tests {
         assert_eq!(node_key(&node), Some("ab".repeat(32)));
         std::fs::write(&node, "AB").unwrap();
         assert_eq!(node_key(&node), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_storage_service_is_told_the_owner_and_told_when_there_is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (out, sock) = (dir.path().join("owner.json"), dir.path().join("sock"));
+        std::fs::write(&sock, "").unwrap();
+        let s = "ab".repeat(32);
+        share_owner_space(&out, &sock, Some(&s)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(v["space"], s);
+        assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o640);
+        share_owner_space(&out, &sock, None).unwrap();
+        assert!(!out.exists());
+        share_owner_space(&out, &sock, None).unwrap();
+    }
+
+    #[test]
+    fn whose_the_box_is_is_said_and_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ai/space");
+        say_owner(&file, Some(&"ab".repeat(32))).unwrap();
+        assert!(!file.exists(), "a box without AI");
+        std::fs::create_dir(dir.path().join("ai")).unwrap();
+        say_owner(&file, Some(&"ab".repeat(32))).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "ab".repeat(32));
+        say_owner(&file, None).unwrap();
+        assert!(!file.exists());
+        say_owner(&file, Some("not a space")).unwrap();
+        assert!(!file.exists());
     }
 
     #[test]

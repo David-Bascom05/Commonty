@@ -412,7 +412,7 @@ Risks:
  |    Music screen   -- the window                               |
  |    player         -- decode (Symphonia, libopus), output      |
  |        |              (cpal), queue, gapless, lock-time play  |
- |        +-- media controls: Media3 / MPRIS / SMTC / Now Playing|
+ |        +-- media controls: MediaSession, MPRIS, SMTC, macOS   |
  |        +-- outputs: this device, Cast, UPnP/Sonos (LAN URL),  |
  |        |            other Commonty devices (iroh), Sendspin   |
  |    library        -- core/music/store over the storage client |
@@ -427,7 +427,7 @@ Risks:
 Crates: `core/music/core` (pure rules: tags, grouping, rights, matching,
 history, the Subsonic answers' shapes), `core/music/store` (the library in
 storage), `core/music/play` (the player), `core/music/subsonic` (the
-server), with platform pieces (Media3 service, media keys, audio output
+server), with platform pieces (the media service, media keys, audio output
 quirks) in `app/`.
 
 ## The library
@@ -496,7 +496,7 @@ Under `music/` in its space's storage, every object sealed by storage
   music library lives in one shared space, so a large one reaches that
   limit (a person's own library lives in their own space, with its own
   list). The limit is being looked at in storage; until it moves, a family
-  library near it will refuse new songs, and Settings, Music will say how
+  library near it will refuse new songs, and Music settings will say how
   full it is.
 
 The person's own, in their own space whichever library a song is in
@@ -576,10 +576,13 @@ the tracks most likely next, downloads and the smart cache.
 ## Quality
 
 - Original quality on Wi-Fi and wired; on mobile data, the small copy. A
-  toggle in Settings, Music plays the original on data too. The player asks
+  toggle in Music settings plays the original on data too. The player asks
   the system whether the network is metered (Android's
   `ConnectivityManager`, Windows' cost, NetworkManager's metered flag on
   Linux, macOS' constrained path).
+  It is asked when something is pressed and while Music is looked at, at most
+  every 10 seconds, and counts from the next song opened. Not asked on a Mac
+  yet: there the original plays.
 - Boxes do not convert (David, 2026-12-20). The importing device makes an
   Opus copy, about 128 kbit/s VBR, 48 kHz, stored beside the original,
   both sealed. Not made when the original is already lossy at 160 kbit/s
@@ -588,7 +591,7 @@ the tracks most likely next, downloads and the smart cache.
   not) get one later from any device with the add right and the library
   open, on power and idle.
 - The cost: about a fifth more space for a lossless library, two fifths
-  for one of 320 kbit/s MP3s. Settings, Music says how much the copies
+  for one of 320 kbit/s MP3s. Music settings says how much the copies
   take, and a library-wide switch turns them off.
 
 ## Playing
@@ -601,6 +604,8 @@ the tracks most likely next, downloads and the smart cache.
 - The next track is opened and its first second decoded before the
   current one ends; MP3 and MP4 encoder delays are read from their tags
   and cut, so albums play without gaps. ReplayGain by track or album.
+  A file whose tags do not say how loud it is, is measured as it is added
+  (BS.1770, to -18 LUFS), and its entry keeps that (`Track::loud`).
 - Reads go by range from storage, the whole of each chunk, in parallel
   ahead of the play head, decrypted in memory; nothing plaintext is
   written to disk.
@@ -624,12 +629,28 @@ the app quits, or when the device is locked out or removed. Unlocking
 returns to full use; a new queue made after unlocking replaces the old
 one's keys.
 
+An episode or a catalogue's song is a public file of the web and has no key
+of the person's: it plays on too, read by the player as it goes, some
+seconds ahead. Whose it is goes with it in the queue (`FileHandle::of`) and
+is gone with it. Nothing sounds different at the
+lock: it is not opened anew. A song of a server the person added
+stops, as its address lets in whoever has it. A queue goes on only if every
+song of it can. After the unlock an episode's place is kept, also of one that
+ended meanwhile (`music_history.rs`).
+
 ## Media controls, the car and Bluetooth
 
-- Android: a Media3 `MediaLibraryService` in the app (a Tauri plugin in
-  Kotlin, a `mediaPlayback` foreground service while playing), its player a
-  thin `SimpleBasePlayer` forwarding to the Rust player. The notification,
-  the lock screen and Bluetooth (AVRCP) controls come with the session.
+- Android: the system's own `MediaSession` and `MediaStyle` notification, in
+  Kotlin in the app, with a `mediaPlayback` foreground service while playing,
+  passing each press to the Rust player; no Media3 (David, 2026-12-26). The
+  lock screen and Bluetooth (AVRCP) controls come with the session.
+  The service (`Media.kt`) is told the queue's titles, artists and covers
+  while Commonty is unlocked, keeps them in memory only, and forgets them
+  when the queue ends or a lock drops it. It asks the player what plays once
+  a second while it plays, and at each press. Paused for ten minutes, it is
+  no longer a foreground service: its notification stays, and Android may
+  stop the app. Music pauses for a call, for another app's sound and when
+  the headphones come out; after a call it plays on.
   Its browse tree (recent, playlists, albums, artists, podcasts, radio)
   serves Android Auto; it reads only the device's sealed index, and
   answers "Unlock Commonty on the phone" while locked beyond the queue.
@@ -659,7 +680,19 @@ As Movies' TMDB, from the device only:
   with the edit right; others keep theirs on the device.
 - Each look-up service learns, from the device's address, what it was
   asked. Off until the person turns it on, where the first songs are added
-  or in Settings, Music; off, nothing is asked.
+  or in Music settings; off, nothing is asked. Covers and lyrics are two
+  choices. While albums without a picture are there and nothing was chosen
+  for covers, Home asks in one line: "Look up missing covers? MusicBrainz and
+  the Cover Art Archive learn which albums they are.", Yes or No; the answer
+  is kept on all devices and never asked for again. It is a record of its own
+  (`music/p/covers`): an app from before the question writes the settings
+  without it and so cannot drop it. No record is never a yes, whatever is
+  chosen for lyrics. A version from before the question knows one choice for
+  both and goes by the one for lyrics.
+- One run asks for up to 150 covers, then for the lyrics of up to 40 songs,
+  and each cover is shown as it comes. That a service has nothing is
+  remembered; that it did not answer is not, and it is asked at the next
+  visit.
 
 ## History
 
@@ -673,15 +706,43 @@ As Movies' TMDB, from the device only:
   those lines and the library.
 - Never sent anywhere: no Last.fm, no ListenBrainz (David, 2026-12-20). A
   Subsonic client's `scrobble` lands here.
-- Settings, Music can pause history and clear it.
+- Music settings can pause history and clear it. Cleared is a time in the
+  person's settings (`history_from`): lines before it are shown nowhere and
+  written nowhere again, whatever another device still has, and the objects
+  that hold them are deleted.
+- As built (`music_history.rs`): the player says which song is over and how
+  much of it sounded (`Player::listened`); a pause and a jump leave it one
+  play, a repeat is another. It is written behind the page the next time
+  the window asks how the player is, so what played with the window closed or the app
+  locked waits in memory and is lost if the app ends first. Of a catalogue's
+  song its name is kept beside those of playlists. An episode is not in it.
+- Shown: Your listening (this month, a year, ever; songs, artists, how much),
+  opened from Home, and Most played on an artist's page.
 
 ## Downloads and the smart cache
 
-- Download on an album, a playlist or a podcast: kept on the device, sealed
-  under its own cache key, in 4 MiB parts, as Movies. Original on a
-  computer; on a phone, the person's choice (the small copy by default).
-- A size cap per device (default a tenth of the free space); Settings,
-  Music shows what each download takes.
+- Download on an album, a playlist, all songs or one song: "Keep on this
+  device", the shared piece (storage.md, Kept on this device). Music only says
+  which stored files a thing is (`app/music/src/music_here.rs`,
+  `Music::files_of`): each song's original and its small copy (either may be
+  what plays), its cover and its words. By ids: `a/<album>`, `p/<playlist>`,
+  `t/<track>`, `all`. A song added to an album or a playlist later comes by
+  itself, after a sync too, with Music not opened. An album's id is made of its
+  artist and title (`AlbumKey`): a change of those tags is another album, and
+  is not followed; the app has no way to change them yet.
+- What is kept plays with no box, read through storage as ever; the queue that
+  plays while locked is still the smart cache's (Playing while locked), filled
+  from what is kept.
+- A catalogue's song is not in the person's storage and is not kept. A podcast
+  is not yet.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+  | A song in Trash, or taken from a list, stays on the disk | it is no file of what is kept | `a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of` |
+  | An id reaches another app's files | an id is a kind and one word; files come from the library's own entries | `a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of` |
+- No cap of Music's own: the shared piece leaves room on the disk, and
+  Storage in Settings shows what each thing kept takes.
 - The smart cache, inside its own cap (default 2 GB on a phone): the
   queue's next tracks, the most played of the last month, the newest
   additions to playlists the person plays, and the next episodes of
@@ -700,6 +761,13 @@ As Movies' TMDB, from the device only:
   would learn every subscription. RSS read with `quick-xml` (no DTDs, no
   entities, size capped), Podcasting 2.0 chapters and transcripts kept.
   Episode places synced in the person's storage; OPML import and export.
+  Built: a description is shown as plain lines (its tags left out, no
+  picture or address in it asked), two lines of it in the list and the whole
+  on the episode's own page. Home has "New episodes": up to three of each
+  podcast followed, none older than 30 days or heard to its end. It is drawn
+  from what the device kept, sealed; a feed is asked behind it when that is
+  three hours old, and one that does not answer at a visit ten minutes
+  later (`podcast_news.rs`).
 - **Free catalogues.** Jamendo (stream only, credit and link per track;
   the client id handed by the users Worker), the Internet Archive with the
   Live Music Archive (search and metadata, honouring stream-only files),
@@ -764,7 +832,11 @@ be half typed, and a word of four letters or more may have one wrong; where
 that finds nothing, a word of seven or more is asked for once more with two.
 The order is how well a record matches, then how popular it is. Where the
 source has nothing, the records this device has seen that nearly match are
-shown: what the suggestions name is found below them too. With "Your
+shown: what the suggestions name is found below them too. The page has one
+row of albums and one of artists: the library's own first, then what was
+saved, then the source's. One that is in the library already, by its title
+and maker without accents, signs and capitals, stands once, as the person's
+own. With "Your
 music" chosen in place of "Everything" (on the search's page, and before a
 letter is typed) no source is asked and the words stay on the device; the
 choice is kept on the device.
@@ -785,20 +857,38 @@ forgets what was answered to it and to its first letters.
 are in the listing. The first 256 KB are asked for in one request, sent to
 the server the Archive names for the item, and each 64 KB is used as it lands:
 the first sound waits for the first of them, or for the one behind a picture
-in the file's tag. The start of a song is asked for ahead when the pointer rests on
+in the file's tag. The first 8 KB name where the sound begins behind a picture
+longer than that answer: that place is asked for at once, and the rest of the
+picture is let go. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
-of the three songs before it plays: a press then waits for nothing. The last
+of the three songs before it plays: a press then waits for nothing. The first
+eight songs and records on the screen are made ready too, once the page stands
+still for 400 ms: one after the other, behind what plays, no more of them when
+the page shows others, and none on a metered network. The last
 40 such starts are kept in memory. The next song, whatever its source, is also
 opened as soon as the one before it plays with half its buffer behind it, and
 Next plays what was opened. A record's songs are asked for once, however many
 wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
-(within a hundredth of the song), not all before it. A song or a jump let go
+(within a hundredth of the song), not all before it. In a FLAC the place is worked out
+from the time and put right by the frames found there, one or two requests, and
+lands exactly. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 While the last 64 KB in hand plays, the next 256 KB are asked for, and each 64 KB
 of them too is used as it lands: a song plays on where the line is not much faster
 than the song. The starts of the songs that follow come one after another, behind
 what the song that plays needs. A press has the line to itself: what is on its way for the songs asked ahead
 and for the song left stops there, and is asked for anew when it is wanted.
+
+**Another server's album and a plain item of the Archive** play the same way:
+the whole album or item from the song pressed, the next one opened before it is
+due, and the start of a song asked for ahead when the pointer rests on it, the
+first one's when the page is opened.
+The sizes are as the server or the Archive listed them; a server that sends another
+copy than it listed says how long that is with its first answer. Where one size
+is missing only the song pressed is opened, and an item's page goes on to the
+next file itself. A server is asked over the connections its page came by. An
+episode is asked for ahead in the same way, the newest not yet heard when its podcast is opened. A feed, an album or an item a page has
+shown is not asked for again for 15 minutes by a press on that page.
 
 With the network away a song is not passed over. What was fetched plays on;
 then it is silent, and goes on where it was, by itself, within a few seconds
@@ -809,7 +899,7 @@ next song plays. A record opened or pressed meanwhile comes when it is back.
 
 **Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
 there are and no other. A radio begins with the song pressed (a song's menu,
-the Radio button of a record, album, artist or playlist, a song of Home) and
+the radio symbol of a record, album, artist or playlist, a song of Home) and
 goes on into others: of a song of one's own, the songs by the same people and
 of its genres in the library, one of each in turn, and records of the same
 genre in the catalogue; of a record, the maker's others and the records of
@@ -852,7 +942,12 @@ the later word of each standing; its songs stay with the catalogue).
 A record opens with its cover, its songs, each with a play
 button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
-its licence and where it is from. A press shows in the bar at once, and the
+its licence and where it is from. The large play button of a record, album,
+artist or playlist is a pause button while a song of it sounds, and goes on
+where it was paused; a list that has played to its end begins anew, and a
+song started from another list that has it too leaves the button at play.
+Beside it Save, Follow, radio, plus and More are symbols with a name and a
+tooltip; saved or followed, the heart is amber with a dot under it. A press shows in the bar at once, and the
 newest press is the one that plays. Music's own settings are a page of
 Music, opened from the person menu as every app's are.
 
@@ -973,7 +1068,7 @@ only typed is not.
 - One output picker in the player: this device, Commonty devices nearby,
   Cast devices and groups, UPnP renderers, Sonos rooms and groups, and
   (later) Sendspin and Snapcast speakers.
-- Cast: Movies' verified path (`movies_cast_auth.rs`), loading the
+- Cast: the shared verified path ([casting.md](casting.md)), loading the
   device's LAN URL; Cast plays Opus, FLAC, AAC and MP3, so the copy being
   played is sent as it is. A Cast group is one output, synced by Google.
 - UPnP and Sonos: found by SSDP, controlled by SOAP (`SetAVTransportURI`,
@@ -1018,7 +1113,7 @@ only typed is not.
 
 ## The in-app Subsonic server
 
-- Off by default, turned on per device in Settings, Music, with the PIN.
+- Off by default, turned on per device in Music settings, with the PIN.
   It says once: "Apps you connect can read your music and keep their own
   copies, outside Commonty's encryption."
 - Listens on `127.0.0.1` (and `::1`) on a port picked once. HTTPS from
@@ -1028,7 +1123,7 @@ only typed is not.
   owner check, the Host and CORS walls and the slowing of guesses are one
   shared crate (`core/loopback`) used by Passwords and Music, not copied.
   A device that set up Passwords needs no second step; one that did not
-  is taken through the same setup from Settings, Music.
+  is taken through the same setup from Music settings.
 - Every address under a per-device secret,
   `https://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
   the user name is `commonty` and the password a second random
@@ -1045,7 +1140,7 @@ only typed is not.
 - About 45 endpoints, XML and JSON, tested against the spec's OpenAPI
   files; the mapping is in Assessments, 1. `jukeboxControl` drives the
   output picker and multi-room groups.
-- On Android it lives in the Media3 service while playing and in the
+- On Android it lives in the media service while playing and in the
   app's foreground service otherwise (not `dataSync`, capped at six hours
   a day).
 
@@ -1061,7 +1156,7 @@ Drawn on a canvas for David first, in the app's style:
 - An album or artist opens in the ribbon, as Movies' titles.
 - Now playing: the cover, the bar, synced lyrics beside it, the queue,
   outputs; a mini player at the foot of every Music screen.
-- Settings, Music: quality on data, downloads and cache caps, look-ups on
+- Music settings: quality on data, downloads and cache caps, look-ups on
   or off, history, the Subsonic server, the small copies; per space, for
   admins, the rights.
 
@@ -1151,8 +1246,8 @@ T17 A podcast feed attacks the parser.
 T18 Mobile data spent on originals against the setting.
     Test: a metered network plays the small copy unless the toggle is on.
 T19 Lock-time playback widens what a stolen locked phone reveals.
-    Met: only the current queue's file keys are held, never the space's
-    key; locked, the controls move only within that queue (David,
+    Met: only the current queue's file keys, and the addresses of its public
+    files, are held, never the space's key nor a server's password; locked, the controls move only within that queue (David,
     2026-12-20: no unlock after any pause). Accepted: a thief holding the
     locked phone can play the queue's songs.
     Test: locked, nothing outside the queue opens (browse, search, another
@@ -1163,7 +1258,7 @@ T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
     the device's address, the words searched, what is played and what is
-    asked for ahead (opened, touched or pointed at).
+    asked for ahead (opened, touched, pointed at or on the screen).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.
@@ -1208,8 +1303,8 @@ step comes, and the build stops there until he answers.
 - **cpal** (Apache-2.0): audio output on every system (ALSA/PipeWire,
   WASAPI, CoreAudio, AAudio). Unavoidable short of four backends of our
   own.
-- **androidx.media3** (Apache-2.0, Kotlin): media session, notification,
-  Bluetooth and Android Auto. Unavoidable on Android.
+- **androidx.media3** was approved and is not used: Android's own session
+  and notification are enough (David, 2026-12-26).
 - Later, each for David's approval when its step comes: `sendspin` (MIT
   or Apache-2.0) or our
   own implementation of the spec, with `snow` (Noise, Apache-2.0 or MIT,
@@ -1232,7 +1327,7 @@ first:
    grouping, rights, history, matching, with property tests and the
    proofs Access, Private and Rights); `core/music/store` (the library in
    storage, originals and small copies, playlists, history, Trash, the
-   family library namespace "music" started as Movies' is); `core/music/play`
+   family library, started as Movies' is); `core/music/play`
    (Symphonia, libopus, cpal, gapless, reading by range, playing while
    locked within the queue); Import (tags, the Opus copies, pictures from
    files); the Music screen (library, ribbon, now playing, queue, the
@@ -1252,9 +1347,207 @@ first:
    and sharing playlists as lists.
 3. Out of the device: casting (Cast, UPnP, Sonos and DLNA); multi-room
    between Commonty devices, then Sendspin and Snapcast speakers (their
-   libraries to David first); media controls (Media3 and Android Auto,
+   libraries to David first); media controls (MediaSession and Android Auto,
    MPRIS, SMTC, Now Playing); CD ripping (optional; its libraries to David
    first).
+
+## Gaps
+
+What Music lacks beside Navidrome, Plexamp and Spotify, in the order it is
+built (David, 2026-12-26). Each says what it does, how it is built, the
+shared part it stands on, and its state. The state is changed in the pull
+request that changes it: **not begun**, **waiting** (for what), **open** (a
+pull request), **in main**.
+
+1. **Search that finds what it suggests.**
+   - Does: a press on a suggestion always finds it, and what is typed is
+     looked for in every source, each shown as it answers.
+   - How: The catalogue, Search. Built in `app/music/src/catalogue` and
+     Music's page.
+   - Stands on: nothing outside Music.
+   - State: built (#1639).
+2. **The phone's controls, and the car.**
+   - Does: play, pause, next, previous and seek on the lock screen, in the
+     notification and on headphones; the music plays on after the lock. After
+     that, the car's screen.
+   - How: Android's own `MediaSession` and `MediaStyle` notification, with a
+     foreground service of the `mediaPlayback` type while something plays; in
+     Kotlin in the app, passing each press to the Rust player. No Media3 and
+     no other library. Locked it works within the queue kept whole on the
+     phone (Playing while locked) and shows that queue's title, artist and
+     cover, nothing more. The car: Android's own `MediaBrowserService` over
+     the same session, as far as it goes without a library or a store
+     account; Android Auto lists it with its developer setting on.
+   - Stands on: the app's Kotlin beside its other services
+     (`app/android`), and `OfflineFile` in the store.
+   - State: the controls are built (`Media.kt`, `music_phone.rs`), not yet
+     tried on a phone or an emulator. The car's screen is not begun.
+3. **A family's library.**
+   - Does: an organisation has a music library, played and added to by its
+     members; playlists, stars and history stay each person's own.
+   - How: as Movies' family library and with no sharing of Music's own: the
+     organisation's shared namespace `kind-5`, one for each access record,
+     its thing derived from the record, started once by a member who may
+     write (`Op::Open`). `app/music/src/music_family.rs` is what Music adds to
+     the shared part. The header's space switcher says which library shows.
+     - In the access record Music is the kind `kind-5` (accounts.md, Kinds of
+       things). "Start the library" is offered once every app and box of
+       the record's people knows it (`Device::takes_kind`), by itself.
+     - A change there (tags, Trash, putting back, emptying) is kept with core's
+       saves on this device (`Saves::keep_here`) and shown at once; no network
+       is asked. It goes out behind that, after each unlock and after each
+       sync, joined with what the others changed meanwhile. Taken off the
+       library, or allowed only to read, the person is told once which songs
+       were not changed, and sees the library as the others have it. With no room on
+       the boxes it is said once, and the change waits. A song added is the same:
+       its files are kept with `KeptFiles` until the boxes have them, and play
+       from there (`music_family.rs`, `change`, `add` and `send`).
+     - A song is in a queue or a playlist with the library it is in, so those
+       of both libraries play in one queue. The playlist stays the person's.
+     - Where a writer stood is folded from the access record at the position
+       an entry names. That they could write when it came in is storage's
+       word (who signed the file, checked at its ordered position), so
+       a song stays when the person who added it leaves. An entry that
+       names another writer than its signer is not read, and a mark that
+       empties Trash counts only from an Owner.
+     - A change is made on the device and stored, or neither: without a box
+       in reach it is said not to have worked. The shared part has a waiting
+       line for shared files (`Device::queue_shared_file`), not yet
+       for an app's own namespace; Music uses that once it is there.
+     - Read plays; a guest has it only where it is given. Write adds songs,
+       edits their tags, lyrics and pictures, and puts them in Trash. Only an
+       Owner empties Trash. That is Movies' rule; the finer setting in Rights
+       in a shared library (who adds, who edits, who deletes) comes on top of
+       it and can only take away.
+     - People outside the organisation: by the links every app shares. A
+       playlist goes out as a list only (Sharing outside Commonty).
+   - Stands on: organisations and the access record (accounts.md), shared
+     content (shared-content.md), the shared part for links.
+   - State: built, and switched on. Not in it: looked-up lyrics and
+     covers, its songs in the Subsonic server, and keeping them on the
+     device for playing offline. An
+     organisation cannot hide Music in its space yet (the users
+     service's list of apps to hide).
+4. **Playing one's own library: crossfade, equalizer, sleep timer.**
+   - Does: one song fades into the next over a time the person sets; an album
+     played in its order stays gapless and never fades. An equalizer with a
+     few presets and the person's own bands. A sleep timer: after some
+     minutes, at the end of the song, or at the end of the album.
+   - How: in the player (`core/music/play`), on the decoded samples, before
+     the volume. The crossfade mixes the end of the stream that plays with
+     the next one, which is open by then. The equalizer is a row of
+     second-order filters, written here, and lowers the whole by as much as
+     its highest band raises, so that nothing clips. The timer is the
+     player's own, so it holds with the window closed or the phone locked.
+     A speaker sent the file itself (Casting) gets neither fade nor
+     equalizer, and the setting says so.
+   - Where: Music's settings, full width; the timer also in the player. The
+     equalizer and the crossfade are kept on this device, as its speakers or
+     headphones are its own.
+   - Stands on: nothing outside Music; no new library.
+   - State: built (`core/music/play`: `player.rs`, `equalizer.rs`;
+     `app/music/src/music_sound.rs`). The next song counts as the one that
+     plays from the moment it comes in; a fade takes no more than a third of
+     either song. "End of the album" stops where the next song is of another
+     album. After its minutes the music goes quiet over five seconds, then
+     pauses.
+5. **Adding songs from a phone.**
+   - Does: "Add music" on a phone picks songs, or a folder with all in it, in
+     the system's dialog.
+   - How: the phone gives each file's name and address; Import opens one
+     after another by its descriptor and reads it by range, as a file on a
+     computer. No copy is made on the phone's storage.
+   - Stands on: the apps' shared picked files (`app/shared/take`, `picked.rs`)
+     and the phone's picker (`app/device`, `Phone.kt`), as Photos and Mail.
+   - State: built, a whole folder too. Not yet tried on a phone.
+6. **Download.**
+   - Does: a song, an album or a playlist kept on the device, to play without
+     a network; what is kept and its size in Music's settings.
+   - How: "Keep on this device", the shared piece every app uses. Music says
+     which files belong to what was chosen; keeping, sizes, room and removal
+     are the shared piece's (Downloads and the smart cache).
+   - Stands on: the shared piece (storage.md, Kept on this device).
+   - State: built for the person's own songs, albums and playlists. A
+     family's library, a podcast and a catalogue's song are not kept yet.
+7. **A watched folder** on a computer.
+   - Does: songs put into a folder the person chose are added by themselves.
+     It goes one way: a file deleted there stays in Music.
+   - How: looked through after each unlock and every few minutes; a file still
+     being written waits, and what was taken is remembered, sealed on this
+     device (`music_folders.rs`). A file whose very bytes are a song in the
+     library already is not added again, nor is one added by hand; one deleted in Music does not come
+     back. The folders are chosen in Music's settings.
+   - Stands on: the apps' shared watcher (`app/shared/take`, `watched.rs`,
+     `app/web/shared/take/watched.js`), as Photos' backup.
+   - State: built.
+8. **Chromecast.**
+   - Does: plays on a Google Cast speaker or TV, chosen where the other
+     speakers are.
+   - How: Movies' own Cast part (`movies_cast.rs`, `movies_cast_auth.rs`:
+     finding, framing, the device check with its pinned roots, playing) in a
+     shared place both use, not a copy. Music gives it a song's address on
+     the home network, as it does for Sonos (`music_cast_serve.rs`), and the
+     container the speaker can play (Casting).
+   - Stands on: that shared part.
+   - State: waiting. The shared part is written, `app/shared/cast` in the
+     draft #1694, and Music begins when that is in main. Music's own to
+     write: serving the song, what is loaded again, paired TVs kept sealed,
+     and the end of the cast at a lock.
+9. **Media keys on computers.**
+   - Does: a keyboard's or headphones' keys control the player while another
+     window has the focus, and the system's own media panel shows the song.
+     Today they work only in Commonty's window.
+   - How: MPRIS over D-Bus on Linux (`zbus`), the System Media Transport
+     Controls on Windows (`windows`), Now Playing on a Mac (`objc2`), each
+     written here. Locked, as on the phone.
+   - Stands on: those three, which the app has already; no new library.
+   - State: Linux and Windows built (`app/music/src/music_keys.rs`): the
+     song's title, artist and album, play, pause, next, previous, and on
+     Linux a jump. The player says when something changes (`on_change`), on
+     the thread that holds the sound output, so it holds locked too, within
+     the queue. Without the cover: Linux takes it
+     only as a file in the open. Not yet tried on a real desktop or on
+     Windows. The Mac is not begun.
+
+Beside Spotify alone, looked at as a new person with no music of their own
+(2026-12-28), in the order it is built:
+
+10. **What was listened to, and an artist's page.**
+    - Does: most played this month, this year and ever; an artist's page
+      begins with the songs played most and their albums, not one long list.
+    - State: built (History).
+11. **A playlist in the person's own order.**
+    - Does: a row is dragged, or moved by the arrows on its handle; four
+      covers make a playlist's picture.
+    - State: built. In a list of more than 200 songs a row is dragged within
+      those drawn at the time.
+12. **Nothing empty at the first visit.**
+    - Does: the side offers what is popular, or what begins each kind, until
+      something is saved. Without a network at the very first opening there is
+      only "Add your music": nothing to play is on the device. While Music is
+      open a catalogue that did not answer is asked again by itself, every 20
+      seconds and later once a minute, not before the time it named itself,
+      and as soon as the network is back; Home fills while it is looked at.
+    - State: built.
+13. **Podcasts as Spotify has them**: speed, chapters, an episode's
+    description, new episodes on Home.
+    - State: built. The speed (0.5 to 3) is this device's, for all episodes and
+      never for songs, at the voice's own pitch (`play/src/stretch.rs`).
+      Chapters come from the feed (Podlove) or the file it names (Podcasting
+      2.0), asked when the episode's page or the player is opened; those
+      written into the sound's own file are not read. A podcast is found by its name or followed by its address, and goes on where it was left.
+14. **Finding and sorting within a playlist.** State: not begun.
+15. **A playlist several people add to.**
+    - Stands on: shared content, as the family library.
+    - State: not begun.
+16. **Following an artist**, with what is new of theirs. State: not begun; a
+    catalogue's records can be saved.
+17. **The mix learns**: Your mix goes by what was played last on this device,
+    not yet by History. State: not begun.
+18. **Going on where another device stopped.** The queue is kept for every
+    device; playing on another one from here (Spotify Connect) is not begun.
+19. **Charts and songs of the big labels.** Not to be had: Commonty plays the
+    person's own files and what is free to play.
 
 ## Built and not yet
 
@@ -1272,7 +1565,8 @@ Settings with its way back), and Music in Settings, Apps and on Home.
 
 Not yet, and what each waits for:
 
-- **Playing while locked** is built for what is kept whole on this device.
+- **Playing while locked** is built for what is kept whole on this device
+  and for the web's public files (podcasts, catalogues).
   Each stored object's parts are sealed under a key of their own (made from
   the cache key and the object's name); the app keeps the queue in the smart
   cache behind the window, and at a lock a queue every track of which is
@@ -1281,13 +1575,9 @@ Not yet, and what each waits for:
   at the lock, with its keys, and the player stops. Tests: the store's
   `t19_a_kept_file_plays_from_its_own_key_alone`, the app's
   `a_queue_kept_whole_plays_on_when_locked_and_any_other_stops`.
-- **A family library in the app** moves to part 2. The store, the keys
-  tests (T5, T16) and Service::Music in accounts are built; what the app
-  needs is the access record's signed rights for Music (who adds, edits and
-  deletes: `Rights`), which accounts does not hold yet, so a writer's
-  standing at a record position cannot be folded for the app. Part 2 adds
-  that record with the organisation's Open change and the space switch, as
-  Movies' are.
+- **A family library in the app** is built (Gaps, 3) with Movies' rule. The
+  finer setting (who adds, edits and deletes: `Rights`) is not: the access
+  record does not hold it yet.
 - **Part 2, as built (2026-12-22, branch music-subsonic):** the OpenSubsonic
   server (core/music/subsonic; app/tauri/src/music_server.rs, off until
   turned on with the PIN, user name `commonty`, locked it streams only the
@@ -1298,7 +1588,7 @@ Not yet, and what each waits for:
   before saving (unmatched lines are left out: a playlist holds songs of
   the library, so the placeholders are not built). Not yet in part 2: Radio
   Browser and the free catalogues, podcasts, other Subsonic servers as
-  sources, sharing a playlist as a list, the family library.
+  sources, sharing a playlist as a list.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
   picker beyond "This device", Radio and Podcasts (part 2),
@@ -1330,14 +1620,12 @@ speaker.
 
 Not yet, and what each waits for:
 
-- **Google Cast** reuses Movies' verified path (`movies_cast.rs`: discovery,
-  `device_auth`, `cast_play`, the pinned roots). Those live in the Movies
-  crate; Music reaching into it would make Music depend on Movies, against
-  the unit rules. The way is to move the Cast protocol (discovery, framing,
-  the device check, `cast_play`) into a crate of its own that both use. That
-  moves Movies' code and is Movies' owner's call, so it is not done here.
+- **Google Cast**: the verified path is shared now, `app/shared/cast`
+  ([casting.md](casting.md)): finding receivers, the proof of what one is,
+  and playing. Music has yet to use it (its `Plays`, and its own end at a
+  lock).
 - **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
   last two need David's OK on libraries.
-- **Media controls** need a library each way (MPRIS over D-Bus, SMTC,
-  Now Playing, Media3): David's OK first.
+- **Media controls** are built on the systems' own interfaces, without a
+  library (Gaps, 2 and 9).
 - **CD ripping**: its library needs David's OK first.

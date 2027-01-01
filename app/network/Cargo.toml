@@ -1,0 +1,45 @@
+[package]
+name = "commonty-app-network"
+description = "How a device joins its private networks, and its forwards: in the app, and in the service that runs while it is locked"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-network = { path = "../../core/network" }
+commonty-storage = { path = "../../core/storage/store" }
+commonty-transport = { path = "../../core/transport" }
+# its network key: made here, and signed for by the device's own
+ed25519-dalek = "2"
+getrandom = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+zeroize = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+# the service: its door, its sealed key and its transport
+commonty-agent = { path = "../agent" }
+commonty-app-keystore = { path = "../keystore" }
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# says that the internet stopped (notice.rs)
+commonty-shared-notify = { path = "../shared/notify" }
+
+[target.'cfg(windows)'.dependencies]
+# the private networks for every program, by its service
+commonty-adapter = { path = "../../core/network/adapter" }
+
+[dev-dependencies]
+tempfile = "3"
+# real records, as core/network's own tests make them (tests/service.rs)
+base64 = "0.22"
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-guests = { path = "../../core/accounts/guests" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
+tokio = { version = "1", features = ["macros"] }

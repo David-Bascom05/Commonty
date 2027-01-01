@@ -13,7 +13,7 @@ use ed25519_dalek::SigningKey;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 fn e(name: &str, owner: &str, k: u8, role: Role) -> Entry {
-    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted: false }
+    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted: false }
 }
 
 fn member() -> Network {
@@ -113,6 +113,8 @@ fn a_peer_let_in_for_the_networks_speaks_only_their_protocol() {
     let net_only = Peer { kind: PeerKind::Device, name: "x".into(), owner: NET_ONLY.into() };
     let member = Peer { kind: PeerKind::Device, name: "x".into(), owner: "alice".into() };
     assert!(!only_network(&net_only, ALPN));
+    assert!(!only_network(&net_only, b"commonty/way-out/1"));
+    assert!(only_network(&net_only, commonty_network::out::SAY), "a locked device switches nothing on");
     assert!(only_network(&net_only, b"commonty/feed/1"));
     assert!(!only_network(&member, b"commonty/feed/1"));
     assert_eq!(ALPN, b"commonty/net/1");

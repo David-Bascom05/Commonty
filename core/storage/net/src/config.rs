@@ -151,6 +151,21 @@ pub struct BoxConfig {
     pub compute_wake: Option<PathBuf>,
     #[serde(default)]
     pub compute_game: Option<PathBuf>,
+    // the home program's socket and the file the control agent names this
+    // box's owner in: with both and the router, the owner's devices reach
+    // what they switched on in this box's home (home.rs)
+    #[serde(default)]
+    pub home_devices: Option<PathBuf>,
+    #[serde(default)]
+    pub home_owner: Option<PathBuf>,
+    // the way-out program's socket: with it and `home_owner`, the owner's
+    // devices use this box's internet once they allowed it (way_out.rs)
+    #[serde(default)]
+    pub way_out: Option<PathBuf>,
+    // the box's AI service (os/services/ai): with it, the devices of the
+    // box's owner, and no one else's, are answered by its model (ai.rs)
+    #[serde(default)]
+    pub ai: Option<crate::ai::Paths>,
     // copies across homes (copies.rs): the fleet services this box can run,
     // its room, its front door. None: it places and holds no copies
     #[serde(default)]
@@ -329,6 +344,18 @@ impl BoxConfig {
         let url = self.users.as_deref().ok_or_else(|| Error::Refused("shared content needs users".into()))?;
         Ok(Some(crate::shared::SharedGate::new(me, owner, names,
             std::sync::Arc::new(commonty_accounts::transport::Http::new(url)))))
+    }
+
+    /// TVs let in by the owners this box serves (tv.rs).
+    pub fn tv_gate(&self) -> Result<Option<crate::tv::TvGate>, Error> {
+        let Some(names) = &self.users_names_key else { return Ok(None) };
+        let names = unhex32(names).ok_or_else(|| Error::Refused("users_names_key is not a hex key".into()))?;
+        let owner = self.users_owner.as_deref().and_then(unhex32)
+            .ok_or_else(|| Error::Refused("TVs need users_owner".into()))?;
+        let url = self.users.as_deref().ok_or_else(|| Error::Refused("TVs need users".into()))?;
+        let users = commonty_accounts::Users::new(Box::new(commonty_accounts::transport::Http::new(url)), owner, self.admin_keys.clone());
+        users.set_names_key(Some(names));
+        Ok(Some(crate::tv::TvGate::new(std::sync::Arc::new(users))))
     }
 
     pub fn place(&self, key: &Key) -> Place {

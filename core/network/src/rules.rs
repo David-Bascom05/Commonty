@@ -25,6 +25,9 @@ pub enum Role {
     Hub,
     /// a player's device on a game server's network: reaches the hub only
     Spoke,
+    /// a device in the home a box stands in, on its owner's network (home.rs):
+    /// the owner's own devices reach it, and nothing they run does
+    Home,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +37,9 @@ pub struct Node {
     /// the member or organisation it belongs to, as a label
     pub owner: String,
     pub carrier: NodeKey,
+    /// a device's own key, whichever carries its packets (netkey.rs): what
+    /// anything but a packet is asked with
+    pub device: Option<NodeKey>,
     pub role: Role,
     /// a computer, site, database or game server, reached through its box
     pub hosted: bool,
@@ -70,6 +76,9 @@ pub struct Entry {
     pub name: String,
     pub owner: String,
     pub carrier: NodeKey,
+    /// a device's own key, whichever carries its packets (netkey.rs): what
+    /// anything but a packet is asked with
+    pub device: Option<NodeKey>,
     pub role: Role,
     pub hosted: bool,
 }
@@ -78,7 +87,10 @@ impl Network {
     /// Addresses from the names; one node per `name.owner` (the first), and
     /// an IPv4 address only to the first, by that order, of names that clash
     pub fn new(id: NetId, kind: Kind, label: &str, mut entries: Vec<Entry>) -> Network {
-        entries.sort_by(|a, b| (&a.owner, &a.name, a.carrier).cmp(&(&b.owner, &b.name, b.carrier)));
+        // devices at home last: not every node knows of them, and one that does
+        // must give everything else the address the others give it
+        let order = |e: &Entry| (e.role == Role::Home, e.owner.clone(), e.name.clone(), e.device.unwrap_or(e.carrier));
+        entries.sort_by_key(order);
         let mut seen = HashSet::new();
         let mut v4s = HashSet::new();
         let mut nodes = vec![];
@@ -94,6 +106,7 @@ impl Network {
                 name: e.name,
                 owner: e.owner,
                 carrier: e.carrier,
+                device: e.device,
                 role: e.role,
                 hosted: e.hosted,
             });
@@ -118,6 +131,9 @@ pub fn may(net: &Network, a: usize, b: usize) -> bool {
     a != b && match (x.role, y.role) {
         (Role::Spoke, Role::Hub) | (Role::Hub, Role::Spoke) => true,
         (Role::Spoke, _) | (_, Role::Spoke) => false,
+        (Role::Home, Role::Full) => !y.hosted,
+        (Role::Full, Role::Home) => !x.hosted,
+        (Role::Home, _) | (_, Role::Home) => false,
         _ => true,
     }
 }
@@ -143,6 +159,14 @@ pub fn route(net: &Network, a: usize, src: IpAddr, dst: IpAddr) -> Option<usize>
     may(net, a, b).then_some(b)
 }
 
+/// Whether `key` is the own key of a device that may reach a node `me`
+/// carries, whichever key carries its packets: who may dial with a question
+pub fn device_peers(nets: &[Network], me: &NodeKey, key: &NodeKey) -> bool {
+    nets.iter().any(|n| {
+        (0..n.nodes.len()).any(|a| n.nodes[a].device == Some(*key) && (0..n.nodes.len()).any(|b| n.nodes[b].carrier == *me && may(n, a, b)))
+    })
+}
+
 /// Whether `key` carries a node that may reach a node `me` carries, on any of
 /// these networks: who a node lets connect at all.
 pub fn peers(nets: &[Network], me: &NodeKey, key: &NodeKey) -> bool {
@@ -159,7 +183,7 @@ mod tests {
     use super::*;
 
     fn e(name: &str, owner: &str, k: u8, role: Role) -> Entry {
-        Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted: false }
+        Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted: false }
     }
 
     fn game() -> Network {

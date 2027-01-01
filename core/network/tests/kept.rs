@@ -7,20 +7,18 @@
 // is sent only what makes up its own networks; and the records travel device
 // to box, box to box and box to device over the feed itself.
 
-use commonty_accounts::transport::Local;
 use commonty_accounts::Users;
-use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_guests::{Grant, Guests};
-use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_worker::wire::Act;
 use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub, ALPN as FEED};
 use commonty_network::book::{self, Placement};
 use commonty_network::kept::{self, Keeper, Ledger, Rec, Refused, Signers};
+use commonty_network::netkey;
 use commonty_network::records::Key;
 use commonty_network::rules::Kind;
-use commonty_storage::account::{Account, Member};
+use commonty_storage::account::Account;
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::mem::Hub as Switch;
 use commonty_transport::{Kind as PeerKind, NodeAddr, NodeKey, Peer, Roster, Transport};
@@ -29,155 +27,10 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-fn key(i: u8) -> SigningKey {
-    SigningKey::from_bytes(&[i; 32])
-}
-
-fn public(k: &SigningKey) -> Key {
-    k.verifying_key().to_bytes()
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
-fn admin() -> ssh_key::PrivateKey {
-    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
-}
-
-const CONTROLLER: u8 = 90;
-const NAMES: u8 = 77;
-const BOX1: u8 = 50;
-const BOX2: u8 = 51;
-
-struct Person {
-    account: SigningKey,
-    keys: Keys,
-    devices: Vec<(&'static str, SigningKey)>,
-    chain: Account,
-}
-
-impl Person {
-    fn new(n: u8, devices: &[(&'static str, u8)]) -> Person {
-        let keys = Keys::from_master([n; 32]);
-        let devices: Vec<(&'static str, SigningKey)> = devices.iter().map(|(name, s)| (*name, key(*s))).collect();
-        let mut chain = Account::new(keys.owner());
-        chain
-            .append(keys.signer(), 1, keys.recovery_public(), members(&devices), &GenKeys::from_secret([n; 32], &[2; 32]), None, &[])
-            .unwrap();
-        Person { account: key(n), keys, devices, chain }
-    }
-
-    fn id(&self) -> Key {
-        public(&self.account)
-    }
-
-    fn device(&self) -> &SigningKey {
-        &self.devices[0].1
-    }
-
-    // the chain again with these devices only: a revoke
-    fn keep_only(&mut self, names: &[&str]) {
-        self.devices.retain(|(n, _)| names.contains(n));
-        let gen = self.chain.gen();
-        self.chain
-            .append(self.keys.signer(), gen + 1, self.keys.recovery_public(), members(&self.devices), &GenKeys::from_secret([3; 32], &[4; 32]), None, &[])
-            .unwrap();
-    }
-}
-
-fn members(d: &[(&'static str, SigningKey)]) -> Vec<Member> {
-    d.iter().enumerate().map(|(i, (n, k))| Member { id: i as u64 + 1, name: n.to_string(), sign: public(k), seal: [5; 32] }).collect()
-}
-
-struct World {
-    u: Users,
-    local: Local,
-    alice: Person,
-    bob: Person,
-    acme: Key,
-    record: Key,
-    signers: Signers,
-}
-
-impl World {
-    fn new() -> World {
-        let fleet = public(&key(200));
-        let admins = vec![admin().public_key().to_openssh().unwrap()];
-        let local = Local::new(Worker::new(fleet, admins.clone()));
-        *local.now.lock().unwrap() = now();
-        local.service.lock().unwrap().set_names_key(key(NAMES));
-        let u = Users::new(Box::new(local.clone()), fleet, admins.clone());
-        u.set_names_key(Some(public(&key(NAMES))));
-        let alice = Person::new(1, &[("laptop", 21), ("tablet", 25)]);
-        let bob = Person::new(2, &[("laptop", 22)]);
-        let st = u.state().unwrap();
-        let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(alice.id()), at: 0 });
-        let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
-        u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
-        let a = u.sign_up(&alice.account, "alice", alice.keys.signer(), alice.device(), None).unwrap();
-        u.invite(&a, alice.device(), &bob.id(), None, None).unwrap();
-        u.sign_up(&bob.account, "bob", bob.keys.signer(), bob.device(), None).unwrap();
-        let acme = u.found(&a, alice.device(), "acme").unwrap();
-        let record = u.access_create(&a, alice.device(), &acme, AccessKind::Work).unwrap();
-        let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
-        u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
-        let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
-        World { u, local, alice, bob, acme, record, signers }
-    }
-
-    fn log(&self) -> Vec<Vec<u8>> {
-        kept::log_records(&self.u.records(), self.u.signed_head())
-    }
-
-    fn access(&self) -> Vec<Vec<u8>> {
-        let c = self.u.access_read(&self.record, &self.alice.id(), self.alice.device()).unwrap();
-        kept::access_pages(&self.record, &c.changes)
-    }
-
-    fn placement(&self, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
-        place(&key(CONTROLLER), owner, name, on, until)
-    }
-
-    fn all(&self) -> Vec<Vec<u8>> {
-        let mut r = self.log();
-        r.push(kept::chain_record(&self.alice.chain));
-        r.push(kept::chain_record(&self.bob.chain));
-        r.extend(self.access());
-        r.push(kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())).encode());
-        r.push(self.placement(&self.alice.id(), "db", BOX1, now() + 3600));
-        r.push(self.placement(&self.acme, "ci", BOX2, now() + 3600));
-        r
-    }
-
-    fn keeper(&self) -> Keeper {
-        Keeper::new(self.signers.clone(), None)
-    }
-}
-
-fn place(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
-    place_seq(by, owner, name, on, until, until, false)
-}
-
-fn place_seq(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64, seq: u64, gone: bool) -> Vec<u8> {
-    let p = Placement {
-        owner: hex::encode(owner),
-        name: name.into(),
-        kind: "computer".into(),
-        carrier: hex::encode(public(&key(on))),
-        thing: String::new(),
-        until,
-        seq,
-        gone,
-    };
-    Rec::Placement(book::sign(by, &p)).encode()
-}
-
-fn nk(k: &SigningKey) -> NodeKey {
-    NodeKey(public(k))
-}
+mod world;
+use world::*;
 
 fn on_any(k: &Keeper, n: &NodeKey) -> bool {
     k.networks(now()).iter().any(|x| x.carries(n))
@@ -1345,4 +1198,305 @@ fn a_full_hold_costs_a_junk_batch_nothing() {
     eprintln!("hold filled ({} records, {bytes} bytes) in {fill:?}; 1000 junk batches in {flood:?} (before: {one_retry:?} per batch, {:?} for 1000); a head beside the full hold in {head_take:?}", kept::MOST_EARLY, one_retry * 1000);
     assert!(flood < std::time::Duration::from_secs(2), "{flood:?}");
     assert_eq!(k.early_held(), kept::MOST_EARLY, "none of the held is counted by the log");
+}
+
+// The network key (docs/design/network-locked.md, The key): alice's tablet
+// signs one, by itself and by the key named
+
+const NET: u8 = 121;
+const DAY: u64 = 86_400;
+
+fn carrier_of(k: &Keeper, at: u64, label: &str, kind: Kind, name: &str) -> Vec<NodeKey> {
+    k.networks(at).iter().filter(|n| n.label == label && n.kind == kind).flat_map(|n| n.nodes.iter().filter(|x| x.name == name).map(|x| x.carrier)).collect()
+}
+
+#[test]
+fn a_network_key_carries_its_device_on_its_owners_networks_and_never_on_an_organisations() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let arena = place_seq_game(&w.acme, "arena");
+    k.take(&[game_place(&w, &w.alice.id(), "craft", BOX1), arena], now());
+    let (t, tablet, net) = (now(), key(25), nk(&key(NET)));
+    let addresses = |k: &Keeper| k.networks(t).iter().flat_map(|n| n.nodes.iter().map(|x| (n.id, x.key(), x.v6))).collect::<Vec<_>>();
+    let before = addresses(&k);
+    // a record without a key says the device knows it, and changes nothing
+    assert!(k.take(&[net_key(w.alice.id(), &tablet, None, t)], t).1.is_empty());
+    assert_eq!(carrier_of(&k, t, "alice", Kind::Member, "tablet"), [nk(&tablet)]);
+    assert!(k.take(&[net_key(w.alice.id(), &tablet, Some(&key(NET)), t + 1)], t).1.is_empty());
+    assert_eq!(carrier_of(&k, t, "alice", Kind::Member, "tablet"), [net]);
+    assert_eq!(carrier_of(&k, t, "alice", Kind::Game, "tablet"), [net], "her own game server");
+    assert_eq!(carrier_of(&k, t, "acme", Kind::Org, "tablet"), [nk(&tablet)]);
+    assert_eq!(carrier_of(&k, t, "acme", Kind::Game, "tablet"), [nk(&tablet)], "the organisation's game server");
+    assert_eq!(carrier_of(&k, t, "alice", Kind::Member, "laptop"), [nk(&key(21))], "her other device goes on");
+    assert_eq!(addresses(&k), before, "addresses come from names");
+    // and back
+    assert!(k.take(&[net_key(w.alice.id(), &tablet, None, t + 2)], t).1.is_empty());
+    assert!(!on_any(&k, &net));
+}
+
+#[test]
+fn a_network_key_is_its_devices_and_its_own_word_and_nobody_elses_key() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let (t, tablet, laptop, own) = (now(), key(25), key(21), key(NET));
+    let good = net_key(w.alice.id(), &tablet, Some(&own), t);
+    let edit = |f: &dyn Fn(&mut String, &mut String, &mut Option<String>)| {
+        let Some(Rec::NetKey { mut body, mut sig, mut own }) = Rec::decode(&good) else { panic!() };
+        f(&mut body, &mut sig, &mut own);
+        Rec::NetKey { body, sig, own }.encode()
+    };
+    let hexed = |s: &SigningKey| hex::encode(public(s));
+    assert!(k.take(&[net_key(w.alice.id(), &laptop, Some(&key(122)), t)], t).1.is_empty());
+    let before = (k.all(), k.networks(t));
+    for (what, r) in [
+        ("another device's word", edit(&|b, _, _| *b = b.replace(&hexed(&tablet), &hexed(&laptop)))),
+        ("a stranger's device", net_key(w.alice.id(), &key(99), Some(&own), t)),
+        ("another account's", net_key(w.bob.id(), &tablet, Some(&own), t)),
+        ("changed after signing", edit(&|b, _, _| *b = b.replace(&t.to_string(), &(t + 5).to_string()))),
+        ("without the key's own word", edit(&|_, _, o| *o = None)),
+        ("the key's word on another record", {
+            let Some(Rec::NetKey { own: other, .. }) = Rec::decode(&net_key(w.alice.id(), &tablet, Some(&own), t + 9)) else { panic!() };
+            edit(&|_, _, o| *o = other.clone())
+        }),
+        ("the device's signature in the key's place", edit(&|_, s, o| *o = Some(s.clone()))),
+        ("a signature not canonical", edit(&|_, s, _| *s = non_canonical(s))),
+        ("its own device's key", net_key(w.alice.id(), &tablet, Some(&tablet), t)),
+        ("another account's device's key", net_key(w.alice.id(), &tablet, Some(w.bob.device()), t)),
+        ("a box's key", net_key(w.alice.id(), &tablet, Some(&key(BOX1)), t)),
+        ("another device's network key", net_key(w.alice.id(), &tablet, Some(&key(122)), t)),
+        ("not a record", edit(&|b, _, _| b.push(' '))),
+    ] {
+        let (kept, refused) = k.take(&[r], t);
+        assert!(kept.is_empty() && refused.len() == 1, "{what}: {refused:?}");
+        assert!((k.all(), k.networks(t)) == before, "{what} changed what is held");
+    }
+    assert!(k.take(&[good], t).1.is_empty(), "nothing refused stands in the way of the true one");
+}
+
+#[test]
+fn a_network_key_ends_by_itself_and_none_lasts_longer() {
+    let w = World::new();
+    let k = w.keeper();
+    let (t, tablet, own) = (now(), key(25), key(NET));
+    k.take(&w.all(), t);
+    // ahead of the clock by more than a day: not now, and no room taken
+    assert_eq!(k.take(&[net_key(w.alice.id(), &tablet, Some(&own), t + DAY + 1)], t).1, [Refused::Ahead]);
+    let long = netkey::sign_until(w.alice.id(), public(&tablet), |m| tablet.sign(m).to_bytes(), Some(&own), t, t + 30 * DAY + 1);
+    assert_eq!(k.take(&[long.encode()], t).1, [Refused::Forged]);
+    // the device's clock set right: the next is taken at once
+    assert!(k.take(&[net_key(w.alice.id(), &tablet, Some(&own), t)], t).1.is_empty());
+    let on = |at| carrier_of(&k, at, "alice", Kind::Member, "tablet");
+    assert_eq!(on(t + 30 * DAY - 1), [nk(&own)]);
+    assert_eq!(on(t + 30 * DAY), [nk(&tablet)], "ended without a word from anybody");
+    // and goes from what is kept with whatever comes next
+    let rec = |k: &Keeper| k.all().iter().any(|r| matches!(Rec::decode(r), Some(Rec::NetKey { .. })));
+    assert!(rec(&k));
+    k.take(&[net_key(w.alice.id(), &tablet, Some(&own), t)], t + 31 * DAY);
+    assert!(!rec(&k));
+}
+
+#[test]
+fn an_old_network_key_never_comes_back() {
+    let mut w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("records.json");
+    let open = |at| Keeper::open(w.signers.clone(), Some(file.clone()), at);
+    let (t, tablet, own) = (now(), key(25), key(NET));
+    let (old, off) = (net_key(w.alice.id(), &tablet, Some(&own), t), net_key(w.alice.id(), &tablet, None, t + 10));
+    let k = open(t);
+    k.take(&w.all(), t);
+    assert!(k.take(std::slice::from_ref(&old), t).1.is_empty());
+    assert!(open(t).networks(t).iter().any(|n| n.carries(&nk(&own))), "kept over a restart");
+    assert!(k.take(&[off], t).1.is_empty());
+    for (what, k) in [("at once", k), ("after a restart", open(t))] {
+        assert_eq!(k.take(std::slice::from_ref(&old), t).1, [Refused::Stale], "{what}");
+    }
+    // the records gone from the disk, or a release that knew no such record
+    // wrote them: the mark is apart
+    fn lose(dir: &std::path::Path) {
+        for f in std::fs::read_dir(dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.is_dir() {
+                lose(&f);
+            } else if !f.to_string_lossy().contains("netkeys") {
+                std::fs::remove_file(f).unwrap();
+            }
+        }
+    }
+    lose(dir.path());
+    assert!(!file.exists());
+    let k = open(t);
+    k.take(&w.all(), t);
+    assert_eq!(k.take(std::slice::from_ref(&old), t).1, [Refused::Stale], "the records lost");
+    // the device removed: its key goes in the same step, and its record with it
+    let k = w.keeper();
+    k.take(&w.all(), t);
+    k.take(std::slice::from_ref(&old), t);
+    assert!(on_any(&k, &nk(&own)));
+    w.alice.keep_only(&["laptop"]);
+    assert!(k.take(&[kept::chain_record(&w.alice.chain)], t).1.is_empty());
+    assert!(!on_any(&k, &nk(&own)) && !on_any(&k, &nk(&tablet)));
+    assert!(!k.all().contains(&old));
+    k.take(&[old, net_key(w.alice.id(), &tablet, Some(&own), t + 20)], t);
+    assert!(!on_any(&k, &nk(&own)));
+}
+
+// What a box sends: a device goes on hearing of its own networks when its
+// network key carries it, and the key itself (net_records.rs) hears of those
+// alone, never of an organisation's things
+#[test]
+fn a_network_key_is_sent_its_own_networks_and_no_more() {
+    let mut w = World::new();
+    let k = w.keeper();
+    let (t, tablet, net) = (now(), key(25), public(&key(NET)));
+    k.take(&w.all(), t);
+    k.take(&[game_place(&w, &w.alice.id(), "craft", BOX1), place_seq_game(&w.acme, "arena")], t);
+    let sent = |k: &Keeper, who: &Key| k.for_device(who, t).into_iter().collect::<std::collections::BTreeSet<_>>();
+    let before = sent(&k, &public(&tablet));
+    assert!(k.for_networks(&net, t).is_empty(), "nothing before it is anybody's");
+    let rec = net_key(w.alice.id(), &tablet, Some(&key(NET)), t);
+    assert!(k.take(std::slice::from_ref(&rec), t).1.is_empty());
+    let after = sent(&k, &public(&tablet));
+    assert!(before.is_subset(&after) && after.contains(&rec));
+    let by_key: std::collections::BTreeSet<_> = k.for_networks(&net, t).into_iter().collect();
+    assert_eq!(by_key, k.for_networks(&public(&tablet), t).into_iter().collect(), "the same to the device itself");
+    assert!(by_key.is_subset(&after) && by_key.contains(&rec));
+    let said: String = by_key.iter().map(|r| String::from_utf8_lossy(r).into_owned()).collect();
+    assert!(!by_key.iter().any(|r| matches!(Rec::decode(r), Some(Rec::Access { .. }))) && !said.contains("arena") && !said.contains("\\\"ci\\\""), "acme's");
+    assert!(sent(&k, &net).is_empty(), "the feed's records are for devices");
+    // enough to make those networks, the same as here
+    let mine = |k: &Keeper| k.networks(t).into_iter().filter(|n| n.label == "alice").collect::<Vec<_>>();
+    let d = w.keeper();
+    assert!(d.take(&k.for_networks(&net, t), t).1.is_empty());
+    assert_eq!(mine(&d), mine(&k));
+    assert!(!d.networks(t).iter().any(|n| n.label == "acme" && !n.nodes.is_empty()), "no network of acme's");
+    // another member's device hears nothing of it
+    assert!(!sent(&k, &public(w.bob.device())).contains(&rec));
+    // removed: nothing any more
+    w.alice.keep_only(&["laptop"]);
+    k.take(&[kept::chain_record(&w.alice.chain)], t);
+    assert!(k.for_networks(&net, t).is_empty() && k.for_networks(&public(&tablet), t).is_empty());
+}
+
+// The record may come before the chain that lists its device
+#[test]
+fn a_network_key_that_came_before_its_device_waits_for_it() {
+    let w = World::new();
+    let whole = kept::chain_record(&w.alice.chain);
+    let t = now();
+    let k = w.keeper();
+    k.take(&w.log(), t);
+    let rec = net_key(w.alice.id(), &key(25), Some(&key(NET)), t);
+    let (kept, refused, again) = k.take_from(std::slice::from_ref(&rec), t, [9; 32]);
+    assert!(kept.is_empty() && refused == [Refused::Early] && !again);
+    let (kept, ..) = k.take_from(&[whole], t, [8; 32]);
+    assert!(kept.contains(&rec), "and goes on to the other boxes");
+    assert!(on_any(&k, &nk(&key(NET))));
+}
+
+fn place_seq_game(owner: &Key, name: &str) -> Vec<u8> {
+    let p = Placement {
+        owner: hex::encode(owner),
+        name: name.into(),
+        kind: "game-server".into(),
+        carrier: hex::encode(public(&key(BOX2))),
+        thing: commonty_accounts_guests::game_thing(owner, name),
+        until: now() + 3600,
+        seq: 1,
+        gone: false,
+    };
+    Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+}
+
+// Over a connection: the locked device hears what makes its networks, then
+// each newer record, then that it was removed
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_tells_a_network_key_of_its_networks_and_of_its_removal() {
+    use commonty_network::net_records::{follow, Records, ALPN, PER_KEY};
+    let mut w = tokio::task::spawn_blocking(World::new).await.unwrap();
+    let (switch, roster) = (Switch::new(), Roster::new());
+    let (t, net) = (now(), key(NET));
+    let k = Arc::new(w.keeper());
+    k.take(&w.all(), t);
+    k.take(&[net_key(w.alice.id(), &key(25), Some(&net), t)], t);
+    roster.set(nk(&key(BOX1)), Peer { kind: PeerKind::Box, name: "box".into(), owner: String::new() });
+    for d in [&net, &key(99)] {
+        roster.set(nk(d), Peer { kind: PeerKind::Device, name: "x".into(), owner: commonty_network::NET_ONLY.into() });
+    }
+    let at_box: Arc<dyn Transport> = switch.node(nk(&key(BOX1)), roster.clone(), vec![ALPN.to_vec()]);
+    let records = Records::new(k.clone());
+    tokio::spawn(async move {
+        while let Some(c) = at_box.accept().await {
+            tokio::spawn(records.clone().answer(c));
+        }
+    });
+    let to = NodeAddr::new(nk(&key(BOX1)));
+    let locked = switch.node(nk(&net), roster.clone(), vec![]);
+    let mine = Arc::new(w.keeper());
+    let heard = Arc::new(std::sync::Mutex::new((0usize, Vec::<Vec<u8>>::new())));
+    let (m, h) = (mine.clone(), heard.clone());
+    let conn = locked.dial(&to, ALPN).await.unwrap();
+    let ended = tokio::spawn(async move {
+        follow(&conn, |recs, whole| {
+            m.take(&recs, now());
+            let mut h = h.lock().unwrap();
+            h.0 += usize::from(whole);
+            h.1.extend(recs);
+        })
+        .await
+    });
+    until("all there is", || heard.lock().unwrap().0 > 0).await;
+    let nets = |k: &Keeper| k.networks(t).into_iter().filter(|n| n.label == "alice").collect::<Vec<_>>();
+    assert_eq!(nets(&mine), nets(&k));
+    // a new computer of hers, and nothing sent twice; the organisation's: no word
+    let before = heard.lock().unwrap().1.len();
+    k.take(&[w.placement(&w.acme, "ci9", BOX2, t + 3000)], t);
+    k.take(&[w.placement(&w.alice.id(), "db2", BOX1, t + 3000)], t);
+    until("the new computer", || nets(&mine) == nets(&k)).await;
+    let new = heard.lock().unwrap().1[before..].to_vec();
+    assert!(new.len() == 1 && String::from_utf8_lossy(&new[0]).contains("db2"), "{}", new.len());
+    // a key on nobody's networks hears nothing at all
+    let stranger = switch.node(nk(&key(99)), roster.clone(), vec![]).dial(&to, ALPN).await.unwrap();
+    let mut said = 0;
+    let _ = tokio::time::timeout(Duration::from_secs(5), follow(&stranger, |r, _| said += r.len() + 1)).await.expect("closed at once");
+    assert_eq!(said, 0);
+    // more connections of one key than it may have
+    let mut open = vec![];
+    for _ in 1..PER_KEY {
+        open.push(locked.dial(&to, ALPN).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let over = locked.dial(&to, ALPN).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), over.closed()).await.expect("one too many");
+    // removed: the chain that says so comes, and the box ends it
+    w.alice.keep_only(&["laptop"]);
+    let chain = kept::chain_record(&w.alice.chain);
+    assert!(k.take(std::slice::from_ref(&chain), now()).1.is_empty());
+    assert!(tokio::time::timeout(Duration::from_secs(10), ended).await.expect("the box ends it").unwrap().is_ok());
+    assert_eq!(heard.lock().unwrap().1.last(), Some(&chain));
+    assert!(!on_any(&mine, &nk(&net)) && !on_any(&mine, &nk(&key(25))));
+}
+
+// What a relay asks of a network key's record
+#[test]
+fn a_network_keys_record_stands_until_a_newer_one_is_known() {
+    let w = World::new();
+    let k = w.keeper();
+    let t = now();
+    let of = |own: u8, n: u64| {
+        let Some(Rec::NetKey { body, sig, own }) = Rec::decode(&net_key(w.alice.id(), &key(25), Some(&key(own)), n)) else { panic!() };
+        netkey::check(&body, &sig, own.as_deref(), t).unwrap()
+    };
+    let space = w.alice.keys.owner();
+    assert!(!k.net_key_stands(&space, &of(NET, t)), "nobody it knows");
+    k.take(&w.all(), t);
+    assert!(k.net_key_stands(&space, &of(NET, t)), "one it did not hear of yet");
+    assert!(!k.net_key_stands(&w.bob.keys.owner(), &of(NET, t)), "another's space");
+    k.take(&[net_key(w.alice.id(), &key(25), Some(&key(NET)), t)], t);
+    assert!(k.net_key_stands(&space, &of(NET, t)) && k.net_key_stands(&space, &of(122, t + 1)));
+    assert!(!k.net_key_stands(&space, &of(122, t)), "another key by the same number");
+    k.take(&[net_key(w.alice.id(), &key(25), None, t + 1)], t);
+    assert!(!k.net_key_stands(&space, &of(NET, t)), "turned off");
 }

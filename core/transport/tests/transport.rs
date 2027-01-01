@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const ALPN: &[u8] = b"commonty/test/1";
+const ALPN: &[u8] = commonty_transport::NETWORKS;
 const WAIT: Duration = Duration::from_secs(30);
 
 fn secret(n: u8) -> [u8; 32] {
@@ -485,4 +485,23 @@ async fn through_a_relay_a_quiet_peer_is_heard_and_a_silent_one_is_not() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let gone = longest(Duration::from_secs(8)).await;
     assert!(gone >= Duration::from_millis(7500), "heard {gone:?} apart with the box's link gone");
+}
+
+// A device tells a box of an older version from one that is away
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_without_the_protocol_is_told_from_one_that_does_not_answer() {
+    let roster = Roster::new();
+    for (n, name) in [(1, "one"), (2, "two"), (3, "away")] {
+        roster.set(public(n), a_box(name));
+    }
+    let (one, two) = (node(1, roster.clone()).await, node(2, roster.clone()).await);
+    let newer = one.dial(&two.addr(), b"commonty/newer/1").await;
+    assert!(matches!(newer, Err(Error::NoProtocol)), "{:?}", newer.err());
+    let away = NodeAddr { key: public(3), ..two.addr() };
+    let away = tokio::time::timeout(WAIT, one.dial(&away, ALPN)).await.unwrap();
+    assert!(!matches!(away, Err(Error::NoProtocol) | Ok(_)), "{:?}", away.err());
+
+    let hub = Hub::new();
+    let (one, two) = (hub.node(public(1), roster.clone(), vec![ALPN.to_vec()]), hub.node(public(2), roster, vec![ALPN.to_vec()]));
+    assert!(matches!(one.dial(&two.addr(), b"commonty/newer/1").await, Err(Error::NoProtocol)));
 }

@@ -72,7 +72,7 @@ git.repos                                    the member's repositories
 git.list      { repo }                       refs, as git-remote-commonty lists them
 git.fetch     { repo, have: [pack] }         the packs this clone has not taken in
 git.push      { repo, updates, listed }      + one pack: the new commits
-git.lfsUpload { repo, oid, size }            + the object's bytes
+git.lfsUpload { repo, oid, size, draft? }    + the object's bytes; a draft release's file
 git.lfsDownload { repo, oid, size }          the object's bytes
 git.public    { repo }                       asks every time
 git.private   { repo, loseMissing }
@@ -319,7 +319,8 @@ locks, so each run after it was a new sitting and a new question.
   to or left unanswered, then refused without asking for a minute (Allow
   does not count, so a person pushing and publishing is never held up); at
   most 20 a minute for all programs together; at most 16 waiting in all.
-  An unanswered question is Deny after 2 minutes. The window comes forward
+  An unanswered question is Deny after 2 minutes, and the program is told
+  that nobody answered, not that someone said no. The window comes forward
   only for the first question showing, and Allow works only a second after
   a question appears, so a click meant for something else is not an Allow.
 - Deny lasts until the app locks too, so a background fetch is not asked

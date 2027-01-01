@@ -86,9 +86,15 @@ let
     compute_now = cfg.computeNow;
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
+    home_devices = if cfg.homeDevices then homeSocket else null;
+    home_owner = if cfg.homeDevices || cfg.wayOut then "/run/commonty-control/owner.json" else null;
+    way_out = if cfg.wayOut then wayOutSocket else null;
+    ai = cfg.ai;
     inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
+  homeSocket = "/run/commonty-home/sock";
+  wayOutSocket = "/run/commonty-way-out/sock";
   snapshotAncestors = path:
     [ "-${if path == "/" then "" else path}/.zfs" ] ++ lib.optionals (path != "/") (snapshotAncestors (dirOf path));
   retentionMappings = lib.imap0 (disk: root: {
@@ -457,6 +463,22 @@ in
       default = null;
       description = "The compute service's game.sock (os/services/compute): with it, the devices on a game server's network reach its runner, as their place there allows. null: they do not.";
     };
+    homeDevices = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.transport;
+      defaultText = lib.literalExpression "config.commonty.storage.transport";
+      description = "Let this box's owner look at the home it stands in from their devices and switch devices there on for their private network (docs/design/compute.md, Devices at home). Nothing there is looked at or reached until they do.";
+    };
+    wayOut = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Let this box's owner allow their own devices to use its internet connection (docs/design/network-way-out.md). Nothing is carried until they do.";
+    };
+    ai = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
+      default = null;
+      description = "The AI service's two sockets, the file that says whose the box is, and the mark that they turned AI on (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
+    };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -514,6 +536,14 @@ in
       group = "commonty-storage";
     };
     users.groups.commonty-storage = { };
+    # a user of its own, which its firewall knows it by
+    users.users.commonty-way-out = lib.mkIf cfg.wayOut {
+      isSystemUser = true;
+      group = "commonty-way-out";
+    };
+    users.groups.commonty-way-out = lib.mkIf cfg.wayOut { };
+    # not its unit's name, which systemd gives the user it makes for it
+    users.groups.commonty-home-devices = lib.mkIf cfg.homeDevices { };
     users.users.commonty-retention = {
       isSystemUser = true;
       group = "commonty-retention";
@@ -701,6 +731,176 @@ in
         Unit = "commonty-retention-snapshots.service";
       };
     };
+    # the only program here that touches the home's network: it looks when the
+    # owner asks, and connects to what they switched on. It has no key, no
+    # list and none of the box's files, and reaches private addresses only,
+    # so nothing it is told by a device there gets further
+    systemd.services.commonty-home = lib.mkIf cfg.homeDevices {
+      description = "Devices in this box's home, for its owner";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "commonty-storage.service" ];
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/commonty-storage-box home ${homeSocket}";
+        DynamicUser = true;
+        # its own, never the storage service's: that group reaches the
+        # storage authority, which asks nobody who they are. The storage
+        # service is in it, and nobody else
+        Group = "commonty-home-devices";
+        RuntimeDirectory = "commonty-home";
+        RuntimeDirectoryMode = "0750";
+        StateDirectory = "commonty-home";
+        StateDirectoryMode = "0700";
+        Restart = "always";
+        RestartSec = 5;
+        MemoryMax = "128M";
+        TasksMax = 32;
+        IPAddressDeny = "any";
+        IPAddressAllow = [
+          "10.0.0.0/8"
+          "172.16.0.0/12"
+          "192.168.0.0/16"
+        ];
+        # should a file's own rights ever be wrong
+        InaccessiblePaths = [
+          "-${cfg.dataDir}"
+          "-${cfg.stateDir}"
+          "-${dirOf cfg.keyFile}"
+          "-/run/commonty-feed"
+          "-/run/commonty-network"
+          "-/run/commonty-control"
+        ]
+        ++ map (d: "-${d}") cfg.diskDirs;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        CapabilityBoundingSet = "";
+        AmbientCapabilities = "";
+      };
+    };
+    # the program that opens the connections of the owner's devices to the
+    # internet: no key, no list, none of the box's files, and only behind its
+    # firewall, which must be loaded first and whole
+    systemd.services.commonty-way-out-firewall = lib.mkIf cfg.wayOut {
+      description = "The way out's firewall";
+      wantedBy = [ "multi-user.target" ];
+      after = [
+        "nftables.service"
+        "network-online.target"
+      ];
+      wants = [ "network-online.target" ];
+      # taken away with nftables' own, it comes back with it
+      partOf = [ "nftables.service" ];
+      # which stops with it
+      unitConfig.Upholds = [ "commonty-way-out.service" ];
+      path = [
+        pkgs.iproute2
+        pkgs.nftables
+        pkgs.coreutils
+      ];
+      serviceConfig = {
+        Type = "notify";
+        NotifyAccess = "all";
+        Restart = "always";
+        RestartSec = 5;
+      };
+      # one transaction: never without the home's networks. They follow the
+      # box's routes and name servers within seconds
+      script = ''
+        set -o pipefail
+        box=${cfg.package}/bin/commonty-storage-box
+        {
+          echo 'table inet commonty-way-out'
+          echo 'delete table inet commonty-way-out'
+          $box way-out-firewall "$(id -u commonty-way-out)"
+          $box way-out-home
+        } | nft -f -
+        ${pkgs.systemd}/bin/systemd-notify --ready
+        ip monitor route | while true; do
+          # each change of the routes, and each minute for the name servers
+          read -t 60 -r _ || [ $? -gt 128 ] || exit 1
+          $box way-out-home | nft -f -
+        done
+      '';
+    };
+    systemd.services.commonty-way-out = lib.mkIf cfg.wayOut {
+      description = "The internet of this box's home, for its owner's devices";
+      wantedBy = [ "multi-user.target" ];
+      after = [
+        "commonty-storage.service"
+        "commonty-way-out-firewall.service"
+      ];
+      bindsTo = [ "commonty-way-out-firewall.service" ];
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/commonty-storage-box way-out ${wayOutSocket}";
+        User = "commonty-way-out";
+        # its own, never the storage service's, as commonty-home's
+        Group = "commonty-way-out";
+        RuntimeDirectory = "commonty-way-out";
+        RuntimeDirectoryMode = "0750";
+        Restart = "always";
+        RestartSec = 5;
+        # what four devices' connections hold when nobody reads any
+        # (tests/network/way-out-full.py)
+        MemoryMax = "768M";
+        TasksMax = 32;
+        LimitNOFILE = 8192;
+        # after the box's own work
+        CPUWeight = 20;
+        # should a file's own rights ever be wrong
+        InaccessiblePaths = [
+          "-${cfg.dataDir}"
+          "-${cfg.stateDir}"
+          "-${dirOf cfg.keyFile}"
+          "-/run/commonty-feed"
+          "-/run/commonty-network"
+          "-/run/commonty-control"
+          "-/run/commonty-home"
+        ]
+        ++ map (d: "-${d}") cfg.diskDirs;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        CapabilityBoundingSet = "";
+        AmbientCapabilities = "";
+      };
+    };
     systemd.services.commonty-storage = {
       description = "The piece server";
       wantedBy = [ "multi-user.target" ];
@@ -735,7 +935,11 @@ in
         Group = "commonty-storage";
         # the attach socket is handed to the compute service's group, which
         # only a member may give a file to
-        SupplementaryGroups = lib.optional (cfg.networkAttachGroup != null) cfg.networkAttachGroup;
+        SupplementaryGroups =
+          lib.optional (cfg.networkAttachGroup != null) cfg.networkAttachGroup
+          # the sockets of the two programs that take data from outside
+          ++ lib.optional cfg.homeDevices "commonty-home-devices"
+          ++ lib.optional cfg.wayOut "commonty-way-out";
         # the live change feed's local socket: the box's other programs (mail,
         # git, CI), all of this group, tell it what they stored
         RuntimeDirectory = [

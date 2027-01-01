@@ -163,9 +163,21 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
 
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    // a sync holds the storage longer than other changes wait for it: a change
+    // to a shared album is not refused
+    let held = commonty_app_device::testing::hold_client(&ann);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        drop(held);
+    });
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
+    let_go.join().unwrap();
     let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
-    assert_eq!(people["people"].as_array().unwrap().len(), 2);
+    assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"][0]["username"]), (1, &json!("ravi")));
+    commonty_app_org::testing::agree(&ravi, family.as_str());
+    let _ = ann.shared_maintenance(); // no box here: only the rest of it fails
+    let people = org(json!({ "do": "read", "id": family }));
+    assert_eq!((people["people"].as_array().unwrap().len(), &people["invited"]), (2, &json!([])));
     let add = |d: &Device| d.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id] }));
 
     // ravi's first look: from it on he can be given the album's keys

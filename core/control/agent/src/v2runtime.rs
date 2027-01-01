@@ -162,6 +162,17 @@ fn read_timeout(socket: &mut Socket, most: Duration) -> Result<(), String> {
         _ => Err("unsupported transport".into()),
     }
 }
+// whose box this is, for the storage service: before the controller is
+// reached too, so that what the owner's devices reach here does not wait for it
+fn share_owner(journal: &Journal, path: &Path) {
+    use commonty_control_agent::feed;
+    let owner = journal.owner.as_ref().filter(|_| !journal.left).map(|(k, _)| k.as_str());
+    let space = feed::owner_space(&path.with_file_name("owner-space.json"), owner);
+    if let Err(e) = feed::share_owner_space(Path::new(feed::OWNER_FILE), Path::new(feed::SOCKET), space.as_deref()) {
+        eprintln!("the owner not told to storage: {e}");
+    }
+}
+
 /// How often a box looks whether a job it runs has ended, asking nobody but
 /// itself: its results wait for this, not for the next report
 const LOOK: Duration = Duration::from_secs(3);
@@ -202,6 +213,7 @@ fn connect(
     // Reconnect gets a fresh sequence. Every consequential report member is
     // idempotent by assignment/event identity, including lost acknowledgements.
     journal.pending = None;
+    share_owner(journal, path);
     let req = v2::report(config, journal, super::now()?, key)?;
     v2::save(path, journal)?;
     let endpoint = config.endpoint.replacen("https://", "wss://", 1) + "/v2/connect";
@@ -299,6 +311,10 @@ fn connect(
                     // devices on the box's feed (feed.md); the first look
                     // only notes it
                     feed::tell_owner_change(Path::new(feed::SOCKET), &kept, owner_state.as_deref(), state, owner.as_deref(), owner_checked);
+                    let mine = (state != "box-left").then(|| feed::owner_space(&kept, owner.as_deref())).flatten();
+                    if let Err(e) = feed::say_owner(Path::new(feed::AI_OWNER), mine.as_deref()) {
+                        eprintln!("whose AI this is not said: {e}");
+                    }
                     if owner_state.as_deref() != Some(state) {
                         let _ = commonty_control_agent::save_value(&state_file, &state);
                         owner_state = Some(state.to_string());
@@ -306,6 +322,7 @@ fn connect(
                 }
                 Err(e) => eprintln!("owner refresh: {e}"),
             }
+            share_owner(journal, path);
         }
         // where this box's things run on the private networks, signed by
         // the controller, handed to the storage box's feed (its keeper

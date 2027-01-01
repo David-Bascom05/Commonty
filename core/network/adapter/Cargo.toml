@@ -1,0 +1,41 @@
+[package]
+name = "commonty-adapter"
+description = "Windows: the private networks for every program, by a small service of its own (docs/design/network-windows.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+# This is the one part of the app with administrator rights: nothing else of
+# Commonty is among what it uses
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+sha2 = "0.10"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[[bin]]
+name = "commonty-network-adapter"
+path = "src/main.rs"
+
+# what Windows asks an administrator about: it carries the other within itself
+[[bin]]
+name = "commonty-network-setup"
+path = "src/setup/main.rs"

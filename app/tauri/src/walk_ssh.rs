@@ -128,7 +128,7 @@ impl Way {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(why("a runtime"))?;
         let on = rt.enter();
         let hub = Hub::new();
-        let node = |name: &str, k: u8, hosted| Entry { name: name.into(), owner: "david".into(), carrier: NodeKey([k; 32]), role: Role::Full, hosted };
+        let node = |name: &str, k: u8, hosted| Entry { name: name.into(), owner: "david".into(), carrier: NodeKey([k; 32]), device: None, role: Role::Full, hosted };
         let net = Network::new(NetId::of("member", &[10; 32]), Kind::Member, "david", vec![node("dev", 1, true), node("laptop", 2, false)]);
         let port = |k: u8, name: &str| {
             let trust = NetTrust::new();

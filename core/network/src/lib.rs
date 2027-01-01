@@ -11,8 +11,16 @@ pub mod book;
 #[cfg(unix)]
 pub mod boxside;
 pub mod dns;
+pub mod home;
+// the program on a box that looks at its home and connects there
+#[cfg(target_os = "linux")]
+pub mod homelan;
 pub mod kept;
+pub mod locked;
 pub mod marks;
+pub mod net_records;
+pub mod netkey;
+pub mod out;
 pub mod packet;
 pub mod records;
 pub mod router;

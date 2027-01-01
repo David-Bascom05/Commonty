@@ -31,6 +31,16 @@
 // guest taken off is refused and swept out at the next pass. A pass lives a
 // day at most (MOST_PASS): the inviter's device signs it again while the
 // guest still reaches the thing.
+// A NAS (docs/design/nas.md, The NAS's key) shows its owner's chain and a word
+// on its key by one of the owner's devices (commonty_nas::pass): served while
+// the owner is a member, that device is in the newest chain held, and the word
+// has not run out. While it waits to be let in it shows the word alone
+// (commonty_nas::pass::Ticket), and the chain is the one held here.
+// A device whose Commonty is locked shows its network key's record beside the
+// chain (docs/design/network-locked.md; commonty_network::netkey): served while
+// the owner is a member, the newest chain lists the device that signed, the
+// record has not ended, and neither this relay nor the box's keeper knows a
+// newer one of that device.
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
@@ -38,6 +48,7 @@
 use crate::removed::RootGate;
 use crate::wire::{hex, now, Key};
 use base64::Engine;
+use commonty_network::netkey::{self, NetKey};
 use commonty_storage::account::{Account, ACCOUNT, MOST_ACCOUNT_BYTES};
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_transport::relay::Admit;
@@ -54,6 +65,10 @@ enum Who {
     // a guest: its inviter's account, the device that signed, the invite's
     // link key and thing, and until when
     Guest { inviter: Key, device: Key, link: Key, thing: Arc<str>, until: u64 },
+    // a NAS: its owner's account, the device that signed for it, until when
+    Nas { owner: Key, device: Key, until: u64 },
+    // a device by its network key: its account's space, its record
+    Net { owner: Key, rec: NetKey },
 }
 
 // the longest a pass may run: a day, signed again while the grant holds
@@ -64,11 +79,19 @@ pub const MOST_PASS: u64 = 24 * 60 * 60;
 // then the guest is not served.
 pub trait GuestLedger: Send + Sync {
     fn reaches(&self, guest: &Key, thing: &str) -> Option<bool>;
+    /// whether a network key's record is one of the account whose space this
+    /// is, and none newer is known
+    fn net_key_stands(&self, _space: &Key, _rec: &NetKey) -> bool {
+        false
+    }
 }
 
 impl GuestLedger for commonty_network::kept::Keeper {
     fn reaches(&self, guest: &Key, thing: &str) -> Option<bool> {
         self.guest_reaches(guest, thing)
+    }
+    fn net_key_stands(&self, space: &Key, rec: &NetKey) -> bool {
+        commonty_network::kept::Keeper::net_key_stands(self, space, rec)
     }
 }
 const GUEST_PREFIX: &str = "guest.";
@@ -156,6 +179,8 @@ struct State {
     // each invite's guest key, the first one let in with it, and until when:
     // dropped once its last pass ran out and the key is gone
     links: HashMap<Key, (NodeKey, u64)>,
+    // the highest number shown of each device's network key records
+    nets: HashMap<(Key, Key), u64>,
     kick: Option<Kick>,
     // kicks asked for before the relay was there
     queued: Vec<NodeKey>,
@@ -260,6 +285,18 @@ impl RelayGate {
             Who::Device(o) => {
                 !s.unreadable.contains(o)
                     && s.chains.get(o).is_some_and(|a| names(a, key) && self.member_now(a))
+            }
+            Who::Nas { owner, device, until } => {
+                !s.unreadable.contains(owner)
+                    && now() < *until
+                    && s.chains.get(owner).is_some_and(|a| names(a, &NodeKey(*device)) && self.member_now(a))
+            }
+            Who::Net { owner, rec } => {
+                !s.unreadable.contains(owner)
+                    && now() < rec.until
+                    && s.chains.get(owner).is_some_and(|a| a.member(&rec.device).is_some() && self.member_now(a))
+                    && s.nets.get(&(*owner, rec.device)).is_none_or(|n| *n <= rec.number)
+                    && self.guests.as_ref().is_some_and(|l| l.net_key_stands(owner, rec))
             }
             // the signing device in the inviter's newest chain, the pass
             // not run out, its invite on this key alone, its thing granted
@@ -433,6 +470,90 @@ impl RelayGate {
         ok
     }
 
+    // a NAS let in (and counted live) by its pass, under the newest chain
+    // known for its owner
+    pub fn admit_nas(&self, key: &NodeKey, token: &str) -> bool {
+        let Some(pass) = commonty_nas::pass::Pass::parse(token) else {
+            return false;
+        };
+        let (Some(shown), Some(device)) = (pass.checked(&key.0), pass.word.by()) else {
+            return false;
+        };
+        if !self.member(&shown) {
+            return false;
+        }
+        self.serve_nas(key, shown.owner, Some(shown), device, pass.word.until)
+    }
+
+    // a NAS that waits to be let in, by one device's word: its owner's chain
+    // is not shown but known here, from that device's own use of this relay
+    // or from the box
+    pub fn admit_joining(&self, key: &NodeKey, token: &str) -> bool {
+        let Some(t) = commonty_nas::pass::Ticket::parse(token) else {
+            return false;
+        };
+        let Some(device) = t.by(&key.0) else {
+            return false;
+        };
+        self.serve_nas(key, t.owner, None, device, t.word.until)
+    }
+
+    fn serve_nas(&self, key: &NodeKey, owner: Key, shown: Option<Account>, device: Key, until: u64) -> bool {
+        if self.take_in(&owner, shown) {
+            self.sweep();
+        }
+        let held = self.state().chains.get(&owner).cloned();
+        if !held.is_some_and(|a| self.member(&a)) {
+            return false;
+        }
+        let who = Who::Nas { owner, device, until };
+        let mut s = self.state();
+        let ok = self.allowed(&s, key, &who);
+        if ok {
+            // the word shown last is what holds it: one that ran out was
+            // replaced by the next
+            let l = s.live.entry(*key).or_insert((who.clone(), 0));
+            *l = (who, l.1 + 1);
+        }
+        ok
+    }
+
+    // a device let in (and counted live) by its network key, under the newest
+    // chain known for its account
+    pub fn admit_net(&self, key: &NodeKey, token: &str) -> bool {
+        if token.len() > MOST_ACCOUNT_BYTES * 4 / 3 + 4096 {
+            return false;
+        }
+        let Some((chain, rec)) = netkey::from_token(token, now()) else {
+            return false;
+        };
+        let Ok(shown) = Account::decode(&chain) else {
+            return false;
+        };
+        if rec.key != Some(*key) || shown.links.is_empty() || !shown.valid() || !self.member(&shown) {
+            return false;
+        }
+        let owner = shown.owner;
+        let mut moved = self.take_in(&owner, Some(shown));
+        let (of, number) = ((owner, rec.device), rec.number);
+        let who = Who::Net { owner, rec };
+        let ok = {
+            let mut s = self.state();
+            let ok = self.allowed(&s, key, &who);
+            if ok {
+                // this device's older keys are refused from here on
+                moved |= s.nets.insert(of, number).is_some_and(|n| n < number);
+                let l = s.live.entry(*key).or_insert((who.clone(), 0));
+                *l = (who, l.1 + 1);
+            }
+            ok
+        };
+        if moved {
+            self.sweep();
+        }
+        ok
+    }
+
     // The users log and every live account's chains read again, then a
     // sweep: after each refresh of the boxes list, and every few minutes
     pub fn recheck(&self) -> usize {
@@ -446,6 +567,7 @@ impl RelayGate {
             .filter_map(|(w, _)| match w {
                 Who::Device(o) => Some(*o),
                 Who::Guest { inviter, .. } => Some(*inviter),
+                Who::Nas { owner, .. } | Who::Net { owner, .. } => Some(*owner),
                 Who::Box => None,
             })
             .collect();
@@ -476,6 +598,12 @@ impl Admit for RelayGate {
             tokio::task::block_in_place(|| {
                 if token.starts_with(GUEST_PREFIX) {
                     self.admit_guest(key, &token)
+                } else if token.starts_with(commonty_nas::pass::PREFIX) {
+                    self.admit_nas(key, &token)
+                } else if token.starts_with(commonty_nas::pass::Ticket::PREFIX) {
+                    self.admit_joining(key, &token)
+                } else if netkey::is_token(&token) {
+                    self.admit_net(key, &token)
                 } else {
                     self.admit_device(key, &token)
                 }

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn e(name: &str, owner: &str, k: u8, role: Role, hosted: bool) -> Entry {
-    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted }
+    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted }
 }
 
 fn member(with_laptop: bool) -> Network {
@@ -134,7 +134,7 @@ async fn strangers_and_guests() {
 
     // a stranger that puts itself on the network is refused by the others
     let mut forged = member(true);
-    let mut entries: Vec<Entry> = forged.nodes.iter().map(|x| Entry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
+    let mut entries: Vec<Entry> = forged.nodes.iter().map(|x| Entry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, device: x.device, role: x.role, hosted: x.hosted }).collect();
     entries.push(e("intruder", "alice", 9, Role::Full, false));
     forged = Network::new(forged.id, forged.kind, &forged.label, entries);
     stranger.set(vec![forged.clone()]);
@@ -188,4 +188,45 @@ async fn a_packet_for_a_node_with_no_port_wakes_it_once_a_while() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(woken.lock().unwrap().len(), 2);
     assert!(next(&mut pc).await.is_none());
+}
+
+// The change-over (docs/design/network-locked.md): the laptop's packets come
+// from its network key from now on. Its own key may still ask a box, by the
+// other protocols, but no packet of it counts; removed, neither gets in
+#[tokio::test]
+async fn after_the_change_over_packets_count_from_the_network_key_alone() {
+    let hub = Hub::new();
+    let (bx, own, net_key) = (router(&hub, 1), router(&hub, 2), router(&hub, 5));
+    let by = |carrier: u8| {
+        let laptop = Entry { carrier: NodeKey([carrier; 32]), device: Some(NodeKey([2; 32])), ..e("laptop", "alice", 2, Role::Full, false) };
+        Network::new(NetId::of("member", &[10; 32]), Kind::Member, "alice", vec![e("db.blog", "alice", 1, Role::Full, true), laptop])
+    };
+    let (before, after) = (by(2), by(5));
+    assert_eq!(v6(&before, "laptop"), v6(&after, "laptop"), "no address moves");
+    bx.set(vec![before.clone()]);
+    // the old side goes on believing it carries the laptop
+    own.set(vec![before.clone()]);
+    net_key.set(vec![after.clone()]);
+    let mut db = bx.attach(&before.id, "db.blog.alice").unwrap();
+    let _a = own.attach(&before.id, "laptop.alice").unwrap();
+    let _b = net_key.attach(&after.id, "laptop.alice").unwrap();
+    let p = make_udp(v6(&after, "laptop"), 4000, v6(&after, "db.blog"), 5432, b"hi").unwrap();
+    assert!(deliver(&own, &before.id, "laptop.alice", &p, &mut db).await.is_some());
+    assert!(deliver(&net_key, &after.id, "laptop.alice", &p, &mut db).await.is_none(), "not yet its key");
+
+    bx.set(vec![after.clone()]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!bx.connected(&NodeKey([2; 32])), "the open connection ends");
+    assert!(deliver(&own, &before.id, "laptop.alice", &p, &mut db).await.is_none());
+    assert!(deliver(&net_key, &after.id, "laptop.alice", &p, &mut db).await.is_some());
+    let (two, five) = (NodeKey([2; 32]), NodeKey([5; 32]));
+    assert!(bx.knows(&two).is_some() && bx.device(&two));
+    assert!(bx.knows(&five).is_some() && !bx.device(&five));
+
+    // removed, with packets under way
+    bx.set(vec![member(false)]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!bx.connected(&five));
+    assert!(deliver(&net_key, &after.id, "laptop.alice", &p, &mut db).await.is_none());
+    assert!(bx.knows(&two).is_none() && bx.knows(&five).is_none());
 }

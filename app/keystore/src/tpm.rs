@@ -5,17 +5,18 @@
 use crate::{check_name, long, read_if_there, write_private, Error, KeyStore, Result, Secret};
 use std::path::PathBuf;
 use std::str::FromStr;
-use tss_esapi::attributes::ObjectAttributesBuilder;
+use tss_esapi::attributes::{ObjectAttributesBuilder, SessionAttributesBuilder};
 use tss_esapi::constants::response_code::Tss2ResponseCodeKind;
+use tss_esapi::constants::SessionType;
 use tss_esapi::handles::{KeyHandle, ObjectHandle};
 use tss_esapi::interface_types::algorithm::{HashingAlgorithm, PublicAlgorithm};
 use tss_esapi::interface_types::ecc::EccCurve;
 use tss_esapi::interface_types::resource_handles::Hierarchy;
-use tss_esapi::interface_types::session_handles::AuthSession;
+use tss_esapi::interface_types::session_handles::{AuthSession, PolicySession};
 use tss_esapi::structures::{
-    Auth, Digest, EccPoint, KeyedHashScheme, Private, Public, PublicBuilder,
-    PublicEccParametersBuilder, PublicKeyedHashParameters, SensitiveData,
-    SymmetricDefinitionObject,
+    Auth, Digest, EccPoint, KeyedHashScheme, PcrSelectionList, PcrSlot, Private, Public,
+    PublicBuilder, PublicEccParametersBuilder, PublicKeyedHashParameters, SensitiveData,
+    SymmetricDefinition, SymmetricDefinitionObject,
 };
 use tss_esapi::tcti_ldr::{DeviceConfig, TctiNameConf};
 use tss_esapi::traits::{Marshall, UnMarshall};
@@ -75,12 +76,13 @@ fn primary_template() -> tss_esapi::Result<Public> {
         .build()
 }
 
-fn sealed_template() -> tss_esapi::Result<Public> {
+// opened with the PIN, or by `policy` alone
+fn sealed_template(policy: Option<Digest>) -> tss_esapi::Result<Public> {
     // data the TPM keeps sealed: no sign, no decrypt, not duplicable
     let attributes = ObjectAttributesBuilder::new()
         .with_fixed_tpm(true)
         .with_fixed_parent(true)
-        .with_user_with_auth(true)
+        .with_user_with_auth(policy.is_none())
         .build()?;
     PublicBuilder::new()
         .with_public_algorithm(PublicAlgorithm::KeyedHash)
@@ -88,6 +90,7 @@ fn sealed_template() -> tss_esapi::Result<Public> {
         .with_object_attributes(attributes)
         .with_keyed_hash_parameters(PublicKeyedHashParameters::new(KeyedHashScheme::Null))
         .with_keyed_hash_unique_identifier(Digest::default())
+        .with_auth_policy(policy.unwrap_or_default())
         .build()
 }
 
@@ -176,7 +179,7 @@ impl TpmStore {
         let data = SensitiveData::try_from(secret.to_vec()).map_err(failed)?;
         let made = self.with_primary(|ctx, primary| {
             ctx.execute_with_nullauth_session(|c| {
-                c.create(primary, sealed_template()?, Some(auth), Some(data), None, None)
+                c.create(primary, sealed_template(None)?, Some(auth), Some(data), None, None)
             })
             .map_err(failed)
         })?;
@@ -239,6 +242,128 @@ impl KeyStore for TpmStore {
         };
         long::open(name, &bytes, |b| self.unseal(name, b, pin)).map(Some)
     }
+
+    fn delete_key(&self, name: &str) -> Result<()> {
+        check_name(name)?;
+        crate::remove_private(&self.path(name))
+    }
+
+    fn tidy(&self) -> Result<()> {
+        crate::tidy_private(&self.dir)
+    }
+}
+
+/// Keys sealed without a PIN, to this TPM and to the state of secure boot as
+/// it is now (PCR 7): they open while the computer runs a system started the
+/// same way, with nobody there
+pub struct AloneInTpm(TpmStore);
+
+const ALONE: &[u8; 4] = b"CKA1";
+
+fn secure_boot() -> tss_esapi::Result<PcrSelectionList> {
+    PcrSelectionList::builder().with_selection(HashingAlgorithm::Sha256, &[PcrSlot::Slot7]).build()
+}
+
+impl AloneInTpm {
+    pub fn open(dir: PathBuf) -> Option<AloneInTpm> {
+        TpmStore::open(dir).map(AloneInTpm)
+    }
+
+    #[cfg(test)]
+    fn with_tcti(dir: PathBuf, tcti: &str) -> Result<AloneInTpm> {
+        TpmStore::with_tcti(dir, tcti).map(AloneInTpm)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.dir.join(format!("{name}.alone"))
+    }
+
+    // a session whose traffic with the TPM is encrypted to its primary key:
+    // the key does not cross the board in the clear
+    fn session(ctx: &mut Context, primary: KeyHandle, kind: SessionType) -> tss_esapi::Result<AuthSession> {
+        let s = ctx
+            .execute_without_session(|c| c.start_auth_session(Some(primary), None, None, kind, SymmetricDefinition::AES_128_CFB, HashingAlgorithm::Sha256))?
+            .ok_or(tss_esapi::Error::WrapperError(tss_esapi::WrapperErrorKind::WrongValueFromTpm))?;
+        let (attributes, mask) = SessionAttributesBuilder::new().with_continue_session(true).with_decrypt(true).with_encrypt(true).build();
+        ctx.tr_sess_set_attributes(s, attributes, mask)?;
+        Ok(s)
+    }
+
+    fn end(ctx: &mut Context, s: AuthSession) {
+        let _ = ctx.flush_context(tss_esapi::handles::SessionHandle::from(s).into());
+    }
+
+    // what the TPM asks for: secure boot's state as it is this moment
+    fn policy(ctx: &mut Context) -> tss_esapi::Result<Digest> {
+        let s = ctx
+            .execute_without_session(|c| c.start_auth_session(None, None, None, SessionType::Trial, SymmetricDefinition::AES_128_CFB, HashingAlgorithm::Sha256))?
+            .ok_or(tss_esapi::Error::WrapperError(tss_esapi::WrapperErrorKind::WrongValueFromTpm))?;
+        let out = PolicySession::try_from(s).and_then(|p| {
+            ctx.policy_pcr(p, Digest::default(), secure_boot()?)?;
+            ctx.policy_get_digest(p)
+        });
+        Self::end(ctx, s);
+        out
+    }
+}
+
+impl crate::Alone for AloneInTpm {
+    fn put(&self, name: &str, secret: &[u8]) -> Result<()> {
+        check_name(name)?;
+        if secret.is_empty() || secret.len() > crate::LONGEST {
+            return Err(Error::Failed(format!("{name}: not a key's length")));
+        }
+        let data = SensitiveData::try_from(secret.to_vec()).map_err(failed)?;
+        let made = self.0.with_primary(|ctx, primary| {
+            let policy = Self::policy(ctx).map_err(failed)?;
+            let s = Self::session(ctx, primary, SessionType::Hmac).map_err(failed)?;
+            let made = ctx.execute_with_session(Some(s), |c| c.create(primary, sealed_template(Some(policy))?, None, Some(data), None, None));
+            Self::end(ctx, s);
+            made.map_err(failed)
+        })?;
+        let mut bytes = frame(&made.out_public.marshall().map_err(failed)?, made.out_private.value());
+        bytes[..MAGIC.len()].copy_from_slice(ALONE);
+        write_private(&self.path(name), &bytes)
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Secret>> {
+        check_name(name)?;
+        let Some(mut bytes) = read_if_there(&self.path(name))? else {
+            return Ok(None);
+        };
+        // one this cannot read opens nowhere: a new key is made
+        if !bytes.starts_with(ALONE) {
+            return Err(Error::Gone);
+        }
+        bytes[..MAGIC.len()].copy_from_slice(MAGIC);
+        let (public, private) = unframe(&bytes).ok_or(Error::Gone)?;
+        let public = Public::unmarshall(public).map_err(|_| Error::Gone)?;
+        let private = Private::try_from(private.to_vec()).map_err(|_| Error::Gone)?;
+        self.0.with_primary(|ctx, primary| {
+            let sealed = ctx
+                .execute_with_nullauth_session(|c| c.load(primary, private, public))
+                .map_err(|e| if is_other_seed(&e) { Error::Gone } else { failed(e) })?;
+            let opened = Self::session(ctx, primary, SessionType::Policy).and_then(|s| {
+                let out = PolicySession::try_from(s)
+                    .and_then(|p| ctx.policy_pcr(p, Digest::default(), secure_boot()?))
+                    .and_then(|()| ctx.execute_with_session(Some(s), |c| c.unseal(sealed.into())));
+                Self::end(ctx, s);
+                out
+            });
+            let _ = ctx.flush_context(ObjectHandle::from(sealed));
+            match opened {
+                Ok(data) => Ok(Some(Zeroizing::new(data.value().to_vec()))),
+                // secure boot is not as it was when the key was sealed
+                Err(tss_esapi::Error::Tss2Error(rc)) if rc.kind() == Some(Tss2ResponseCodeKind::PolicyFail) => Err(Error::Gone),
+                Err(e) => Err(failed(e)),
+            }
+        })
+    }
+
+    fn forget(&self, name: &str) -> Result<()> {
+        check_name(name)?;
+        crate::alone::delete(&self.path(name))
+    }
 }
 
 #[cfg(test)]
@@ -287,5 +412,93 @@ mod tests {
         assert_eq!(s.get("passwords", Some("9999")).unwrap_err(), Error::Refused);
         let file = std::fs::read(dir.path().join("keys/device-key.tpm")).unwrap();
         assert!(!file.windows(32).any(|w| w == [7u8; 32]));
+    }
+
+    // a software TPM of this test's own: what is sealed here is not moved by
+    // another test's, and its state may be changed
+    struct Swtpm(std::process::Child, #[allow(dead_code)] tempfile::TempDir, String);
+
+    impl Drop for Swtpm {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn swtpm() -> Option<Swtpm> {
+        std::env::var("COMMONTY_TEST_TCTI").ok()?;
+        let dir = tempfile::tempdir().unwrap();
+        // the library takes the control port to be the next one
+        for _ in 0..50 {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            drop(l);
+            let mut child = std::process::Command::new("swtpm")
+                .args(["socket", "--tpm2", "--flags", "not-need-init,startup-clear", "--tpmstate"])
+                .arg(format!("dir={}", dir.path().display()))
+                .args(["--server", &format!("type=tcp,port={port}"), "--ctrl", &format!("type=tcp,port={}", port + 1)])
+                .spawn()
+                .unwrap();
+            for _ in 0..100 {
+                if child.try_wait().unwrap().is_some() {
+                    break;
+                }
+                if std::net::TcpStream::connect(("127.0.0.1", port + 1)).is_ok() {
+                    return Some(Swtpm(child, dir, format!("swtpm:host=127.0.0.1,port={port}")));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("no software TPM started");
+    }
+
+    #[test]
+    fn a_key_kept_alone_opens_on_this_tpm_and_while_secure_boot_is_as_it_was() {
+        use crate::Alone;
+        let (Some(this), Some(other)) = (swtpm(), swtpm()) else {
+            eprintln!("no COMMONTY_TEST_TCTI: the software TPM test is run by nix's app check");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let on = |t: &Swtpm| AloneInTpm::with_tcti(dir.path().to_path_buf(), &t.2).unwrap();
+        let s = on(&this);
+        assert_eq!(s.get("network-key").unwrap(), None);
+        s.put("network-key", &[7u8; 32]).unwrap();
+        // with nobody there, as often as it is asked
+        for _ in 0..5 {
+            assert_eq!(s.get("network-key").unwrap().unwrap().as_slice(), &[7u8; 32]);
+        }
+        let file = dir.path().join("network-key.alone");
+        let kept = std::fs::read(&file).unwrap();
+        assert!(!kept.windows(32).any(|w| w == [7u8; 32]));
+        // the same file beside another computer's TPM
+        assert_eq!(on(&other).get("network-key").unwrap_err(), Error::Gone);
+        // damaged, or not such a file
+        for bad in [&kept[..kept.len() - 1], b"", b"CKT1"] {
+            std::fs::write(&file, bad).unwrap();
+            assert_eq!(s.get("network-key").unwrap_err(), Error::Gone);
+        }
+        std::fs::write(&file, &kept).unwrap();
+        // the PIN's way in does not open it, whatever PIN is said
+        let pin = TpmStore::with_tcti(dir.path().to_path_buf(), &this.2).unwrap();
+        let mut renamed = kept.clone();
+        renamed[..4].copy_from_slice(MAGIC);
+        assert!(pin.unseal("network-key", &renamed, Some("1234")).is_err());
+        // started with secure boot off, or with other keys
+        let mut ctx = Context::new(TctiNameConf::from_str(&this.2).unwrap()).unwrap();
+        let mut v = tss_esapi::structures::DigestValues::new();
+        v.set(HashingAlgorithm::Sha256, Digest::try_from(vec![1u8; 32]).unwrap());
+        ctx.execute_with_nullauth_session(|c| c.pcr_extend(tss_esapi::handles::PcrHandle::Pcr7, v)).unwrap();
+        drop(ctx);
+        assert_eq!(s.get("network-key").unwrap_err(), Error::Gone);
+        // a new one is made, and opens
+        s.put("network-key", &[8u8; 32]).unwrap();
+        assert_eq!(s.get("network-key").unwrap().unwrap().as_slice(), &[8u8; 32]);
+        s.forget("network-key").unwrap();
+        s.forget("network-key").unwrap();
+        assert_eq!(s.get("network-key").unwrap(), None);
+        assert!(s.put("network-key", &[0u8; crate::LONGEST + 1]).is_err() && s.put("../x", &[1]).is_err());
     }
 }

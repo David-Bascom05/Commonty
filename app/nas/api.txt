@@ -1,0 +1,15 @@
+# commonty-app-nas: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn register()
+crate: pub mod nas
+crate: pub mod prelude
+crate::nas: impl Ended for Conn
+crate::nas: impl Here<'_>
+crate::nas: impl Kept
+crate::nas: impl NasExt for Device
+crate::nas: impl OfSitting for Mem
+crate::nas: impl Who
+crate::nas: impl hooks::Service for Nas
+crate::nas: pub trait NasExt
+crate::nas: pub trait NasExt :: fn nas(&self, action: &Value) -> Result<Value, String>
+crate::nas: pub trait NasExt :: fn nas_save(&self, action: &Value, to: &Path) -> Result<(), String>
+crate::prelude: pub use crate::nas::NasExt
