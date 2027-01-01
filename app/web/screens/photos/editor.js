@@ -46,6 +46,10 @@ export const photoEdit = {
     open.settle().then((ahead) => { if (ahead) then(); });
     return true;
   },
+  // `p.handed`: a recipe that is not the photo's own, such as a photo's in a
+  // collage. { recipe, give, back }: `give(recipe)` takes the new one (null for
+  // none), when it is saved and before a lock; `back()` goes where it came
+  // from. Nothing of the photo's own edits is read, changed or kept then
   render(p) {
     nowIn(hiddenView(p.view));
     let recipe = plain(), saved = plain(), history = steps(recipe);
@@ -297,12 +301,12 @@ export const photoEdit = {
     const to = (way) => { stepped(); marks.let(); const r = history[way](); if (!r) return; recipe = r; paint(); controls(); buttons(); };
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
     const reset = act("Reset", "reset", () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); });
-    const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
+    const save = el("c-button", { label: p.handed ? "Done" : "Save", size: "tiny", onclick: () => done() });
     const another = act("Save as another", "copy", () => done(true));
     // (edits on their way to be saved are as good as saved)
     // a copy in no album is changed itself; one in an album stays there as it
     // is, and what is made of it is one more
-    const itself = () => copied && !albums.length;
+    const itself = () => Boolean(p.handed) || copied && !albums.length;
     // (a copy of nothing is none: with its edits gone there is nothing to save)
     const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved)) && (itself() || !copied || marks.typed() || sendable(recipe) !== null);
     function buttons() {
@@ -310,7 +314,7 @@ export const photoEdit = {
       redo.disabled = !history.canRedo;
       reset.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
-      another.hidden = !copied || !sendable(recipe);
+      another.hidden = Boolean(p.handed) || !copied || !sendable(recipe);
       tell(invoke, fail);
       drafted();
     }
@@ -327,6 +331,7 @@ export const photoEdit = {
     const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: keptMarks(r.markup, r.crop) });
     function drafted() {
       clearTimeout(due);
+      if (p.handed) return;
       // while a save runs, at once: the app may stop before the save is done
       if (sending) draft();
       else due = src ? setTimeout(draft, 500) : null;
@@ -345,7 +350,7 @@ export const photoEdit = {
     }
     // (a copy may not be where the photo it was made of was opened)
     const there = () => at === p.id || (p.from?.album && into.includes(p.from.album));
-    const back = () => go("photo", there() ? { id: at, view: p.view, month: p.month, from: p.from } : { id: at, view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
+    const back = () => p.handed ? p.handed.back() : go("photo", there() ? { id: at, view: p.view, month: p.month, from: p.from } : { id: at, view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
     // a phone's back arrow
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was
@@ -360,6 +365,12 @@ export const photoEdit = {
     async function doKeep(to = [], more = false) {
       stepped();
       marks.let();
+      if (p.handed) {
+        p.handed.give(sendable(recipe));
+        saved = recipe;
+        buttons();
+        return true;
+      }
       save.disabled = true;
       const sent = recipe;
       // the photo that was opened stays as it was: what was made of it is a
@@ -442,7 +453,7 @@ export const photoEdit = {
     // still at it, so the editor stays
     const done = async (more = false) => {
       stepped();
-      const to = more || !itself() ? await where(more ? another : save) : [];
+      const to = !p.handed && (more || !itself()) ? await where(more ? another : save) : [];
       if (to && await newest(to, more) && !over && !saving && !unsaved()) back();
     };
     // the albums a new copy goes into, asked where the photo is in one; none
@@ -465,7 +476,7 @@ export const photoEdit = {
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
-      flush() { draft(); return drafts; },
+      flush() { if (p.handed) { if (src && unsaved()) p.handed.give(sendable(recipe)); } else draft(); return drafts; },
       async settle() {
         stepped();
         if (!unsaved()) return true;
@@ -533,7 +544,7 @@ export const photoEdit = {
     };
 
     // the photo and what was saved of its edits, both from this device
-    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
+    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), p.handed ? { edits: p.handed.recipe } : invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
       if (over) return;
       if (!img) { ed.waits("This photo has no picture on this device yet"); return; }
       const shape = { w: img.naturalWidth, h: img.naturalHeight };
