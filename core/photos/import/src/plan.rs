@@ -37,6 +37,8 @@ pub struct Found {
     pub export: String,
     /// the picture this is the moving half of
     pub still: Option<Box<Found>>,
+    /// the photo this is an edited copy of
+    pub original: Option<Box<Found>>,
     /// its bytes are one photo however often they come: in the library
     /// already, they get no second entry
     pub once: bool,

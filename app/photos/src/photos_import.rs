@@ -83,7 +83,7 @@ const DONE: &str = "import-done";
 // the details was missing), it is another and is looked at again
 fn mark(f: &Found) -> [u8; 16] {
     let at = f.inside.as_ref().map_or_else(|| f.path.to_string_lossy().into_owned(), |i| i.at.clone());
-    let of = json!([at, f.size, f.taken, f.place, f.caption, f.albums, f.people, f.favourite, f.hidden, f.archived, f.bare]);
+    let of = json!([at, f.size, f.taken, f.place, f.caption, f.albums, f.people, f.favourite, f.hidden, f.archived, f.bare, f.still.is_some(), f.original.is_some()]);
     let mut out = [0; 16];
     out.copy_from_slice(&blake3::hash(of.to_string().as_bytes()).as_bytes()[..16]);
     out
@@ -111,6 +111,9 @@ fn id_of(fp_key: &[u8; 32], hash: &[u8; 32]) -> [u8; 32] {
 // Google had it locked, or that and left as the person has it
 enum Known { Same, Hid, Shown }
 
+// the picture a moving half goes with, and the photo an edited copy was made from
+type Links = (Option<With>, Option<[u8; 32]>);
+
 // not there now, its disk unplugged: it waits; or why it cannot come in
 enum No { Away(PathBuf), Never(String) }
 
@@ -128,9 +131,9 @@ impl Pending {
         let name = path.file_name()?.to_string_lossy().into_owned();
         Pending::of(&Found { path: path.into(), name, from: "added".into(), ..Default::default() })
     }
-    fn upload(&self, bytes: Vec<u8>, id: Option<[u8; 32]>, with: Option<With>, now: i64) -> Upload {
+    fn upload(&self, bytes: Vec<u8>, id: Option<[u8; 32]>, (with, copy_of): Links, now: i64) -> Upload {
         let f = &self.found;
-        let facts = Facts { people: f.people.clone(), archived: f.archived, bare: f.once && f.bare, with, import: f.once.then(|| From { export: f.export.clone(), at: 0 }) };
+        let facts = Facts { people: f.people.clone(), archived: f.archived, bare: f.once && f.bare, with, copy_of, import: f.once.then(|| From { export: f.export.clone(), at: 0 }) };
         Upload { name: f.name.clone(), bytes, from: Some(f.from.clone()), modified: f.modified,
             given: Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, id, offset: f.offset, hidden: f.hidden, trashed: f.trashed.then_some(now), facts } }
     }
@@ -462,8 +465,17 @@ impl PhotosImportExt for Device {
                     Some(h) => match sizes.holding(self, f.found.size, &h) { Ok(x) => x, Err(_) => { boxes_away = true; continue; } },
                     None => self.already_in(&f),
                 };
+                let fp_key = p.read().fp_key();
+                // the id it has, or will have; one that does not read comes in alone, and so does this
+                let id_in = |o: &Option<Box<Found>>| -> Result<Option<[u8; 32]>, String> {
+                    let Some(o) = o else { return Ok(None) };
+                    let Ok(h) = o.hash.map_or_else(|| export::hash(o, &parts), Ok) else { return Ok(None) };
+                    Ok(Some(sizes.holding(self, o.size, &h)?.unwrap_or_else(|| id_of(&fp_key, &h))))
+                };
+                let (Ok(still), Ok(original)) = (id_in(&f.found.still), id_in(&f.found.original)) else { boxes_away = true; continue };
+                let links: Links = (still.map(|of| With { of, part: As::Motion }), original);
                 if let Some(id) = there {
-                    if f.found.once { match self.bring_known(&f.found, &id) {
+                    if f.found.once { match self.bring_known(&f.found, &id, links) {
                         Ok(Known::Hid) => hid = true,
                         Ok(Known::Shown) => outcome.locked_shown += usize::from(!is_part(&id)),
                         Ok(Known::Same) => {}
@@ -475,21 +487,9 @@ impl PhotosImportExt for Device {
                     done[i] = true;
                     continue;
                 }
-                let fp_key = p.read().fp_key();
                 let id = hash.filter(|_| f.found.once).map(|h| id_of(&fp_key, &h));
-                let with = match &f.found.still {
-                    None => None,
-                    Some(still) => match still.hash.map_or_else(|| export::hash(still, &parts), Ok) {
-                        // one that does not read comes in alone, and so does this
-                        Err(_) => None,
-                        Ok(h) => match sizes.holding(self, still.size, &h) {
-                            Ok(x) => Some(With { of: x.unwrap_or_else(|| id_of(&fp_key, &h)), part: As::Motion }),
-                            Err(_) => { boxes_away = true; continue; }
-                        },
-                    },
-                };
                 if big {
-                    let up = f.upload(Vec::new(), id, with, now);
+                    let up = f.upload(Vec::new(), id, links, now);
                     batch.push((i, match &f.found.inside {
                         Some(at) => { let (parts, at) = (parts.clone(), at.clone()); Bring::Parts(Box::new(move || Ok(Box::new(parts.open(&at)?))), up) }
                         None => Bring::Big(Picked::at(f.found.path.clone()), up),
@@ -502,7 +502,7 @@ impl PhotosImportExt for Device {
                     Ok(b)
                 }));
                 match bytes {
-                    Ok(b) => { held += b.len() as u64; batch.push((i, Bring::Whole(f.upload(b, id, with, now)))); }
+                    Ok(b) => { held += b.len() as u64; batch.push((i, Bring::Whole(f.upload(b, id, links, now)))); }
                     Err(e) => no(i, &f, &e, &mut done, &mut refused, &mut outcome),
                 }
             }
@@ -616,7 +616,7 @@ trait Steps {
     fn outcome_begun(&self, o: Outcome, again: bool) -> Result<(), String>;
     fn outcome(&self) -> Option<Outcome>;
     fn outcome_keep(&self, o: &Outcome, done: &HashSet<[u8; 16]>);
-    fn bring_known(&self, f: &Found, id: &[u8; 32]) -> Result<Known, String>;
+    fn bring_known(&self, f: &Found, id: &[u8; 32], links: Links) -> Result<Known, String>;
 }
 
 impl Steps for Device {
@@ -680,7 +680,7 @@ impl Steps for Device {
     // the person changed since stays. One in Trash comes out of it: they
     // want the photo they import. One that Google had locked is hidden, before
     // anything else, if this export brought it in and nobody has changed it
-    fn bring_known(&self, f: &Found, id: &[u8; 32]) -> Result<Known, String> {
+    fn bring_known(&self, f: &Found, id: &[u8; 32], (with, copy_of): Links) -> Result<Known, String> {
         let p = crate::photos::library_of(self)?;
         let (b, now) = (crate::photos::Store(self), commonty_app_device::device::now() as i64);
         let Some(mut was) = p.read().library().get(id).cloned() else { return Ok(Known::Same) };
@@ -698,7 +698,14 @@ impl Steps for Device {
             was = p.read().library().get(id).cloned().ok_or("no such photo")?;
         }
         if was.trashed.is_some() && !f.trashed { p.write().change_all(&b, id, now, |l, i| l.restore(i))?; }
-        let facts = was.facts();
+        let mut facts = was.facts();
+        // its picture or its original was in a part that had not come
+        let linked = Facts { with: facts.with.or(with.filter(|_| was.may_move() && was.untouched())), copy_of: facts.copy_of.or(copy_of.filter(|of| of != id && (facts.import.is_none() || was.untouched()))), ..facts.clone() };
+        if linked != facts {
+            p.write().change_own(&b, id, now, |l| l.set_facts(id, &linked))?;
+            was = p.read().library().get(id).cloned().ok_or("no such photo")?;
+            facts = was.facts();
+        }
         if f.bare || !(facts.bare || was.from.as_deref() != Some(f.from.as_str())) { return Ok(known); }
         let mut next = was.clone();
         next.trashed = None;

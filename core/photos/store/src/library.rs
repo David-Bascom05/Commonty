@@ -18,7 +18,7 @@ use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
-use commonty_photos_core::facts::{self, Facts};
+use commonty_photos_core::facts::Facts;
 use commonty_photos_core::{exif, fingerprint, mp4, raw, takeout};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
@@ -602,7 +602,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         other: Default::default(),
     };
     // a video longer than any moving half is one of its own
-    let with = given.facts.with.filter(|_| m.kind == Kind::Video && (1..=facts::MOST_MOTION_MS).contains(&m.duration_ms));
+    let with = given.facts.with.filter(|_| item.may_move());
     item.set_facts(&Facts { with, ..given.facts.clone() });
     item.set_dates(&commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
