@@ -184,15 +184,23 @@ copied from a photo.
 - **Looks** (`core/photos/core/src/portrait_looks.rs`): ten whole looks, each with a
   strength. The edit keeps the look whole, and a slider set by hand counts over it. A
   look chosen takes the place of the makeup there was.
+- **The face's shape** (`core/photos/render/src/portrait/shape.rs`, what each tool
+  bends in `bends.rs`): face, eyes, brows, nose, mouth, and the hair's volume, crown,
+  line and frame. The person is a layer with an outline of their own; that layer
+  bends, the photo behind it does not. Where they were and are no more, the photo is
+  gone on with from beside it, lines first (`behind.rs`; the idea: Criminisi, Pérez
+  and Toyama, 2004). Plus is more of what a slider's name says. Everything set bends
+  at once, so nothing is drawn twice, and it is made less where it would fold over.
+  It comes after every other tool. Auto and looks never bend.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: hair coloured by a brush; its volume, crown, line and frame, which come
-with the shape; a person's own looks and one taken from a photo; the points of a face moved by hand; brows, lips and eyes bent,
-which come with the shape; shape; video.
+Not yet: hair coloured by a brush; a person's own looks and one taken from a photo;
+the points of a face moved by hand; a puffy lid; the body's shape, ready shapes and
+the push brush; video.
 
 ## Makeup, per skin tone
 
@@ -233,6 +241,32 @@ A parting in dark hair on the three darkest tones was not measured: the skin the
 is nearly as dark as the hair. A hair colour is within 3 degrees of the hue named, on
 dark and on fair hair. Close curls and coils are not among the made-up people yet, so
 nothing is known of them.
+
+## Shape, and what is behind
+
+On made-up faces alone, before a wall with door frames, a rail and tiles
+(`core/photos/render/tests/portrait_shape.rs`). The same wall is drawn with nobody
+before it, so what is truly there is known. At full strength, of the pixels that were
+the person's and are the wall's now, those not as the wall is, in per cent:
+
+| Tool | 1 | 4 | 7 | 10 |
+| --- | --- | --- | --- | --- |
+| Width, -100 | 2.3 | 2.2 | 1.9 | 1.7 |
+| V shape, 100 | 8.6 | 8.8 | 8.8 | 7.8 |
+| Head, -100 | 1.3 | 1.3 | 1.3 | 1.1 |
+| Shorter, 100 | 3.6 | 3.7 | 3.5 | 3.0 |
+| Lean, 100 | 1.2 | 1.1 | 1.4 | 1.4 |
+
+- Ten pixels from the person and more, the wall is the same to the bit.
+- **Weakest beside the neck**, where the strip is narrow and a frame or a tile's line
+  runs along it: short pieces of a line can stand there. Where skin and wall have the
+  same colour the outline is the model's own, and softer.
+- Somebody else in the photo is never copied from if they are set too; one nobody set
+  anything for is not in the edit, and could be.
+- Both sides alike: a face with one eye and brow higher, 30 to 35 per cent of the
+  difference is left (tones 1, 5, 10).
+- Speed, on a slow computer of four cores: 0.25 seconds on the screen's picture, 0.5
+  to 0.8 on 11 megapixels.
 
 ## Finding, in the app
 

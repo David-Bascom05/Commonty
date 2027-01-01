@@ -42,7 +42,7 @@ fn a_person_is_set_by_number_and_the_rest_stays() {
 fn what_cannot_be_done_is_refused_and_changes_nothing() {
     let p = photo();
     for bad in [json!({}), json!([]), json!([{ "skin": { "smooth": 1 } }]), json!([{ "person": 0, "skin": { "smooth": 1 } }]), json!([{ "person": 3, "skin": { "smooth": 1 } }]), json!([{ "person": "Anna", "skin": { "smooth": 1 } }]),
-        json!([{ "person": 1, "found": {} }]), json!([{ "person": 1, "marks": [[0.5, 0.5, 0.01]] }]), json!([{ "person": 1, "auto": 101 }]), json!([{ "person": 1, "skin": { "smooth": 101 } }]), json!([{ "person": 1, "nose": { "size": 1 } }]),
+        json!([{ "person": 1, "found": {} }]), json!([{ "person": 1, "marks": [[0.5, 0.5, 0.01]] }]), json!([{ "person": 1, "auto": 101 }]), json!([{ "person": 1, "skin": { "smooth": 101 } }]), json!([{ "person": 1, "nose": { "hook": 1 } }]),
         json!([{ "person": 1, "spots": [[5, 5, 0.1]] }])] {
         let mut r = Recipe::default();
         assert!(asked(&mut r, &p, bad.clone()).is_err() && r.is_empty(), "{bad}");

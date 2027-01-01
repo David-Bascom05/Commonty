@@ -20,11 +20,18 @@ const GROUPS = [
   ["Fuller", "plump", { cheeks: "Cheeks", forehead: "Forehead", trough: "Under eyes", socket: "Eye sockets", chin: "Chin", nose: "Beside nose", mouth: "Mouth corners" }],
   ["Eyes", "eyes", { under: "Under eyes", whites: "Whites", iris: "Iris", light: "Catchlight", lens: "Lenses", red: "Red eye" }],
   ["Teeth", "teeth", { white: "Whiten", stains: "Stains" }],
-  ["Brows", "brows", { fill: "Fill" }],
-  ["Hair", "hair", { colour: "Colour", strays: "Stray hairs", silky: "Silky", gloss: "Gloss", grease: "Less oily", roots: "Roots", fill: "Fill", beard: "Beard" }],
+  ["Brows", "brows", { fill: "Fill", up: "Height", thick: "Thickness", arch: "Arch", tilt: "Tilt", apart: "Distance" }],
+  ["Hair", "hair", { colour: "Colour", strays: "Stray hairs", silky: "Silky", gloss: "Gloss", grease: "Less oily", roots: "Roots", fill: "Fill", beard: "Beard", volume: "Volume", crown: "Crown", line: "Hairline", frame: "Round the face" }],
   ["Lipstick", "makeup", { lips: "Lips", lipline: "Outline" }],
   ["Lids", "makeup", { shadow: "Shadow", liner: "Liner", lashes: "Lashes", crease: "Crease", aegyo: "Lower lid", glitter: "Glitter" }],
   ["Makeup", "makeup", { foundation: "Foundation", blush: "Blush", contour: "Contour", highlight: "Highlight", nose: "Nose", freckles: "Freckles", mark: "Beauty spot", dimples: "Dimples", mend: "Mend", clear: "Remove" }],
+  ["Face", "face", { width: "Width", size: "Size", v: "V shape", short: "Shorter", cheekbones: "Cheekbones", temples: "Temples", smooth: "Smooth outline", even: "Both sides alike", head: "Head" }],
+  ["Chin", "face", { jaw: "Jaw", chin: "Length", point: "Point", under: "Under chin" }],
+  ["Heights", "face", { forehead: "Forehead", middle: "Middle", philtrum: "Upper lip", lower: "Lower face" }],
+  ["Eye shape", "eyes", { size: "Size", tall: "Height", wide: "Width", apart: "Distance", up: "Position", tilt: "Tilt", corner: "Inner corner", lid: "Upper lid", lower: "Lower lid", pupil: "Pupil" }],
+  ["Nose", "nose", { size: "Size", wings: "Wings", tip: "Tip", bridge: "Bridge", root: "Root", up: "Position", length: "Length" }],
+  ["Mouth", "mouth", { full: "Fullness", smile: "Smile", size: "Size", up: "Position", tilt: "Tilt", bow: "Upper lip's bow" }],
+  ["Pose", "face", { turn: "Turn", nod: "Nod", lean: "Lean" }],
 ];
 const STYLES = { apples: "Cheeks", lifted: "Lifted", nose: "Nose", under: "Under eyes", temples: "Temples", jaw: "Jaw", lip: "Lip", eye: "Eye", cheek: "Cheek", chin: "Chin", corner: "Corners", both: "Both lids", lower: "Lower lid", cheeks: "Cheeks" };
 const styled = (s) => STYLES[s] ?? s[0].toUpperCase() + s.slice(1);

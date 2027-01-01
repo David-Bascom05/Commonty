@@ -68,6 +68,9 @@ crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
 crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
+crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)>
+crate::portrait::bends: impl Frame
+crate::portrait::bends: pub fn face(one: &One, head: &Head, field: &mut Field)
 crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
 crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
 crate::portrait::hair: impl Hair
@@ -140,6 +143,13 @@ crate::portrait::places: pub struct Skin :: pub face: Plane
 crate::portrait::places: pub struct Skin :: pub over: Plane
 crate::portrait::places: pub struct Skin :: pub tone: [(f32, f32); 3]
 crate::portrait::places: pub struct Skin :: pub wash: Plane
+crate::portrait::shape: #[derive(Default)] pub struct Field
+crate::portrait::shape: impl Bent
+crate::portrait::shape: impl Field
+crate::portrait::shape: impl Field :: pub fn add(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
+crate::portrait::shape: impl Field :: pub fn is_empty(&self) -> bool
+crate::portrait::shape: pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi): ((f32, f32), (f32, f32)), eyes: f32, keep: &(impl Fn(f32, f32) -> f32 + Sync))
+crate::portrait::shape: pub type Way = Box<dyn Fn(f32, f32) -> (f32, f32) + Sync + Send>
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub by: (f32, f32)
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub much: f32

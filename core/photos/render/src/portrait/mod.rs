@@ -5,10 +5,13 @@
 //! device.
 pub(crate) mod ask;
 mod eyes;
+mod behind;
+mod bends;
 mod hair;
 mod heal;
 mod makeup;
 mod places;
+mod shape;
 mod sheet;
 mod skin;
 
@@ -27,6 +30,8 @@ pub(crate) fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
     let set = Portrait::of(tool)?;
     let keep = held(&set.hold, p.width as f32, p.height as f32);
     for one in &set.people { tone(p, one, &keep); hair(p, one, &keep); face(p, one, &keep); }
+    // bent last: every tool above goes by where things were found
+    for (i, one) in set.people.iter().enumerate() { bent(p, one, &[&set.people[..i], &set.people[i + 1..]].concat(), &keep); }
     Ok(())
 }
 
@@ -91,6 +96,17 @@ fn conceal(s: &mut Sheet, skin: &Skin, lines: &[Stroke], size: (u32, u32), e: f3
         let soft = sheet::three(|c| s.now[c].blur(0.012 * e));
         for c in 0..3 { for i in 0..on.v.len() { s.now[c].v[i] += (to[c].v[i] - soft[c].v[i]) * on.v[i] * 0.85; } }
     }
+}
+
+// a person's shape: the background stays as it is
+fn bent(p: &mut Picture, one: &One, others: &[One], keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+    let size = (p.width, p.height);
+    let mut field = shape::Field::default();
+    let Some(head) = one.found.face.as_ref().and_then(|f| Head::of(f, size)) else { return };
+    bends::face(one, &head, &mut field);
+    if field.is_empty() { return; }
+    let (lo, hi) = head.room(1.6, 2.2, 1.9);
+    shape::bend(p, one, others, &field, (lo, hi), head.eyes, keep);
 }
 
 // the head's hair, and the hairs on the rest of the body
