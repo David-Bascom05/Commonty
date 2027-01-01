@@ -3152,6 +3152,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "commonty-photos-core",
+ "commonty-photos-types",
  "fast_image_resize",
  "hex",
  "image",
@@ -3197,6 +3198,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-photos-types"
+version = "0.1.0"
+dependencies = [
+ "commonty-photos-core",
+ "image",
+ "jpeg-encoder",
+ "moxcms",
+ "png",
 ]
 
 [[package]]

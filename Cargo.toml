@@ -75,6 +75,7 @@ members = [
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",
+    "core/photos/types",
     "core/photos/render",
     "core/photos/select",
     "core/photos/store",
@@ -378,6 +379,11 @@ opt-level = 3
 [profile.dev.package.commonty-photos-render]
 opt-level = 3
 [profile.dev.package.commonty-photos-select]
+opt-level = 3
+
+[profile.dev.package.commonty-photos-types]
+opt-level = 3
+[profile.dev.package.moxcms]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):

@@ -11,6 +11,7 @@ let
       "commonty-photos-core"
       "commonty-photos-monty"
       "commonty-photos-codecs"
+      "commonty-photos-types"
       "commonty-photos-render"
       "commonty-photos-select"
       "commonty-photos-store"
