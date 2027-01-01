@@ -3,7 +3,8 @@
 //! pixels for the zoom, and saved to the person's own Photos.
 use crate::photos::{library_of, zoomed, Bring, PhotosExt};
 use crate::photos_albums::{named, parse, PhotosAlbumsExt};
-use crate::prelude::*;
+use commonty_accounts_worker::content::Namespace;
+use commonty_app_device::device::Device;
 use commonty_photos_store::album::Shared;
 use commonty_photos_store::library::{Added, Given, Upload};
 use serde_json::{json, Value};
@@ -70,7 +71,7 @@ pub(crate) fn piece(d: &Device, album: &str, rest: &str) -> Result<Vec<u8>, Stri
 // A copy in the person's own library, byte for byte as its adder took it. Its
 // id is made from the library's own key, so that saved twice, or on two
 // devices, it is one photo, and no box sees that it came from the album
-fn save(d: &Device, ns: &commonty_storage_net::service::Namespace, album: &str, id: &Key) -> Result<Value, String> {
+fn save(d: &Device, ns: &Namespace, album: &str, id: &Key) -> Result<Value, String> {
     let (e, _) = d.shared_entry(ns, id)?;
     let (name, bytes) = d.shared_original(album, &hex::encode(id))?;
     if cfg!(target_os = "android") && bytes.len() as u64 > crate::photos::MOST_ON_A_PHONE { return Err(crate::photos::TOO_LARGE_ON_A_PHONE.into()); }
