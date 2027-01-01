@@ -123,3 +123,41 @@ its picture, and no size past the limit on pixels is decoded.
 Tests: `tests/more.rs` with libavif's files; `tiles_are_as_large_as_their_picture`,
 `a_film_is_not_a_photo`, `a_picture_larger_than_it_may_be_is_refused`, `damaged_avifs`.
 Open: films (.avis) show their first picture or nothing; no HDR AVIF is written.
+
+## HEIC
+
+Its pictures are HEVC, which is under patents: a pool, Access Advance, which took over
+Via LA's in December 2025, and owners outside it ask for money for each copy of a
+program that decodes it, free programs as well. The last patents end between 2033 and
+2041, by what others write; no list was checked. So the app carries no HEVC decoder,
+neither C nor Rust (libde265 and the Rust ones would be a copy of ours to pay for), and
+none is downloaded for the person. `core/photos/types/src/system/` asks the system's:
+
+| System | Decoder | What is needed |
+|---|---|---|
+| macOS, iOS | ImageIO | nothing |
+| Windows | WIC | the HEIF and HEVC extensions of Microsoft's store; the second may cost a dollar |
+| Android | AImageDecoder | Android 11. On 9 and 10 HEIC is not read |
+| Linux | the ffmpeg the person has, in its sandbox | any ffmpeg with HEVC in it, as Debian's and Ubuntu's |
+
+Linux, what else is possible: the decoder in the graphics chip (VA-API), for which the
+chip's maker has or has not paid, and which many systems leave out; GNOME's own loaders
+(glycin), which load libheif where a distribution has it. Either could come behind the
+same function. Fedora's and the Freedesktop runtime's ffmpeg leave HEVC out: there a
+HEIC stays without a picture, kept and named as what it is.
+
+Systems differ in whether they turn, mirror and crop by themselves, and whether they
+listen to EXIF as well. So each gets a copy of the file that says none of it (`plain` in
+heic.rs), and turn, mirror, crop and colours are read from the boxes by us, the same as
+for AVIF. ffmpeg gets the HEVC alone, all tiles in one stream: it need not know HEIC,
+which it does only since 7.1. A photo so read is a photo like any other: its grid and
+screen pictures, zoom and edits are made from it at its full size.
+
+The system's decoders are not memory-safe. On Linux ffmpeg is in the sandbox. Android
+decodes HEVC in a process of its own, and so, as a rule, does macOS; on Windows it runs
+in the app, with what Microsoft keeps safe. What is checked here: the size before the
+system is asked, and after; 60 seconds and 256 MB of stream for ffmpeg.
+
+Tests: in `heic.rs` and `system/linux.rs`, with files of libheif.
+Open: Windows, macOS and Android are compiled, and were not run. See-through parts are
+not read on Linux and Windows. Writing HEIC, which macOS can do.
