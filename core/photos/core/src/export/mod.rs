@@ -4,6 +4,7 @@
 //! (core/photos/import, own.rs).
 pub mod csv;
 pub mod names;
+pub mod original;
 pub mod xmp;
 pub mod zip;
 
@@ -128,7 +129,7 @@ pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Resu
     for a in &l.albums {
         let files: Vec<String> = a.photos.iter().filter_map(|p| file_of(p)).collect();
         // lines as Windows' Notepad ends them too
-        out.push((told.apart(&format!("Albums/{}.txt", names::safe(&a.name, "Album"))), files.iter().flat_map(|f| [f.as_str(), "\r\n"]).collect::<String>().into_bytes()));
+        out.push((told.apart(&format!("Albums/{}.txt", names::folder(&a.name, "Album"))), files.iter().flat_map(|f| [f.as_str(), "\r\n"]).collect::<String>().into_bytes()));
     }
     if !l.missing.is_empty() {
         out.push((numbered(MISSING, l.zip), l.missing.iter().map(|m| format!("{}: {}\r\n", m.file, m.why)).collect::<String>().into_bytes()));
@@ -181,7 +182,7 @@ photos          those in this zip, each with
   camera          what took it, or null
   width, height   in pixels
   duration_ms     a film's length; 0 for a photo
-  people          who is in it
+  people          who is in it, when that was asked for
   albums          the names of its albums
   edits           how it was edited, or null: turns (quarter turns clockwise),
                   flip, straighten (degrees), crop (x, y, w, h: fractions of the

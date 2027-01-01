@@ -140,11 +140,12 @@ fn the_form_is_written_down_in_the_zip() {
 #[test]
 fn albums_are_lists_in_their_order_and_what_is_missing_is_named() {
     let album = |id: &str, name: &str, photos: &[&str]| Album { id: id.into(), name: name.into(), photos: photos.iter().map(|p| p.to_string()).collect(), ..Album::default() };
-    let l = Library { albums: vec![album("1", "Trip", &["b", "a", "gone"]), album("2", "../trip", &["a"])], missing: vec![Missing { file: "Photos/c.jpg".into(), why: "not there".into() }], ..Library::default() };
+    let l = Library { albums: vec![album("1", "Trip", &["b", "a", "gone"]), album("2", "trip", &["a"])], missing: vec![Missing { file: "Photos/c.jpg".into(), why: "not there".into() }], ..Library::default() };
     let files = side_files(&l, &|id| (id != "gone").then(|| format!("Photos/{id}.jpg"))).unwrap();
     let of = |n: &str| String::from_utf8(files.iter().find(|(f, _)| f == n).unwrap_or_else(|| panic!("no {n}")).1.clone()).unwrap();
     assert_eq!(of("Albums/Trip.txt"), "Photos/b.jpg\r\nPhotos/a.jpg\r\n");
     assert_eq!(of("Albums/trip (2).txt"), "Photos/a.jpg\r\n");
+    assert_eq!(names::folder("../trip: a/b", "Album"), ".._trip- a_b");
     assert_eq!(of(MISSING), "Photos/c.jpg: not there\r\n");
     assert_eq!(serde_json::from_str::<Library>(&of(LIBRARY)).unwrap(), l);
     // unpacked into one folder, no zip's own files are written over by another's

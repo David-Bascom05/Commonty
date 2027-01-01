@@ -33,6 +33,8 @@ pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
 pub mod photos_draft;
+#[cfg(not(target_os = "android"))]
+pub mod photos_export;
 pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;

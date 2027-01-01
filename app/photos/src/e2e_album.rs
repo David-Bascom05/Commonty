@@ -189,6 +189,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let ann = device("ann", &boxes);
     ann.unlock(Some(PIN)).unwrap();
     on_boxes(true);
+    crate::photos_export::tests::with_a_place(&ann, &id);
     let shown = add(&ann).unwrap();
     assert_eq!(shown["entries"].as_array().unwrap().len(), 1);
     ann.with_client(|c| {
@@ -205,6 +206,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     assert_eq!(seen["entries"][0]["id"], id);
     let token = ravi.photos(&json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     assert!(ravi.photo_bytes(&format!("/{token}/a/{album}/o/{id}")).unwrap().0 == photo);
+    crate::photos_export::tests::an_album_s_photo_comes_along(&ravi, &id, &photo);
 
     // and that device with no box in reach
     rt.shutdown_background();
