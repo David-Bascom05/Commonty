@@ -46,6 +46,7 @@
 .editor .pgrip { touch-action: none; cursor: grab; }
 .editor .pplus[hidden] { display: none; }
 .editor .pplus { left: calc(var(--col, 0px) - 60px); }
+.editor .pplus button { width: 28px; } /* up to the handle, and not over it */
 .editor :is(.pgrip, .pplus):is(.on, :focus-within) { opacity: 1; }
 @media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } .editor .pplus { display: none; } }
 .editor .pdrop.side { width: 3px; }
