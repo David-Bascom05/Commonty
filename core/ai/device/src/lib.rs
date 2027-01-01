@@ -4,3 +4,5 @@
 //! the same hashes. Nothing here knows of chats or accounts.
 pub mod models;
 pub mod worker;
+#[cfg(target_os = "linux")]
+mod shut;

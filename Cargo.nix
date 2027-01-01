@@ -193,6 +193,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-faces" = rec {
+      packageId = "commonty-ai-faces";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-faces";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-ai-reading" = rec {
+      packageId = "commonty-ai-reading";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-reading";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-runtime" = rec {
       packageId = "commonty-ai-runtime";
       build = internal.buildRustCrateWithFeatures {
@@ -6225,8 +6245,21 @@ rec {
             packageId = "commonty-ai-engine";
           }
           {
+            name = "commonty-ai-faces";
+            packageId = "commonty-ai-faces";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "rustix";
@@ -6245,6 +6278,12 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" ];
+          }
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
@@ -6273,11 +6312,19 @@ rec {
         libName = "commonty_ai_engine";
         dependencies = [
           {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
           }
         ];
         devDependencies = [
+          {
+            name = "png";
+            packageId = "png";
+          }
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
@@ -6296,6 +6343,68 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "vulkan" ];
+      };
+      "commonty-ai-faces" = rec {
+        crateName = "commonty-ai-faces";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/faces; };
+        libName = "commonty_ai_faces";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-ai-reading" = rec {
+        crateName = "commonty-ai-reading";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/reading; };
+        libName = "commonty_ai_reading";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
       };
       "commonty-ai-runtime" = rec {
         crateName = "commonty-ai-runtime";
