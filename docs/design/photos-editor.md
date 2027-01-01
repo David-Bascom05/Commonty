@@ -159,3 +159,8 @@ Built: the copy, its write-out, the picture to share, the save menu for the libr
 albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
 timeline, many photos at once.
 
+## What an edited photo's file carries
+
+A download, an export and what a program is given keep the date, the place, the camera and the
+caption (`exif::with_details`). What others are given keeps the date alone, so that a shared
+photo never tells where it was taken.

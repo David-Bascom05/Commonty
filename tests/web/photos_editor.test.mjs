@@ -75,7 +75,7 @@ globalThis.page = {
   markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
-  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replaceAll('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
 assert.ok(!/^import /m.test(code));
 const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 page.photoEdit = photoEdit;
