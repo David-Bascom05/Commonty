@@ -1013,6 +1013,10 @@ Existing history behavior (subject to the retention requirement above):
   told the box was removed, which would say whose it was. If the box then
   leaves the fleet, repair rebuilds their pieces as for any box that fails,
   within their ratio.
+- What a device put on the box for the owner's others to take in (`drops/`,
+  add-key.md) is in no catalog and nothing moves it. Until a device has taken
+  it in, the box counts as keeping something, as with a piece that has not
+  moved. A box that does not answer keeps what it last said.
 - It is not private from boxes: a box keeps each owner's pieces apart, so
   the removed box, and the boxes the pieces go to, see that one owner's
   pieces leave it (accounts.md, What is proved).
