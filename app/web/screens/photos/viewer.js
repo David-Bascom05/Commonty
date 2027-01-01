@@ -115,7 +115,7 @@ export const photo = {
   render(p) {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
-    const tile = pressedAt(p.id);
+    let tile = pressedAt(p.id); // until the first picture grew out of it
     window.__photoShown = -1;
     window.__videoStarted = -1;
     // where the time went, ms from the tap, for the walk's PhotoOpen note
@@ -279,6 +279,11 @@ export const photo = {
         if (line.now !== e) glimpse();
       });
     };
+    const put = (e, img) => {
+      eye.show(e.id, img, size(e));
+      if (tile && e.id === p.id) opens(stage.querySelector(".ph-pic"), tile);
+      tile = null;
+    };
     const show = () => {
       const e = line.now;
       ends();
@@ -294,7 +299,7 @@ export const photo = {
       picture(e.id).then((img) => {
         phase(had ? "ready" : "decoded");
         if (line.now !== e) return;
-        if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+        if (img) { put(e, img); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
       });
       const next = [1, -1, 2, -2].map((n) => (gone < 0 ? -n : n)).concat([3, 4, 5].map((n) => n * gone).filter(Boolean)).map(line.beside).filter(Boolean).map((x) => x.id);
       fitAhead(next);
@@ -315,7 +320,7 @@ export const photo = {
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); opens(stage.querySelector(".ph-pic"), tile); shownNow(); } });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { put(first, img); shownNow(); } });
     // those beside it, for swiping; one not in its month (moved, or just
     // added) stays what is shown, alone, never replaced by another; so does
     // one opened from another app, which knows no month
