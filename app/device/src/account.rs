@@ -41,6 +41,9 @@ use zeroize::Zeroizing;
 const AS_IT_WAS: &str = "This device was unlocked with its PIN meanwhile, so everything on it stays as it was. If Devices in Settings has a second entry for it, remove the new one";
 const ROOT_STEP: &str = "root-step.json";
 
+// the users log does not list this device
+const HALF: &str = "this device is not in the account: sign in again";
+
 // how long a saved users step is sent again before it is dropped
 const ROOT_STEP_DAYS: u64 = 1;
 
@@ -58,6 +61,21 @@ fn checkpoint(at: &'static str) -> Result<(), String> {
     }
     let _ = at;
     Ok(())
+}
+
+/// A sign-in on its way to the disk. account.json says so first, so that a
+/// device whose app is closed in the middle knows it is half signed in; one
+/// that ended before it stored anything leaves the device as new
+struct Half<'a>(&'a Device);
+
+impl Drop for Half<'_> {
+    fn drop(&mut self) {
+        let d = self.0;
+        let again = d.again.load(std::sync::atomic::Ordering::SeqCst);
+        if !again && !d.set_up() && d.bound().is_some_and(|b| b.joining) && std::fs::remove_file(d.dir.join(signin::BOUND)).is_ok() {
+            *d.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
 }
 
 /// A sign-in step under way, in memory only
@@ -271,7 +289,7 @@ impl Device {
                 None,
             ),
             Pending::Joining(w) => (None, Some(w.view())),
-            _ => (None, None),
+            _ => (None, self.kept_join()),
         }
     }
 
@@ -665,15 +683,20 @@ impl Device {
         })
     }
 
-    /// The storage Worker told of the account now, and its answer awaited;
-    /// fine when this account reaches no box through it
+    /// The storage Workers told of the account as it is now, and their answer
+    /// awaited; fine when this account reaches no box through one
     fn tell_worker(&self) -> Result<(), String> {
-        let (relay, bytes, signer) = self.with_client(|c| {
-            Ok((crate::net::relay(c), c.account().encode(), c.device_key()))
-        })?;
-        match relay {
-            Some(base) => commonty_storage_net::arbiter::Worker::new(&base, signer).account(&bytes),
-            None => Ok(()),
+        let all = self.with_client(|c| Ok(self.net.to_tell(c, true)))?;
+        self.net.tell_them(all, crate::net::TELL_WITHIN).1
+    }
+
+    /// The account's devices are others now: the Workers told before the
+    /// window says so, as the relay passes on what this account's devices ask
+    /// and nobody else. One that does not answer soon is told by the sender
+    /// (send.rs)
+    fn devices_changed(&self) {
+        if let Ok(all) = self.with_client(|c| Ok(self.net.to_tell(c, true))) {
+            let _ = self.net.tell_them(all, std::time::Duration::from_secs(10));
         }
     }
 
@@ -773,18 +796,28 @@ impl Device {
     /// `check_standing`, and whether this device was judged at all: false
     /// when there was no log to judge it by
     fn judge_standing(&self, key: &dyn KeySigner) -> Result<bool, String> {
-        let Some(b) = self.bound().filter(|b| !b.joining) else {
+        let b = self.bound().filter(|b| !b.joining);
+        if b.as_ref().is_some_and(|b| b.key().is_none()) {
             return Ok(true);
-        };
-        let Some(account) = b.key() else {
-            return Ok(true);
-        };
+        }
         let st = match self.fresh_state() {
             Ok(st) => st,
             Err(e) => {
                 eprintln!("the users service: {e}");
                 return Ok(false);
             }
+        };
+        let b = match b {
+            Some(b) => Some(b),
+            None => {
+                // what would list this device may still wait here
+                self.send_users_pending();
+                let st = self.fresh_state().unwrap_or_else(|_| st.clone());
+                self.finish_signing_in(&st, &key.public())?
+            }
+        };
+        let Some(account) = b.and_then(|b| b.key()) else {
+            return Ok(true);
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
             self.left();
@@ -811,6 +844,34 @@ impl Device {
         Ok(true)
     }
 
+    /// A sign-in the app was closed in the middle of: its storage is here and
+    /// account.json does not say whose device this is. The checked users log
+    /// says it, by the storage's owner and this device's key; the chain here
+    /// alone never does. None while that storage is no account's yet (a
+    /// sign-up that goes on with Create)
+    fn finish_signing_in(&self, st: &State, me: &Key) -> Result<Option<Bound>, String> {
+        let none = || if self.bound().is_some() { Err(HALF.to_string()) } else { Ok(None) };
+        let here = std::fs::read(self.storage_dir().join("account")).ok().and_then(|b| commonty_storage::account::Account::decode(&b).ok());
+        let Some(here) = here.filter(|a| a.valid()) else { return none() };
+        let Some(w) = st.signin.accounts.iter().find(|w| w.storage == here.owner) else { return none() };
+        let named = st.names.accounts.iter().find(|a| a.key == w.account).ok_or(HALF)?;
+        if !rules::listed(&w.ways, me) || here.member(me).is_none() {
+            return Err(HALF.into());
+        }
+        // kept with the join: another account's storage is never taken for it
+        if self.bound().is_some_and(|b| b.key().is_some_and(|k| k != w.account)) {
+            return Err(HALF.into());
+        }
+        let b = Bound {
+            username: String::from_utf8_lossy(named.name.bytes()).into_owned(),
+            account: hex::encode(w.account),
+            joining: false,
+            guest: commonty_accounts_core::log::is_guest(&st.names, &w.account),
+        };
+        self.keep_bound(&b)?;
+        Ok(Some(b))
+    }
+
     /// How many reads the users service has answered: taken before an
     /// unlock, for `confirm_standing`
     pub fn users_answered(&self) -> u64 {
@@ -826,9 +887,6 @@ impl Device {
     /// at once and `offline` is told what changed, apart from the loop that
     /// syncs
     pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool {
-        if self.bound().is_none_or(|b| b.joining) {
-            return false;
-        }
         let Some(sitting) = self.session() else {
             return false;
         };
@@ -1572,6 +1630,8 @@ impl Device {
         let storage = st.signin.accounts[i].storage;
         let transport = device.transport_secret();
         let dir = self.signin_dir();
+        self.keep_joining(name, Some(&account))?;
+        let _half = Half(self);
         let mut client =
             Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage, self.cfg.fleet())
                 .map_err(|e| e.to_string())?;
@@ -1691,6 +1751,8 @@ impl Device {
         };
         let boxes = self.known_boxes(&access);
         let anchor = st.signin.accounts[i].root;
+        self.keep_joining(name, Some(&account))?;
+        let _half = Half(self);
         let client = join_with_way_at(
             &self.signin_dir(),
             &signin::device_name(),
@@ -1701,7 +1763,9 @@ impl Device {
             boxes,
         )
         .map_err(|e| e.to_string())?;
+        checkpoint("stored")?;
         users.add_way(&account, &Speak(way.as_ref()), &Speak(device.as_ref()), DEVICE, None)?;
+        checkpoint("listed")?;
         self.signed_in(
             client,
             Bound {
@@ -1815,6 +1879,7 @@ impl Device {
                 // removal: published whether they did or not, or nobody could
                 // write to this member until an unlock
                 self.mail_key_moved();
+                self.devices_changed();
                 if let Some(r) = report? {
                     if !r.pending.is_empty() {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
@@ -2083,6 +2148,7 @@ impl Device {
                 })?;
             }
         }
+        self.devices_changed();
         Ok(step)
     }
 
@@ -2169,6 +2235,21 @@ impl Device {
     /// as if the last sync that took everything in was at `at`
     pub fn test_view_from(&self, at: u64) {
         self.inner().heard = at;
+    }
+
+    /// the Workers told that are due, and any that failed
+    pub fn test_tell(&self) {
+        self.devices_changed();
+    }
+
+    /// a box of this account's at the network address `spec`
+    pub fn test_add_box_at(&self, spec: &str) -> Result<(), String> {
+        let (key, _) = parse_spec(spec).ok_or("not an address")?;
+        self.with_client_mut(|c| {
+            c.know_box(commonty_storage_net::config::place_id(&key), spec, "box").map_err(|e| e.to_string())?;
+            self.net.connect(c);
+            c.sync().map(|_| ()).map_err(|e| e.to_string())
+        })
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

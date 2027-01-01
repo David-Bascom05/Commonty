@@ -391,6 +391,14 @@ pub struct Joining {
     pub qr: Vec<String>,
     /// the digits to compare with the other device's screen, once both have them
     pub check: Option<String>,
+    /// let in by the other device; what it still waits for is `waits`:
+    /// "unheard" (the boxes do not know this device yet), "away" (no box
+    /// answers), "offline" (no network here) or "clock" (this device's is wrong)
+    pub approved: bool,
+    pub waits: Option<String>,
+    /// asked before the app was last closed: it goes on once this device's
+    /// key is opened again
+    pub kept: bool,
 }
 
 /// The signed-in device's side of adding one (accounts.md, Adding a device)

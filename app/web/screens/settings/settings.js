@@ -54,7 +54,8 @@ function account() {
           const r = await invoke("manage", { action: { do: "revoke", key: w.key, pin: status.needsPin ? take("again") : null } });
           toast(r.pending ?? `${w.name} removed`);
           await refresh();
-          go("settings", { tab: "account" });
+          // it may end late: a screen opened meanwhile stays
+          if (here() === "settings") go("settings", { tab: "account" });
         } catch (e) { fail(e); }
       };
     }
@@ -786,6 +787,7 @@ export const addDevice = {
   frame: "app",
   service: "Settings",
   sub: true,
+  stays: true,
   render() {
     const shown = el("div", { className: "adding" }, el("div", { className: "empty", text: "Making a code…" }));
     const problem = el("c-notice", { tone: "warn", hidden: true });

@@ -235,6 +235,14 @@ export const login = {
   },
 };
 
+// what a device that was let in still waits for, at the boxes
+const WAITS = {
+  unheard: "Your boxes haven't heard of this device yet. This can take a minute.",
+  away: "None of your boxes can be reached right now. Trying again.",
+  offline: "This device is offline.",
+  clock: "This device's clock is wrong, so your boxes turn it away. Set the date and time.",
+};
+
 // a new device waits for one already in to let it in
 let polling = 0;
 export const approve = {
@@ -268,10 +276,25 @@ export const approve = {
     const olderBox = el("div", { className: "older", hidden: true }, olderForm);
     older.addEventListener("click", () => { olderBox.hidden = false; older.hidden = true; $("older-name").focus(); });
     older.hidden = !shows || Boolean(p.named);
+    // asked before the app was last closed: its key is opened once more
+    const on = form(async () => {
+      if (await poll(needsPin() ? take("kept-pin") : null)) watch();
+    },
+    pinField("kept-pin"),
+    el("c-button", { label: "Continue", type: "submit", full: true }));
 
     const show = () => {
       const now = status.joining ?? j;
       const check = now.check;
+      on.hidden = !now.kept;
+      waiting.hidden = Boolean(now.kept);
+      if (now.kept || now.approved) {
+        title.textContent = "Almost there";
+        lead.textContent = now.kept ? `Joining ${now.name}. Continue where you left off.` : `Your other device let this one in. Joining ${now.name}.`;
+        waiting.update({ tone: now.waits === "clock" ? "warn" : "wait", text: WAITS[now.waits] ?? "Waiting for your boxes" });
+        for (const e of [number, mine, older, olderBox]) e.hidden = true;
+        return;
+      }
       title.textContent = check ? "Check the number" : shows ? "Add this device" : "Almost there";
       lead.textContent = check
         ? `Joining ${now.name}. Your other device must show this same number. Press Approve there only if it does.`
@@ -286,39 +309,48 @@ export const approve = {
     show();
 
     let busy = false;
-    const poll = async () => {
-      if (busy) return;
+    // true while it goes on
+    const poll = async (pin = null) => {
+      if (busy) return false;
       busy = true;
       try {
-        const s = await invoke("sign_in", { way: { way: "poll", pin: null } });
+        const s = await invoke("sign_in", { way: { way: "poll", pin } });
         problem.hidden = true;
-        if (s.done) { clearInterval(polling); await signedIn(s); return; }
+        if (s.done) { clearInterval(polling); await signedIn(s); return false; }
         if (s.joining) { status.joining = s.joining; show(); }
+        return true;
       } catch (e) {
         problem.failure = e;
         problem.hidden = false;
         // refused or run out: nothing more to wait for
-        if (!(await invoke("status")).joining) {
-          clearInterval(polling);
-          waiting.hidden = true;
-          title.textContent = "Not added";
-          lead.hidden = true;
-          number.hidden = true;
-          mine.hidden = true;
-          older.hidden = true;
-          again.hidden = false;
+        const left = (await invoke("status")).joining;
+        if (left) {
+          status.joining = left;
+          show();
+          return !left.kept;
         }
+        clearInterval(polling);
+        waiting.hidden = true;
+        title.textContent = "Not added";
+        lead.hidden = true;
+        on.hidden = true;
+        number.hidden = true;
+        mine.hidden = true;
+        older.hidden = true;
+        again.hidden = false;
+        return false;
       } finally { busy = false; }
     };
     clearInterval(polling);
     // the key was opened when this device asked: nothing more to type
-    polling = setInterval(() => { if (status?.joining) poll(); }, 2000);
+    const watch = () => { polling = setInterval(() => { if (status?.joining) poll(); }, 2000); };
+    if (!j.kept) watch();
     const stop = el("button", { type: "button", className: "link", text: "Cancel", onclick: async () => {
       clearInterval(polling);
       try { await invoke("sign_in", { way: { way: "stop" } }); await refresh(); } catch (e) { toast(e, "error"); }
       go(p.again ? "locked" : startScreen());
     } });
-    const c = card(title, lead, number, mine, waiting, problem, again, older, olderBox);
+    const c = card(title, lead, number, mine, waiting, problem, on, again, older, olderBox);
     c.classList.add("approve-card");
     return gate(c, [el("div", { className: "out" }, stop)]);
   },

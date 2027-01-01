@@ -333,6 +333,9 @@ impl Bound {
 }
 
 pub const BOUND: &str = "account.json";
+/// A join was given up or ran out: the next one is asked with a new key. The
+/// account may have listed the old one by then, and takes no key twice
+pub const JOIN_OVER: &str = "join-over";
 
 pub fn read_bound(dir: &Path) -> Option<Bound> {
     serde_json::from_slice(&fs::read(dir.join(BOUND)).ok()?).ok()

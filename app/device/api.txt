@@ -77,6 +77,7 @@ crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
+crate::account: impl Device :: pub fn test_add_box_at(&self, spec: &str) -> Result<(), String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
 crate::account: impl Device :: pub fn test_invite(&self, email: Option<&str>) -> String
@@ -84,6 +85,7 @@ crate::account: impl Device :: pub fn test_mail_key(&self) -> ([u8; 32], u64, St
 crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key: [u8; 32])
 crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
+crate::account: impl Device :: pub fn test_tell(&self)
 crate::account: impl Device :: pub fn test_view_from(&self, at: u64)
 crate::account: impl Device :: pub fn told_now(&self) -> Option<(u64, bool)>
 crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
@@ -91,6 +93,7 @@ crate::account: impl Device :: pub fn users_answered(&self) -> u64
 crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
 crate::account: impl Device :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::account: impl Device :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::account: impl Drop for Half<'_>
 crate::account: impl commonty_accounts::users::LogCopy for BoxesLog
 crate::account: pub const RECOVERY_CHECK_DAYS: u64
 crate::account: pub const USERS_LOG_FILE: &str
@@ -754,6 +757,8 @@ crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
 crate::net: impl Net :: pub fn stores(&self) -> Vec<(u64, Arc<Reach>)>
 crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
+crate::net: impl Net :: pub fn tell_them(&self, all: Vec<ToTell>, within: Duration) -> (bool, Result<(), String>)
+crate::net: impl Net :: pub fn to_tell(&self, c: &Client, now: bool) -> Vec<ToTell>
 crate::net: impl Pass
 crate::net: impl PieceStore for Reach
 crate::net: impl Reach
@@ -772,6 +777,7 @@ crate::net: pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T
 crate::net: pub fn promptly<T>(f: impl FnOnce() -> T) -> T
 crate::net: pub fn relay(c: &Client) -> Option<String>
 crate::net: pub struct Reach
+crate::net: pub struct ToTell
 crate::notes: #[cfg(target_os = "android")] impl commonty_shared_notify::System for Phone
 crate::notes: #[cfg(target_os = "android")] pub struct Phone
 crate::notes: impl Device
@@ -1119,6 +1125,7 @@ crate::signin: impl Speaker for Speak<'_>
 crate::signin: pub const BOUND: &str
 crate::signin: pub const BUILT_IN: &str
 crate::signin: pub const DEFAULT_URL: &str
+crate::signin: pub const JOIN_OVER: &str
 crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
 crate::signin: pub fn fleet() -> serde_json::Value
