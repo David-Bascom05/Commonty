@@ -96,6 +96,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let bright = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3, "look": { "brightness": 0.5 } })).unwrap();
     assert!(bright["w"] == 64 && bright["rgb"] != px["rgb"]);
     assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": 0, "y": 0, "look": { "brightness": 9 } })).is_err());
+    // Crop's lines: the edit comes back changed, and nothing is saved
+    let crop = |id: &str, crop: serde_json::Value| ask(serde_json::json!({ "do": "crop", "id": id, "recipe": { "turns": 0 }, "crop": crop }));
+    let done = crop(&id, serde_json::json!({ "guides": [{ "from": [0.5, 0.1], "to": [0.55, 0.9] }] })).unwrap();
+    assert!(done["recipe"]["straighten"].as_f64().unwrap() > 1.0 && done["did"]["guides"][0]["kind"] == "upright" && done["did"]["width"] == 320, "{done}");
+    assert_eq!(crop(&id, serde_json::json!({ "auto": "perspective" })).unwrap()["did"]["clear"]["perspective"], false);
+    assert_eq!(crop(&id, serde_json::json!({ "guides": [{ "from": [0.5, 0.5], "to": [0.5, 0.5] }] })).unwrap()["refused"], "That line is too short.");
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"].is_null());
     // the editor's colours, kept in the account
     ask(serde_json::json!({ "do": "colourSave", "color": "#1d5c42ff", "name": "Sea" })).unwrap();
     let kept = ask(serde_json::json!({ "do": "colourUsed", "color": "#FF0000FF" })).unwrap();
@@ -340,7 +347,9 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_ok() && program_edits().unwrap_err().contains("no such photo"));
     ask(serde_json::json!({ "do": "deep", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &secret).is_ok());
+    assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_ok());
     laptop.photos_close_hidden().unwrap();
+    assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_err(), "Hidden is closed");
     assert!(pic("d/0/0-0", &secret).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
@@ -1287,6 +1296,16 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     let n = said["edit"].as_i64().unwrap();
     let kept = laptop.photos(&json!({ "do": "edits", "id": copy })).unwrap();
     assert!(kept["edits"]["tools"]["exposure"]["amount"] == -1 && kept["apart"][0]["tools"]["exposure"]["amount"] == 1 && kept["of"] == id, "{kept}");
+    // Crop by lines: looked at, then saved, its size the original's
+    let crop = |was: &Value, crop: Value, preview: bool| send(json!({ "do": "photos.edit", "id": copy, "was": was, "preview": preview, "crop": crop }), &may);
+    let lines = json!({ "guides": [{ "from": [0.5, 0.1], "to": [0.55, 0.9] }], "shape": "square" });
+    let (seen, picture) = crop(&json!(n), lines.clone(), true).unwrap();
+    assert!(!picture.is_empty() && seen["crop"]["guides"][0]["kind"] == "upright", "{seen}");
+    let (said, _) = crop(&json!(n), lines, false).unwrap();
+    let taken = laptop.photos(&json!({ "do": "details", "id": copy })).unwrap();
+    assert!(said["crop"] == seen["crop"] && said["crop"]["width"] == taken["height"].as_i64().unwrap().min(taken["width"].as_i64().unwrap()), "{said} {taken}");
+    let (said, _) = crop(&said["edit"], json!({ "guides": [], "frame": null }), false).unwrap();
+    let n = said["edit"].as_i64().unwrap();
     // one more of it; and into an album only where it may add to that one
     let album = "ef".repeat(16);
     laptop.photos(&json!({ "do": "albumNew", "album": album, "name": "Trip" })).unwrap();

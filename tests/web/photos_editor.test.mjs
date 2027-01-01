@@ -70,6 +70,7 @@ globalThis.page = {
   lets: 0, gone: 0, lookUrl: (id, n) => `${id}/${n}`, looked: (ask, show) => ({ want: (tools) => { page.wanted = tools; }, on: false, leave() {}, ask, show }),
   filters: () => [el("div")], lookOf: () => "none",
   cropper: () => ({ cut: el("div"), tools: el("div"), show() {}, by() {}, let() {}, forget() {} }),
+  corrector: () => ({ button: el("button"), tools: el("div"), open: false, show() {}, draw() {}, auto() {}, close() {}, let() {}, rest: () => null }),
   markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")

@@ -13,6 +13,8 @@ Your edit is saved as a copy. The photo you opened stays as it was.
 2. Under **Crop**, drag a corner or a side of the frame. Drag the photo to move it under the frame, or scroll to zoom it.
    - Pick a shape, such as **Square** or **16:9**, to keep the frame to it. **Turn the frame on its side** swaps wide and tall.
    - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Straighten** or type the degrees.
+   - **Straighten by itself** levels the photo by the lines in it.
+   - For a building that leans, click **Perspective**. Use the two sliders, or **Correct by itself**. Or draw on the photo along what should be upright or level, up to two lines of each. Drag a line's end to move it, and click a line to change upright to level.
    - The numbers beside the shapes are the size in pixels.
 3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.

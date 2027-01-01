@@ -92,7 +92,11 @@ fn flags(args: &[String], of: &commands::Command) -> Result<(Vec<String>, Named)
         }
         let o = a.strip_prefix("--").and_then(|f| of.opt(f)).ok_or_else(|| format!("no option {a} here, so nothing was done: {}", of.line()))?;
         let value = if o.value.is_empty() { String::new() } else { it.next().cloned().ok_or(format!("{a} needs a value"))? };
-        named.insert(o.name.to_string(), value);
+        // one that may be said more than once keeps each, a line for each
+        match named.get_mut(o.name).filter(|_| o.value.ends_with("...")) {
+            Some(all) => { all.push('\n'); all.push_str(&value); }
+            None => { named.insert(o.name.to_string(), value); }
+        }
     }
     Ok((plain, named))
 }
@@ -806,7 +810,44 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 
 // `photos edit`: each option that is a number, and the tool of photos.edit it
 // belongs to, where it has the same name
-const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
+const EDITS: &[(&str, &str)] = &[("exposure", "adjust"), ("vertical", "crop"), ("horizontal", "crop"), ("turns", "crop")];
+
+// numbers with commas between, as many as are wanted
+fn numbers<const N: usize>(s: &str) -> Option<[f64; N]> {
+    let v = s.split(',').map(|n| n.trim().parse().ok().filter(|n: &f64| n.is_finite())).collect::<Option<Vec<f64>>>()?;
+    v.try_into().ok()
+}
+
+// and what of Crop is no plain number (photos-render, crop.rs)
+fn crop_asked(named: &Named) -> Result<serde_json::Map<String, Value>, String> {
+    let (mut to, mut auto) = (serde_json::Map::new(), Vec::new());
+    match named.get("straighten").map(String::as_str) {
+        Some("auto") => auto.push("straighten"),
+        Some(v) => { let [n] = numbers(v).ok_or("--straighten takes degrees, or auto")?; to.insert("straighten".into(), n.into()); }
+        None => {}
+    }
+    if named.contains_key("perspective") { auto.push("perspective"); }
+    if !auto.is_empty() { to.insert("auto".into(), json!(auto)); }
+    if let Some(v) = named.get("flip") {
+        to.insert("flip".into(), match v.as_str() { "on" => true, "off" => false, _ => return Err("--flip takes on or off".into()) }.into());
+    }
+    if let Some(v) = named.get("shape") { to.insert("shape".into(), v.as_str().into()); }
+    if let Some(v) = named.get("frame") {
+        to.insert("frame".into(), if v == "off" { Value::Null } else { let [x, y, w, h] = numbers(v).ok_or("--frame takes x,y,width,height from 0 to 1, or off")?; json!({ "x": x, "y": y, "w": w, "h": h }) });
+    }
+    if let Some(all) = named.get("guide") {
+        let line = |s: &str| {
+            let (kind, at) = s.split_once(':').map_or((None, s), |(k, at)| (Some(k), at));
+            let [a, b, c, d] = numbers(at)?;
+            let mut g = json!({ "from": [a, b], "to": [c, d] });
+            if let Some(k) = kind { g["kind"] = k.into(); }
+            Some(g)
+        };
+        let list = if all == "off" { Vec::new() } else { all.lines().map(line).collect::<Option<Vec<_>>>().ok_or("--guide takes a line as x,y,x,y from 0 to 1, with upright: or level: before it, or off")? };
+        to.insert("guides".into(), list.into());
+    }
+    Ok(to)
+}
 
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
@@ -939,8 +980,10 @@ fn photos(args: &[String]) -> Result<(), String> {
             for (option, tool) in EDITS {
                 let Some(v) = named.get(*option) else { continue };
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
-                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+                // (a whole one as it is said: turns are counted)
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v.parse::<i64>().map_or(n.into(), Value::from);
             }
+            for (name, v) in crop_asked(&named)? { tools.entry("crop").or_insert_with(|| json!({}))[name] = v; }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
             let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools });
@@ -1305,6 +1348,16 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn crop_is_asked_as_the_protocol_has_it() {
+        let asked = |s: &str| flags(&words(s), row("photos", &words("edit"))?).and_then(|(_, n)| crop_asked(&n)).map(Value::Object);
+        assert_eq!(asked("x --straighten auto --perspective --shape 4:5 --flip on").unwrap(), json!({ "auto": ["straighten", "perspective"], "shape": "4:5", "flip": true }));
+        assert_eq!(asked("x --guide upright:0.21,0.90,0.24,0.10 --guide 0.1,0.2,0.9,0.2").unwrap(), json!({ "guides": [
+            { "kind": "upright", "from": [0.21, 0.9], "to": [0.24, 0.1] }, { "from": [0.1, 0.2], "to": [0.9, 0.2] }] }));
+        assert_eq!(asked("x --guide off --frame off --straighten -2.5").unwrap(), json!({ "guides": [], "frame": null, "straighten": -2.5 }));
+        for bad in ["--straighten left", "--guide 1,2,3", "--guide upright:a,b,c,d", "--frame 0,0,NaN,1", "--flip maybe"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

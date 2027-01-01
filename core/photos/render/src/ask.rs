@@ -9,6 +9,10 @@ use serde_json::{json, Map, Value};
 pub trait Seen {
     /// The photo as taken and upright, at the size of the screen's picture.
     fn picture(&self) -> Result<&RgbImage, String>;
+    /// The original's size, upright, in pixels.
+    fn size(&self) -> Result<(u32, u32), String> { self.picture().map(|p| p.dimensions()) }
+    /// Its lens as on a 35 mm camera, in millimetres, where the file tells it.
+    fn focal35(&self) -> Option<f64> { None }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -21,6 +25,7 @@ pub struct Ask {
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
     Ask { name: "adjust", apply: adjust },
+    Ask { name: "crop", apply: crate::crop::crop },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it

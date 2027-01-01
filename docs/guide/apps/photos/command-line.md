@@ -14,6 +14,8 @@ commonty photos albums
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos edit <id> --exposure 0.5 --to <album>
+commonty photos edit <id> --straighten auto --shape 4:5
+commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
 commonty photos trash <id>
 ```
 

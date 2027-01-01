@@ -174,6 +174,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
+    fn size(&self) -> Result<(u32, u32), String> { self.lib.get(&self.id, false).map(|i| (i.width, i.height)).ok_or_else(|| "no such photo".into()) }
 }
 
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
