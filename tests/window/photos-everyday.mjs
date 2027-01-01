@@ -220,7 +220,23 @@ parts.many = async () => {
   await q.settles(said(5), "a tap takes one more");
   await q.picture("many-phone");
   hold(await q.run("(() => { const r = document.querySelector('.ph-many-acts').getBoundingClientRect(); return r.bottom === innerHeight && r.left === 0 && r.right === innerWidth && [...document.querySelectorAll('.ph-many-acts > *')].every((b) => b.getBoundingClientRect().right <= innerWidth); })()"), "the acts are at the foot, all on the screen");
+  // other parts' acts among them, on the narrowest phone too: Hide is under More
   await q.close();
+  for (const width of [PHONE.width, 360]) {
+    const n = await photos({ ...PHONE, width }, { photos: 60, years: 1 });
+    await n.run(`import("./screens/photos/acts.js").then(({ addAct }) => { addAct({ title: "Collage", icon: "grid", does: () => {} }); addAct({ title: "Archive", icon: "box", bar: true, does: () => {} }); })`);
+    await n.press("Select");
+    await n.tap(...await spot(n, 2));
+    await n.settles(said(1), "one taken");
+    hold(await n.run("(() => { const all = [...document.querySelectorAll('.ph-many-acts > *')].map((b) => b.getBoundingClientRect()); return all.length === 5 && all.every((r, i) => r.left >= 0 && r.right <= innerWidth && (!i || r.left >= all[i - 1].right)); })()"), `every act is on a screen of ${width}, none over another`);
+    await n.press("More");
+    await n.settles("document.querySelector('.c-menu button')", "More opens");
+    hold(await n.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()") === "Hide,Collage,Archive", "with Hide and what others add");
+    await n.picture(`many-more-${width}`);
+    await n.run("document.querySelector('.c-menu button').click()");
+    await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
+    await n.close();
+  }
 };
 
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
