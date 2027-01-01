@@ -219,6 +219,27 @@ pub fn whole(area: &mut dyn Area, gone: &std::collections::BTreeSet<String>) -> 
     Ok(held.into_iter().map(|(id, b)| (format!("{DIR}/{}", hex(&id)), b)).collect())
 }
 
+// The repositories of `owner`'s the member keeps batches for, by the name each
+// had when they were written: a rename leaves them where they are
+pub fn theirs_named(stores: &[std::sync::Arc<dyn commonty_storage::boxes::PieceStore>], owner: &Key) -> Vec<String> {
+    let base = format!("git/talk/{}/", hex(owner));
+    let mut out = std::collections::BTreeSet::new();
+    for s in stores {
+        for n in s.list(&base).unwrap_or_default() {
+            if let Some((r, _)) = n.strip_prefix(&base).and_then(|r| r.split_once('/')) {
+                out.insert(r.to_string());
+            }
+        }
+    }
+    out.into_iter().filter(|r| commonty_git_core::name::repo_ok(r.as_bytes())).collect()
+}
+
+// What a batch in the member's own space says, its signature not checked
+pub fn says(bytes: &[u8]) -> Option<Vec<Body>> {
+    let (header, stored, _) = split_batch(bytes)?;
+    decode_records(&if header.compressed { decompress(stored)? } else { stored.to_vec() })
+}
+
 // a batch stored in an area, under its id
 pub fn put(area: &mut dyn Area, bytes: &[u8]) -> Result<[u8; 32], String> {
     let id = id_of(bytes);

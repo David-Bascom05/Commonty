@@ -333,26 +333,62 @@ fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Valu
 
 // The stars given before the member chose to show or hide their list, each
 // read from the site and written again: one after another, the client let go
-// between them. What the site did not answer for stays for the next fresh look
-fn stars_follow(d: &Device, me: &str) {
+// between them. What the site did not answer for stays for the next fresh look.
+// While the list is hidden each look also asks the site which stars it shows,
+// and goes through those: right after the choice again and again, `choice`,
+// until it shows none, as the site takes a while to see a change and names only
+// so many at once
+fn stars_follow(d: &Device, me: &str, choice: bool) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut local = local(d, &d.dir.join("git"), me);
-    let left = match commonty_git::stars::left(&local) {
-        Ok(l) if l.is_empty() => return,
-        Ok(l) => l,
-        Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
+    let _one = match ONE.try_lock() {
+        Ok(one) => one,
+        // a fresh look waits for nobody: another is at it
+        Err(std::sync::TryLockError::WouldBlock) if !choice => return,
+        _ => ONE.lock().unwrap_or_else(|e| e.into_inner()),
     };
-    if let Ok(users) = d.users() {
-        local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
-    }
-    for (owner, repo) in left {
-        match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
-            Some(Ok(())) => {}
-            Some(Err(e)) => eprintln!("git: the star of {owner}/{repo} does not say yet whether the list shows: {e}"),
-            // locked meanwhile
-            None => return,
+    let mut local = local(d, &d.dir.join("git"), me);
+    let mut named = false;
+    let mut done = std::collections::BTreeSet::new();
+    for pause in [2, 5, 10, 20, 40, 0] {
+        // none once locked
+        let Some(Ok(hidden)) = d.git_behind(|c| Ok(commonty_git::stars::hidden(c))) else { return };
+        let mut shows = false;
+        if hidden && local.site.is_some() {
+            match commonty_git::stars::shown(&local) {
+                Ok(l) => {
+                    shows = !l.is_empty();
+                    let new: Vec<_> = l.into_iter().filter(|r| !done.contains(r)).collect();
+                    if let Err(e) = commonty_git::stars::also(&local, &new) {
+                        eprintln!("git: the stars the site shows are not gone through: {e}");
+                    }
+                }
+                Err(e) => eprintln!("git: the site did not say which stars it shows: {e}"),
+            }
         }
+        let left = match commonty_git::stars::left(&local) {
+            Ok(l) => l,
+            Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
+        };
+        if !left.is_empty() && !named {
+            named = true;
+            if let Ok(users) = d.users() {
+                local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
+            }
+        }
+        for (owner, repo) in left {
+            match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
+                Some(Ok(())) => {
+                    done.insert((owner, repo));
+                }
+                Some(Err(e)) => eprintln!("git: the star of {owner}/{repo} does not say yet whether the list shows: {e}"),
+                // locked meanwhile
+                None => return,
+            }
+        }
+        if !shows || !choice || pause == 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(pause));
     }
 }
 
@@ -439,7 +475,7 @@ impl GitExt for Device {
         count_behind(self, &me, &action, &answer);
         if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
             let me = me.clone();
-            self.behind("git", move |sitting| stars_follow(sitting.device(), &me));
+            self.behind("git", move |sitting| stars_follow(sitting.device(), &me, true));
         }
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
@@ -484,7 +520,7 @@ impl GitExt for Device {
                 eprintln!("git: not finished at the boxes: {e}");
             }
             if repo.is_none() {
-                stars_follow(d, &me);
+                stars_follow(d, &me, false);
             }
             drop(one);
             // a phone only reads

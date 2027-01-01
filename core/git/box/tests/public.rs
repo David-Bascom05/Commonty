@@ -615,6 +615,176 @@ fn serve_app(app: axum::Router) -> String {
     url
 }
 
+fn cards(v: &Value) -> Vec<String> {
+    v.as_array().unwrap().iter().map(|c| format!("{}/{}", c["owner"].as_str().unwrap(), c["name"].as_str().unwrap())).collect()
+}
+
+impl World {
+    // what a visitor reads on bob's page, after the box looked again
+    fn bobs_page(&mut self) -> Vec<String> {
+        self.scanner.scan();
+        cards(&self.json("/api/v1/users/bob/stars"))
+    }
+
+    // ann gives `repo` a new name, and the site keeps the stars it had: under
+    // the new name, as their writers signed them
+    fn renamed(&mut self, repo: &str, to: &str) {
+        self.ann.run(&mut self.client("ann"), Action::Rename { repo: repo.into(), to: to.into() }).unwrap();
+        let kept = self.p("state/kept/o").join(hex(&self.names.0["ann"])).join("git/pub");
+        std::fs::create_dir_all(kept.join(to).join("talk")).unwrap();
+        for f in std::fs::read_dir(kept.join(repo).join("talk")).unwrap() {
+            let f = f.unwrap();
+            std::fs::copy(f.path(), kept.join(to).join("talk").join(f.file_name())).unwrap();
+        }
+    }
+
+    fn bob_stars(&self, repo: &str, on: Option<bool>) -> Value {
+        self.bob.run(&mut self.client("bob"), Action::Star { owner: Some("ann".into()), repo: repo.into(), on }).unwrap()
+    }
+
+    fn bob_hides(&self) {
+        assert_eq!(self.bob.run(&mut self.client("bob"), Action::Stars { show: Some(false), tell: None }).unwrap()["shown"], false);
+    }
+
+    // one round of what the app does behind the window once the list is hidden
+    fn follow(&self, app: &Local) {
+        commonty_git::stars::also(app, &commonty_git::stars::shown(app).unwrap()).unwrap();
+        for (o, r) in commonty_git::stars::left(app).unwrap() {
+            commonty_git::stars::go_on(&mut self.client("bob"), app, &o, &r).unwrap();
+        }
+    }
+
+    // bob's own list, in his app
+    fn bobs_list(&self) -> Vec<String> {
+        cards(&self.bob.run(&mut self.client("bob"), Action::Stars { show: None, tell: None }).unwrap()["repos"])
+    }
+}
+
+// A starred repository gets a new name, and the site shows the star there: a
+// list hidden after that is hidden there too, and the member's own list says
+// the new name
+#[test]
+fn a_hidden_list_hides_stars_under_a_new_name_too() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    assert_eq!(w.bobs_page(), ["ann/tide-clock"]);
+    w.renamed("tide-clock", "tide-hour");
+    assert_eq!(w.bobs_page(), ["ann/tide-hour"]);
+    w.bob_hides();
+    w.follow(&w.bob);
+    assert_eq!(w.bobs_page(), [""; 0]);
+    // the count stays, and it is still his
+    assert_eq!(w.json("/api/v1/repos/ann/tide-hour")["stars"], 1);
+    assert_eq!(w.bob_stars("tide-hour", None)["starred"], true);
+    assert_eq!(w.bobs_list(), ["ann/tide-hour"]);
+}
+
+// Taken back under the new name, it is gone from the page and from the
+// member's own list, whose entry had the old one. The site leaves the star
+// out of what it serves: the app still knows how often it changed, and does
+// not begin again at the first change, which no box would take for newer
+#[test]
+fn a_star_is_taken_back_under_a_new_name() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    w.renamed("tide-clock", "tide-hour");
+    assert_eq!(w.bobs_page(), ["ann/tide-hour"]);
+    let silent = Local::new(&w.p("bob-git"), "bob").with_site(&stand_in(&w.url, serde_json::json!({ "total": 0, "batches": [], "accounts": {}, "more": false }))).with_names(w.names.clone());
+    let back = silent.run(&mut w.client("bob"), Action::Star { owner: Some("ann".into()), repo: "tide-hour".into(), on: Some(false) }).unwrap();
+    assert_eq!(back["starred"], false, "{back}");
+    assert_eq!(w.bobs_page(), [""; 0]);
+    assert_eq!(w.json("/api/v1/repos/ann/tide-hour")["stars"], 0);
+    assert_eq!(w.bobs_list(), [""; 0]);
+}
+
+// Another repository of ann's takes the old name, and bob stars it too. What
+// cannot be read of his stars may be that one: his list keeps it
+#[test]
+fn a_star_that_cannot_be_read_stays_in_the_list() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    w.renamed("tide-clock", "tide-hour");
+    let talk = w.p("box/o").join(hex(&w.names.0["bob"])).join("git/talk").join(hex(&w.names.0["ann"])).join("tide-clock/talk");
+    let there = || std::fs::read_dir(&talk).unwrap().map(|f| f.unwrap().path()).collect::<std::collections::BTreeSet<_>>();
+    let first = there();
+    w.ann.run(&mut w.client("ann"), Action::Create { repo: "tide-clock".into(), description: String::new(), public: true }).unwrap();
+    w.scanner.scan();
+    w.bob_stars("tide-clock", Some(true));
+    let second: Vec<_> = there().difference(&first).cloned().collect();
+    assert_eq!(second.len(), 1);
+    std::fs::write(&second[0], b"harmed").unwrap();
+    w.bob_stars("tide-hour", Some(false));
+    assert_eq!(w.bobs_list(), ["ann/tide-clock"]);
+}
+
+// Private while the list was hidden, and public again: the site knew nothing
+// of it when it was asked, and is asked again
+#[test]
+fn a_star_on_a_repository_private_for_a_while_is_hidden_when_it_is_back() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    assert_eq!(w.bobs_page(), ["ann/tide-clock"]);
+    let see = |w: &mut World, public: bool| {
+        w.ann.run(&mut w.client("ann"), Action::Visibility { repo: "tide-clock".into(), public }).unwrap();
+        w.scanner.scan();
+    };
+    see(&mut w, false);
+    w.bob_hides();
+    w.follow(&w.bob);
+    assert!(commonty_git::stars::left(&w.bob).unwrap().is_empty());
+    see(&mut w, true);
+    w.follow(&w.bob);
+    assert_eq!(w.bobs_page(), [""; 0]);
+}
+
+// The site names only so many of a member's stars at once: it is asked again
+// until it shows none
+#[test]
+fn a_hidden_list_is_hidden_past_what_the_site_names_at_once() {
+    let mut w = world();
+    w.ann.run(&mut w.client("ann"), Action::Visibility { repo: "diary".into(), public: true }).unwrap();
+    w.ann.run(&mut w.client("ann"), Action::Star { owner: None, repo: "diary".into(), on: Some(true) }).unwrap();
+    w.scanner.scan();
+    for r in ["tide-clock", "diary"] {
+        w.bob_stars(r, Some(true));
+    }
+    w.scanner.scan();
+    w.renamed("tide-clock", "tide-hour");
+    w.renamed("diary", "notes");
+    assert_eq!(w.bobs_page().len(), 2);
+    let short = Local::new(&w.p("bob-git"), "bob").with_site(&only_first(&w.url)).with_names(w.names.clone()).with_counter(w.numbers.clone(), Some(w.nk));
+    w.bob_hides();
+    w.follow(&short);
+    assert_eq!(w.bobs_page().len(), 1);
+    w.follow(&short);
+    assert_eq!(w.bobs_page(), [""; 0]);
+}
+
+// the real box, but naming one repository of a member's stars at most
+fn only_first(real: &str) -> String {
+    let real = real.to_string();
+    serve_app(axum::Router::new().fallback(move |r: axum::extract::Request| {
+        let real = real.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                use axum::response::IntoResponse;
+                let g = get(&format!("{real}{}", r.uri()));
+                let body = if r.uri().path() == "/api/v1/users/bob/stars" {
+                    let all: Vec<Value> = serde_json::from_slice(&g.body).unwrap();
+                    serde_json::to_vec(&all[..all.len().min(1)]).unwrap()
+                } else {
+                    g.body
+                };
+                (axum::http::StatusCode::from_u16(g.code).unwrap(), body).into_response()
+            })
+            .await
+            .unwrap()
+        }
+    }))
+}
+
 // the real box, but for a repository's stars: `answer`
 fn stand_in(real: &str, answer: Value) -> String {
     use axum::{extract::Request, response::IntoResponse};

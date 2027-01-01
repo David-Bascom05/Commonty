@@ -1075,6 +1075,7 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shap
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
 crate::stars: pub const MOST_CHANGES: u64
 crate::stars: pub const PAGE: usize
+crate::stars: pub fn also(local: &Local, more: &[(String, String)]) -> Result<(), String>
 crate::stars: pub fn given(c: &mut dyn Storage, local: &Local, repo: &str) -> Vec<collab::Star>
 crate::stars: pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String>
 crate::stars: pub fn hidden(c: &dyn Storage) -> bool
@@ -1083,6 +1084,7 @@ crate::stars: pub fn left(local: &Local) -> Result<Vec<(String, String)>, String
 crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String>
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
 crate::stars: pub fn only(records: &[Body]) -> Option<bool>
+crate::stars: pub fn shown(local: &Local) -> Result<Vec<(String, String)>, String>
 crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>
 crate::storage: impl Storage for Client
 crate::storage: pub trait Storage
@@ -1132,10 +1134,12 @@ crate::talk: pub fn open(bytes: &[u8], rid: &[u8; 16], space: &Key, author_signe
 crate::talk: pub fn put(area: &mut dyn Area, bytes: &[u8]) -> Result<[u8; 32], String>
 crate::talk: pub fn recs(o: &Opened, rid: &[u8; 16], bytes: &[u8], names_key: Option<&Key>, record: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn rid_of(m: &Meta) -> Option<[u8; 16]>
+crate::talk: pub fn says(bytes: &[u8]) -> Option<Vec<Body>>
 crate::talk: pub fn seal(rid: &[u8; 16], author: &Key, in_own_space: bool, key: &dyn KeySigner, time: u64, stamp: Option<(u64, [u8; 64])>, records: &[Body]) -> Result<Vec<u8>, String>
 crate::talk: pub fn stamp_hash(rid: &[u8; 16], author: &Key, h: &Header, stored: &[u8]) -> [u8; 32]
 crate::talk: pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String>
 crate::talk: pub fn theirs(owner: &Key, repo: &str) -> String
+crate::talk: pub fn theirs_named(stores: &[std::sync::Arc<dyn commonty_storage::boxes::PieceStore>], owner: &Key) -> Vec<String>
 crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: &Open) -> bool
 crate::talk: pub fn told(area: &mut dyn Area) -> (Batches, Vec<String>)
 crate::talk: pub fn whole(area: &mut dyn Area, gone: &std::collections::BTreeSet<String>) -> Result<Vec<(String, Vec<u8>)>, String>

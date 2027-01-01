@@ -95,6 +95,10 @@ struct Counted {
     // the member's own star is among what the site serves
     seen: bool,
     whole: bool,
+    // the names it had when this member starred it, but for today's: none
+    // unless every box said all it holds and all of it was read, as a star for
+    // another repository of that name may be in what is missing
+    before: Vec<String>,
 }
 
 // `writes`: the member's own star is about to change, for which their own space
@@ -138,22 +142,40 @@ fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: 
     h.recs.append(&mut add);
     h.fold = collab::fold(&h.acc, &h.recs);
     let there = star(&h);
+    let mut before = Vec::new();
     if !h.mine {
+        // under every name it had: the id each batch is signed for says whose
+        // it is, whatever its folder is called
         let stores = crate::area::Public::of(c, repo).stores;
-        let mut a = crate::area::Public::at(stores, &talk::theirs(&h.owner, repo));
         let signers = c.signers();
         let mine = |k: &Key| if *k == me { signers.clone() } else { none.clone() };
-        for (_, b) in talk::batches(&mut a) {
-            if let Ok(o) = talk::open(&b, &h.rid, &me, &mine) {
-                if o.author == me && only(&o.records) == Some(true) {
-                    h.recs.extend(talk::recs(&o, &h.rid, &b, None, None));
+        let boxes = c.boxes().iter().filter(|b| !c.removed(b.place)).count();
+        let answered = |under: &str| stores.len() >= boxes && stores.iter().all(|s| s.list(under).is_ok());
+        for name in talk::theirs_named(&stores, &h.owner) {
+            let mut a = crate::area::Public::at(stores.clone(), &talk::theirs(&h.owner, &name));
+            // a star for this repository, and one for another that had or has
+            // the name
+            let (mut this, mut other) = (false, false);
+            let (told, read) = (crate::area::Area::names(&mut a, talk::DIR), talk::batches(&mut a));
+            let all_read = read.len() == told.len() && answered(a.base());
+            for (_, b) in read {
+                match talk::open(&b, &h.rid, &me, &mine) {
+                    Ok(o) if o.author == me && only(&o.records) == Some(true) => {
+                        this = true;
+                        h.recs.extend(talk::recs(&o, &h.rid, &b, None, None));
+                    }
+                    Ok(_) => {}
+                    Err(_) => other |= talk::says(&b).is_some_and(|r| only(&r) == Some(true)),
                 }
+            }
+            if this && !other && all_read && name != commonty_git_core::name::repo_key(repo) {
+                before.push(name);
             }
         }
         h.fold = collab::fold(&h.acc, &h.recs);
     }
     let seen = !h.public || there == star(&h);
-    Ok(Some(Counted { held: h, seen, whole }))
+    Ok(Some(Counted { held: h, seen, whole, before }))
 }
 
 fn out(k: &Counted, me: &Key) -> Value {
@@ -172,6 +194,20 @@ fn entry(owner: &str, repo: &str) -> String {
     format!("{LIST}{owner}/{}", commonty_git_core::name::repo_key(repo))
 }
 
+// The member's own list says a starred repository once, by today's name, and
+// one no longer starred not at all
+fn listed_as(c: &mut dyn Storage, k: &Counted, owner: &str, repo: &str, on: bool) -> Result<(), String> {
+    let name = entry(owner, repo);
+    let there: Vec<String> = c.list().iter().map(|l| l.path.clone()).filter(|p| p.starts_with(LIST)).collect();
+    if on && !there.contains(&name) {
+        c.put(&name, b"")?;
+    }
+    for old in k.before.iter().map(|b| entry(owner, b)).chain((!on).then_some(name)).filter(|n| there.contains(n)) {
+        c.delete(&old)?;
+    }
+    Ok(())
+}
+
 pub fn hidden(c: &dyn Storage) -> bool {
     c.list().iter().any(|l| l.path == HIDDEN)
 }
@@ -188,12 +224,7 @@ pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Opt
     if let Some(on) = on {
         let listed = !hidden(c);
         set(c, &mut k, repo, &me, if !on { 0 } else if listed { 1 } else { 2 })?;
-        let name = entry(owner, repo);
-        if on {
-            c.put(&name, b"")?;
-        } else if c.list().iter().any(|l| l.path == name) {
-            c.delete(&name)?;
-        }
+        listed_as(c, &k, owner, repo, on)?;
         c.sync()?;
     }
     Ok(out(&k, &me))
@@ -261,15 +292,46 @@ fn keep_left(local: &Local, l: &[(String, String)]) -> Result<(), String> {
     commonty_storage::boxes::atomic_write(&local.dir, LEFT, &b, None).map_err(|e| e.to_string())
 }
 
+/// The repositories the site shows on the member's own page. A hidden list is
+/// hidden once this is empty: a starred one may have another name now than in
+/// the member's list, or was private when it was gone through, and the site
+/// names only so many at once
+pub fn shown(local: &Local) -> Result<Vec<(String, String)>, String> {
+    let site = local.site.as_ref().ok_or("this app knows no git site")?;
+    let v = page_of(site, &format!("users/{}/stars", local.username))?;
+    let named = |c: &Value| {
+        let (o, r) = (c["owner"].as_str()?, c["name"].as_str()?);
+        let ok = !o.is_empty() && o.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && commonty_git_core::name::repo_ok(r.as_bytes());
+        ok.then(|| (o.to_string(), commonty_git_core::name::repo_key(r)))
+    };
+    Ok(v.as_array().ok_or("the site did not say which stars it shows")?.iter().filter_map(named).collect())
+}
+
+/// These are gone through too, beside those `left` already
+pub fn also(local: &Local, more: &[(String, String)]) -> Result<(), String> {
+    let mut l = left(local)?;
+    let had = l.len();
+    for m in more {
+        if !l.contains(m) {
+            l.push(m.clone());
+        }
+    }
+    if l.len() == had { Ok(()) } else { keep_left(local, &l) }
+}
+
 /// One of `left` brought to what the member chose last. An error when the
 /// site did not answer: it stays, for the next look
 pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String> {
     let me = c.owner();
     let value = if hidden(c) { 2 } else { 1 };
     match counted(c, local, owner, repo, false, false) {
-        Ok(Some(mut k)) if k.held.fold.stars.iter().any(|s| s.who == me) => set(c, &mut k, repo, &me, value)?,
+        Ok(Some(mut k)) if k.held.fold.stars.iter().any(|s| s.who == me) => {
+            set(c, &mut k, repo, &me, value)?;
+            listed_as(c, &k, owner, repo, true)?;
+        }
         Ok(_) => {}
-        // gone from the site, and with it from every list there
+        // gone from the site by this name. Under another, or once it is public
+        // again, the site shows the star, and says so when asked (`shown`)
         Err(_) if local.site.as_ref().is_some_and(|s| collabapp::gone(s, owner, repo)) => {}
         Err(e) => return Err(e),
     }
