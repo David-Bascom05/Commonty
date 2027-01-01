@@ -84,12 +84,11 @@ mod tests {
     fn the_persons_files_are_in_but_what_they_keep_back_and_no_apps() {
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some("654321")).unwrap();
+        let (d, _slow) = commonty_app_device::testing::with_slow_box(tmp.path());
         for n in ["a.txt", "Docs/b.txt", "Docs/Private/c.txt", "photos/cat.jpg", "photos/settings", "mail/index.json", ".commonty/apps"] {
             d.save_file(n, n.as_bytes()).unwrap();
         }
-        d.sync_now().unwrap().unwrap();
+        commonty_app_device::testing::until_whole(&d);
         let inside = || {
             let app = hooks::contact_app(&d, "files").unwrap();
             app.things().unwrap();
