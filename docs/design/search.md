@@ -20,6 +20,40 @@ library's records are in memory too.
   says how many.
 - Two hundred results are shown.
 
+## One search: the spec
+
+Decided with David 2027-01-01, not built. Today Home looks through the apps one
+by one and lists what each says, and most apps have a search of their own.
+
+- **There is one search**, the field in the header, the same in every app and on Home. It
+  looks through everything the person has.
+- **Inside an app it begins with that app's filter**, shown in the field as a chip:
+  [Photos] dog on a beach. Taking the chip off looks through everything; the words
+  stay. On Home and outside it begins with none, and a chip is added by choosing it, or
+  by typing the app's name.
+- **Chips are how a search is narrowed**: an app, and what an app offers besides (Photos: a
+  place, a year, an album, videos; Mail: from, with a file; Files: a kind, a folder).
+  More than one app can be chosen. Backspace at the beginning takes the last away.
+- **Results come as one types**, grouped by app, the best group first; photos as pictures, a
+  mail as a mail. In one app the results are that app's own view, as Photos' grid is
+  now. With none there, it says how many there are elsewhere.
+- **One way in for apps.** Each app gives a provider: ranked results for words and chips,
+  the chips it offers, and how to open a result. Home, the header, the CLI
+  (`commonty find "dog" --in photos,files`), agents and Monty all ask the same one.
+  A new app is found as soon as it has one. A slow app holds up no other.
+- **Words and looks are shared, not each app's.** The index of texts is one already
+  (below). What a picture shows is a second one beside it, with one model: it finds photos
+  in Photos, pictures in Files and pictures in mail. photos.md, Search by what is in
+  a photo, says how it works and how fast it is.
+- What is hidden or locked in an app is found only where that app shows it: Hidden photos
+  nowhere, passwords by name only inside Passwords. An app that is switched off is not
+  searched. A program or Monty finds only in what it may read.
+- Fast: the first results within 50 ms of a key, all of the device's own within 150 ms.
+
+Tests: each provider is held to one set of checks (order, limits, nothing hidden,
+ending when a newer key comes); the chip begins right in each app; taking it off
+keeps the words.
+
 ## The index
 
 - It is on this device only, and never synced: the boxes see nothing of it, not

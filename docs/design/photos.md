@@ -1114,7 +1114,9 @@ placing, several pages, other shapes. 3 moving ones and together.
 
 ## Search by what is in a photo: the spec
 
-Decided with David 2027-01-01, not built.
+Decided with David 2027-01-01, not built. It is a part of Commonty's one search
+(search.md, One search), not a search of Photos' own: the model and its index are
+shared, and pictures in Files and Mail are found by them too.
 
 - Any words find photos by what they show: "dog on a beach". Not a list of labels: a
   small model turns each photo, and the words, into numbers, and the nearest
