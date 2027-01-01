@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{PhotosEdit, PhotosSelect, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -804,6 +804,25 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, where it has the same name
+const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
+
+// "x,y,..." as places
+fn places(v: &str) -> Result<Vec<serde_json::Value>, String> {
+    let n = v.split(',').map(|n| n.trim().parse::<f64>().ok().filter(|n| n.is_finite())).collect::<Option<Vec<_>>>().filter(|n| n.len() % 2 == 0).ok_or("places are numbers in twos, x,y")?;
+    Ok(n.chunks(2).map(|p| serde_json::json!({ "x": p[0], "y": p[1] })).collect())
+}
+fn place(v: &str) -> Result<serde_json::Value, String> { let mut p = places(v)?; if p.len() == 1 { Ok(p.remove(0)) } else { Err("one place is x,y".into()) } }
+
+// a picture that came with an answer, to a file or standard output
+fn picture(c: &mut Client, size: u64, dest: &str, overwrite: bool) -> Result<(), String> {
+    if dest != "-" { return take_to(c, size, std::path::Path::new(dest), overwrite); }
+    let mut out = Bytes::new();
+    c.take(&mut out, size)?;
+    out.flush().map_err(|e| e.to_string())
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -928,6 +947,85 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
+        }
+        "edit" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut tools = serde_json::Map::new();
+            for (option, tool) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+            }
+            let removes: Vec<serde_json::Value> = [
+                named.get("remove").map(|s| {
+                    let which = named.get("result").map_or(Ok(1), |r| r.parse::<u64>().ok().filter(|r| (1..=3).contains(r)).ok_or("--result is 1, 2 or 3"))?;
+                    Ok::<_, String>(serde_json::json!({ "selection": s, "which": which - 1, "shadow": !named.contains_key("keep-shadow") }))
+                }),
+                named.get("spot").map(|p| Ok(serde_json::json!({ "spot": place(p)? }))),
+                named.contains_key("put-back").then(|| Ok(serde_json::json!({ "back": true }))),
+            ].into_iter().flatten().collect::<Result<_, _>>()?;
+            if removes.len() > 1 { return Err("one of --remove, --spot and --put-back at a time".into()); }
+            if named.contains_key("result") && !named.contains_key("remove") { return Err("--result goes with --remove".into()); }
+            if named.contains_key("keep-shadow") && !named.contains_key("remove") { return Err("--keep-shadow goes with --remove".into()); }
+            if let Some(r) = removes.into_iter().next() { tools.insert("remove".into(), r); }
+            let behind: Vec<serde_json::Value> = [
+                named.get("background-blur").map(|n| n.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| serde_json::json!({ "blur": n })).ok_or("--background-blur takes a number")),
+                named.get("background").map(|c| Ok(serde_json::json!({ "colour": c }))),
+                named.get("background-photo").map(|p| Ok(serde_json::json!({ "photo": p }))),
+                named.contains_key("keep-background").then_some(Ok(serde_json::Value::Null)),
+            ].into_iter().flatten().collect::<Result<_, _>>()?;
+            if behind.len() > 1 { return Err("one of --background, --background-blur, --background-photo and --keep-background at a time".into()); }
+            if let Some(mut b) = behind.into_iter().next() {
+                if let (Some(s), Some(b)) = (named.get("subject"), b.as_object_mut()) { b.insert("selection".into(), s.clone().into()); }
+                tools.insert("background".into(), b);
+            } else if named.contains_key("subject") { return Err("--subject goes with a background".into()); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            picture(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))
+        }
+        "select" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut ask = serde_json::Map::new();
+            for what in ["point", "box", "circle", "outline", "words", "ready", "invert", "grow", "soften", "undo"] {
+                let Some(v) = named.get(what) else { continue };
+                let number = || v.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("--{what} takes a number"));
+                let v = match what {
+                    "point" => place(v)?,
+                    "circle" | "outline" => places(v)?.into(),
+                    "box" => match &places(v)?[..] {
+                        [at, size] => serde_json::json!({ "x": at["x"], "y": at["y"], "w": size["x"], "h": size["y"] }),
+                        _ => return Err("a box is x,y,w,h".into()),
+                    },
+                    "grow" | "soften" => number()?.into(),
+                    "invert" | "undo" => true.into(),
+                    _ => v.clone().into(),
+                };
+                ask.insert(what.into(), v);
+            }
+            let cutout = named.get("cutout");
+            if cutout.is_some() && named.contains_key("preview") { return Err("--cutout or --preview, not both".into()); }
+            let how = match (named.contains_key("add"), named.contains_key("take")) { (true, true) => return Err("--add or --take, not both".into()), (true, _) => Some("add".into()), (_, true) => Some("take".into()), _ => None };
+            let req = Request::PhotosSelect(PhotosSelect { id, selection: named.get("selection").cloned(), how, cutout: cutout.is_some(), ask });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let size = v["size"].as_u64().unwrap_or(0);
+            let to = cutout.or(named.get("preview"));
+            match to.map(String::as_str) {
+                Some("-") => eprintln!("{v}"),
+                _ => say!("{v}"),
+            }
+            match to {
+                Some(dest) => picture(&mut c, size, dest, named.contains_key("force")),
+                // it comes with every answer
+                None => c.take(&mut std::io::sink(), size).map(|_| ()),
+            }
         }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };

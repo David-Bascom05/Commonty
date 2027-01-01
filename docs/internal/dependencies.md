@@ -236,6 +236,11 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- SAM 2.1 tiny, Meta's model that finds the thing at a place in a photo (code
+  and weights Apache-2.0, 156 MB): run by this engine through a layer of our own
+  (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
+  photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
+  nothing of its container is parsed, as `sam.table` says where each number lies.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

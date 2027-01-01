@@ -1,0 +1,128 @@
+//! The order the editor's tools are drawn in, once for the editor's preview
+//! and the export alike (photos.md, Adjust: the spec). Every stage works on
+//! the whole photo as it was taken and upright, in linear light (light.rs), so
+//! neither the crop nor the size it is shown at changes what it does. Turning,
+//! straightening and cropping come after them all, then the marks (edit.rs).
+use crate::light::Picture;
+use commonty_photos_core::recipe::Recipe;
+use image::RgbImage;
+
+pub struct Stage {
+    /// the tools it draws (photos-core, `TOOLS`): it runs where one of them is
+    /// set in a version this app knows
+    pub tools: &'static [&'static str],
+    /// it asks `see.recipe` how they are set, and draws the version each says
+    pub draw: fn(&mut Picture, &See) -> Result<(), String>,
+}
+
+/// Every stage, in the order they run.
+pub const STAGES: &[Stage] = &[
+    // 1 what is taken out of the photo or mended in it: Remove, Portrait
+    Stage { tools: &["remove"], draw: crate::remove::draw },
+    Stage { tools: &["background"], draw: crate::background::draw },
+    // 2 light and colour: Adjust
+    Stage { tools: &["exposure"], draw: exposure },
+    // 3 looks: Filters
+    // 4 what lies over it all: vignette, grain
+];
+
+/// What a stage may look at beside the picture it draws on.
+pub struct See<'a> {
+    pub recipe: &'a Recipe,
+    /// the original's size. The picture may be smaller, never of another shape
+    pub whole: (u32, u32),
+    /// one of the picture's pixels in the original's: a width said in those
+    /// (sharpening, grain) is divided by it
+    pub scale: f32,
+    /// the whole photo as taken, `MEASURED` on its longer side: what is
+    /// measured of the photo is measured on this, whatever size is drawn
+    pub small: &'a Picture,
+}
+pub const MEASURED: u32 = 512;
+
+impl See<'_> {
+    /// How far a tool's slider is, 0 where it is not set.
+    pub fn amount(&self, tool: &str) -> f32 { self.recipe.tool(tool).map_or(0.0, |t| t.amount()) }
+}
+
+/// Whether anything of an edit is drawn by a stage.
+pub fn any(r: &Recipe) -> bool { STAGES.iter().any(|s| runs(s, r)) }
+fn runs(s: &Stage, r: &Recipe) -> bool { s.tools.iter().any(|t| r.tool(t).is_some()) }
+
+/// A photo ready to be drawn with one edit after another: the editor's, while
+/// a slider is moved.
+pub struct Photo {
+    taken: Picture,
+    small: Picture,
+    whole: (u32, u32),
+}
+
+impl Photo {
+    /// A picture of it, upright, and the size of its original.
+    pub fn of(img: &RgbImage, whole: (u32, u32)) -> Self { Self::taken(Picture::of(img), whole) }
+    /// The same from linear light: a RAW developed, a file with more than
+    /// eight bits or a colour profile of its own.
+    pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
+        // (a size nobody knew)
+        let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
+        Self { small: taken.small(MEASURED), taken, whole }
+    }
+
+    /// Through every stage, and not yet cut to what a screen shows.
+    pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {
+        let mut p = self.taken.clone();
+        let scale = self.whole.0.max(self.whole.1) as f32 / p.width.max(p.height).max(1) as f32;
+        let see = See { recipe, whole: self.whole, scale, small: &self.small };
+        for s in STAGES.iter().filter(|s| runs(s, recipe)) { (s.draw)(&mut p, &see)?; }
+        Ok(p)
+    }
+    /// The same as a screen shows it, not turned, not cropped, without marks:
+    /// what the editor lays its own frame and marks on.
+    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> { Ok(self.light(recipe)?.shown()) }
+}
+
+// so many stops more light
+fn exposure(p: &mut Picture, see: &See) -> Result<(), String> {
+    let k = see.amount("exposure").exp2();
+    p.each(|c| c.map(|v| v * k));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_photos_core::tools::{Tool, TOOLS};
+    use image::Rgb;
+    use serde_json::json;
+
+    fn with(name: &str, v: u32, amount: f32) -> Recipe { let mut r = Recipe::default(); r.set(name, Some(Tool::new(v, json!({ "amount": amount })))); r }
+
+    // a tool that can be saved is drawn, by one stage
+    #[test]
+    fn every_tool_has_its_stage() {
+        for t in TOOLS { assert_eq!(STAGES.iter().filter(|s| s.tools.contains(&t.name)).count(), 1, "{}", t.name); }
+        for n in STAGES.iter().flat_map(|s| s.tools) { assert!(TOOLS.iter().any(|t| t.name == *n), "{n}"); }
+    }
+
+    #[test]
+    fn a_stop_is_twice_the_light_and_a_tool_of_a_later_version_is_not_drawn() {
+        let img = RgbImage::from_fn(64, 8, |x, _| Rgb([x as u8 * 2, 60, 90]));
+        let photo = Photo::of(&img, (64, 8));
+        let (was, twice) = (photo.light(&Recipe::default()).unwrap(), photo.light(&with("exposure", 1, 1.0)).unwrap());
+        for (a, b) in was.px.iter().zip(&twice.px) { for k in 0..3 { assert!((a[k] * 2.0 - b[k]).abs() < 1e-6); } }
+        for r in [with("exposure", 2, 1.0), with("later", 1, 1.0)] {
+            assert!(!any(&r));
+            assert_eq!(photo.draw(&r).unwrap(), img);
+            assert_eq!(r.newer().len(), 1);
+        }
+    }
+
+    // nothing is cut off between two stages: what one makes too bright the
+    // next brings back
+    #[test]
+    fn what_is_brighter_than_white_is_still_there() {
+        let photo = Photo::of(&RgbImage::from_pixel(4, 4, Rgb([250, 200, 128])), (4, 4));
+        let p = photo.light(&with("exposure", 1, 4.0)).unwrap();
+        assert!(p.px[0][0] > 8.0);
+    }
+}
