@@ -119,10 +119,13 @@ test("a new album left as it was made is discarded, the device checking", async 
 
 test("an album is kept from the recovery contact, and only where there is one", async () => {
   const album = { ...empty, name: "Trip", entries: [photo("1")] };
-  // the menu's list is made as it opens
-  const things = (on) => labelled(on, "More").items();
+  // the kit's menu is loaded when the page is drawn; its list is made as it opens
+  const things = async (on) => {
+    for (let i = 0; i < 100 && !labelled(on, "More").items; i++) await settled();
+    return labelled(on, "More").items();
+  };
   let page = await open(album, { album: "trip" });
-  assert.ok(!things(page).some((i) => i.label.includes("recovery")));
+  assert.ok(!(await things(page)).some((i) => i.label.includes("recovery")));
   assert.ok(!page.asked.some((a) => a.do === "albumKeepBack"));
   globalThis.signedIn.account = { contact: { state: "ready" } };
   try {
@@ -130,12 +133,12 @@ test("an album is kept from the recovery contact, and only where there is one", 
     page.answers = { albumKeepBack: () => ({ on: Boolean(page.asked.at(-1).on) }) };
     page.root = photoAlbum.render({ album: "trip" });
     await settled();
-    const item = (label) => things(page).find((i) => i.label === label);
-    item("Keep from recovery contact").onpick();
+    const item = async (label) => (await things(page)).find((i) => i.label === label);
+    (await item("Keep from recovery contact")).onpick();
     await settled();
     assert.deepEqual(page.asked.at(-1), { do: "albumKeepBack", album: "trip", on: true });
     assert.ok(page.root.all().some((e) => e.textContent?.includes("Kept from your recovery contact")));
-    assert.ok(item("Let recovery contact open it"));
+    assert.ok(await item("Let recovery contact open it"));
   } finally { delete globalThis.signedIn.account; }
 });
 
