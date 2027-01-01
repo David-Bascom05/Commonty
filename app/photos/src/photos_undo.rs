@@ -120,6 +120,25 @@ pub(crate) mod tests {
         assert_eq!(count(&d, "hidden"), 1);
     }
 
+    // a Live Photo's film is hidden, in Trash and back together with it
+    #[test]
+    fn what_is_shown_as_part_of_a_photo_goes_and_comes_with_it() {
+        use commonty_photos_core::facts::{As, Facts, With};
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = device(tmp.path(), 2);
+        let key = |v: &Value| commonty_photos_core::fingerprint::parse(v.as_str().unwrap()).unwrap();
+        let (photo, film) = (key(&ids[0]), key(&ids[1]));
+        let (b, p) = (crate::photos::Store(&d), crate::photos::library_of(&d).unwrap());
+        p.write().change(&b, &film, 1, |l| l.set_facts(&film, &Facts { with: Some(With { of: photo, part: As::Motion }), ..Facts::default() })).unwrap();
+        let so = |i: &Id| { let lib = p.read(); let x = lib.library().get(i).unwrap(); (x.hidden, x.trashed.is_some()) };
+        for (what, is) in [("hide", (true, false)), ("trash", (false, true))] {
+            let done = many(&d, what, true, &ids[..1]);
+            assert_eq!((so(&photo), so(&film)), (is, is), "{what}");
+            undo(&d, &done).unwrap();
+            assert_eq!((so(&photo), so(&film)), ((false, false), (false, false)), "{what} undone");
+        }
+    }
+
     #[test]
     fn a_lock_ends_what_can_be_taken_back() {
         let tmp = tempfile::tempdir().unwrap();

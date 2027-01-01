@@ -46,7 +46,7 @@ class SideNav extends Kit {
     if (items.length && !items.some((b) => b.tabIndex === 0)) items[0].tabIndex = 0;
     this.items = items;
     this.append(...items);
-    if (this.classList.contains("foot")) this.append(...this.only());
+    if (this.classList.contains("foot")) this.append(...this.ends());
     if (this.keys) return;
     this.keys = true;
     this.addEventListener("keydown", (e) => {
@@ -62,7 +62,7 @@ class SideNav extends Kit {
     });
   }
   // what stands in the phone's bar alone
-  only() {
+  ends() {
     const b = (label, name, onclick) => el("button", { type: "button", className: "at-foot only-foot", onclick }, icon(name), el("span", { className: "label", text: label }));
     const rest = this._tabs.filter((t) => !t.foot);
     const more = b("More", "more", async () => {

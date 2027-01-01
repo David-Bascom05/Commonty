@@ -12,9 +12,11 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
+import { share, shares } from "./share.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
+import { SURE } from "./said.js";
 import { actsFor, fits, said } from "./acts.js";
 
 adopt("photos-select", `
@@ -38,7 +40,9 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  /* in the place of the sections, which are out of reach meanwhile */
+  .ph-page:has(.ph-many:not([hidden])) .ph-nav { visibility: hidden; }
   .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
@@ -83,13 +87,14 @@ export function selecting({ scroller, head, view, months, save }) {
     busy = false;
     if (done) start(false); else draw();
   }
-  function others() {
+  // `less`: our own that are under More too
+  function others(less = []) {
     const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
-    if (!rest.length) return buttons;
+    if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) })), { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -100,14 +105,17 @@ export function selecting({ scroller, head, view, months, save }) {
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
-    return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), ...others(), trash];
+    const narrow = innerWidth <= 720; // no room for them all
+    const add = () => chooseAlbum(ids(), () => start(false)), these = () => ({ ids: ids(), entries: [...chosen.values()] });
+    return [narrow ? act("Add to album", "plus", add) : el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: add }),
+      ...(shares(these()) ? [act("Share", "invite", () => share(these(), () => start(false)))] : []),
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
   // a day's ring: pressed once all of the day is taken
   // (the ring is made as the mouse comes to a day, or as selecting starts: a
   // grid that only scrolls carries none)
-  const dayOf = (e) => { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  const dayOf = (e) => { if (e.sure > SURE.month) return ""; const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${e.sure === SURE.month ? 0 : d.getUTCDate()}`; };
   function markDays() {
     const taken = new Map();
     for (const e of chosen.values()) { const d = dayOf(e); taken.set(d, (taken.get(d) ?? 0) + 1); }

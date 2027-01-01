@@ -52,9 +52,15 @@ export async function addShared(album, ids) {
 }
 
 // Put in an album and said, with Undo for just the photos it had not before.
-// `to` null makes a new one. False when the person said no
+// `to` null makes a new one, one with `with` a new one of that family's. False
+// when the person said no
 export async function addTo(to, ids, name = UNTITLED) {
   const made = !to;
+  if (to?.with) {
+    const a = await ask({ do: "sharedNew", org: to.with, name: name || UNTITLED });
+    saidUnkept(a);
+    to = { key: a.album, name: a.name ?? (name || UNTITLED) };
+  }
   if (made) {
     to = { key: newId(), name: name || UNTITLED, own: true };
     await ask({ do: "albumNew", album: to.key, name: to.name });
@@ -75,7 +81,8 @@ export async function addTo(to, ids, name = UNTITLED) {
   return true;
 }
 
-export function chooseAlbum(ids, done) {
+// `share`: only where others see them, and the other ways out (share.js)
+export function chooseAlbum(ids, done = () => {}, share = null) {
   let all = [], busy = false;
   const list = el("div", { className: "ph-choose" });
   const search = el("c-field", { label: "Search or name a new album" });
@@ -91,14 +98,17 @@ export function chooseAlbum(ids, done) {
     const typed = search.value.trim(), low = typed.toLowerCase();
     const found = all.filter((a) => a.name.toLowerCase().includes(low));
     const family = found.filter((a) => a.family), rest = found.filter((a) => !a.family);
-    const make = typed && !all.some((a) => a.name.toLowerCase() === low) ? `Create “${typed}”` : "New album";
-    list.replaceChildren(el("c-button", { label: make, icon: "plus", variant: "secondary", full: true, onclick: () => put(null) }),
+    const fresh = typed && !all.some((a) => a.name.toLowerCase() === low), make = fresh ? `Create “${typed}”` : "New album";
+    const button = (label, glyph, onclick) => el("c-button", { label, icon: glyph, variant: "secondary", full: true, onclick });
+    const ways = share ? [...share.ways.map((w) => button(w.title, w.icon, () => { p.close(); w.does(); })), ...share.spaces.map((s) => button(`${make} with ${s.title}`, "plus", () => put({ with: s.id })))]
+      : [button(make, "plus", () => put(null))];
+    list.replaceChildren(...ways,
       ...family.map(row), ...(family.length && rest.length ? [el("hr")] : []), ...rest.map(row));
   };
   search.addEventListener("input", draw);
-  const p = popup({ title: "Add to album", className: "small", body: el("div", { className: "ph-choose-body" }, search, list) });
+  const p = popup({ title: share ? "Share" : "Add to album", className: "small", body: el("div", { className: "ph-choose-body" }, search, list) });
   draw();
-  targets().then((t) => { all = t; draw(); }, fail);
+  targets().then((t) => { all = share ? t.filter((a) => !a.own) : t; draw(); }, fail);
 }
 
 export function edgeScroll(box, y) {

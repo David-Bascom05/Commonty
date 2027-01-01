@@ -1,7 +1,7 @@
 //! The town beside a day in the grid (docs/design/photos-everyday.md), from the world built into the app: no box is asked where a photo
 //! was taken.
-use crate::photos_days::{day, month_of};
-use commonty_photos_core::index::civil;
+use crate::photos_days::{stands, Stands};
+use commonty_photos_core::dates::rank;
 use commonty_photos_core::library::{entry, Item};
 use std::collections::{BTreeMap, HashMap};
 
@@ -10,17 +10,19 @@ use std::collections::{BTreeMap, HashMap};
 pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)> {
     // photos taken within a kilometre are asked for once
     let mut near: HashMap<(i32, i32), Option<&'static str>> = HashMap::new();
-    let mut days: BTreeMap<i64, BTreeMap<&'static str, u32>> = BTreeMap::new();
+    let mut days: BTreeMap<(u32, Stands), BTreeMap<&'static str, u32>> = BTreeMap::new();
     for i in items {
         let Some(p) = i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite()) else { continue };
         let at = ((p.lat * 100.0).round() as i32, (p.lon * 100.0).round() as i32);
         let town = near.entry(at).or_insert_with(|| crate::map::near(f64::from(at.0) / 100.0, f64::from(at.1) / 100.0));
-        if let Some(t) = *town { *days.entry(day(&entry(i))).or_default().entry(t).or_default() += 1; }
+        let at = stands(&entry(i));
+        // one whose day is not known says nothing of a day
+        if let Some(t) = town.filter(|_| at.1 > 0) { *days.entry((rank(at.0), at)).or_default().entry(t).or_default() += 1; }
     }
-    days.into_iter().rev().filter_map(|(day, towns)| {
+    days.into_iter().rev().filter_map(|((_, (month, day)), towns)| {
         // as many from two: the first by name, so that every device says the same
         let most = towns.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))?.0;
-        Some((month_of(day), civil(day).2 as u8, *most))
+        Some((month, day, *most))
     }).collect()
 }
 

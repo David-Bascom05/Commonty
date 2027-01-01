@@ -4,14 +4,17 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
+import { invoke, go, fail, toast, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
-import { addFact, rows, shows as tell } from "./one.js";
+import { addFact, addViewAct, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
+import { chooseAlbum } from "./pick.js";
+import { share, shares } from "./share.js";
+import { day, full } from "./said.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
@@ -86,7 +89,7 @@ export function playIn(stage, url, id, opened, download) {
 
 // the details' own rows; others add theirs (one.js)
 addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
-addFact({ name: "Taken", at: 10, shows: (d) => when(d.taken) });
+addFact({ name: "Taken", at: 10, shows: (d) => full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }) });
 addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
 const shot = { id: null, p: null };
 const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
@@ -95,6 +98,8 @@ addFact({ name: "Exposure", at: 22, late: true, shows: (d, one) => one.entry.med
 addFact({ name: "Size", at: 30, shows: (d) => measure(d, bytes) });
 addFact({ name: "Place", at: 40, shows: place });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
+
+addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
@@ -167,7 +172,7 @@ export const photo = {
     };
     // kept on this device, by its own id: what it is said to be there has
     // nothing of the photo but its day
-    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${when(line.now.taken, false)}` }];
+    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${day(line.now)}` }];
     const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
     const drawKept = () => {
       if (!line.now?.taken) return;
@@ -185,11 +190,15 @@ export const photo = {
     const one = () => ({ id: line.now.id, entry: line.now, view, readOnly: Boolean(p.readOnly), away });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
-    const own = innerWidth > 720 ? adds.filter((a) => a.bar) : [], rest = adds.filter((a) => !own.includes(a));
+    const narrow = innerWidth <= 720; // no room for them all: Download and Hide are under More
+    const own = narrow ? [] : adds.filter((a) => a.bar), rest = adds.filter((a) => !own.includes(a));
+    const sends = !p.readOnly && !hidden && !trashed && shares({ ids: [p.id], entries: [first] }) ? () => share({ ids: [line.now.id], entries: [line.now] }) : null;
+    const hides = () => away("hide", !hidden);
+    const less = narrow && !p.readOnly ? [{ label: "Download", icon: "download", onpick: () => save(more) }, { label: hidden ? "Unhide" : "Hide", icon: "lock", onpick: hides }] : [];
     const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key })]);
     const more = act("More", "more", () => {
       const now = one();
-      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) })), { label: "More" }), fail);
+      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, [...less, ...rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) }))], { label: "More" }), fail);
     });
     const drawAdded = () => {
       const now = one();
@@ -199,7 +208,7 @@ export const photo = {
         b.replaceChildren(icon(said(a.icon, [now.entry]), 20));
         if (a.on) b.ariaPressed = String(Boolean(a.on(now)));
       }
-      more.hidden = !rest.some((a) => a.has(now));
+      more.hidden = !less.length && !rest.some((a) => a.has(now));
     };
     const eye = viewer({
       close,
@@ -207,18 +216,19 @@ export const photo = {
       actions: p.readOnly ? [act("Back", "back", close, { key: "Esc" }), el("span", { className: "grow" }), "details"] : [
         act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
+        ...(sends ? [act("Share", "invite", sends, { key: "s" })] : []),
         "details",
         heart,
         act("Edit", "pen", edit, { key: "e" }),
         ...(hidden || trashed ? [] : [keeper]),
-        act("Download", "download", (e) => save(e.currentTarget)),
+        ...(narrow ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
         ...added.map(([, b]) => b),
-        act(hidden ? "Unhide" : "Hide", "lock", () => away("hide", !hidden)),
+        ...(narrow ? [] : [act(hidden ? "Unhide" : "Hide", "lock", hides)]),
         trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
         more,
       ],
       // what is in Trash has nowhere further to go by a key
-      keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), e: edit, ...(trashed ? {} : { Delete: out }) },
+      keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) show(); },
       again: picture,
       original: (id) => {

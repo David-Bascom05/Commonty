@@ -4,6 +4,7 @@
 //! written, nothing asked of a box. What is found is a view of the timeline,
 //! "search/<what was typed>"; Hidden and Trash are never in one.
 use commonty_app_device::sitting::OfSitting;
+use commonty_photos_core::dates::Sure;
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use crate::when::{when, Days, Now};
@@ -19,8 +20,8 @@ const VIEW: &str = "search/";
 /// What was typed, of a view that is a search
 pub fn typed(view: &str) -> Option<&str> { view.strip_prefix(VIEW) }
 
-/// Each photo found with its day (days since 1970), in the grid's order
-pub type Found = std::sync::Arc<Vec<(i64, Id)>>;
+/// Each photo found with where it stands, in the grid's order
+pub type Found = std::sync::Arc<Vec<(crate::photos_days::Stands, Id)>>;
 
 /// What the last search found, for its months asked for one by one
 #[derive(Default)]
@@ -83,10 +84,14 @@ impl Query {
 
     /// `town`: the one it was taken near; `albums`: those it is in
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
+        // the day, of a date known to the day; a date in words holds by its
+        // days, or as the words it is made of
+        let sure = commonty_photos_core::dates::date(i).sure;
         let day = (i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400);
         let (y, m, d) = civil(day);
-        // a date in words holds by its days, or as the words it is made of
-        let dated = |n: usize| self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.holds(day));
+        let dated = |n: usize| sure <= Sure::Day && self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.holds(day));
+        // "1974" is no January, "June 1974" not its first day, and "1990s" no 1990
+        let (y, m, d) = (if sure <= Sure::About { y } else { 0 }, if sure <= Sure::Month { m } else { 0 }, if sure <= Sure::Day { d } else { 0 });
         !self.words.is_empty() && self.words.iter().enumerate().all(|(n, w)| {
             if dated(n) { return true; }
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
@@ -128,9 +133,8 @@ pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])])
         if let Some(c) = &i.camera { add("camera", c); }
         for k in kinds(i) { add("kind", k); }
         let (y, m, _) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
-        let month = format!("{} {y}", MONTHS[(m - 1) as usize]);
         // a year is typed as fast as it is chosen; its months are not
-        add("month", &month);
+        if commonty_photos_core::dates::date(i).sure <= Sure::Month { add("month", &format!("{} {y}", MONTHS[(m - 1) as usize])); }
     }
     let mut all: Vec<_> = all.into_iter().map(|((what, name), n)| {
         let search = if before.is_empty() { name.clone() } else { format!("{before} {name}") };
@@ -178,6 +182,28 @@ mod tests {
         for q in ["", "  ", "2024", "november", "23 december", "2025-12-25", "24", "boston", "video", "screenshot", "raw", "ork", "grandma boston", "41"] {
             assert!(!is(q), "{q}");
         }
+    }
+
+    #[test]
+    fn a_date_known_by_its_year_is_no_january() {
+        let of = |t: &str| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); i };
+        let finds = |t: &str, q: &str| found(q, &of(t), None, &[]);
+        assert!(finds("about 1974", "1974") && !finds("about 1974", "january") && !finds("about 1974", "1974-01"));
+        assert!(finds("June 1974", "june 1974") && !finds("June 1974", "1 june"));
+    }
+
+    // a date in words finds no photo by the day its unsure date is kept at
+    #[test]
+    fn an_unsure_date_is_not_found_by_the_day_it_is_kept_at() {
+        // the month after it: "last month" is June 1974, and January 1974
+        let finds = |t: &str, q: &str, now: i64| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); Query::of(q, Now { day: now, south: false }).finds(&i, None, &[]) };
+        let (feb, july) = (1_500, 1_650);
+        assert!(finds("10 January 1974", "last month", feb) && finds("10 January 1974", "winter 1973", feb) && finds("10 June 1974", "last month", july));
+        for q in ["last month", "winter 1973", "january 1974", "june 1974", "summer 1974", "winter 1974", "tuesday", "1 january"] { assert!(!finds("about 1974", q, feb), "{q}"); }
+        for q in ["winter 1974", "january 1974", "saturday", "1 june 1974"] { assert!(!finds("June 1974", q, july), "{q}"); }
+        assert!(finds("about 1974", "1974", feb) && finds("June 1974", "1974", july) && finds("June 1974", "june 1974", july));
+        // a decade is no one year
+        assert!(!finds("the 70s", "1970", feb) && !finds("the 70s", "1974", feb));
     }
 
     #[test]

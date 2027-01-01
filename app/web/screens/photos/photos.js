@@ -33,6 +33,7 @@ import { firstRun, going } from "./out.js";
 import { trashDays } from "./trash.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
+import { day, heading as monthName } from "./said.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -391,7 +392,6 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos", foot: true },
@@ -606,7 +606,8 @@ export const photos = {
           y += HEAD;
         }
         for (const line of lines(m.days ?? [[0, m.count]], cols)) {
-          if (m.days) { layout.push({ top: y, height: DAYS, kind: "days", month: m.month, count: m.count, days: line.days }); y += DAYS; }
+          // a year, a season or a month of which no day is known has its own heading alone
+          if (m.days?.some(([d]) => d)) { layout.push({ top: y, height: DAYS, kind: "days", month: m.month, count: m.count, days: line.days }); y += DAYS; }
           for (const r of line.rows) {
             layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, count: m.count, start: r.start, n: r.n });
             y += tile + GAP;
@@ -647,7 +648,7 @@ export const photos = {
     // The days over a row, each where its first photo is
     function dates(r) {
       return r.days.map((d, i) => {
-        const label = dayName(r.month, d.day);
+        const label = d.day ? dayName(r.month, d.day) : monthName(r.month); // its day is not known
         const e = el("div", { className: "ph-date", role: "heading", ariaLevel: "3" }, el("span", { text: label }));
         const town = towns?.get(`${r.month}/${d.day}`);
         if (town) e.firstChild.append(el("small", { text: town }));
@@ -713,7 +714,7 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${when(e.taken, false)}`;
+        b.ariaLabel = `Photo, ${day(e)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };

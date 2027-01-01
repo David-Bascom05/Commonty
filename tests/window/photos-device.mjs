@@ -5,7 +5,7 @@
 // window.__dev in the page: the photos, and every request asked of it.
 export const DEVICE = (opts = {}) => `(${device})(${JSON.stringify(opts)});`;
 
-function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false }) {
+function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false, unsure = false }) {
   if (phone) Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile" });
   let seed = 11;
   const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -27,19 +27,25 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     }
     day -= Math.max(1, Math.round(next() * 2 * (span / days)));
   }
+  // some whose day is not known: two of the first month, two of a year, one of a decade
+  if (unsure) {
+    const ym = (e) => new Date(e.taken * 1000).toISOString().slice(0, 7), first = all.filter((e) => ym(e) === ym(all[0]) && !e.trashed).slice(-2);
+    for (const e of first) Object.assign(e, { sure: 2, taken: Date.parse(`${ym(e)}-01T00:00:00Z`) / 1000, trashed: null });
+    for (const [year, sure] of [["1974", 4], ["1974", 5], ["1970", 6]]) { const k = all.length; all.push({ ...all[0], id: hex(k + 1, 16) + hex((k * 2654435761) >>> 0, 48), taken: Date.parse(`${year}-01-01T00:00:00Z`) / 1000, sure, town: null }); }
+  }
   const byId = new Map(all.map((e) => [e.id, e]));
   const albums = empty ? [] : [{ id: hex(1, 32), name: "Iceland", items: all.slice(40, 90).map((e) => e.id) }, { id: hex(2, 32), name: "Grandma 90", items: all.slice(120, 140).map((e) => e.id) }];
   const shared = empty ? [] : [{ album: hex(9, 32), name: "Lake house", count: 1, org: "o1", orgName: "Our family", canAdd: true, entries: [] }];
   const dev = (window.__dev = { all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
-  const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
-  const dayOf = (e) => new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
+  const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + (e.sure === 6 ? 50 : e.sure > 3 ? 0 : d.getUTCMonth() + 1); };
+  const dayOf = (e) => e.sure > 1 ? 0 : new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
   let listed = new Map();
   const list = (view) => {
     if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => SHOWN.timeline(e) && (dev.searches[view.slice(7)] ?? (() => false))(e)) : all.filter(SHOWN[view]));
     return listed.get(view);
   };
-  const given = (e) => ({ id: e.id, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
+  const given = (e) => ({ id: e.id, sure: e.sure ?? 0, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
   const summary = (view) => {
     const out = [];
     for (const e of list(view)) {
@@ -100,7 +106,8 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
-    if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {}, canScan: phone };
+    if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {}, canScan: phone, organisations: org };
+    if (name === "org" && args.action?.do === "spaces") return { current: "", spaces: [{ id: "", title: "ann", sections: ["photos"] }, ...(org ? [{ id: "o1", title: "Our family", sections: ["photos"] }] : [])] };
     if (name === "org") return org ? [{ org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
     if (name !== "photos") return new Promise(() => {});
     const a = args.action;
