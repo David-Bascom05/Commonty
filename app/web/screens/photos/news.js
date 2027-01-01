@@ -1,4 +1,4 @@
-// News from a shared album (docs/design/photos.md, News): its switch on this
+// News from a shared album (docs/design/photos-shared-albums.md, News): its switch on this
 // device, and that the person looked at it
 "use strict";
 

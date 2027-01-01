@@ -1,5 +1,5 @@
 //! What others did in an album, gathered until it is worth one notice
-//! (docs/design/photos.md, News). Kept by each device for itself, sealed: a
+//! (docs/design/photos-shared-albums.md, News). Kept by each device for itself, sealed: a
 //! device that lost it says nothing of what was there before.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

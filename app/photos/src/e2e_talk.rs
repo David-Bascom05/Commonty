@@ -1,4 +1,4 @@
-//! Likes and comments in a shared album (photos.md, Likes and comments) end
+//! Likes and comments in a shared album (photos-shared-albums.md, Likes and comments) end
 //! to end: a users service, a box for each of two people and one more, two people and a second device of one.
 use crate::e2e_family::Family;
 use crate::prelude::*;
