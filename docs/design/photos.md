@@ -1282,7 +1282,8 @@ placing, several pages, other shapes. 3 moving ones and together.
 
 ## Dates and places: the spec
 
-Decided with David 2027-01-01, not built.
+Decided with David 2027-01-01. Built: correcting dates and time zones, one or many, with
+undo (below). Not yet: places, Check dates, the corrected copy, albums, agents.
 
 - **One photo or many**, from the viewer, the grid or an album, in one step to undo. Many
   are moved by the same amount (a camera whose clock was wrong; their order stays) or
@@ -1308,6 +1309,21 @@ Decided with David 2027-01-01, not built.
 Threats, each with a test: a place the album does not show is in nothing that leaves the
 device, the file's own details included; two devices correcting one photo apart
 give the same date on both, and neither the original nor the earlier date is lost.
+
+How it is kept (core/photos/core/src/dates.rs, the one place that reads and writes it):
+
+- An entry's `taken`, `offset_minutes` and `place` are the ones shown, so the timeline, the
+  map, search, Files and albums need not know of corrections. What was said is beside them
+  in one field, `dates`: the date and the place said, when, and how sure; what the file
+  says; and every earlier correction. The three shown are worked out from it.
+- Two devices that correct one photo apart: the later correction is shown on both, the other
+  is kept among the earlier ones. A date corrected on one and a place on the other both hold.
+- A time not known to the month has a heading of its own: 1974, Summer 1974, 1970s. They
+  stand after the months of the time they begin. Seasons are the north's, by the month.
+- Undo is the sitting's: twenty changes back, each in one step. What was corrected since,
+  here or on another device, stays.
+- A version that keeps no field it does not know (0.49 and before) still shows the corrected
+  date; if it writes the entry again, how sure it was is gone.
 
 ## Live Photos and motion photos: the spec
 

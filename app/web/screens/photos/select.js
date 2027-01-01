@@ -73,7 +73,7 @@ export function selecting({ scroller, head, view, months, save }) {
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), trash];
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Date", "calendar", () => import("./dates.js").then((m) => m.correctDates(ids(), { done: () => start(false) }), fail)), act("Hide", "lock", () => does("hide")), trash];
   }
 
   const mark = (t) => {
