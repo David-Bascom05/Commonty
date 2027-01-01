@@ -397,7 +397,7 @@ function hardware() {
         try {
           await invoke("remove_box", { id: b.id });
           toast(`${b.name} removed`);
-          await Promise.all([draw(), drawUsage()]);
+          await draw();
         } catch (e) { fail(e); }
       };
       return row;
