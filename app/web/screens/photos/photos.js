@@ -691,7 +691,7 @@ export const photos = {
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
           if (e.film) b.append(el("span", { className: "ph-film", ariaHidden: "true" }));
         }));
-        if (e.film) b.dataset.film = ""; else delete b.dataset.film;
+        if (e.film) b.dataset.film = JSON.stringify(e.film); else delete b.dataset.film;
       }
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
