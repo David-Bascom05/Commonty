@@ -112,3 +112,24 @@ fn a_second_picture_too_large_is_not_decoded() {
     let began = std::time::Instant::now();
     assert!(gain(&f).is_none() && began.elapsed().as_millis() < 500);
 }
+
+// an iPhone's JPEG: the second picture's own words, and the two numbers in the
+// maker's note of its HEIC
+#[test]
+fn an_iphones_jpeg_is_read_and_written_as_every_other() {
+    let heic = include_bytes!("files/apple.heic");
+    let note = &heic[heic.windows(6).rposition(|w| w == b"Exif\0\0").unwrap()..];
+    let with = |jpeg: &[u8], words: &[u8]| [&jpeg[..2], b"\xff\xe1", &(words.len() as u16 + 2).to_be_bytes(), words, &jpeg[2..]].concat();
+    let plain = common::jpeg(&image::RgbImage::from_pixel(64, 64, image::Rgb([128; 3])), None);
+    let map = common::jpeg(&image::RgbImage::from_fn(32, 32, |_, y| image::Rgb([if y < 16 { 255 } else { 0 }; 3])), None);
+    let says = b"http://ns.adobe.com/xap/1.0/\0<rdf:Description HDRGainMap:HDRGainMapVersion=\"65536\"/>";
+    let file = [with(&plain, note), with(&map, says)].concat();
+    let grey = at(&open(&plain).unwrap().light(), 30, 8)[0];
+    let l = bright(&file);
+    assert!(about(at(&l, 30, 8), [grey * 1.8f32.exp2(); 3], 0.03) && about(at(&l, 30, 50), [grey; 3], 0.03), "{:?}", at(&l, 30, 8));
+    let again = gain(&file).unwrap().beside(&plain).unwrap();
+    assert!(about(at(&bright(&again), 30, 8), at(&l, 30, 8), 0.03));
+    // nothing that is not said: no numbers, or a second picture of another kind
+    assert!(gain(&[plain.clone(), with(&map, says)].concat()).is_none());
+    assert!(gain(&[with(&plain, note), map].concat()).is_none());
+}

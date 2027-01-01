@@ -85,6 +85,25 @@ pub fn read_own(file: &[u8]) -> Details {
     match tiff_of(file) { Some(t) => tiff(t).unwrap_or_default(), None => Details::default() }
 }
 
+/// The two numbers an iPhone notes of how bright its photo's brightest place
+/// is (the maker's note, 33 and 48)
+pub fn apple_bright(file: &[u8]) -> Option<(f32, f32)> {
+    let t = T::of(tiff_of(file)?)?;
+    let within = |t: &T, at: usize, tag: u16| t.ifd(at).into_iter().find(|e| e.0 == tag);
+    let (_, kind, _, place) = within(&t, t.u32(4)? as usize, 0x8769)?;
+    let (_, _, count, place) = within(&t, t.number(kind, place)? as usize, 0x927c)?;
+    let note = t.b.get(place..place.checked_add(count as usize)?)?;
+    if !note.starts_with(b"Apple iOS\0") { return None; }
+    // its places are counted from its own beginning
+    let note = T { b: note, le: note.get(12..14)? == b"II" };
+    let signed = |tag: u16| {
+        let (_, kind, _, place) = within(&note, 14, tag)?;
+        let (n, d) = (note.u32(place)? as i32, note.u32(place.checked_add(4)?)? as i32);
+        (kind == 10 && d != 0).then_some(n as f32 / d as f32).filter(|v| v.is_finite())
+    };
+    Some((signed(33)?, signed(48)?))
+}
+
 // the EXIF TIFF block: a JPEG's APP1 "Exif", a HEIC's Exif item, or the
 // file itself if a TIFF (or a raw file built as one: ORF, RW2)
 fn tiff_of(b: &[u8]) -> Option<&[u8]> {
