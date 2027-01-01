@@ -34,14 +34,17 @@ pub fn fits_inline<T: Serialize>(items: &[T]) -> bool {
 
 /// Packing into JSON arrays of at most METADATA_CHUNK bytes. A chunk ends at
 /// the first item whose own hash says so, about every 16 KiB, or 64 KiB in a
-/// list past 8 MiB (its index would grow too long): equal lists always give equal chunks, so any party holding
-/// the list can recreate and check them, and a list that changed in one place
-/// gives the same chunks but one or two.
-pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> {
+/// list past 8 MiB (its index would grow too long): equal lists always give
+/// equal chunks, so any party holding the list can recreate and check them, and
+/// a list that changed in one place gives the same chunks but one or two.
+pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> { split_iter(items.iter(), sink) }
+
+/// `split` over items made as they are asked for, twice: none is kept.
+pub fn split_iter<T: Serialize>(items: impl Iterator<Item = T> + Clone, sink: Sink) -> Result<ListRef, Error> {
     let mut total = 0usize;
-    for item in items { total = total.saturating_add(item_len(item)?); }
+    for item in items.clone() { total = total.saturating_add(item_len(&item)?); }
     let mut splitter = Splitter::new(total, sink);
-    for item in items { splitter.push(item)?; }
+    for item in items { splitter.push(&item)?; }
     splitter.finish()
 }
 

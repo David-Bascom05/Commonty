@@ -53,7 +53,9 @@ fn at(homes: &[&str], files: usize) {
         eprintln!("{what}: {:?}, {} requests, {} bytes sent, {} read, {} more held", began.elapsed(), cost.requests, cost.sent, cost.read, cost.grown);
         cost
     };
-    save(&mut c, "the first save");
+    let first = save(&mut c, "the first save");
+    // read back whole to be committed, checked and sampled, not once a file
+    assert!(first.read < first.sent * 4, "{} read back of {} sent", first.read, first.sent);
     c.put("one more", b"one more").unwrap();
     save(&mut c, "one more");
     c.put("another", b"another").unwrap();

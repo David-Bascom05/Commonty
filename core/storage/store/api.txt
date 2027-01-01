@@ -2246,6 +2246,7 @@ crate::recovery_list: pub fn no_chunks(_: &MetadataChunk) -> Result<Vec<u8>, Err
 crate::recovery_list: pub fn read_pins(store: &dyn crate::boxes::PieceStore, prefix: &str, list: &ListRef) -> std::io::Result<Vec<(String, [u8; 32])>>
 crate::recovery_list: pub fn set_inline_limit_for_tests(limit: usize)
 crate::recovery_list: pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error>
+crate::recovery_list: pub fn split_iter<T: Serialize>(items: impl Iterator<Item = T> + Clone, sink: Sink) -> Result<ListRef, Error>
 crate::recovery_list: pub struct Cursor<'a, T>
 crate::recovery_list: pub struct Splitter<'a>
 crate::recovery_list: pub type Fetch<'a> = &'a dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>

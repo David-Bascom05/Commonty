@@ -35,8 +35,8 @@ pub fn send_commit_knowing(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&
     let prefix=name.split_once(PREFIX).map(|(p,_)|p).ok_or(Error::Corrupt("recovery commit name"))?;
     if sorted.iter().any(|(n,_)|!n.starts_with(prefix)) {return Err(Error::Corrupt("recovery pin outside its namespace"));}
     // listed names are relative to the commit's namespace, as the receipt's are
-    let relative:Vec<_>=sorted.iter().map(|(n,d)|(&n[prefix.len()..],d)).collect();
-    let list=crate::recovery_list::split(&relative,&mut |chunk_name,chunk|{
+    let relative=sorted.iter().map(|(n,d)|(&n[prefix.len()..],d));
+    let list=crate::recovery_list::split_iter(relative,&mut |chunk_name,chunk|{
         let digest=*blake3::hash(chunk).as_bytes();
         if !known.insert(digest){return Ok(());}
         let at=format!("{prefix}{chunk_name}");

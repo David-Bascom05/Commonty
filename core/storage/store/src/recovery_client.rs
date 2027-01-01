@@ -1837,6 +1837,7 @@ impl Client {
         }
         if cursor.remaining==0 {cursor.remaining=limit.min(versions.len());cursor.chunk=0;cursor.fingerprint.clear();cursor.started=self.now();}
         let budget=std::cell::Cell::new(256u64<<20);
+        // one pack at a time, kept from file to file: many lie in the same
         let mut chunks=0usize;let mut cached=None;
         while cursor.remaining>0 && chunks<32 && budget.get()>0 {
             let (id,candidates)=&versions[position];
@@ -1849,7 +1850,7 @@ impl Client {
                 let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
                 for r in refs.iter() {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
                 let fingerprint=identity.finalize().to_hex().to_string();
-                if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
+                if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;}
                 if cursor.chunk>refs.len(){cursor.chunk=0;}
                 let take=(32-chunks).min(refs.len()-cursor.chunk);
                 let mut failed=false;
