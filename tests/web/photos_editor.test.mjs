@@ -36,6 +36,7 @@ globalThis.window = globalThis;
 globalThis.devicePixelRatio = 1;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.document = new Node("document");
+document.querySelector = () => null; // no popup is up
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];

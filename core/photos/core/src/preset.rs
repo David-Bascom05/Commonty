@@ -6,7 +6,7 @@
 use crate::adjust::{COLOURS, MOST_POINTS};
 use crate::looks::{along, Look, Tools, CURVES, LONGEST_NAME, MIXER};
 use crate::over::{GRAIN, VIGNETTE};
-use crate::tools::{spec, Tool};
+use crate::tools::Tool;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -194,12 +194,8 @@ pub fn preset(file: &[u8]) -> Result<Preset, String> {
     let old = ["Exposure", "Contrast", "Brightness", "FillLight", "HighlightRecovery", "Shadows", "Clarity"];
     let idle = |v: &str| num(&v.to_string()).map_or(v.is_empty() || v.eq_ignore_ascii_case("false"), |n| n == 0.0);
     let others = one.iter().filter(|(_, v)| !idle(v)).map(|(k, _)| k).chain(lists.iter().filter(|(k, l)| !l.is_empty() || WORDS.iter().any(|(b, w)| *w == "Masks" && k.starts_with(b))).map(|(k, _)| k));
-    let mut missing: BTreeSet<String> = others.filter(|k| !QUIET.contains(&k.as_str()) && !k.starts_with("Supports") && !k.ends_with("Midpoint") && !k.ends_with("Feather") && *k != "GrainSize")
+    let missing: BTreeSet<String> = others.filter(|k| !QUIET.contains(&k.as_str()) && !k.starts_with("Supports") && !k.ends_with("Midpoint") && !k.ends_with("Feather") && *k != "GrainSize")
         .map(|k| WORDS.iter().find(|(b, _)| k.starts_with(b)).map_or_else(|| if old.contains(&k.as_str()) { format!("{k} (an older Lightroom's)") } else { k.chars().filter(|c| c.is_alphanumeric()).take(LONGEST_NAME).collect() }, |(_, w)| w.to_string())).collect();
-    // what this version can't draw yet is named too, and not kept undrawn
-    for (n, said) in [("sharpen", "Sharpening"), ("noise", "Noise reduction")] {
-        if spec(n).is_none() && tools.remove(n).is_some() { missing.insert(said.into()); }
-    }
     let name: String = lists.get("Name").and_then(|l| l.first()).or_else(|| one.get("Name")).map(|n| n.chars().filter(|c| !c.is_control()).take(LONGEST_NAME).collect()).unwrap_or_default();
     let name = name.trim();
     Ok(Preset { look: Look::new(if name.is_empty() { "Preset" } else { name }, tools), missing: missing.into_iter().take(NAMED).collect() })
@@ -226,11 +222,11 @@ mod tests {
             <crs:MaskGroupBasedCorrections><rdf:Seq><rdf:li><rdf:Description crs:Exposure2012="4" crs:What="Correction"/></rdf:li></rdf:Seq></crs:MaskGroupBasedCorrections>"#).as_bytes()).unwrap();
         let t = &p.look.tools;
         assert_eq!(p.look.name, "Evening & sea");
-        assert_eq!(t.keys().collect::<Vec<_>>(), ["contrast", "curves", "dehaze", "exposure", "grain", "mixer", "temperature", "vignette"]);
-        assert_eq!((t["exposure"].amount(), t["contrast"].amount(), t["temperature"].amount(), t["dehaze"].amount()), (0.35, -12.0, 8.0, 7.0));
+        assert_eq!(t.keys().collect::<Vec<_>>(), ["contrast", "curves", "dehaze", "exposure", "grain", "mixer", "sharpen", "temperature", "vignette"]);
+        assert_eq!((t["exposure"].amount(), t["contrast"].amount(), t["temperature"].amount(), t["sharpen"].amount(), t["dehaze"].amount()), (0.35, -12.0, 8.0, 50.0, 7.0));
         assert_eq!(json!(t["mixer"].set), json!({ "red": [-5, 0, 0], "blue": [0, 0, 20] }));
         assert!(t["curves"].set.len() == 1 && t["curves"].set["light"][2] == json!([1, 1]) && t["vignette"].set["size"] == 40 && t["grain"].set["size"] == 30);
-        assert_eq!(p.missing, ["Colour grading", "Lens corrections", "Masks", "Odd", "Sharpening", "Texture"]);
+        assert_eq!(p.missing, ["Colour grading", "Lens corrections", "Masks", "Odd", "Texture"]);
         crate::looks::check(&p.look.tool()).unwrap();
     }
 

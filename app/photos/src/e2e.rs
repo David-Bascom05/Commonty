@@ -365,7 +365,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(on_hidden(Some(&made)).unwrap_err().contains("no such selection"));
     let program_edits = || a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": secret, "preview": true, "adjust": { "exposure": 1 } }), &commonty_agent::proto::Grant::all());
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_ok() && program_edits().unwrap_err().contains("no such photo"));
-    // nor is another photo given its colours, or a look made of its edit
+    // the window's Filters do see it, but take no other photo's colours from it
+    let filters = |id: &str, more: serde_json::Value| { let mut v = serde_json::json!({ "do": "filters", "id": id, "recipe": {} }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); ask(v) };
+    let sheet = filters(&secret, serde_json::json!({ "side": 40 })).unwrap();
+    assert!(!sheet["sheet"].as_str().unwrap().is_empty() && sheet["looks"].as_array().unwrap().len() == 20);
+    assert!(filters(&secret, serde_json::json!({ "ask": { "match": { "id": id } } })).unwrap()["recipe"]["tools"]["look"]["name"] == "Match");
+    assert_eq!(filters(&id, serde_json::json!({ "ask": { "match": { "id": secret } } })).unwrap()["refused"], "no such photo");
+    assert!(filters(&id, serde_json::json!({ "ask": { "crop": null } })).is_err(), "looks and matches alone");
+    // nor is another photo given its colours by a program, or a look made of its edit
     for v in [serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "match": { "id": secret } }), serde_json::json!({ "do": "photos.looks", "change": { "make": { "name": "Its", "photo": secret } } })] {
         assert!(a_program_asks(&laptop, &v, &commonty_agent::proto::Grant::all()).unwrap_err().contains("no such photo"), "{v}");
     }
@@ -374,6 +381,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_ok());
     laptop.photos_close_hidden().unwrap();
     assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_err(), "Hidden is closed");
+    for v in [serde_json::json!({ "side": 40 }), serde_json::json!({ "open": true }), serde_json::json!({ "ask": { "look": { "name": "Film" } } })] { assert!(filters(&secret, v).is_err()); }
     assert!(pic("d/0/0-0", &secret).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
@@ -1419,6 +1427,18 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     looks(json!({ "delete": { "look": made["id"] } }), &may).unwrap();
     let kept = laptop.photos(&json!({ "do": "edits", "id": copy })).unwrap();
     assert!(kept["edits"]["tools"]["look"]["name"] == "Dusk", "the photo keeps it: {kept}");
+    // the window's: made of an edit in hand, renamed, taken into an edit, and
+    // that edit's look put into Adjust's own tools
+    let window = |v: Value| laptop.photos(&{ let mut a = json!({ "do": "filters" }); a.as_object_mut().unwrap().extend(v.as_object().unwrap().clone()); a });
+    let made = window(json!({ "recipe": { "turns": 1, "tools": { "exposure": { "v": 1, "amount": 2 } } }, "change": { "make": { "name": "Bright day" } } })).unwrap();
+    assert!(window(json!({ "recipe": { "turns": 1 }, "change": { "make": { "name": "Nothing" } } })).is_err());
+    window(json!({ "change": { "rename": { "look": made["id"], "name": "Noon" } } })).unwrap();
+    let with = window(json!({ "id": id, "recipe": { "turns": 1 }, "ask": { "look": { "name": "Noon", "strength": 50 } } })).unwrap()["recipe"].clone();
+    assert!(with["turns"] == 1 && with["tools"]["look"]["tools"]["exposure"]["amount"] == 2, "{with}");
+    window(json!({ "change": { "delete": { "look": "Noon" } } })).unwrap();
+    assert_eq!(window(json!({ "id": id, "recipe": with, "side": 40 })).unwrap()["at"], "Noon", "its look is still the edit's");
+    let open = window(json!({ "id": id, "recipe": with, "open": true })).unwrap()["recipe"]["tools"].clone();
+    assert!(open["look"].is_null() && open["exposure"]["amount"] == 1.0, "{open}");
     // a preset, and what of it has no counterpart
     let preset = r#"<rdf:RDF xmlns:rdf="r"><rdf:Description xmlns:crs="c" crs:Exposure2012="+0.5" crs:Texture="9"/></rdf:RDF>"#;
     let got = looks(json!({ "import": { "name": "Film", "preset": preset } }), &may).unwrap();

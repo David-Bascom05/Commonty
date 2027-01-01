@@ -184,7 +184,7 @@ pub const LOOKS: &[Given] = &[
     Given { group: "Black and white", name: "Sepia", set: &[A("saturation", -100.0), Curve("red", &[(0.0, 0.02), (0.5, 0.55), (1.0, 1.0)]), Curve("green", &[(0.0, 0.01), (0.5, 0.505), (1.0, 0.97)]), Curve("blue", &[(0.0, 0.0), (0.5, 0.43), (1.0, 0.88)])] },
     Given { group: "Food", name: "Fresh", set: &[A("exposure", 0.2), A("vibrance", 20.0), A("clarity", 8.0), Mix("green", [4.0, 10.0, 6.0]), Mix("red", [0.0, 8.0, 0.0])] },
     Given { group: "Food", name: "Cosy", set: &[A("temperature", 12.0), A("exposure", 0.15), A("vibrance", 14.0), A("shadows", 12.0), Mix("orange", [0.0, 6.0, 6.0])] },
-    Given { group: "Night", name: "Night", set: &[A("shadows", 18.0), A("highlights", -28.0), A("blacks", -10.0), A("vibrance", 12.0)] },
+    Given { group: "Night", name: "Night", set: &[A("shadows", 18.0), A("highlights", -28.0), A("blacks", -10.0), A("noise", 20.0), A("vibrance", 12.0)] },
     Given { group: "Night", name: "City", set: &[A("temperature", -10.0), A("contrast", 14.0), A("highlights", -18.0), A("dehaze", 8.0), Mix("blue", [-10.0, 10.0, 0.0]), Mix("orange", [-3.0, 6.0, 0.0])] },
     Given { group: "Portrait", name: "Soft", set: &[A("contrast", -12.0), A("clarity", -14.0), A("shadows", 16.0), A("highlights", -10.0), A("exposure", 0.1), Mix("orange", [0.0, -4.0, 6.0])] },
     Given { group: "Portrait", name: "Glow", set: &[A("exposure", 0.2), A("temperature", 6.0), A("clarity", -10.0), A("highlights", -14.0), A("vibrance", 8.0), Mix("orange", [2.0, 0.0, 8.0]), Mix("red", [3.0, -4.0, 4.0])] },

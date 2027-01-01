@@ -292,7 +292,7 @@ export const photoEdit = {
         cut.show();
         persp.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
-      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
+      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
       else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
       else strip.replaceChildren(marks.tools);
       fit();
@@ -499,7 +499,7 @@ export const photoEdit = {
     } });
 
     const keys = (e) => {
-      if (asking) return;
+      if (asking || document.querySelector(".c-veil")) return;
       if (e.key === " " && !e.target.closest?.("button, input, textarea")) { space = e.type === "keydown"; stage.classList.toggle("moving", space); e.preventDefault(); return; }
       if (e.type === "keyup" || e.target.closest?.("textarea, input:not([type=range])")) return;
       const k = e.key.toLowerCase();

@@ -153,7 +153,7 @@ fn look(p: &mut Picture, see: &See) -> Result<(), String> {
     // where the photo's places go stays the edit's: a vignette in it asks
     for n in PLACED { own.set(n, see.recipe.tool(n).cloned()); }
     let stages: Vec<_> = STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)).collect();
-    through(&stages, p, &own, see.whole, see.small)
+    through(&stages, p, &own, see.whole, see.small, Some(&Kept::default())).map(|_| ())
 }
 
 // Adjust's, in one pass (adjust/mod.rs)
