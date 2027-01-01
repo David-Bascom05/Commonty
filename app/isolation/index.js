@@ -35,6 +35,7 @@ const allowed = new Set([
   "org",
   "agent",
   "photos",
+  "open_fit",
   "movies",
   "music",
   "pages",

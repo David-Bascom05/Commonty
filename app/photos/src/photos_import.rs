@@ -419,8 +419,8 @@ impl PhotosImportExt for Device {
         for (id, trashed) in like {
             if p.read().made_from(&b, &id, &hash) != Ok(true) { continue; }
             if trashed {
-                let out = p.write().change(&b, &id, commonty_app_device::device::now() as i64, |l| l.restore(&id));
-                if let Err(e) = out { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
+                let did = crate::photos_many::each(self, &p, crate::photos_many::What::Restore, &[id], commonty_app_device::device::now() as i64);
+                if let Some(e) = did.error { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
             }
             return Some(id);
         }

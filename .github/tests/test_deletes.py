@@ -305,6 +305,11 @@ MAY = {
         "marked long enough by both clocks": "gc",
         "once a week: what purge and gc let go": "weekly",
     },
+    "core/photos/store/src/people.rs": {
+        "numbers of faces, made again from the photos: the switch off, or a model not in use; what a person said stays": "drop_all",
+        "numbers alone, made again from the photos, of a month emptied just before: none goes while some of the library is not read (photos_people.rs)": "sweep",
+        CARRIES: "delete",
+    },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",

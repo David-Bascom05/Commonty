@@ -266,7 +266,7 @@ fn look_at_network(device: &Device) {
     };
     if device.this_sitting().and_then(|s| s.memory(due)) != Some(true) { return; }
     device.behind("music", |s| {
-        let metered = crate::music_network::metered();
+        let metered = commonty_app_device::metered::metered();
         let on_data = opened(s.device()).is_ok_and(|o| o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().original_on_data);
         s.memory(|n: &mut NetworkNow| (n.metered, n.original_on_data) = (metered, on_data));
         plays_as_known(s.device());

@@ -1168,6 +1168,168 @@ in
     cat log
     mv log $out
   '';
+  # Photos used every day: through the library, taken back, many at once
+  # (tests/window/photos-everyday.mjs)
+  photos-everyday-window = inBrowser "photos-everyday-window" [ ] ''
+    node ${./window}/photos-everyday.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the text read in a photo, taken and used (tests/window/photos-words.mjs)
+  photos-words-window = inBrowser "photos-words-window" [ ] ''
+    node ${./window}/photos-words.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window = inBrowser "previews-window" [ ] ''
+    mkdir -p window web
+    cp ${./window/corner.mjs} window/corner.mjs
+    cp ${./window/previews.mjs} window/previews.mjs
+    cp -r ${./web/preview} web/preview
+    node window/previews.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window = inBrowser "docs-window" [ ] ''
+    node ${./window}/docs.mjs ${../app/web} ${../docs/guide} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # a tooltip in a real Chromium: only of what is cut off, never the system's
+  # own, and in the way of no click (tests/window/tips.mjs)
+  tips-window = inBrowser "tips-window" [ ] ''
+    node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window = inBrowser "widths-window" [ ] ''
+    node ${./window}/widths.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
+    cat log
+    mv log $out
+  '';
+  # the text editor every app has, the whole of it in a real Chromium (its
+  # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
+  editor-window = inBrowser "editor-window" [ ] ''
+    node ${./window}/editor.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
+  '';
+  # what Settings, Devices and the other W9 apps publish to Monty
+  monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
+  # the tests beside the window's scripts (app/web/**/*.test.mjs), all in one:
+  # pageTests, above. Four names of one build, as nixchecks.py lists them
+  git-ui = pageTests;
+  monty-ui = pageTests;
+  monty-window = pageTests;
+  monty-w9-ui = pageTests;
+  # the apps' pages in a real Chromium, filled, empty, refused and not answered
+  # yet: nothing blank, cut off or over anything else (tests/window/states)
+  app-states = inBrowser "app-states" [ ] ''
+    # the script in a message's frame, for Mail's states
+    export MESSAGE_RS=${../app/core/src/message.rs}
+    # two apps side by side, the longest first; each one's words together
+    one() {
+      mkdir "$2"
+      HOME=$PWD/$2 node "$1" ${../app/web} "$chromium" > "$2.log" 2>&1 || touch "$2.failed"
+      echo "== $2, $SECONDS s"
+      cat "$2.log"
+    }
+    export -f one
+    ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
+    failed=$(find . -maxdepth 1 -name '*.failed')
+    if [ -n "$failed" ]; then
+      echo "not as they should be: $failed"
+      exit 1
+    fi
+    cat *.log > $out
+  '';
+  # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
+  monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
+  # what Projects publishes to Monty: manifest, state, index, phrasings
+  projects-monty = pkgs.callPackage ../core/projects/monty/package.nix { runTests = true; };
+  # what Pages publishes to Monty: manifest, state, index, phrasings
+  pages-monty = pkgs.callPackage ../core/pages/monty/package.nix { runTests = true; };
+  # what Passwords, Music, Dictation and the AI app publish to Monty
+  monty-w8 = pkgs.callPackage ../core/monty/w8/package.nix { runTests = true; };
+  # the private networks' rules, names, router and in-app stack
+  network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
+  # the control Worker as Cloudflare runs it: the wasm builds
+  control-worker = pkgs.callPackage ../core/control/worker.nix { };
+  # every installed box's system evaluates, its assertions holding (nothing built)
+  boxes = pkgs.writeText "boxes" (
+    builtins.concatStringsSep "\n" (
+      map (c: builtins.unsafeDiscardStringContext c.config.system.build.toplevel.drvPath) (
+        builtins.attrValues self.nixosConfigurations
+      )
+    )
+  );
+  ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
+  # the runner images' definitions evaluate (building them is each image's own job)
+  ci-images =
+    let
+      toplevel =
+        file:
+        builtins.unsafeDiscardStringContext
+          (import (pkgs.path + "/nixos") {
+            system = pkgs.stdenv.hostPlatform.system;
+            configuration = {
+              imports = [ file ];
+            };
+          }).config.system.build.toplevel.drvPath;
+    in
+    pkgs.writeText "ci-images" ''
+      nixos ${toplevel ../core/ci/guest.nix}
+      commonty ${toplevel ../core/ci/images/commonty.nix}
+      android ${toplevel ../core/ci/images/android.nix}
+      ubuntu ${toplevel ../core/ci/images/ubuntu.nix}
+    '';
+  # People: the page, a name, somebody taken out, and "Same person?"
+  # (tests/window/photos-people.mjs)
+  photos-people-window = inBrowser "photos-people-window" [ ] ''
+    node ${./window}/photos-people.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''

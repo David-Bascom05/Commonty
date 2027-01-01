@@ -42,6 +42,7 @@ pub const COMMANDS: &[&str] = &[
     "org",
     "agent",
     "photos",
+    "open_fit",
     "movies",
     "music",
     "pages",
