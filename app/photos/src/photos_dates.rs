@@ -74,7 +74,17 @@ pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String> {
 pub fn shown(d: &Date) -> Value { json!({ "taken": d.taken, "offset": d.offset, "sure": d.sure as u8, "words": dates::words(d) }) }
 
 fn near(p: &Option<Place>) -> Value {
-    p.as_ref().map_or(Value::Null, |p| json!({ "lat": p.lat, "lon": p.lon, "near": crate::map::near(p.lat, p.lon) }))
+    p.as_ref().map_or(Value::Null, |p| json!({ "lat": p.lat, "lon": p.lon, "near": named(p.lat, p.lon) }))
+}
+
+/// What a place is called: the town it is in or beside, however small, else
+/// the nearest large one.
+pub fn named(lat: f64, lon: f64) -> Option<&'static str> { crate::towns::nearest(lat, lon).map(|t| t.name).or_else(|| crate::map::near(lat, lon)) }
+
+/// The towns that begin with what was typed, for choosing one.
+pub fn towns(typed: &str) -> Value {
+    const MOST: usize = 8;
+    json!(crate::towns::find(typed, MOST).iter().map(|t| json!({ "name": t.name, "of": [t.region, t.country].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "), "lat": t.place.lat, "lon": t.place.lon })).collect::<Vec<_>>())
 }
 
 fn now() -> i64 { commonty_app_device::device::now() as i64 }
