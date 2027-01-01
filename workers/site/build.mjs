@@ -19,14 +19,17 @@ const EDIT = `https://github.com/${REPO}/edit/main/`;
 
 export const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// ---- Markdown: headings, paragraphs, lists, fenced code, a "> " note,
+// ---- Markdown: headings, paragraphs, lists and lists in them, fenced code, a "> " note,
 // **bold**, *em*, `code` and [links](url), the site's own written in full
 // (https://commonty.org/...) so the repository's link check passes them;
 // nothing else is meant to be in it
+// code as text; a workflow's `${{ }}` is not one of our templates' `{{ }}`
+const codeText = (s) => escape(s).replace(/\{\{/g, "&#123;&#123;");
+
 function inline(text) {
   const parts = text.split(/(`[^`]+`)/);
   return parts.map((p) => {
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return `<code>${escape(p.slice(1, -1))}</code>`;
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return `<code>${codeText(p.slice(1, -1))}</code>`;
     return escape(p)
       .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
@@ -40,6 +43,32 @@ export const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-
 const NOTE_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B4510" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
 
 export { frontMatter };
+
+const ITEM = /^(- |\d+\. )/;
+
+// The list that begins at line `i`: its html, its words and the line after it.
+// What is indented under an item is a list of its own or more of its words; a
+// numbered list that goes on after something else keeps its numbers
+function list(lines, i) {
+  const ordered = lines[i][0] !== "-";
+  const first = ordered ? parseInt(lines[i], 10) : 1;
+  const items = [], words = [];
+  while (i < lines.length && ITEM.test(lines[i])) {
+    const said = [lines[i++].replace(ITEM, "")];
+    const under = [];
+    for (; i < lines.length && /^ {2,}\S/.test(lines[i]); i++) {
+      const l = lines[i].trim();
+      if (ITEM.test(l)) under.push(l);
+      else if (under.length) under[under.length - 1] += ` ${l}`;
+      else said.push(l);
+    }
+    const [inner, innerWords] = under.length ? list(under, 0) : ["", ""];
+    items.push(`<li>${inline(said.join(" "))}${inner}</li>`);
+    words.push(...said, ...(innerWords ? [innerWords] : []));
+  }
+  const tag = ordered ? "ol" : "ul";
+  return [`<${tag}${first === 1 ? "" : ` start="${first}"`}>${items.join("")}</${tag}>`, words.join(" "), i];
+}
 
 // html, the h2s for "On this page", the first paragraph's text, and plain text
 export function markdown(src) {
@@ -63,7 +92,7 @@ export function markdown(src) {
       const code = [];
       for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
       if (i >= lines.length) throw new Error("unclosed code block");
-      out.push(`<pre><code>${escape(code.join("\n"))}</code></pre>`);
+      out.push(`<pre><code>${codeText(code.join("\n"))}</code></pre>`);
       text.push(code.join(" "));
       i++;
       continue;
@@ -86,19 +115,28 @@ export function markdown(src) {
       text.push(note.join(" "));
       continue;
     }
-    const li = /^(- |\d+\. )/.exec(line);
-    if (li) {
+    // a table: a header, the line of dashes, and rows of as many cells
+    if (line.startsWith("|") && /^\|( ?-+ ?\|)+$/.test(lines[i + 1] ?? "")) {
       flush();
-      const ordered = li[1] !== "- ";
-      const items = [];
-      for (; i < lines.length && /^(- |\d+\. )/.test(lines[i]); i++) {
-        let item = lines[i].replace(/^(- |\d+\. )/, "");
-        for (; i + 1 < lines.length && /^ {2,}\S/.test(lines[i + 1]); i++) item += " " + lines[i + 1].trim();
-        items.push(item);
+      const cells = (l) => l.trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+      const head = cells(line), rows = [];
+      for (i += 2; i < lines.length && lines[i].startsWith("|"); i++) {
+        const row = cells(lines[i]);
+        if (row.length !== head.length) throw new Error(`a table's row of another length: ${lines[i]}`);
+        rows.push(row);
       }
-      const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}>${items.map((x) => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
-      text.push(items.join(" "));
+      const tr = (tag, row) => `<tr>${row.map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
+      // scrolls by itself in a narrow window: focusable, for the keyboard
+      out.push(`<div class="table" tabindex="0"><table><thead>${tr("th", head)}</thead><tbody>${rows.map((x) => tr("td", x)).join("")}</tbody></table></div>`);
+      text.push([head, ...rows].flat().join(" "));
+      continue;
+    }
+    if (ITEM.test(line)) {
+      flush();
+      const [html, words, next] = list(lines, i);
+      out.push(html);
+      text.push(words);
+      i = next;
       continue;
     }
     if (/^# /.test(line)) throw new Error(`use front matter for the title: ${line}`);

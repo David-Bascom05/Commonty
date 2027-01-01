@@ -56,7 +56,7 @@ impl Bundle {
     /// Make the bundle from pages already read. Order is by page id, so the same input gives the same bytes.
     pub fn from_pages(version: &str, mut pages: Vec<Page>, max_chunk_bytes: usize) -> Result<Bundle, BundleError> {
         pages.sort_by(|a, b| a.id.cmp(&b.id));
-        if let Some(p) = pages.iter().find(|p| p.id == "docs") {
+        if let Some(p) = pages.iter().find(|p| p.id == "docs" || p.id.starts_with("docs/")) {
             return Err(BundleError::ReservedPage(p.id.clone()));
         }
         for w in pages.windows(2) {
