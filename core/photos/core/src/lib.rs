@@ -12,4 +12,5 @@ pub mod mp4;
 pub mod pack;
 pub mod raw;
 pub mod recipe;
+pub mod similar;
 pub mod takeout;

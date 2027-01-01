@@ -10,7 +10,7 @@ pub struct Grey { pub w: usize, pub h: usize, px: Vec<u8> }
 impl Grey {
     /// None where the bytes are not that many
     pub fn new(w: usize, h: usize, px: Vec<u8>) -> Option<Grey> { (w > 0 && h > 0 && px.len() == w.checked_mul(h)?).then_some(Grey { w, h, px }) }
-    fn at(&self, x: usize, y: usize) -> f32 { f32::from(self.px[y * self.w + x]) }
+    pub(crate) fn at(&self, x: usize, y: usize) -> f32 { f32::from(self.px[y * self.w + x]) }
 
     /// Each pixel the mean of those under it; as it is when it is no larger
     pub fn smaller(&self, long: usize) -> Grey {

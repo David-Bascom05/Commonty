@@ -19,8 +19,21 @@ pub enum As {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct With { pub of: [u8; 32], pub part: As }
 
+/// What the person said of a photo's place among the shots of its moment
+/// (similar.rs); nothing where the app is to see for itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stands {
+    /// taken out: in no series
+    pub apart: bool,
+    /// put in the series this one is in
+    pub beside: Option<[u8; 32]>,
+    /// put on top of its series, and when: the last one is
+    pub top: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
+    pub stands: Stands,
     /// the names of those on it
     pub people: Vec<String>,
     /// kept, and out of the timeline
@@ -43,10 +56,19 @@ impl Item {
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
 
+    /// The one alone, nothing copied: every view asks it of every photo
+    pub fn archived(&self) -> bool { self.other.get("archived") == Some(&Value::Bool(true)) }
+
+    pub fn stands(&self) -> Stands {
+        let Some(s) = self.other.get("series") else { return Stands::default() };
+        Stands { apart: s["apart"] == true, beside: s["beside"].as_str().and_then(fingerprint::parse).filter(|i| *i != self.id), top: s["top"].as_i64() }
+    }
+
     pub fn facts(&self) -> Facts {
         Facts {
+            stands: self.stands(),
             people: self.people().map(str::to_string).collect(),
-            archived: self.other.get("archived") == Some(&Value::Bool(true)),
+            archived: self.archived(),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
         }
@@ -56,6 +78,7 @@ impl Item {
         let mut put = |k: &str, v: Option<Value>| match v { Some(v) => { self.other.insert(k.into(), v); } None => { self.other.remove(k); } };
         put("people", (!f.people.is_empty()).then(|| json!(f.people)));
         put("archived", f.archived.then_some(json!(true)));
+        put("series", (f.stands != Stands::default()).then(|| json!({ "apart": f.stands.apart, "beside": f.stands.beside.map(hex::encode), "top": f.stands.top })));
         put("bare", f.bare.then_some(json!(true)));
         put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
     }
@@ -87,7 +110,7 @@ mod tests {
         let mut i = item(1, 5);
         i.other.insert("later".into(), json!([1]));
         assert_eq!(i.facts(), Facts::default());
-        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true };
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, stands: Stands { apart: true, beside: Some([3; 32]), top: Some(7) } };
         i.set_facts(&f);
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
