@@ -31,7 +31,7 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
@@ -86,13 +86,14 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     busy = false;
     if (done) start(false); else draw();
   }
-  function others() {
+  // `less`: our own that are under More too
+  function others(less = []) {
     const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
-    if (!rest.length) return buttons;
+    if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) })), { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -103,8 +104,9 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
+    const narrow = innerWidth <= 720; // no room for them all
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), ...others(), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
   const mark = (t) => {

@@ -20,7 +20,8 @@ const facts = new Map(); // name -> the row
 //   Place 40, File 90;
 // `shows(d, one)`: its text, or an element, from the photo's details as the
 //   device gives them (`{ do: "details" }`). Nothing for no row. `one` is
-//   { id, entry, view, readOnly }: the photo shown, as the grid has it;
+//   { id, entry, view, album, readOnly }: the photo shown, as the grid has
+//   it, and the album it was opened from, if it was from one;
 // `late`: asked for only once the details are on the screen, for what has to
 //   be read from the original; `shows` may then give a promise;
 // `act`: a button after it, { title, about, does(one, d) }: the word on it,
