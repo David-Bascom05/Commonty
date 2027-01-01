@@ -881,7 +881,7 @@ impl Photos {
 
     // an entry is written only while its original is not marked to be
     // freed (and is there): never lean on bytes that may be going
-    fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+    pub(crate) fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
         let there = |name: &str| b.list(name).map(|l| l.iter().any(|(n, _)| n == name));
         if there(&mark(content))? || !there(&kept_name)? {
@@ -1789,7 +1789,8 @@ impl Photos {
 
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
-    // another original than the one it was made with
+    // another original than the one it was made with, but for a copy written
+    // out (copies.rs): that one is stored and not marked when it does
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;

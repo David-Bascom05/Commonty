@@ -145,8 +145,20 @@ pub struct PhotosEdit {
     /// the picture is given back, and nothing saved
     #[serde(default)]
     pub preview: bool,
+    /// where a copy is saved: "library", which it is when not said, or
+    /// "album:<id>", which is in the library too
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// a copy changed again is saved as one more
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub another: bool,
     #[serde(flatten)]
     pub tools: serde_json::Map<String, serde_json::Value>,
+}
+
+impl PhotosEdit {
+    /// The album it is saved into, none for the library alone
+    pub fn album(&self) -> Option<&str> { self.to.as_deref().and_then(|t| t.strip_prefix("album:")) }
 }
 
 /// Every request there is. Nothing else parses
@@ -1471,6 +1483,11 @@ impl Request {
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }
+                match (e.to.as_deref(), e.album()) {
+                    (None | Some("library"), _) => {}
+                    (_, Some(a)) => photo_choice(Some(a), None, None, None)?,
+                    _ => return Err("saved to library, or album:<id>".into()),
+                }
                 Ok(())
             }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
@@ -1824,6 +1841,9 @@ mod tests {
         assert_eq!(serde_json::to_value(&r).unwrap(), sent);
         assert!(r.writes() && r.name() == "photos.edit" && r.service() == Service::Photos);
         assert!(p(json!({ "do": "photos.edit", "id": id })).is_err(), "nothing to do");
+        let to = |to: &str| p(json!({ "do": "photos.edit", "id": id, "to": to, "another": true, "adjust": {} }));
+        assert!(matches!(to(&format!("album:{}", "ab".repeat(16))), Ok(Request::PhotosEdit(e)) if e.another && e.album() == Some(&*"ab".repeat(16)) && e.tools.len() == 1));
+        assert!(to("library").is_ok() && to("album:../x").is_err() && to("everyone").is_err());
         assert!(p(json!({ "do": "photos.edit", "id": "../x", "adjust": {} })).is_err());
         assert!(p(json!({ "do": "photos.edit", "id": id, "was": "x", "adjust": {} })).is_err());
         assert!(Grant::all().edit && !Grant::read_only().edit);

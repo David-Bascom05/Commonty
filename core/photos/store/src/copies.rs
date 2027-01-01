@@ -106,10 +106,18 @@ pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<b
     Ok(true)
 }
 
+/// Every copy whose original is gone, written out: after Trash was emptied,
+/// with the library held by nobody. One that can't be now is done the next time.
+pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize {
+    let orphans = p.read().orphans();
+    orphans.iter().filter(|id| write_out(p, b, id, now).unwrap_or_else(|e| { eprintln!("photos: a copy is not a file of its own yet: {e}"); false })).count()
+}
+
 impl Photos {
     // (the small pictures go first: until the entry is written too, this is
     // found again and done again)
     fn become_own(&mut self, b: &dyn Blobs, was: &Item, new: Ready, now: i64) -> Result<(), String> {
+        Self::original_kept(b, &new.item.content)?;
         for n in [screen_name(&was.id), half_name(&was.id)] { self.let_go(&n); }
         if let Some((g, g2)) = new.grid {
             let month = crate::library::month_of(was);

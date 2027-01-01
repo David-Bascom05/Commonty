@@ -687,6 +687,7 @@ impl PhotosExt for Device {
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
+        crate::photos_saved::alone(self);
     }
 
     /// Files brought into Photos one at a time (photos.md, Import): each
@@ -997,11 +998,22 @@ impl PhotosExt for Device {
                 (i, draft)
             };
             let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
+            // the photo it is a copy of, and the albums it is in: where Save saves
+            if let Some(of) = commonty_photos_core::copies::original_of(&i) { d["of"] = json!(hex::encode(of)); }
+            d["albums"] = json!(p.read().albums_shown(shown).into_iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, name, _)| json!({ "id": k, "name": name })).collect::<Vec<_>>());
             match draft {
                 Ok(draft) => d["draft"] = json!(draft),
                 Err(e) => d["unread"] = json!(e),
             }
             return Ok(d);
+        }
+        if what == "copy" {
+            // what the editor made of it, saved as a new photo beside it
+            let (i, r) = (id(action)?, recipe(&action["recipe"])?.ok_or("there is no edit to save")?);
+            let albums = action["albums"].as_array().into_iter().flatten().map(|a| album_id(&json!({ "album": a }))).collect::<Result<Vec<_>, _>>()?;
+            let said = crate::photos_saved::copy(self, &i, &r, &albums, shown)?;
+            if let Err(e) = photos_draft::saved(&p.read(), &i, Some(&r)) { eprintln!("photos: a saved draft stays: {e}"); }
+            return Ok(said);
         }
         if what == "draft" {
             // the editor's work so far, or none of it left: a save on its way
@@ -1089,6 +1101,7 @@ impl PhotosExt for Device {
         if what == "emptyTrash" {
             let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
             if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
+            crate::photos_saved::alone(self);
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;

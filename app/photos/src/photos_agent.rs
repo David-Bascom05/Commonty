@@ -361,6 +361,10 @@ impl PhotosAgentExt for Device {
             }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;
+                if let Some(a) = e.album() {
+                    write_ok(grant)?;
+                    album_ok(grant, a)?;
+                }
                 let i = id_of(&e.id)?;
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {
@@ -378,11 +382,18 @@ impl PhotosAgentExt for Device {
                         for (k, v) in done { said[k] = v; }
                         return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
                     }
-                    (was, to, done)
+                    (was, to, done, commonty_photos_core::copies::original_of(&item).is_none() || e.another)
                 };
-                let (was, to, done) = made;
+                let (was, to, done, new) = made;
                 // asked before the library is held (others wait on it meanwhile)
                 edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                if new {
+                    // (the question may have stood long: still one it reaches)
+                    if reached(&p.read(), grant, &i).is_none_or(|item| e.was.is_some_and(|n| n != edit_of(&item))) { return Err(changed()); }
+                    let mut said = crate::photos_saved::copy(self, &i, &to, e.album().map(String::from).as_slice(), false)?;
+                    for (k, v) in done { said[k] = v; }
+                    return Ok(Reply::Json(said));
+                }
                 let mut lib = p.write();
                 // the question may have stood long: still one it reaches
                 if reached(&lib, grant, &i).is_none() { return Err("no such photo".into()); }
@@ -390,7 +401,8 @@ impl PhotosAgentExt for Device {
                 let seen = was.unseen(&[]);
                 let before: Vec<_> = was.edits.iter().filter(|r| **r != to).cloned().collect();
                 if lib.edit_over(&b, &i, now, Some(to), was.edits.clone(), &seen, &before)?.is_some() { return Err(changed()); }
-                let mut said = json!({ "edit": lib.get(&i, false).map_or(0, edit_of) });
+                if let Some(a) = e.album() { lib.album(&b, a, |l| l.album_add(a, &[i]))?; }
+                let mut said = json!({ "id": e.id, "edit": lib.get(&i, false).map_or(0, edit_of) });
                 for (k, v) in done { said[k] = v; }
                 Ok(Reply::Json(said))
             }

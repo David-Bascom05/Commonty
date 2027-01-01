@@ -943,7 +943,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools });
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;

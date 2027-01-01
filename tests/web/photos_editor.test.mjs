@@ -45,7 +45,8 @@ globalThis.page = {
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
     if (action?.do === "details") return { width: 400, height: 300 };
-    if (action?.do === "edits") return { edits: null, made: null, ...kept };
+    if (action?.do === "edits") return { edits: null, made: null, of: "first", ...kept }; // a copy, changed again, when not said
+    if (action?.do === "copy") { if (slow) await new Promise((done) => slow.push(done)); if (refuse) throw new Error("no"); return { id: "b", edit: 7 }; }
     if (action?.do === "edit" && slow) await new Promise((done) => slow.push(done));
     if (action?.do === "edit" && refuse) throw new Error("no");
     if (action?.do === "edit" && there) {
@@ -57,7 +58,8 @@ globalThis.page = {
     return {};
   },
   // as app.js: a screen with something not saved is asked first
-  go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); },
+  go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); page.at = params; },
+  menu: (button, items, { onclose }) => { page.choices = items; page.close = onclose; },
   fail(e) { failed.push(e); }, toast(text) { told.push(text); }, ready: async () => {}, screenUrl: (id) => id, noted() {}, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
   deepUrl() {}, forgetMonths() {}, nowIn() {}, hiddenView: () => false, leftHidden() {}, tell() {}, hold() {},
   iconButton: (label, icon, onclick) => el("button", { label, onclick }),
@@ -514,4 +516,58 @@ test("a tab of its own file sets a tool of the edit, a step like any other", asy
   assert.deepEqual(e.edits()[0].recipe.tools, { exposure: { v: 1, amount: 0.5 } });
   photoEdit.leave();
   assert.equal(page.gone, 1);
+});
+
+test("an edit is saved as a copy, into the albums picked alone; a copy is changed itself", async () => {
+  const waited = () => new Promise((done) => setTimeout(done, 5));
+  const copies = () => said.filter((a) => a.do === "copy");
+  kept = { of: undefined };
+  // in no album: Save just saves, and the copy is what is shown after
+  let e = await opened();
+  assert.ok(e.screen.all().find((n) => n.label === "Save as another").hidden);
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns, a.albums]), e.edits(), went, page.at.id, page.at.view], [[["a", 1, []]], [], ["photo"], "b", "timeline"]);
+  // in an album: asked, and closing the question saves nothing
+  kept = { of: undefined, albums: [{ id: "x", name: "Trip" }, { id: "y", name: "Sea" }] };
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual(page.choices.slice(1).map((i) => i.label), ["In all its albums", "In Trip", "In Sea", "Only in my library"]);
+  page.close();
+  await waited();
+  assert.deepEqual([copies(), went, photoEdit.holds()], [[], [], true]);
+  await e.press("Save");
+  page.choices.at(-1).onpick(); page.close();
+  await settled();
+  assert.deepEqual([copies().map((a) => a.albums), went], [[[]], ["photo"]]);
+  // a save that fails keeps what was done, and the photo as it was
+  e = await opened();
+  await e.press("Turn right");
+  refuse = true;
+  await e.press("Save");
+  page.choices[1].onpick();
+  await settled();
+  assert.deepEqual([copies().map((a) => a.albums), went, photoEdit.holds(), failed.length], [[["x", "y"]], [], true, 1]);
+  // what is done while the copy is made is the copy's
+  kept = { of: undefined };
+  e = await opened();
+  await e.press("Turn right");
+  slow = [];
+  e.press("Save");
+  await settled();
+  await e.press("Turn right");
+  const going = slow; slow = null;
+  going.forEach((f) => f());
+  await settled();
+  assert.deepEqual([went, photoEdit.holds()], [[], true]);
+  assert.deepEqual(said.filter((a) => a.do === "draft").slice(-2).map((a) => [a.id, a.recipe?.turns ?? null]), [["a", null], ["b", 2]]);
+  await e.press("Save");
+  assert.deepEqual([e.edits().map((a) => [a.id, a.recipe.turns, a.over.turns]), copies().length], [[["b", 2, 1]], 1]);
+  // one more of a copy, which stays as it was saved
+  kept = { edits: { turns: 1 } };
+  e = await opened();
+  await e.press("Save as another");
+  assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns]), e.edits(), page.at.id], [[["a", 1]], [], "b"]);
+  kept = null;
 });
