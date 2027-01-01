@@ -18,6 +18,7 @@ use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
 use crate::photos_search;
+use crate::photos_undo;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -1072,12 +1073,14 @@ impl PhotosExt for Device {
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
+        let on = action["on"].as_bool().unwrap_or(true);
+        // what only takes back what was just done here needs no open Hidden
+        let shown = shown || id(action).is_ok_and(|i| photos_undo::may(self, what, on, &[i]));
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
             "favourite" | "hide" | "trash" | "restore" | "caption" => {
                 let i = id(action)?;
-                let on = action["on"].as_bool().unwrap_or(true);
                 let now = commonty_app_device::device::now() as i64;
                 let caption = action["text"].as_str().map(str::to_string);
                 lib.change(&b, &i, now, |l| match what {
@@ -1087,6 +1090,7 @@ impl PhotosExt for Device {
                     "restore" => l.restore(&i),
                     _ => l.caption(&i, caption),
                 })?;
+                if matches!(what, "hide" | "trash" | "restore") { photos_undo::did(self, what, on, &[i]); }
                 // in place first, so that a pass making glances meanwhile keeps none of it
                 drop(lib);
                 // (it is hidden all the same: the next pass drops it)

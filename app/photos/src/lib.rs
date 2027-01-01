@@ -40,6 +40,7 @@ pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
 pub mod photos_zoom;
