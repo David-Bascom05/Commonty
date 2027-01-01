@@ -17,6 +17,7 @@ export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
+import { withDoubted, photoDates } from "./doubted.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
@@ -456,12 +457,13 @@ export function side(at) {
   const nav = el("c-sidenav", { className: "ph-nav", dataset: { monty: "photos.nav" } });
   // a family's or an organisation's space has its library and its albums;
   // the rest is the person's own
-  nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
   nav.active = at;
+  if (inOrg()) nav.tabs = VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)); else withDoubted(nav, VIEWS);
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
     if (v === "map") return go("photoMap");
+    if (v === "dates") return go("photoDates");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
@@ -1274,4 +1276,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap, photoDates };
