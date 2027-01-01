@@ -29,12 +29,40 @@ pub(crate) trait Ready {
     /// An item of the Internet Archive as it last said its files (and when), and its pictures: also of the sitting
     fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)>;
     fn keep_files(&self, id: &str, l: ArchiveFiles);
+    /// A feed as it was last read, and a server's album as it last said it: of the sitting, for `KEEP_FOR`
+    fn show(&self, url: &str) -> Option<Arc<Show>>;
+    fn keep_show(&self, url: &str, s: Arc<Show>);
+    fn album(&self, key: &str) -> Option<ServerAlbum>;
+    fn keep_album(&self, key: &str, a: ServerAlbum);
+    /// Whose turn it is to open the file `id`: a press while it is being opened ahead waits for that, and opens no second
+    fn turn(&self, id: &str) -> Arc<std::sync::Mutex<()>>;
     fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>>;
     fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>);
 }
 
 /// An Archive item and its audio files
 pub(crate) type ArchiveFiles = (commonty_music_core::archive::Item, Vec<commonty_music_core::archive::File>);
+
+/// An album of another server and its songs
+pub(crate) type ServerAlbum = Arc<(commonty_music_subsonic::client::Album, Vec<commonty_music_subsonic::client::Song>)>;
+
+/// How long what a page showed is what a press on it goes by, and its source is not asked again.
+pub(crate) const KEEP_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// Answers kept for `KEEP_FOR`, some of them.
+pub(crate) struct Lately<T>(HashMap<String, (std::time::Instant, T)>);
+impl<T> Default for Lately<T> { fn default() -> Self { Lately(HashMap::new()) } }
+impl<T: Clone> Lately<T> {
+    pub(crate) fn get(&self, key: &str) -> Option<T> { self.0.get(key).filter(|(at, _)| at.elapsed() < KEEP_FOR).map(|(_, x)| x.clone()) }
+    pub(crate) fn put(&mut self, key: &str, x: T) { if self.0.len() >= 64 { self.0.clear(); } self.0.insert(key.into(), (std::time::Instant::now(), x)); }
+}
+#[derive(Default)]
+struct Told(Lately<Arc<Show>>, Lately<ServerAlbum>, Lately<Turn>);
+type Turn = Arc<std::sync::Mutex<()>>;
+impl Told { fn turn(&mut self, id: &str) -> Turn { self.2.get(id).unwrap_or_else(|| { let t = Turn::default(); self.2.put(id, t.clone()); t }) } }
+impl commonty_app_device::sitting::OfSitting for Told {
+    const APP: &'static str = "music";
+}
 
 /// What is ready of one: its look and its stream
 pub(crate) type Pair = (Arc<Playing>, Arc<Remote>);
@@ -72,6 +100,11 @@ impl Ready for commonty_app_device::sitting::Sitting {
     fn keep_files(&self, id: &str, l: ArchiveFiles) {
         self.memory(|r: &mut Readied| { if r.1.len() >= 64 { r.1.clear(); } r.1.insert(id.to_string(), (std::time::Instant::now(), l)); });
     }
+    fn show(&self, url: &str) -> Option<Arc<Show>> { self.memory(|t: &mut Told| t.0.get(url)).flatten() }
+    fn keep_show(&self, url: &str, s: Arc<Show>) { self.memory(|t: &mut Told| t.0.put(url, s)); }
+    fn album(&self, key: &str) -> Option<ServerAlbum> { self.memory(|t: &mut Told| t.1.get(key)).flatten() }
+    fn keep_album(&self, key: &str, a: ServerAlbum) { self.memory(|t: &mut Told| t.1.put(key, a)); }
+    fn turn(&self, id: &str) -> Turn { self.memory(|t: &mut Told| t.turn(id)).unwrap_or_default() }
     fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.memory(|r: &mut Readied| r.2.get(name).cloned()).flatten() }
     fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>) {
         self.memory(|r: &mut Readied| { if r.2.len() >= 300 || r.2.values().map(|p| p.len()).sum::<usize>() + bytes.len() > PICTURES { r.2.clear(); } r.2.insert(name.to_string(), bytes); });
@@ -155,6 +188,15 @@ pub(crate) fn read(feeds: &dyn Feeds, url: &str) -> Result<Show, String> {
     podcast::read_feed(&feeds.text(url)?)
 }
 
+/// The same, kept for what is pressed on the page that shows it.
+pub(crate) fn read_anew(feeds: &dyn Feeds, hold: &dyn Ready, url: &str) -> Result<Arc<Show>, String> {
+    let s = Arc::new(read(feeds, url)?);
+    hold.keep_show(url, s.clone());
+    Ok(s)
+}
+/// The feed as it was read a while ago, else read now.
+pub(crate) fn lately(feeds: &dyn Feeds, hold: &dyn Ready, url: &str) -> Result<Arc<Show>, String> { hold.show(url).map_or_else(|| read_anew(feeds, hold, url), Ok) }
+
 /// The most a podcast's picture may be: they are made for a shop's window
 const MOST_PICTURE: u64 = 4 << 20;
 
@@ -164,7 +206,7 @@ const MOST_PICTURE: u64 = 4 << 20;
 pub(crate) fn cover(feeds: &dyn Feeds, hold: &dyn Ready, feed: &str, image: Option<&str>) -> Result<String, String> {
     let name = format!("pc-{}", id_of(feed, "cover"));
     if hold.picture(&name).is_some() { return Ok(name); }
-    let url = match image { Some(u) => u.to_string(), None => read(feeds, feed)?.image.ok_or("it has no picture")? };
+    let url = match image { Some(u) => u.to_string(), None => lately(feeds, hold, feed)?.image.clone().ok_or("it has no picture")? };
     let bytes = feeds.picture(&url, MOST_PICTURE)?;
     if !crate::music_archive::is_picture(&bytes) { return Err("that is not a picture".into()); }
     hold.keep_picture(&name, Arc::new(bytes));
@@ -175,14 +217,27 @@ pub(crate) fn cover(feeds: &dyn Feeds, hold: &dyn Ready, feed: &str, image: Opti
 /// if it does not do ranges), and registered under the id the queue holds.
 pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let e = show.episodes.iter().find(|e| e.id == episode).ok_or("no such episode")?;
-    let remote = Arc::new(open(&e.audio).map_err(|x| x.to_string())?);
     let id = id_of(feed, episode);
+    let turn = ready.turn(&id);
+    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
+    // opened ahead, or played before: nothing is asked again
+    if let Some((_, remote)) = ready.get(&id) { return Ok((TrackRef::new(SPACE, &id), remote)); }
+    let remote = Arc::new(open(&e.audio).map_err(|x| x.to_string())?);
     // the opened source is the one the queue's item reads
     ready.put(&id, Arc::new(Playing {
         feed: feed.into(), episode: episode.into(), key: String::new(), art: show.image.as_ref().map(|_| format!("pc:{feed}")), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(), record: None,
     }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
 }
+
+/// An episode made ready before it is pressed: opened, and its first seconds fetched.
+pub(crate) fn warm(feeds: &dyn Feeds, feed: &str, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn Ready) -> Result<(), String> {
+    let (_, remote) = prepare(feed, &*lately(feeds, ready, feed)?, episode, open, ready)?;
+    remote.prefetch(WARM_BYTES);
+    Ok(())
+}
+/// What is fetched ahead of a file that was opened: enough for the player's first seconds.
+pub(crate) const WARM_BYTES: u64 = 2 * crate::music_remote::BLOCK;
 
 /// The id a stream made ready under `key` has.
 pub(crate) fn stream_id(key: &str) -> String { id_of("server", key) }
@@ -245,8 +300,13 @@ pub(crate) mod tests {
 
     struct Table(BTreeMap<&'static str, String>);
     #[derive(Default)]
-    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>, std::sync::Mutex<HashMap<String, (std::time::Instant, ArchiveFiles)>>, std::sync::Mutex<HashMap<String, Arc<Vec<u8>>>>);
+    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>, std::sync::Mutex<HashMap<String, (std::time::Instant, ArchiveFiles)>>, std::sync::Mutex<HashMap<String, Arc<Vec<u8>>>>, std::sync::Mutex<Told>);
     impl Ready for Kept {
+        fn show(&self, url: &str) -> Option<Arc<Show>> { self.3.lock().unwrap().0.get(url) }
+        fn keep_show(&self, url: &str, s: Arc<Show>) { self.3.lock().unwrap().0.put(url, s); }
+        fn album(&self, key: &str) -> Option<ServerAlbum> { self.3.lock().unwrap().1.get(key) }
+        fn keep_album(&self, key: &str, a: ServerAlbum) { self.3.lock().unwrap().1.put(key, a); }
+        fn turn(&self, id: &str) -> Turn { self.3.lock().unwrap().turn(id) }
         fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
         fn get(&self, id: &str) -> Option<Pair> { self.0.lock().unwrap().get(id).cloned() }
         fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.1.lock().unwrap().get(id).cloned() }
@@ -292,6 +352,26 @@ pub(crate) mod tests {
         assert_ne!(id_of("https://f.test/a.xml", "g2"), id_of("https://f.test/b.xml", "g2"));
         assert!(read(&feeds, "https://f.test/missing.xml").is_err());
         assert!(read(&Table([("x", "<html/>".into())].into()), "x").is_err());
+    }
+
+    // a press on an episode the page shows asks nothing for the feed; one while its file is being opened
+    // ahead waits for that, and nothing is opened twice
+    #[test]
+    fn a_feed_shown_is_not_read_again_and_an_episode_is_opened_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Once(AtomicUsize);
+        impl Feeds for Once { fn text(&self, _: &str) -> Result<String, String> { self.0.fetch_add(1, Ordering::SeqCst); Ok(FEED.into()) } }
+        let (feeds, kept, opened) = (Once(AtomicUsize::new(0)), Kept::default(), AtomicUsize::new(0));
+        let (url, _) = crate::music_remote::tests::serve(crate::music_remote::tests::data(200_000), true);
+        let open = |_: &str| { opened.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(100)); Remote::open_with(&url, true) };
+        read_anew(&feeds, &kept, "https://f.test/a.xml").unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| warm(&feeds, "https://f.test/a.xml", "g1", &open, &kept).unwrap());
+            std::thread::sleep(Duration::from_millis(30));
+            let show = lately(&feeds, &kept, "https://f.test/a.xml").unwrap();
+            prepare("https://f.test/a.xml", &show, "g1", &open, &kept).unwrap();
+        });
+        assert_eq!((feeds.0.load(Ordering::SeqCst), opened.load(Ordering::SeqCst)), (1, 1));
     }
 
     #[test]

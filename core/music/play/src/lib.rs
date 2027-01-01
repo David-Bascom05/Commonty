@@ -5,6 +5,7 @@
 //! nothing plaintext is written to disk.
 pub mod decode;
 pub mod encode;
+mod flac;
 pub mod gain;
 pub mod ogg;
 pub mod output;

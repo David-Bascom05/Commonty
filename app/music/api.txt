@@ -113,7 +113,11 @@ crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
 crate::music_podcast: impl Readied
 crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
+crate::music_podcast: impl Told
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
+crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Told
+crate::music_podcast: impl<T: Clone> Lately<T>
+crate::music_podcast: impl<T> Default for Lately<T>
 crate::music_remote: impl Drop for Feeding
 crate::music_remote: impl Drop for OnItsWay
 crate::music_remote: impl Feeding
@@ -131,4 +135,5 @@ crate::music_server: impl Handle
 crate::music_server: impl Library for Handle
 crate::music_server: impl Reach for DeviceReach
 crate::music_servers: impl Ask for Web
+crate::music_servers: impl commonty_app_device::sitting::OfSitting for Lines
 crate::prelude: pub use crate::music::MusicExt

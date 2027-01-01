@@ -370,3 +370,57 @@ test("a record whose source did not answer is asked for again by the page itself
   await settled();
   assert.equal(gone.due.length, 0, "what is gone is not asked for again");
 });
+
+test("the large play button pauses what plays from its page, goes on with it, and starts it anew once it has ended", () => {
+  const page = node("div"), did = [];
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const m = new Function("el", "icon", "page", "did", `let status = null, starting = 0; const CSS = { escape: String }, toggle = () => { did.push("toggle"); };
+    ${line("const ofList =")}
+    ${line("const goesOn =")}
+    ${cut("function bigPlay(")}
+    ${text.slice(text.indexOf("const nowId ="), text.indexOf("function markNow("))}
+    return { bigPlay, ofList, set: (s) => { status = s; } };`)(el, (name) => el("span", { name }), page, did);
+  const to = { kind: "album", id: "a1" };
+  const b = m.bigPlay(m.ofList(["s1", "s2"], to), () => did.push("start"));
+  const at = (s) => { m.set(s); b.__mark(); did.length = 0; b.onclick(); return [b.ariaLabel, b.className.includes("playing"), did.join()]; };
+  const s = { track: "s1", ms: 900, playing: true, at: 0, order: [0, 1], from: { name: "Night Ferry", to } };
+  assert.deepEqual(at(null), ["Play", false, "start"]);
+  assert.deepEqual(at(s), ["Pause", true, "toggle"]);
+  assert.deepEqual(at({ ...s, playing: false }), ["Play", false, "toggle"]);
+  assert.deepEqual(at({ ...s, track: "s9" }), ["Play", false, "start"], "another song");
+  assert.deepEqual(at({ ...s, from: { name: "Sunday", to: { kind: "playlist", id: "p1" } } }), ["Play", false, "start"], "the same song, from a playlist");
+  assert.deepEqual(at({ ...s, from: null }), ["Pause", true, "toggle"], "nobody knows from where");
+  assert.deepEqual(at({ ...s, track: "s2", at: 1, ms: 0, playing: false }), ["Play", false, "start"], "played to its end");
+});
+
+// a podcast's heart: on at the press, before anything answered; refused, it goes back and says why
+test("a podcast is followed at the press, and the heart goes back when it is refused", async () => {
+  const asked = [], said = [];
+  let refuse = false, drawn = 0;
+  const ask = (a) => { asked.push(a.do); return a.do !== "podcasts" && refuse ? Promise.reject("no room") : Promise.resolve({ feeds: [] }); };
+  const heart = new Function("ask", "fail", "side", `let podcasts = [], lib = {}; const page = { isConnected: true }, whole = (l) => l, drawSide = side;
+    const sym = (label, icon, c, off, onclick, pressed) => ({ pressed, press: onclick });
+    ${cut("function followButton(")}
+    return followButton({ feed: "f", followed: false });`)(ask, (e) => said.push(e), () => { drawn++; });
+  heart.press();
+  assert.equal(heart.pressed, true, "at the press");
+  await settled();
+  assert.deepEqual([asked, drawn], [["podcastFollow", "podcasts"], 1]);
+  refuse = true;
+  heart.press();
+  assert.equal(heart.pressed, false);
+  await settled();
+  assert.deepEqual([heart.pressed, said], [true, ["no room"]]);
+});
+
+// where the names in the player lead, for what streams from a server or the Archive
+test("the player leads to a server's album and maker, and to an item of the Archive", () => {
+  const names = new Function(`const servers = [{ id: "v1" }]; ${cut("function names(")} return names;`)();
+  const album = { name: "Low Water", to: { kind: "serveralbum", id: "v1", album: "a" } };
+  assert.deepEqual(names({ podcast: { key: "v1\n2", show: "The Estuary" }, from: album }), { of: album, by: { name: "The Estuary", to: { kind: "server", id: "v1", query: "The Estuary" } } });
+  // the server was removed meanwhile: its maker leads nowhere
+  assert.equal(names({ podcast: { key: "v9\n2", show: "The Estuary" }, from: null }).by, null);
+  const item = { name: "Old reel", to: { kind: "archiveitem", id: "i1" } };
+  assert.deepEqual(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Radio" }, from: item }), { of: item, by: { name: "Radio", to: { kind: "archive", words: "Radio" } } });
+  assert.equal(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Old reel" }, from: item }).by, null, "an item without a maker is not named twice");
+});

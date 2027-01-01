@@ -612,12 +612,26 @@ function ahead(f) {
   let timer = 0;
   return { onpointerenter: () => { timer = setTimeout(f, 120); }, onpointerleave: () => clearTimeout(timer), onpointerdown: f };
 }
+// Whether a press on what plays goes on with it or pauses it. A queue that has played to its end stands
+// at its last song's start: what is pressed then begins anew
+const goesOn = (is) => Boolean(is?.()) && (starting > 0 || status.playing || status.ms > 0 || status.at < (status.order?.length ?? 0) - 1);
+// the large play button of a page: on what plays (`is`) it is a pause button while it sounds
+function bigPlay(is, onplay, disabled = false) {
+  const b = el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled, onclick: () => (goesOn(is) ? toggle() : onplay()) }, icon("play"), icon("pause"));
+  b.__mark = () => {
+    const sounding = Boolean(status?.playing && is());
+    b.classList.toggle("playing", sounding);
+    const label = sounding ? "Pause" : "Play";
+    if (b.ariaLabel !== label) b.ariaLabel = label;
+  };
+  return b;
+}
 // `item.is`: whether what plays is this. Its button is then a pause button while it sounds, and goes
 // on with it when it does not; a card whose press plays it does the same
 function tile(item, onclick, round, onplay, soon) {
   const inside = [cover(item.name, item.art, round ? "round" : ""), el("b", { text: item.name }), el("small", { text: item.sub })];
   if (!onplay) return el("button", { type: "button", className: "mu-card", onclick }, ...inside);
-  const press = () => (item.is?.() ? toggle() : onplay());
+  const press = () => (goesOn(item.is) ? toggle() : onplay());
   const n = el("div", { className: "mu-card plays", ...(soon ? ahead(soon) : {}) }, el("button", { type: "button", className: "mu-open", onclick: onclick === onplay ? press : onclick }, ...inside),
     el("button", { type: "button", className: "mu-go", dataset: { label: item.name }, ariaLabel: `Play ${item.name}`, onclick: press, onfocus: soon ?? null }, icon("play"), icon("pause")));
   n.__is = item.is;
@@ -628,9 +642,11 @@ function tile(item, onclick, round, onplay, soon) {
 const card = (key, item, onclick, round, onplay, more, soon) => ({ name: key, of: [item.name, item.sub, item.art, more], draw: () => tile(item, onclick, round, onplay, soon) });
 // whether what plays is one of these songs, or of this record
 const among = (ids) => () => ids.includes(nowId());
+// whether what plays is of this list: a song of it, unless it was started from another list that has it too
+const ofList = (ids, to) => () => { const f = status?.from?.to; return ids.includes(nowId()) && (!f || f.kind === to.kind && f.id === to.id); };
 const ofRecord = (r) => () => { const p = status?.podcast?.record; return p?.source === r.source && p.id === r.id; };
 // a card that is a list of the person's own: it opens at a press, and plays from its button
-const listCard = (key, item, ids, to, round) => ({ ...card(key, { ...item, is: among(ids) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids),
+const listCard = (key, item, ids, to, round) => ({ ...card(key, { ...item, is: ofList(ids, to) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids),
   again: (n) => { n.__more = ids.length ? (b) => menu(b, queueing({ tracks: ids }, item.name)) : null; } });
 
 function shelf(title, cards, more) {
@@ -696,7 +712,7 @@ function homeParts(l, played, now) {
     // nothing of one's own and no row either: the songs of this computer are what there is
     !l.songs.length && !rows.length && !asking && !l.pending && { name: "start", of: lookups, draw: startCard },
     quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
-    shelfPart("Keep listening", listen) || coming("listen", false),
+    shelfPart("Mixes and radio", listen) || coming("listen", false),
     shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
     shelfPart("Played lately", played.slice(0, 20).map(recordCard)),
     shelfPart("Saved", l.saved.slice(0, 20).map(recordCard)),
@@ -754,16 +770,13 @@ const recordTile = (r) => { const n = tile({ name: r.title, sub: r.by, art: r.ar
 const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
 function warmRecord(r, song) {
-  const key = `${r.source}\n${r.id}\n${song?.id ?? ""}`;
-  if (warmed.has(key)) return;
-  warmed.add(key);
-  ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
+  warmOnce(`${r.source}\n${r.id}\n${song?.id ?? ""}`, { do: "catalogueWarm", source: r.source, id: r.id, song: song?.id });
 }
 // the songs after the one that plays, for a press on Next: once it sounds, whose start comes
 // first, and again when others follow
 let nextAsked = "";
 function warmNext(s) {
-  if (!s?.playing || !s.ms || !s.podcast?.record) return;
+  if (!s?.playing || !s.ms || !s.podcast) return;
   const follow = s.order.slice(s.at + 1, s.at + 4).map((i) => s.queue[i]).join("\n");
   if (!follow || nextAsked === follow) return;
   nextAsked = follow;
@@ -787,7 +800,7 @@ function radioOwn(id) {
 function radioOf(id) { const s = songs().get(id); if (s?.record) radioRecord(s.record, { id: s.song, title: s.title, by: s.artist, seconds: s.ms ? s.ms / 1000 : null }); else radioOwn(id); }
 const oneOf = (list) => list[Math.floor(Math.random() * list.length)];
 function playMix() { startStream({ title: "Your mix", show: "", feed: "", episode: "", key: "", art: null }, { do: "radio" }, { name: "Your mix", to: { kind: "home" } }); }
-const radioButton = (onclick) => el("button", { type: "button", className: "mu-btn", text: "Radio", onclick }); // beside Save, and of its look
+const radioButton = (onclick) => round("Start radio", "radio", onclick);
 
 // saved or no longer: on the page at once, then kept; refused, taken back
 function save(r, on) {
@@ -798,9 +811,8 @@ function save(r, on) {
 }
 const isSaved = (r) => whole(lib).saved.some((x) => x.source === r.source && x.id === r.id);
 function saveButton(r) {
-  const b = el("button", { type: "button", className: "mu-btn", onclick: () => { save(r, !isSaved(r)).then(say); say(); } }); // c-button has no on and off, and loses the focus when its words change
-  const say = () => { const on = isSaved(r); if (b.ariaPressed === String(on)) return; b.textContent = on ? "Saved" : "Save"; b.ariaPressed = String(on); };
-  say();
+  const b = sym("Save", "heart", "mu-save", false, () => { save(r, !isSaved(r)).then(say); say(); }, isSaved(r));
+  const say = () => { const on = isSaved(r); if (b.pressed !== on) b.pressed = on; };
   b.__say = say;
   return b;
 }
@@ -848,7 +860,7 @@ function recordView() {
         head.style.setProperty("--h", hue(r.title));
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
-      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r), radioButton(() => radioRecord(r)),
+      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, bigPlay(ofRecord(r), () => playRecord(r)), saveButton(r), radioButton(() => radioRecord(r)),
         round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); }),
         round(`More for ${r.title}`, "more", (e) => menu(e.currentTarget, queueing({ source, id }, r.title)))) },
       songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x), more: (b) => songMenu(b, r, x) }))),
@@ -856,7 +868,7 @@ function recordView() {
       { name: "more", draw: () => more }]);
     markNow();
   };
-  body.__again = () => body.querySelector(".mu-actions .mu-btn")?.__say();
+  body.__again = () => body.querySelector(".mu-save")?.__say();
   if (view.found) draw(view.found, null);
   kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); if (a.songs?.length) warmRecord(a.found, a.songs[0]); return true; },
     (e) => body.append(says(el("p", { className: "mu-empty" }), e)));
@@ -884,9 +896,9 @@ const titleCell = (title, sub, pic) => el("td", {}, el("div", { className: "mu-r
 // songs in a table: { key, title, sub, art, ms, play, more }. A row stays while its song does; what it
 // does and its number are the newest given
 const tablePart = (rows) => ({ name: "table", draw: () => table(rows), again: (n) => fillRows(n, rows) });
-function table(rows) {
+function table(rows, what = "Title") {
   return fillRows(el("table", { className: "mu-table" },
-    el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
+    el("thead", {}, el("tr", {}, el("th", { text: what === "Title" ? "#" : "" }), el("th", { text: what }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
 }
 function fillRows(t, rows) {
   t.__rows = rows;
@@ -896,21 +908,21 @@ function fillRows(t, rows) {
   const rest = (name, n) => long && { name, draw: () => el("tr", { className: "mu-rest", ariaHidden: "true" }, el("td", { colSpan: 3 })), again: (r) => { r.firstChild.style.height = `${n * (t.__high ?? ROW)}px`; } };
   if (long) t.ariaRowCount = String(rows.length + 1); else t.removeAttribute("aria-rowcount");
   const body = fill(t.tBodies[0], [rest("above", from), ...rows.slice(from, to).map((s, i) => {
-    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
+    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, s.sign, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
       const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
-        titleCell(s.title, s.sub || "Unknown artist", cover(s.title, s.art)),
+        titleCell(s.title, s.sub || (s.sign === undefined ? "Unknown artist" : ""), cover(s.of ?? s.title, s.art)),
         el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
           s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
       return tr;
     } };
   }), rest("below", rows.length - to)]);
   rows.slice(from, to).forEach((s, i) => {
-    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1;
+    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1, sign = s.sign ?? String(n); // an episode has none, or that it was heard
     tr.__song = s;
     if (long) tr.ariaRowIndex = String(n + 1); else tr.removeAttribute("aria-rowindex");
-    if (num.textContent !== String(n)) num.textContent = String(n);
+    if (num.textContent !== sign) num.textContent = sign;
   });
   return t;
 }
@@ -966,54 +978,71 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
     { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
       const n = el("div", { className: "mu-actions" },
-        el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
+        bigPlay(() => ofList(n.__here.here, to)(), () => play(n.__here.here, 0, here_()), !rows.length),
+        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null,
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
-        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
-        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null);
+        !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null);
       return n;
     }, again: press },
     tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
     !rows.length && { name: "none", draw: () => el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." }) }];
 }
 
+// the head of a page of the web's: a podcast, an item of the Archive, an album or a server
+function webHead(kind, title, art_, by) {
+  const head = el("div", { className: "mu-hero" }, art_ === undefined ? null : cover(title, art_), el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), by ? el("span", { className: "by" }, ...by) : null));
+  head.style.setProperty("--h", hue(title));
+  return head;
+}
+
 // a podcast: its episodes newest first, where the person got to, Play from there
 function podcastView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Opening the feed…" }));
+  const mine = view;
   ask({ do: "podcastShow", url: view.id }).then((s) => {
-    if (view.kind !== "podcast" || view.id !== s.feed) return;
+    if (view !== mine || !page?.isConnected) return;
     const art_ = s.image ? `pc:${s.feed}` : null;
     if (s.image) images.set(art_, s.image);
-    const head = el("div", { className: "mu-hero" }, cover(s.title, art_), el("div", {}, el("span", { className: "kind", text: "Podcast" }), el("h1", { text: s.title }),
-      el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
-    head.style.setProperty("--h", hue(s.title));
-    const playing = status?.podcast?.episode;
-    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s, e), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s, e); } },
-      numCell(e.done ? "✓" : "", e.title, () => playEpisode(s, e)),
-      titleCell(e.title, [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "), cover(s.title, art_)),
-      el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
-    body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
-        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail) })),
-      el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
+    const soon = (e) => warmOnce(`${s.feed}\n${e.id}`, { do: "podcastWarm", url: s.feed, episode: e.id });
+    body.replaceChildren(webHead("Podcast", s.title, art_, [el("b", { text: s.author || "" }), `${s.author ? " · " : ""}${plural(s.episodes.length, "episode")}`]),
+      el("div", { className: "mu-actions" }, followButton(s)),
+      table(s.episodes.map((e) => ({ key: e.id, title: e.title, of: s.title, art: art_, ms: e.seconds ? e.seconds * 1000 : null, sign: e.done ? "✓" : "",
+        sub: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "),
+        play: () => playEpisode(s, e), soon: () => soon(e) })), "Episode"));
+    if (s.episodes.length) soon(s.episodes[0]); // as a record's first song
+    markNow();
+  }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)); });
   return body;
+}
+// followed or no longer: on the page at the press, then kept; refused, taken back. One after the other
+function followButton(s) {
+  let on = Boolean(s.followed), going = Promise.resolve();
+  const say = (to) => { on = to; b.pressed = on; };
+  const b = sym("Follow", "heart", "mu-save", false, () => {
+    const to = !on;
+    say(to);
+    going = going.then(() => ask({ do: to ? "podcastFollow" : "podcastUnfollow", url: s.feed })).then(() => ask({ do: "podcasts" }))
+      .then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, (e) => { say(!to); fail(e); });
+  }, on);
+  return b;
 }
 
 // the Internet Archive's audio: searched by the words typed (only those are sent), played from the Archive
 function archiveView() {
   const list = el("div", { className: "mu-cards" }, el("p", { className: "mu-empty", text: "Search the Archive's free audio: live recordings, old records, spoken word." }));
   const find = el("input", { type: "search", className: "mu-name", placeholder: "Search the Internet Archive", ariaLabel: "Search the Internet Archive",
-    onkeydown: (k) => {
-      if (k.key !== "Enter" || !find.value.trim()) return;
+    onkeydown: (k) => { if (k.key === "Enter") look(); } });
+  const look = () => {
+      if (!find.value.trim()) return;
       list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
       ask({ do: "archiveSearch", words: find.value }).then((r) => {
         list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: `ia-${i.id}` }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
       }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
-    } });
-  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Free catalogue" }), el("h1", { text: "Internet Archive" })));
-  head.style.setProperty("--h", hue("Internet Archive"));
-  const body = el("div", { className: "mu-podcast" }, head, find, list);
+  };
+  const body = el("div", { className: "mu-podcast" }, webHead("Free catalogue", "Internet Archive"), find, list);
+  // from the player: what else is there of the maker of what plays
+  if (view.words) { find.value = view.words; look(); }
   setTimeout(() => find.focus());
   return body;
 }
@@ -1023,20 +1052,21 @@ let itemFiles = null;
 const warmed = new Set();
 const archiveKey = (id, name) => `archive\n${id}\n${name}`;
 // asked ahead: the file opened and its first seconds fetched, so the press has nothing to wait for
-function warm(id, name) {
-  const key = archiveKey(id, name);
+function warmOnce(key, action) {
   if (warmed.has(key)) return;
   warmed.add(key);
-  ask({ do: "archiveWarm", id, file: name }).catch(() => warmed.delete(key));
+  ask(action).catch(() => warmed.delete(key)); // the press asks for it then
 }
+const warm = (id, name) => warmOnce(archiveKey(id, name), { do: "archiveWarm", id, file: name });
 function playArchive(item, f) {
   startStream({ title: f.title, show: item.creator || item.title, feed: "", episode: "", key: archiveKey(item.id, f.name), art: `ia-${item.id}`, seconds: f.seconds },
     { do: "archivePlay", id: item.id, file: f.name }, { name: item.title, to: { kind: "archiveitem", id: item.id } });
-  // the next file is asked ahead while this one plays
+  // the next file is asked ahead while this one plays: an item whose files are not all in the queue
   const at = itemFiles?.files.findIndex((x) => x.name === f.name) ?? -1;
   if (at >= 0 && itemFiles.files[at + 1]) warm(item.id, itemFiles.files[at + 1].name);
 }
-// a file of the Archive that has ended goes on to the next one of its item
+// a file of the Archive that has ended goes on to the next one of its item, where the queue does not
+// have them all (an item that does not say how long its files are)
 function followOn(was, now) {
   const key = was?.podcast?.key;
   if (!key?.startsWith("archive\n") || !was.playing || now?.playing || !was.length || was.ms < was.length - 2500 || !itemFiles) return;
@@ -1059,66 +1089,68 @@ function archiveItemView() {
     if (view.kind !== "archiveitem" || view.id !== r.item.id) return;
     itemFiles = r;
     const art_ = `ia-${r.item.id}`;
-    const head = el("div", { className: "mu-hero" }, cover(r.item.title, art_), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
-    head.style.setProperty("--h", hue(r.item.title));
-    const rows = r.files.map((f) => {
-      const press = () => playArchive(r.item, f);
-      let timer = 0;
-      return el("tr", { tabIndex: 0, dataset: { id: archiveKey(r.item.id, f.name) }, onclick: press, onkeydown: (k) => { if (k.key === "Enter") press(); },
-        onpointerenter: () => { timer = setTimeout(() => warm(r.item.id, f.name), 120); }, onpointerleave: () => clearTimeout(timer), onfocus: () => warm(r.item.id, f.name) },
-        numCell(f.track ?? "", f.title, press),
-        titleCell(f.title, f.format, cover(r.item.title, art_, "small")),
-        el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" }));
-    });
-    body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
-      : el("p", { className: "mu-empty", text: "This item has no audio files we can play." }));
+    const has = () => { const k = status?.podcast?.key?.split("\n"); return k?.[0] === "archive" && k[1] === r.item.id; };
+    body.replaceChildren(...[webHead("Internet Archive", r.item.title, art_, r.item.creator ? [el("button", { type: "button", className: "mu-link", text: r.item.creator, onclick: () => show({ kind: "archive", words: r.item.creator }) })] : null),
+      r.files.length ? el("div", { className: "mu-actions" }, bigPlay(has, () => playArchive(r.item, r.files[0]))) : null,
+      r.files.length ? table(r.files.map((f) => ({ key: archiveKey(r.item.id, f.name), title: f.title, sub: f.format, of: r.item.title, art: art_, ms: f.seconds ? f.seconds * 1000 : null, play: () => playArchive(r.item, f), soon: () => warm(r.item.id, f.name) })))
+        : el("p", { className: "mu-empty", text: "This item has no audio files we can play." })].filter(Boolean));
+    if (r.files.length) warm(r.item.id, r.files[0].name); // as a record's
     markNow();
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
   return body;
 }
 
 const serverArt = (id, x) => (x.cover ? `sv:${id}\n${x.cover}` : null);
+const serverKey = (id, so) => `${id}\n${so.id}`;
+const warmServer = (id, album, so) => warmOnce(serverKey(id, so), { do: "serverWarm", id, album: album ?? "", song: so.id });
 // another Subsonic server: its newest albums, or a search of it; opening one lists its songs
 function serverView() {
   const id = view.id;
   const name = servers.find((v) => v.id === id)?.name ?? "Server";
-  const body = el("div", { className: "mu-podcast" });
   const list = el("div", { className: "mu-cards" });
-  const find = el("input", { type: "search", className: "mu-name", placeholder: `Search ${name}`, ariaLabel: `Search ${name}`,
+  const find = el("input", { type: "search", className: "mu-name", placeholder: `Search ${name}`, ariaLabel: `Search ${name}`, value: view.query ?? "",
     onkeydown: (k) => { if (k.key === "Enter") load(find.value); } });
+  let turn = 0;
   const load = (query) => {
+    const mine = ++turn;
     list.replaceChildren(el("p", { className: "mu-empty", text: "Asking the server…" }));
     ask({ do: "serverBrowse", id, query }).then((r) => {
+      if (mine !== turn) return; // looked for something else since
       list.replaceChildren(
         ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: serverArt(id, a) }, () => show({ kind: "serveralbum", id, album: a.id }))),
-        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: serverArt(id, so) }, () => serverPlay(id, null, so))));
+        ...r.songs.map((so) => { const go = () => serverPlay(id, null, so); return tile({ name: so.title, sub: so.artist, art: serverArt(id, so), is: among([serverKey(id, so)]) }, go, false, go, () => warmServer(id, null, so)); }));
       if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
-    }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
+      markNow();
+    }, (e) => { if (mine === turn) list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)); });
   };
-  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
-  head.style.setProperty("--h", hue(name));
-  body.append(head, find,
-    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
-      onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) }) })), list);
-  load("");
+  const remove = () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
+    onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) });
+  const body = el("div", { className: "mu-podcast" }, webHead("Server", name), find,
+    el("div", { className: "mu-actions" }, round(`More for ${name}`, "more", (e) => menu(e.currentTarget, [{ label: "Remove this server…", onpick: remove }]))), list);
+  load(find.value);
   return body;
 }
 
 function serverAlbumView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the server…" }));
-  ask({ do: "serverAlbum", id: view.id, album: view.album }).then((r) => {
-    const head = el("div", { className: "mu-hero" }, cover(r.album.name, serverArt(view.id, r.album)), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
-      el("span", { className: "by" }, el("b", { text: r.album.artist }), r.album.year ? ` · ${r.album.year}` : "")));
-    head.style.setProperty("--h", hue(r.album.name));
-    const rows = r.songs.map((so) => el("tr", { tabIndex: 0, dataset: { id: `${view.id}\n${so.id}` }, onclick: () => serverPlay(view.id, r.album.id, so), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so); } },
-      numCell(so.track ?? "", so.title, () => serverPlay(view.id, r.album.id, so)), titleCell(so.title, so.artist, cover(r.album.name, serverArt(view.id, r.album))), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
-    body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
+  const mine = view, { id } = view;
+  ask({ do: "serverAlbum", id, album: view.album }).then((r) => {
+    if (view !== mine || !page?.isConnected) return;
+    const a = r.album, art_ = serverArt(id, a);
+    const go = (so) => serverPlay(id, a.id, so, a.name);
+    const rows = r.songs.map((so) => ({ key: serverKey(id, so), title: so.title, sub: so.artist || a.artist, of: a.name, art: art_, ms: so.seconds ? so.seconds * 1000 : null, play: () => go(so), soon: () => warmServer(id, a.id, so) }));
+    body.replaceChildren(webHead("Album on a server", a.name, art_, [a.artist ? el("button", { type: "button", className: "mu-link", text: a.artist, onclick: () => show({ kind: "server", id, query: a.artist }) }) : null, a.year ? `${a.artist ? " · " : ""}${a.year}` : ""].filter(Boolean)),
+      el("div", { className: "mu-actions" }, bigPlay(ofList(rows.map((s) => s.key), { kind: "serveralbum", id }), () => go(r.songs[0]), !rows.length)), table(rows));
+    if (rows.length) rows[0].soon();
+    markNow();
+  }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)); });
   return body;
 }
 
-function serverPlay(id, album, so) {
-  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: `${id}\n${so.id}`, art: serverArt(id, so), seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id }, album && so.album ? { name: so.album, to: { kind: "serveralbum", id, album } } : null);
+// a song of an album and those after it; one a search found, by itself
+function serverPlay(id, album, so, name = so.album) {
+  const of = album ?? so.albumId;
+  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: serverKey(id, so), art: serverArt(id, so), seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id }, of && name ? { name, to: { kind: "serveralbum", id, album: of } } : null);
 }
 
 // add a server: its address, the account and its password (checked once, then kept with the person's own records)
@@ -1201,7 +1233,7 @@ function artistView() {
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
 function songsView() {
-  return listing((l) => ({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
+  return listing((l) => ({ kind: "Library", title: "Songs", art_: artOf(l, l.songs.map((s) => s.id)), ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.
@@ -1355,6 +1387,7 @@ function markNow() {
     const b = c.lastChild, label = `${sounding ? "Pause" : "Play"} ${b.dataset.label}`;
     if (b.ariaLabel !== label) b.ariaLabel = label;
   }
+  page?.querySelector(".mu-actions .mu-play")?.__mark();
 }
 
 // left of every song: its number and a play button, on the song that sounds a pause button;
@@ -1420,8 +1453,13 @@ function names(s, cur) {
   const p = s?.podcast;
   if (p?.record) return { by: { name: p.show, to: { kind: "maker", source: p.record.source, name: p.show } }, of: p.record.title ? { name: p.record.title, to: { kind: "record", source: p.record.source, id: p.record.id } } : null };
   if (p?.feed) return { by: { name: p.show, to: { kind: "podcast", id: p.feed } } };
-  if (p?.key?.startsWith("archive\n")) return { by: { name: p.show, to: { kind: "archiveitem", id: p.key.split("\n")[1] } } };
-  if (p) return s.from?.to?.kind === "serveralbum" ? { of: s.from } : {};
+  // the item or the album it was started from, and what else there is of its maker where it is from
+  const [at, id] = p?.key?.split("\n") ?? [], from = s?.from?.to ? s.from : null;
+  if (at === "archive") {
+    const item = { name: from?.to.kind === "archiveitem" ? from.name : p.show, to: { kind: "archiveitem", id } };
+    return { of: item, by: p.show && p.show !== item.name ? { name: p.show, to: { kind: "archive", words: p.show } } : null };
+  }
+  if (p) return { of: from?.to.kind === "serveralbum" ? from : null, by: p.show && servers.some((v) => v.id === at) ? { name: p.show, to: { kind: "server", id: at, query: p.show } } : null };
   if (!cur) return {};
   const l = whole(lib);
   const has = (x) => x.tracks.includes(s.track);
@@ -1446,7 +1484,7 @@ function keepPlaying(button) {
 }
 const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, title: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
 let seeking = false;
-// a symbol of the bar with its name; `pressed` true or false: one that stays on, shown by its colour and a dot
+// a symbol with its name; `pressed` true or false: one that stays on, shown by its colour and a dot
 function sym(label, name, className, disabled, onclick, pressed = null) {
   const b = round(label, name, onclick, className, disabled);
   if (pressed !== null) b.pressed = pressed;
@@ -1516,7 +1554,7 @@ function drawBar() {
       onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
     // the next song of the same record: its cover stays
     const art_ = cur?.art ?? null;
-    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(cur.title, art_);
+    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover((s.podcast?.feed ? by : of)?.name ?? cur.title, art_); // the initials of what it is from, as on its page
     barBits = { big, t1, t2, seek, playing: null, art: art_, pic };
     // a button in hand by the keyboard is so in the new bar too
     const named = (b) => b.ariaLabel || b.textContent, kind = (b) => (b.closest("c-iconbutton") ?? b).className;

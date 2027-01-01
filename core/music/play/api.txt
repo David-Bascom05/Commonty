@@ -48,6 +48,8 @@ crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: 
 crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: pub channels: u8
 crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: pub frames: u64
 crate::encode: pub fn encode_small(track: &Track, src: Arc<dyn RangeSource>, out: &mut dyn Write) -> Result<Small, Error>
+crate::flac: impl Flac
+crate::flac: impl RangeSource for From
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Album
 crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Off
