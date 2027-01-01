@@ -9,6 +9,7 @@ import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/vid
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
+import { sides } from "../../shared/photo/strip.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { addFact, addViewAct, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
@@ -20,7 +21,7 @@ import { presses } from "./steps.js";
 import { closes, opens, tileAt } from "./grow.js";
 import { along } from "./along.js";
 import { many } from "./many.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -132,7 +133,7 @@ export const photo = {
     // what another app showed it among
     const first = { id: p.id, media: p.media ?? 0, w: p.w, h: p.h };
     const whole = p.among ? async () => p.among : from ? () => albumPhotos(from.album) : p.month === undefined ? async () => [] : null;
-    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), came: () => { ends(); } });
+    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), near: () => sides(innerWidth), came: () => { ends(); } });
     let left = false; // another screen is shown
     let gone = 0; // the way last gone: more is read ahead there
     // the stop of the video playing now, if one is
@@ -233,6 +234,11 @@ export const photo = {
       // what is in Trash has nowhere further to go by a key
       keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) { gone = way; show(); } },
+      small: (n) => { const e = line.beside(n); return e?.taken === undefined ? null : { id: e.id, small: (wanted) => ready().then(() => thumb(ownThumbs, tileUrl(e.id), wanted)) }; },
+      go: (n, quick) => {
+        for (let k = Math.abs(n); k && line.step(Math.sign(n)); k--) gone = Math.sign(n);
+        if (quick) glimpse(); else show();
+      },
       beside: (way) => { const e = line.beside(way); return e && { p: picture(e.id), size: size(e) }; },
       again: picture,
       original: (id) => {
@@ -255,6 +261,24 @@ export const photo = {
     // `part`: what its edits leave may be a small part, larger in the original
     const size = (e) => (e.w ? { w: e.w, h: e.h, part: Boolean(editOf(e.id)) } : undefined);
     const ends = () => eye.ends(line.beside(-1), line.beside(1));
+    // on the way along the strip: its picture alone, one at a time, the
+    // newest asked for next. All the rest comes once it stops
+    let looking = false;
+    const glimpse = () => {
+      const e = line.now;
+      ends();
+      line.more().catch(fail);
+      drawWhen(e);
+      if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
+      if (looking) return;
+      looking = true;
+      picture(e.id).then((img) => {
+        looking = false;
+        if (left || stopVideo) return;
+        if (img) eye.show(e.id, img, size(e));
+        if (line.now !== e) glimpse();
+      });
+    };
     const show = () => {
       const e = line.now;
       ends();

@@ -544,6 +544,50 @@ parts.hands = async () => {
   await q.close();
 };
 
+// The small photos along the foot of an open one: the one shown in the middle,
+// a press goes to one, a drag and the wheel run along them, and none when the
+// bars are gone
+parts.strip = async () => {
+  for (const size of [DESK, PHONE]) {
+    const p = await photos(size, { photos: 400, years: 1 }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
+    await p.run("document.querySelectorAll('.ph-tile')[4].click()");
+    const at = (n, why) => p.settles(`${AT} === ${shown[n]}`, `${why} (${size.width})`);
+    const middle = "(() => { const r = document.querySelector('.ph-small.on')?.getBoundingClientRect(); return Boolean(r) && Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1; })()";
+    await at(4, "a photo is open");
+    await p.settles(`${middle} && document.querySelectorAll('.ph-small img').length > 6`, "its small one is in the middle, with pictures beside it");
+    const y = await p.run("(() => { const r = document.querySelector('.ph-strip').getBoundingClientRect(); return r.top + r.height / 2; })()"), x = size.width / 2;
+    await p.picture("strip");
+    if (size.coarse) await p.tap(x + 88, y); else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: x + 88, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    await at(6, "a press goes to that one");
+    await p.settles(middle, "which is in the middle now");
+    if (size.coarse) {
+      await p.finger([x + 100, y], [x - 120, y], { ms: 500, hold: true });
+      await wait(150);
+      hold(await p.run(AT) === shown[11], "dragged past five: five on, while the finger is down");
+      await p.lift();
+      await at(11, "and it stays there");
+      await p.finger([x + 150, y], [x - 150, y], { ms: 80 });
+      await p.settles(`${AT} > ${shown[20]}`, "thrown it runs on");
+      await wait(1500);
+      hold(await p.run(`${middle} && document.querySelector('.ph-strip-row').style.transform === ''`), "and comes to rest on one");
+      // back to the first, as far as it goes
+      for (let i = 0; i < 8; i++) { await p.finger([x - 150, y], [x + 150, y], { ms: 60 }); await wait(250); }
+      await at(0, "thrown back it ends at the first");
+    } else {
+      await p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 300 });
+      await at(9, "the wheel over it runs along");
+      hold(!await p.run("document.querySelector('.ph-stage.zoomed')"), "and zooms nothing");
+      await p.key("ArrowRight");
+      await at(10, "the arrow does the same");
+    }
+    await p.settles("document.querySelector('.ph-pic img, .ph-stage video, .ph-cannot') && document.querySelector('.ph-fact')", "what it stops at is shown, with its details");
+    hold(await p.run("document.querySelector('.ph-strip').getAttribute('aria-hidden') === 'true' && !document.querySelector('.ph-strip button, .ph-strip [tabindex]')"), "a screen reader has the arrows instead");
+    await p.settles("getComputedStyle(document.querySelector('.ph-strip')).opacity === '0'", "it goes with the bars");
+    await p.close();
+  }
+};
+
 // sending photos to others: one list for the photo shown and for many, with
 // the ways other parts add
 parts.share = async () => {

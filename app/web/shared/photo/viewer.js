@@ -7,6 +7,7 @@
 import { el } from "../../kit/dom.js";
 import { iconButton, arrows } from "./parts.js";
 import { follow } from "./follow.js";
+import { strip } from "./strip.js";
 import { look, deep, fitted, called, onPixel } from "./look.js";
 
 // how long the bar and the buttons stay once nothing moves
@@ -15,10 +16,11 @@ const REST = 2000;
 // `title`: what stands beside Back, `actions`: the bar's buttons ("details" in
 // the list is its own). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `beside(way)`: { p, size }, the picture of the one
-// there and its original's size, for a finger to draw in. `original(id)`: { w, h, url(level, column, row) }
+// there and its original's size, for a finger to draw in. `small(n)`, `go(n,
+// quick)`: the strip along the foot (strip.js). `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
 // `keys`: the app's own, by their names, each once a press.
-export function viewer({ title = null, actions, step, close, again, beside = () => null, original, letGo, keys: own = {} }) {
+export function viewer({ title = null, actions, step, close, again, beside = () => null, small = null, go = null, original, letGo, keys: own = {} }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -31,7 +33,8 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : far(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),
     el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
-  const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom);
+  const foot = small ? strip({ beside: small, go }) : null;
+  const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom, foot?.el);
   const root = el("div", { className: "ph-viewer" }, left, info);
   back.hidden = on.hidden = true;
 
@@ -117,7 +120,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   // one of them has the keyboard or the mouse on it, or its menu is open.
   // Not seen they are still there for a screen reader, which brings them back
   let rest = 0;
-  const OURS = ".ph-bar button, .ph-step, .ph-zoom button";
+  const OURS = ".ph-bar button, .ph-step, .ph-zoom button, .ph-strip";
   const used = () => left.querySelector(OURS.replace(/[^,]+/g, "$&:focus-visible")) || left.querySelector(OURS.replace(/[^,]+/g, "$&[aria-expanded=true]"))
     || (!left.classList.contains("touch") && left.querySelector(OURS.replace(/[^,]+/g, "$&:hover"))) || document.querySelector("[role=menu]:not([hidden]), .c-veil");
   const sleep = () => { clearTimeout(rest); if (used()) rest = setTimeout(sleep, REST); else left.classList.remove("awake"); };
@@ -137,7 +140,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   });
   left.addEventListener("pointerdown", (e) => {
     byHand(e.pointerType === "touch");
-    if (e.pointerType !== "touch" || e.target.closest("button")) { tapped = null; wake(); return; }
+    if (e.pointerType !== "touch" || e.target.closest("button, .ph-strip")) { tapped = null; wake(); return; }
     tapped = e.isPrimary ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
   });
   // a tap on the photo brings them, and the next takes them away
@@ -182,7 +185,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   const api = {
     root, stage, info,
     // whether there is one before it, and one after
-    ends(before, after) { back.hidden = !before; on.hidden = !after; },
+    ends(before, after) { back.hidden = !before; on.hidden = !after; foot?.draw(); },
     // a decoded picture; `size` its original's, where it is known
     show(id, img, size) {
       if (shown?.img === img) {
@@ -206,7 +209,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
     empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
-    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); gone(); shown = null; },
+    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); foot?.leave(); gone(); shown = null; },
   };
   return api;
 }
