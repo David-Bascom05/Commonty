@@ -19,6 +19,8 @@ crate: pub mod photos_many
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
+crate: pub mod photos_people
+crate: pub mod photos_people_look
 crate: pub mod photos_phone
 crate: pub mod photos_search
 crate: pub mod photos_switches
@@ -128,6 +130,7 @@ crate::photos_agent: pub trait PhotosAgentExt
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_album_names(&self) -> Vec<Value>
+crate::photos_agent: pub trait PhotosAgentExt :: fn photos_has_people(&self) -> bool
 crate::photos_albums: impl Default for SharedTiles
 crate::photos_albums: impl Entries
 crate::photos_albums: impl OfSitting for Albums
@@ -262,6 +265,20 @@ crate::photos_parts: impl OfParts
 crate::photos_parts: impl OfParts :: pub fn hidden_closed(&self)
 crate::photos_parts: impl OfParts :: pub fn locked(&self)
 crate::photos_parts: impl OfParts :: pub fn of<T: Part + Default>(&self) -> Arc<T>
+crate::photos_people: impl Held
+crate::photos_people: impl Part for Held
+crate::photos_people: pub const KEY: &str
+crate::photos_people: pub fn ask(device: &Device, what: &str, a: &Value) -> Result<Value, String>
+crate::photos_people_look: impl Step
+crate::photos_people_look: impl Step :: pub fn begin(device: &Device) -> Result<Option<Step>, String>
+crate::photos_people_look: impl Step :: pub fn keep(&mut self, device: &Device) -> Result<(), String>
+crate::photos_people_look: impl Step :: pub fn look(&mut self, device: &Device, id: &Id, w: usize, h: usize, rgb: &[u8], eyes: &mut dyn Eyes) -> Result<(), String>
+crate::photos_people_look: impl Step :: pub fn wants(&self, device: &Device) -> Result<Vec<Id>, String>
+crate::photos_people_look: pub struct Step
+crate::photos_people_look: pub struct Step :: pub model: String
+crate::photos_people_look: pub trait Eyes
+crate::photos_people_look: pub trait Eyes :: fn id(&self) -> &str
+crate::photos_people_look: pub trait Eyes :: fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String>
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone
@@ -299,13 +316,14 @@ crate::photos_phone: pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs:
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
-crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
+crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String]) -> bool
 crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
-crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
+crate::photos_search: pub fn suggest(typed: &str, photos: &[Given]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_search: pub type Given<'a> = (&'a Item, Option<&'a str>, &'a[&'a str], &'a[String])
 crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
 crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
 crate::photos_switches: pub fn tidy(device: &Device)

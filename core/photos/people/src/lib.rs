@@ -3,8 +3,10 @@
 //! numbers of one model, and can be done again at any time; `said` is what
 //! the person said, each word of it about a photo and a place in it, never
 //! about numbers or a group. Nothing here knows who anybody is.
+pub mod clothes;
 pub mod group;
 pub mod said;
+pub mod shown;
 
 use serde::{Deserialize, Serialize};
 

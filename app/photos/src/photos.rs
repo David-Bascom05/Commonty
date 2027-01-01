@@ -486,11 +486,13 @@ fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos
     if !anew {
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
+    let names = crate::photos_people::names(device);
     let lib = p.read();
     let (albums, query) = (lib.albums_shown(false), photos_search::Query::of(typed));
     let of = photos_search::albums_of(&albums);
-    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let who = |i: &commonty_photos_core::library::Item| names.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
+    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), who(i))).collect();
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums, who)| query.finds(i, *town, albums, who)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
     let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
@@ -976,6 +978,7 @@ impl PhotosExt for Device {
             };
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
+        if what.starts_with("people") || what.starts_with("person") { return crate::photos_people::ask(self, what, action); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
@@ -1015,8 +1018,11 @@ impl PhotosExt for Device {
             opened(self)?.deep.leave(&action["edit"].as_i64().map_or(i, |e| with_edits_id(&i, e)));
             return Ok(json!({ "ok": true }));
         }
-        if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
-            let found = found(self, &p, typed, what == "open")?;
+        // a search, or a person's photos
+        let of = action["view"].as_str();
+        let somebody = of.and_then(crate::photos_people::viewed);
+        if let (Some(typed), "open" | "month") = (of.and_then(photos_search::typed).or(somebody), what) {
+            let found = if somebody.is_some() { (crate::photos_people::found(self, typed)?, Vec::new()) } else { found(self, &p, typed, what == "open")? };
             let lib = p.read();
             // one hidden or put in Trash since is not shown
             let month = |m: u32| found.0.iter().filter(|(of, _)| *of == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())

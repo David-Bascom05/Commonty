@@ -23,6 +23,7 @@ type Line = (&'static str, fn(&After) -> Result<(), String>);
 const PARTS: &[Line] = &[
     ("the glances", crate::photos_glance::after),
     ("the drafts", crate::photos_draft::after),
+    ("People", crate::photos_people::after),
     #[cfg(test)]
     ("the test", tests::told),
 ];

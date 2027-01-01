@@ -272,7 +272,7 @@ impl People {
     }
 
     /// Hidden or shown, with all that were joined into it
-    pub fn hide(&mut self, id: &str, hidden: bool, now: i64) -> Result<(), String> {
+    pub fn hide_person(&mut self, id: &str, hidden: bool, now: i64) -> Result<(), String> {
         let root = self.root(id);
         let of: Vec<Id> = self.0.keys().filter(|i| self.root(i) == root).cloned().collect();
         if of.is_empty() {
@@ -311,6 +311,12 @@ impl People {
                 p.into.say(None, now);
             }
         }
+        Ok(())
+    }
+
+    /// Joined by mistake: `id`, the record that was joined into another, is a person again
+    pub fn unjoin(&mut self, id: &str, now: i64) -> Result<(), String> {
+        self.0.get_mut(id).ok_or(NOBODY)?.into.say(None, now);
         Ok(())
     }
 

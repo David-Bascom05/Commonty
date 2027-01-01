@@ -818,6 +818,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 to: to_end(opt_date("to")?),
                 text: named.get("search").cloned(),
                 kind: if named.contains_key("videos") { Some("video".into()) } else if named.contains_key("photos") { Some("photo".into()) } else { None },
+                person: named.get("person").cloned(),
                 limit: named.get("limit").map(|l| l.parse().map_err(|_| "a limit is a number")).transpose()?,
                 after: None,
             };
@@ -914,8 +915,8 @@ fn photos(args: &[String]) -> Result<(), String> {
             say!("{} exported to {}", ids.len(), folder.display());
             Ok(())
         }
-        "albums" => {
-            let v = Client::connect(Service::Photos)?.call(&Request::PhotosAlbums)?;
+        "albums" | "people" => {
+            let v = Client::connect(Service::Photos)?.call(if what == "people" { &Request::PhotosPeople } else { &Request::PhotosAlbums })?;
             for a in v.as_array().into_iter().flatten() {
                 say!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
             }

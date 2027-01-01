@@ -8937,6 +8937,10 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-faces";
+            packageId = "commonty-ai-faces";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8959,6 +8963,10 @@ rec {
           {
             name = "commonty-photos-import";
             packageId = "commonty-photos-import";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";
@@ -12554,6 +12562,10 @@ rec {
         libName = "commonty_photos_store";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -12564,6 +12576,10 @@ rec {
           {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";

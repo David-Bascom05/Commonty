@@ -10,6 +10,7 @@
 //!   photos/colours         the editor's colours (colours.rs)
 //!   photos/switches        what Photos does by itself, on or off (switches.rs)
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
+//!   photos/people/, photos/faces/  who is in them (people.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
@@ -21,6 +22,7 @@ pub mod colours;
 pub mod joined;
 pub mod library;
 pub mod marks;
+pub mod people;
 pub mod pmtiles;
 pub mod shared;
 pub mod switches;

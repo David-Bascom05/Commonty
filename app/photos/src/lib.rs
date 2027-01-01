@@ -19,6 +19,8 @@ mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
 #[cfg(all(test, unix))]
+mod e2e_people;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -45,6 +47,8 @@ pub mod photos_on_tv;
 mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
+pub mod photos_people;
+pub mod photos_people_look;
 pub mod photos_search;
 pub mod photos_switches;
 pub mod photos_zoom;
@@ -112,6 +116,7 @@ impl Service for Photos {
             photos::read_again(device);
             // one turned off on another device
             photos_switches::tidy(device);
+            photos_people::again(device);
         }
     }
     fn tv_folders(&self) -> &'static [&'static str] {
