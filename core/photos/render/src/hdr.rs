@@ -16,18 +16,18 @@ use image::{imageops, Rgb, RgbImage};
 // a phone's is 1,008 wide; a larger one shows no more on a screen
 const SIDE: u32 = 2048;
 
-/// The edited photo's file with its brighter part, where the original has one.
+/// The edited photo's file, whose colours are `space`'s, with its brighter part, where the original has one.
 /// One that cannot be read or drawn is left out: the photo is the same
 /// photo without.
-pub(crate) fn kept(original: &[u8], recipe: &Recipe, edited: Vec<u8>) -> Vec<u8> {
+pub(crate) fn kept(original: &[u8], recipe: &Recipe, edited: Vec<u8>, space: Space) -> Vec<u8> {
     let Some(gain) = commonty_photos_types::gain(original) else { return edited };
-    through(original, recipe, &gain).and_then(|g| g.beside(&edited)).unwrap_or_else(|e| {
+    through(original, recipe, &gain, space).and_then(|g| g.beside(&edited)).unwrap_or_else(|e| {
         eprintln!("photos: an edit without its HDR part: {e}");
         edited
     })
 }
 
-fn through(original: &[u8], recipe: &Recipe, gain: &Gain) -> Result<Gain, String> {
+fn through(original: &[u8], recipe: &Recipe, gain: &Gain, space: Space) -> Result<Gain, String> {
     let photo = commonty_photos_types::open(original)?;
     let whole = photo.size();
     let plain = photo.fitted(gain.width.max(gain.height).min(SIDE));
@@ -37,8 +37,7 @@ fn through(original: &[u8], recipe: &Recipe, gain: &Gain) -> Result<Gain, String
         let p = Photo::taken(Picture { width: l.width, height: l.height, px: l.pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() }, whole).light(recipe)?;
         Ok::<_, String>(Light { width: p.width, height: p.height, pixels: p.px.into_flattened() })
     };
-    // (an edited file's colours are sRGB's)
-    let gain = gain.between(&drawn(plain)?, &drawn(bright)?, Space::Srgb);
+    let gain = gain.between(&drawn(plain)?, &drawn(bright)?, space);
     marked(&gain, recipe, whole)
 }
 

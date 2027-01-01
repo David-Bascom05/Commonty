@@ -808,6 +808,11 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 // belongs to, where it has the same name
 const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
 
+// what a photo is copied as: `--format` and `--size`
+fn copied(named: &std::collections::BTreeMap<String, String>) -> Result<(Option<String>, Option<u32>), String> {
+    Ok((named.get("format").cloned(), named.get("size").map(|s| s.parse().map_err(|_| "a size is a number of pixels")).transpose()?))
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -838,8 +843,9 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let id = plain.first().ok_or("which photo?")?.clone();
-            let kind = ["edited", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
-            let req = Request::PhotosGet { id, what: kind.into() };
+            let kind = ["edited", "developed", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
+            let (format, size) = copied(&named)?;
+            let req = Request::PhotosGet { id, what: kind.into(), format, size };
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
@@ -883,6 +889,9 @@ fn photos(args: &[String]) -> Result<(), String> {
             if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
         }
         "export" => {
+            let (format, size) = copied(&named)?;
+            // said before the folder is made
+            Request::PhotosGet { id: "0".repeat(64), what: "original".into(), format: format.clone(), size }.check()?;
             let folder = std::path::PathBuf::from(plain.first().ok_or("into which folder?")?);
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             let req = Request::PhotosExport {
@@ -895,9 +904,9 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let ids: Vec<String> = c.call(&req)?["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
-            let kind = if named.contains_key("edited") { "edited" } else { "original" };
+            let kind = ["edited", "developed"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
             for (n, id) in ids.iter().enumerate() {
-                let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into() })?;
+                let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into(), format: format.clone(), size })?;
                 let name = safe_name(v["name"].as_str().unwrap_or(""));
                 // never over a file there: a name taken is numbered, the file
                 // made new each time so two exports never meet

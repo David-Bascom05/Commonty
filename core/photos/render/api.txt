@@ -22,6 +22,7 @@ crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
+crate: pub use copy::
 crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use image::RgbImage
@@ -38,6 +39,12 @@ crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, Stri
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
+crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy
+crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub developed: bool
+crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub format: Format
+crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub side: Option<u32>
+crate::copy: pub fn copy(original: &[u8], recipe: Option<&Recipe>, how: &Copy) -> Result<Vec<u8>, String>
+crate::copy: pub fn format(word: &str) -> Option<(Format, &'static str)>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>

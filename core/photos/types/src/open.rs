@@ -62,6 +62,9 @@ pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String> {
     }
 }
 
+/// The picture a camera put inside its raw file
+pub fn open_inside(file: &[u8]) -> Result<Photo, String> { crate::raw::inside(file) }
+
 fn decoded(file: &[u8], format: ImageFormat) -> Result<Photo, String> {
     let reader = || {
         let mut r = ImageReader::with_format(Cursor::new(file), format);

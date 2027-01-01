@@ -35,7 +35,7 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
 /// device does not draw. A photo's brighter part (Ultra HDR) goes with it.
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { Ok(crate::hdr::kept(original, recipe, made(original, recipe, None)?)) }
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { Ok(crate::hdr::kept(original, recipe, made(original, recipe, None)?, commonty_photos_types::Space::Srgb)) }
 
 /// The same of a smaller picture of the photo, whose original is `whole`.
 pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { made(picture, recipe, Some(whole)) }
