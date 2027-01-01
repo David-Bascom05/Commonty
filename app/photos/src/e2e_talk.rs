@@ -157,13 +157,20 @@ fn members_like_and_comment_offline_too_and_who_is_taken_out_writes_nothing_more
     ann.photos_talk_send();
     for d in [&ravi, &tablet, &ann] { sync(d); assert_eq!(texts(d), ["from home"]); }
 
+    // written one right after the other, they stay in that order
+    let all: Vec<String> = (0..8).map(|i| format!("line {i}")).collect();
+    for l in &all { does(&ann, "", json!({ "act": "say", "text": l })).unwrap(); }
+    ann.photos_talk_send();
+    sync(&ravi);
+    assert_eq!(lines(&ask(&ravi, ""))[1..], all.iter().map(|l| format!("ann: {l}")).collect::<Vec<_>>());
+
     // taken out of the family: what he writes after goes nowhere, and what he
     // said before stays
     org_remove(&ann, &family, ravis["key"].as_str().unwrap());
     let _ = does(&ravi, "", json!({ "act": "say", "text": "after" }));
     ravi.photos_talk_send();
     sync(&ann);
-    assert_eq!(lines(&ask(&ann, "")), ["ravi: a good week"]);
+    assert!(!lines(&ask(&ann, "")).iter().any(|l| l.contains("after")) && lines(&ask(&ann, ""))[0] == "ravi: a good week");
 }
 
 fn org_remove(ann: &Device, family: &str, key: &str) {

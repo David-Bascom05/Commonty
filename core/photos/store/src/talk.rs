@@ -54,6 +54,7 @@ pub struct Note {
     pub on: String,
     #[serde(default)]
     pub text: String,
+    // in milliseconds, as every time here
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<i64>,
