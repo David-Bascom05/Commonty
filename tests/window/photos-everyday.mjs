@@ -835,6 +835,42 @@ parts.looks = async () => {
   }
 };
 
+// one photo's edit on others (manylike.js): copied from one, saved as copies,
+// and one Undo takes all of them back
+parts.like = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1 });
+    const there = "window.__dev.all.filter((e) => !e.trashed && !e.hidden).length", was = await p.run(there), says = (t) => `document.querySelector('.c-toast')?.textContent.includes('${t}')`;
+    const pick = async (...at) => { await p.press("Select"); for (const n of at) if (size === PHONE) await p.tap(...await spot(p, n)); else await p.click(...await spot(p, n)); };
+    const more = async (title) => {
+      await p.run("[...document.querySelectorAll('.ph-many-acts button')].find((b) => b.ariaLabel === 'More').click()");
+      await p.settles("document.querySelector('.c-menu button')", "More opens");
+      return p.run(`(() => { const b = [...document.querySelectorAll('.c-menu button')].find((b) => b.textContent.trim() === '${title}'); b?.click(); return Boolean(b); })()`);
+    };
+    await p.run("window.__dev.all.forEach((e) => { e.edit = 0; })");
+    await pick(0);
+    hold(await more("Paste edit"), "Paste edit is under More");
+    await p.settles(says("Copy an edit first"), "nothing to paste before something is copied");
+    hold(await more("Copy edit"), "Copy edit is under More");
+    await p.settles(says("no light or colour edits"), "a photo without one says so");
+    await p.run("window.__dev.all.forEach((e) => { e.edit = 5; })");
+    hold(await more("Copy edit"), "and again");
+    await p.settles(says("Edit copied"), "copied");
+    await pick(0, 1, 2, 3, 4, 5);
+    hold(await more("Paste edit"), "Paste edit is under More");
+    await p.settles("document.querySelector('.c-popup c-button')", "asked");
+    await p.picture("many-like");
+    const save = "[...document.querySelectorAll('.c-popup c-button')].find((b) => /^Save/.test(b.label))", n = Number((await p.run(`${save}.label`)).match(/\d+/)[0]);
+    hold(n === 6, `${n} to paste it on`);
+    await p.run(`${save}.querySelector('button').click()`);
+    await p.settles(`!document.querySelector('.c-popup') && ${there} === ${was + n} && ${says(`${n} copies saved`)}`, "a copy of each, and it is said");
+    hold(await p.run(`window.__dev.all.slice(-${n}).every((e) => e.tools.exposure.amount === 1) && window.__dev.asked.filter((a) => a.do === 'like' && a.many).length === 2`), "each with that edit, a few at a time");
+    await p.press("Undo");
+    await p.settles(`${there} === ${was}`, "one Undo takes them all back");
+    await p.close();
+  }
+};
+
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
 for (const name of only) { await parts[name](); console.log(`${name}: looked at`); }
 await b.close();

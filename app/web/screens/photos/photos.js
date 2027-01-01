@@ -50,6 +50,7 @@ import { photoClean, forgetClean } from "./clean.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName } from "./said.js";
 import "./manylooks.js";
+import "./manylike.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on

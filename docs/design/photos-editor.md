@@ -14,6 +14,10 @@ services, as far as it is built: how, what was measured, and what is open.
   measured of the photo is measured on `See::small`. `drawn` (`edit.rs`) gives an edit's
   pixels, for a file, the deep zoom and a collage alike.
 - **The page** (`app/web/screens/photos/tabs.js`, `TABS`): a tab is a file of its own.
+- **On a recipe that is not the photo's own**, a collage's for one: `go("photoEdit", { id, handed:
+  { recipe, give, back } })`. `give(recipe)` gets the new one, null for none, at Done and before a
+  lock; `back()` goes where it came from. The photo's own edits are neither read nor changed, and
+  no draft is kept: whoever hands it keeps what it was given.
 - **Programs** (`core/photos/render/src/ask.rs`, `ASKS`): a tool by its name. `Seen` is what a tool
   may look at: the photo, a selection in it, a kept look, another photo, each only as far as
   the program reaches.

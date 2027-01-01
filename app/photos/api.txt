@@ -24,6 +24,7 @@ crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_import_own
+crate: pub mod photos_like
 crate: pub mod photos_locked
 crate: pub mod photos_look
 crate: pub mod photos_many

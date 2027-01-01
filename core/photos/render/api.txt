@@ -22,6 +22,7 @@ crate: pub mod matching
 crate: pub mod portrait
 crate: pub mod put
 crate: pub mod show
+crate: pub mod matching
 crate: pub mod stages
 crate: pub mod warp
 crate: pub struct Renditions
@@ -328,6 +329,8 @@ crate::show: pub fn frame(now: &Slide, t: f32, next: Option<(&Slide, f32, f32)>,
 crate::show: pub fn slide(picture: &[u8], wide: u32, high: u32) -> Result<Slide, String>
 crate::show: pub struct Slide
 crate::stages: impl Begun
+crate::matching: pub const NAME: &str
+crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn auto(&self, much: f32) -> [(&'static str, f32); 9]
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>

@@ -79,6 +79,7 @@ pub mod photos_here;
 pub mod photos_import;
 pub mod photos_film;
 pub mod photos_import_own;
+pub mod photos_like;
 pub mod photos_look;
 pub mod photos_many;
 pub mod photos_memories;

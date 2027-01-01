@@ -137,6 +137,13 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       undos.set(word, { back: ["trash"], ids: [...(undos.get(word)?.ids ?? []), ...made] });
       return changed({ changed: made, error: null, undo: word });
     },
+    // one photo's edit on others: a copy of each
+    like: (a) => {
+      if (a.id) return { recipe: { tools: byId.get(a.id).edit ? { exposure: { v: 1, amount: 1 } } : {} }, left: [] };
+      const made = a.many.map((i) => { const e = { ...byId.get(i), id: i.slice(0, 24) + hex(all.length, 40), tools: a.recipe.tools }; all.push(e); byId.set(e.id, e); return e.id; }), word = a.with ?? `w${++words}`;
+      undos.set(word, { back: ["trash"], ids: [...(undos.get(word)?.ids ?? []), ...made] });
+      return changed({ changed: made, error: null, undo: word });
+    },
     places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };

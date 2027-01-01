@@ -1058,6 +1058,7 @@ impl PhotosExt for Device {
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         // the looks, this photo through each, and another's colours
         if what == "filters" { return crate::photos_filters::window(self, action, shown); }
+        if what == "like" { return crate::photos_like::window(self, action, shown); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {

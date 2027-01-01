@@ -811,7 +811,22 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 // `photos edit`: each option that is a number, and the tool of photos.edit it
 // belongs to, with its name there
 const EDITS: &[(&str, &str, &str)] = &[
-    ("exposure", "adjust", "exposure"), ("vertical", "crop", "vertical"), ("horizontal", "crop", "horizontal"), ("turns", "crop", "turns"),
+    ("exposure", "adjust", "exposure"),
+    ("auto", "adjust", "auto"),
+    ("contrast", "adjust", "contrast"),
+    ("highlights", "adjust", "highlights"),
+    ("shadows", "adjust", "shadows"),
+    ("whites", "adjust", "whites"),
+    ("blacks", "adjust", "blacks"),
+    ("temperature", "adjust", "temperature"),
+    ("tint", "adjust", "tint"),
+    ("vibrance", "adjust", "vibrance"),
+    ("saturation", "adjust", "saturation"),
+    ("clarity", "adjust", "clarity"),
+    ("dehaze", "adjust", "dehaze"),
+    ("sharpen", "adjust", "sharpen"),
+    ("noise", "adjust", "noise"),
+    ("vertical", "crop", "vertical"), ("horizontal", "crop", "horizontal"), ("turns", "crop", "turns"),
     ("vignette", "vignette", "amount"), ("vignette-size", "vignette", "size"), ("vignette-soft", "vignette", "soft"), ("grain", "grain", "amount"), ("grain-size", "grain", "size"),
     ("auto", "adjust", "auto"), ("contrast", "adjust", "contrast"), ("highlights", "adjust", "highlights"), ("shadows", "adjust", "shadows"), ("whites", "adjust", "whites"), ("blacks", "adjust", "blacks"), ("temperature", "adjust", "temperature"), ("tint", "adjust", "tint"), ("vibrance", "adjust", "vibrance"), ("saturation", "adjust", "saturation"), ("clarity", "adjust", "clarity"), ("dehaze", "adjust", "dehaze"), ("sharpen", "adjust", "sharpen"), ("noise", "adjust", "noise"),
 ];
