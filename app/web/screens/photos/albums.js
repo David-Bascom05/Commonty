@@ -10,7 +10,7 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths } from "./photos.js";
-import { ARCHIVED } from "./archive.js";
+import { ARCHIVED } from "./leaves.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { many, saver } from "./many.js";
 import { slideshow } from "./show.js";

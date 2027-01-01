@@ -222,6 +222,71 @@ parts.many = async () => {
   hold(await q.run("(() => { const r = document.querySelector('.ph-many-acts').getBoundingClientRect(); return r.bottom === innerHeight && r.left === 0 && r.right === innerWidth && [...document.querySelectorAll('.ph-many-acts > *')].every((b) => b.getBoundingClientRect().right <= innerWidth); })()"), "the acts are at the foot, all on the screen");
   await q.close();
 };
+// what other parts add to the screen for one photo (one.js): rows of the
+// details, buttons and lines under More, and the photo drawn again
+parts.one = async () => {
+  const p = await photos(WIDE, { photos: 60, years: 1 });
+  await p.run(`Promise.all([import("./screens/photos/one.js"), import("./screens/photos/acts.js")]).then(([one, { addAct }]) => {
+    window.__one = one; window.__told = []; window.__n = 0;
+    one.onShown((o) => window.__told.push(o && window.__dev.all.findIndex((e) => e.id === o.id)));
+    one.addFact({ name: "People", at: 50, shows: (d, o) => "Ann, photo " + window.__n, act: { title: "Change", about: "Change who it is", does: (o) => { window.__changed = o.id; } } });
+    one.addFact({ name: "Broken", at: 15, shows: () => { throw new Error("no"); } });
+    one.addFact({ name: "Nothing", at: 16, shows: () => "" });
+    one.addFact({ name: "Size", at: 30, shows: () => "another's words" });
+    one.addFact({ name: "Slow", at: 25, late: true, shows: () => Promise.resolve("late") });
+    one.addViewAct({ title: "Play the moment", icon: "play", fits: (o) => o.entry.id === window.__dev.all[1].id, does: ({ ids }) => { window.__played = ids; } });
+    addAct({ title: (of) => (of[0]?.flags & 1 ? "Loved" : "Put away"), icon: "box", bar: true, one: true, key: "z", on: (o) => Boolean(o.entry.flags & 1), does: ({ ids, one: o }) => (o ? o.away("hide", true) : undefined) });
+    addAct({ title: "Collage", icon: "grid", does: () => {} });
+  })`);
+  const names = "[...document.querySelectorAll('.ph-fact > span:first-child')].map((x) => x.textContent).join()";
+  const at = async (n, what) => p.settles(`window.__told.at(-1) === ${n}`, what);
+  await p.run("document.querySelector('.ph-tile').click()");
+  await at(0, "told which photo is shown");
+  await p.settles(`${names}.includes('People')`, "its details");
+  await p.key("i");
+  await p.settles(`${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,Place,People,File' || ${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,People,File'`, "each row in its place, the late ones too, a broken one left out");
+  hold(await p.run("document.querySelector('.ph-facts').textContent.includes(\"another's words\") && !document.querySelector('.ph-facts').textContent.includes('megapixels')"), "a row said again is the later one");
+  await p.picture("one-facts");
+  await p.press("Change");
+  hold(await p.run("window.__changed === window.__dev.all[0].id"), "the row's button is told the photo");
+  await p.run("window.__n = 1; window.__one.drawAgain(window.__dev.all[5].id)");
+  await p.rest();
+  hold(await p.run("document.querySelector('.ph-facts').textContent.includes('photo 0')"), "another photo's change does not draw it");
+  await p.run("document.querySelector('.ph-caption textarea').focus()");
+  await p.run("document.execCommand('insertText', false, 'on the hill'); window.__one.drawAgain(window.__dev.all[0].id)");
+  await p.settles("document.querySelector('.ph-facts').textContent.includes('photo 1')", "drawn again once asked");
+  await p.settles("window.__dev.all[0].caption === 'on the hill' && document.querySelector('.ph-caption textarea').value === 'on the hill'", "and words being written are kept");
+  const seen = (label) => p.run(`[...document.querySelectorAll('.ph-bar .ph-act')].some((b) => b.ariaLabel === ${JSON.stringify(label)} && b.offsetParent)`);
+  hold(await seen("Put away") && !await seen("More"), "one for both lists has its button, and More is not there for nothing");
+  await p.run("document.querySelector('.ph-viewer').scrollTop = 0; document.activeElement?.blur()");
+  await p.key("ArrowRight");
+  await at(1, "the next photo");
+  hold(await seen("More"), "More is there for a photo that has something in it");
+  await p.press("More");
+  await p.settles("document.querySelector('.c-menu button')", "More opens");
+  hold(await p.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()") === "Play the moment", "with what is for this photo, and not what is for many alone");
+  await p.picture("one-more");
+  await p.run("document.querySelector('.c-menu button').click()");
+  hold(await p.run("window.__played?.join() === window.__dev.all[1].id"), "and it is told the photo");
+  await p.key("z");
+  await at(2, "what takes it away goes on to the next");
+  hold(await p.run("window.__dev.all[1].hidden"), "and it is done");
+  await p.key("Escape");
+  await p.settles("window.__told.at(-1) === null", "told when the viewer is left");
+  await p.close();
+  // all its buttons are on a phone's screen, More among them
+  const q = await photos(PHONE, { photos: 60, years: 1 });
+  await q.run(`import("./screens/photos/one.js").then((m) => m.addViewAct({ title: "Play the moment", icon: "play", bar: true, does: () => {} }))`);
+  await q.run("document.querySelector('.ph-tile').click()");
+  await q.settles("[...document.querySelectorAll('.ph-bar .ph-act')].some((b) => b.ariaLabel === 'More' && b.offsetParent)", "on a phone it is under More");
+  hold(await q.run("[...document.querySelectorAll('.ph-bar .ph-act')].every((b) => !b.offsetParent || (b.getBoundingClientRect().right <= innerWidth && b.getBoundingClientRect().width >= 40))"), "every button is on the screen and large enough");
+  await q.picture("one-phone");
+  // from another app it is only looked at
+  await q.run(`import("./app.js").then((m) => { m.go("photo", { id: window.__dev.all[3].id, readOnly: true, among: [], from: {} }); return 0; })`);
+  await q.settles("document.querySelector('.ph-fact')", "from Files");
+  hold(await q.run("![...document.querySelectorAll('.ph-bar .ph-act')].some((b) => b.ariaLabel === 'More') && !document.querySelector('.ph-fact c-button')"), "nothing there changes it");
+  await q.close();
+};
 
 // out of the timeline at one press, and back with one Undo: the page does not
 // wait for the device, which is made slow here

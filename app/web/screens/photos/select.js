@@ -12,7 +12,7 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
-import { stays } from "./archive.js";
+import { stays } from "./leaves.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -31,8 +31,7 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-many-acts c-iconbutton { flex: 0 1 44px; min-width: 0; }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
@@ -63,11 +62,12 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     draw();
     // those that are not in this view any more are gone with the press
     let gone;
+    const taken = () => { gone?.done(); again(); };
     if (!stays(what, v, more.on)) {
       try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
       start(false);
     }
-    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: () => { gone?.done(); again(); }, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
+    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: taken, still: taken, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
     busy = false;
     gone?.done();
     if (!gone) start(false); else draw();
