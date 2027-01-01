@@ -135,12 +135,12 @@ export const photo = {
     };
     // Out of this view, and on to the next: said, with the way back (many.js)
     let going = false; // one at a time: the next press is for the next photo
-    const away = async (what, on = true) => {
+    const away = async (what, on = true, ids = null) => {
       if (going) return;
       going = true;
       const e = line.now;
       let put = () => {};
-      const did = await many(what, [e.id], { on, undone: () => { forgetMonths(); if (left) again(); else { put(); show(); } } });
+      const did = await many(what, ids ?? [e.id], { on, undone: () => { forgetMonths(); if (left) again(); else { put(); show(); } } });
       going = false;
       if (!did.length) return;
       forgetMonths();
@@ -182,7 +182,7 @@ export const photo = {
     const edit = () => go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
     const out = () => away(trashed ? "restore" : "trash");
     // the photo shown, as the other parts are told of it; and what they add
-    const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away });
+    const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
     const own = innerWidth > 720 ? adds.filter((a) => a.bar) : [], rest = adds.filter((a) => !own.includes(a));
