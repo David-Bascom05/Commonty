@@ -76,7 +76,8 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   const at = ` at ${size.width}`;
   const picture = async (name) => { if (!pictures) return; await p.rest(); await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}-${size.width}.png`), await p.shot()); };
   const button = (label) => `[...document.querySelectorAll('button')].filter((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.checkVisibility()).at(-1)`;
-  const press = async (label) => { await p.until(`Boolean(${button(label)})`, `a button ${label}${at}`); await p.run(`${button(label)}.click()`); };
+  // seen to be on and pressed in one go: a preview asked for meanwhile turns it off
+  const press = (label) => p.until(`((b) => Boolean(b) && !b.disabled && (b.click(), true))(${button(label)})`, `a button ${label}${at}`);
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const types = (text) => p.run(`(() => { const i = ${SAY}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const change = (label) => `[...document.querySelectorAll('.c-popup-foot button')].some((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled)`;
