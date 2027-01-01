@@ -165,7 +165,7 @@ KEEPS = {
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
-NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/preview.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
 
 
 class Threads(unittest.TestCase):

@@ -170,6 +170,9 @@ def main():
         lines = lines[:most]
     with cf.ThreadPoolExecutor(12) as ex:
         files = list(ex.map(lambda l: fetched(l, cache), lines))
+    # and the days around today, of the years before: what memories are made of
+    today = datetime.now(timezone.utc)
+    trips = TRIPS + [("", 52.37, 4.9, f"{today - timedelta(days=round(365.25 * y) + 2):%Y-%m-%d}", 16) for y in range(1, 6)] * 2
     jobs, n = [], 0
     utc = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
     for line, file in zip(lines, files):
@@ -178,7 +181,7 @@ def main():
             continue
         item, place = {"albums": []}, None
         if source == "coco":
-            name, lat, lon, first, days = r.choice(TRIPS)
+            name, lat, lon, first, days = r.choice(trips)
             when = utc(first) + timedelta(days=int(r.random() * days), hours=8 + r.random() * 13, seconds=r.randrange(60))
             place = (lat + r.gauss(0, 0.012), lon + r.gauss(0, 0.018)) if r.random() < 0.85 else None
             item["albums"] = [name] if name and r.random() < 0.8 else []
