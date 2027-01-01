@@ -336,15 +336,13 @@ impl PhotosAgentExt for Device {
             Request::PhotosTrash { ids } => {
                 write_ok(grant)?;
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
-                let mut lib = p.write();
-                for k in &keys {
-                    if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
+                {
+                    let lib = p.read();
+                    if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
                 }
-                for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
-                    s.memory(|t: &mut Trashed| { t.0.entry(program.to_string()).or_default().insert(*k, now); });
-                }
-                Ok(Reply::Json(json!({ "trashed": keys.len() })))
+                let did = photos_many::each(self, &p, What::Trash, &keys, now);
+                s.memory(|t: &mut Trashed| t.0.entry(program.to_string()).or_default().extend(did.changed.iter().map(|k| (*k, now))));
+                did.error.map_or_else(|| Ok(Reply::Json(json!({ "trashed": keys.len() }))), Err)
             }
             // back out of Trash, which no program sees: only what this one put there
             Request::PhotosRestore { ids } => {
@@ -356,7 +354,7 @@ impl PhotosAgentExt for Device {
                     let given = |k: &Key| grant.albums.as_ref().is_none_or(|l| l.iter().any(|a| lib.library().albums.get(a).is_some_and(|a| a.items.contains(k))));
                     if keys.iter().any(|k| own.get(k).is_none_or(|at| lib.get(k, false).is_none_or(|i| i.trashed != Some(*at))) || !given(k)) { return Err("no such photo".into()); }
                 }
-                done(photos_many::each(&p, &b, What::Restore, &keys, now))
+                done(photos_many::each(self, &p, What::Restore, &keys, now))
             }
             Request::PhotosFavourite { .. } | Request::PhotosHide { .. } => {
                 write_ok(grant)?;
@@ -366,9 +364,7 @@ impl PhotosAgentExt for Device {
                     let lib = p.read();
                     if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
                 }
-                let did = photos_many::many(&p, &b, what, &keys, now, false)?;
-                crate::photos::tidied(self, what, &p);
-                done(did)
+                done(photos_many::many(self, &p, what, &keys, now, false)?)
             }
             _ => Err("not a Photos request".into()),
         }
