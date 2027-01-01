@@ -63,7 +63,7 @@ fn join(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         }
     }
     for (k, v) in b.other {
-        let take = a.other.get(&k).is_none_or(|mine| v.to_string() > mine.to_string());
+        let take = a.other.get(&k).is_none_or(|mine| v.to_string().cmp(&mine.to_string()).is_gt());
         if take {
             a.other.insert(k, v);
         }
