@@ -69,7 +69,7 @@
 .ph-caption textarea { display: block; width: 100%; box-sizing: border-box; font: 15px var(--sans); padding: 10px; border: 1px solid var(--edge); border-radius: var(--r); resize: none; }
 /* where it was taken (smallmap.js) */
 .ph-little { position: relative; flex: 1; height: 180px; overflow: hidden; border-radius: var(--r); background: var(--ground); }
-.ph-little-land { position: absolute; inset: 0; }
+.ph-little > .ph-little-land { position: absolute; inset: 0; } /* (the map's own sheet says relative) */
 .ph-little-dot { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -8px; border: 2px solid var(--paper); border-radius: 50%; background: var(--green); }
 .ph-little-open { position: absolute; inset: 0; border: 0; background: none; cursor: pointer; }
 .ph-little .ph-map-credit { right: 8px; } /* Monty is not here */
