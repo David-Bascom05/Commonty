@@ -8,6 +8,7 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::{DynamicImage, ImageReader};
 use std::io::Cursor;
 
+pub mod adjust;
 pub mod ask;
 mod deep;
 mod edit;

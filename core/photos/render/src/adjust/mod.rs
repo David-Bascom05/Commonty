@@ -1,0 +1,357 @@
+//! Adjust's light and colour (photos.md, Adjust: the spec), one pixel at a
+//! time and in one pass: haze, temperature, tint and exposure as light; then
+//! the surroundings' light by Highlights and Shadows, and what stands out of
+//! it by Clarity; then the whole photo's by Contrast, Whites, Blacks and the
+//! curves; then colour, in Ottosson's OKLab: the mixer, Vibrance, Saturation.
+//! Nothing is cut off. What is asked of a place's surroundings or of the
+//! photo as a whole is measured on the whole photo at one size (`See::small`).
+pub mod around;
+pub mod fast;
+pub mod tone;
+
+use crate::light::{luminance, rows, through, Matrix, Picture, NARROW, WIDE};
+use around::{between, Around};
+use commonty_photos_core::{adjust::{self, Curves, Mixer}, recipe::Recipe, tools::Tool};
+use tone::{level, light, stops, Table};
+
+/// The tools drawn here, in one pass.
+pub const TOOLS: &[&str] = &["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze", "curves", "mixer"];
+
+/// How they are set: sliders from -1 to 1, Exposure in stops.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Set {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub whites: f32,
+    pub blacks: f32,
+    pub temperature: f32,
+    pub tint: f32,
+    pub vibrance: f32,
+    pub saturation: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
+    pub curves: Option<Curves>,
+    pub mixer: Option<Mixer>,
+}
+
+impl Set {
+    pub fn of<'a>(tool: impl Fn(&str) -> Option<&'a Tool>) -> Self {
+        let a = |n: &str| tool(n).map_or(0.0, |t| t.amount() / 100.0);
+        Self {
+            exposure: tool("exposure").map_or(0.0, |t| t.amount()),
+            contrast: a("contrast"), highlights: a("highlights"), shadows: a("shadows"), whites: a("whites"), blacks: a("blacks"),
+            temperature: a("temperature"), tint: a("tint"), vibrance: a("vibrance"), saturation: a("saturation"), clarity: a("clarity"), dehaze: a("dehaze"),
+            curves: tool("curves").and_then(|t| adjust::curves(t).ok()), mixer: tool("mixer").and_then(|t| adjust::mixer(t).ok()),
+        }
+    }
+    pub fn recipe(r: &Recipe) -> Self { Self::of(|n| r.tool(n)) }
+}
+
+type M3 = [[f32; 3]; 3];
+fn times(a: &Matrix, b: &Matrix) -> Matrix { [0, 1, 2].map(|i| [0, 1, 2].map(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum())) }
+fn single(m: &Matrix) -> M3 { m.map(|r| r.map(|v| v as f32)) }
+
+// Rec. 2020's colours as XYZ, and CAT16's as the eye's three
+const XYZ: Matrix = [[0.636_958_05, 0.144_616_9, 0.168_880_98], [0.262_700_21, 0.677_998_07, 0.059_301_72], [0.0, 0.028_072_69, 1.060_985_06]];
+const CAT16: Matrix = [[0.401_288, 0.650_173, -0.051_461], [-0.250_268, 1.204_414, 0.045_854], [-0.002_079, 0.048_952, 0.953_127]];
+const D65: [f64; 2] = [0.312_7, 0.329_0];
+
+// daylight and glowing things of so many kelvin, on the colour chart: Kang and
+// others' (2002) cubic
+fn glow(kelvin: f64) -> [f64; 2] {
+    let t = 1000.0 / kelvin;
+    let x = if kelvin <= 4000.0 { ((-0.266_123_9 * t - 0.234_358_9) * t + 0.877_695_6) * t + 0.179_910 } else { ((-3.025_846_9 * t + 2.107_037_9) * t + 0.222_634_7) * t + 0.240_390 };
+    let y = if kelvin <= 2222.0 { ((-1.106_381_4 * x - 1.348_110_2) * x + 2.185_558_32) * x - 0.202_196_83 }
+        else if kelvin <= 4000.0 { ((-0.954_947_6 * x - 1.374_185_93) * x + 2.091_370_15) * x - 0.167_488_67 }
+        else { ((3.081_758 * x - 5.873_386_7) * x + 3.751_129_97) * x - 0.370_014_83 };
+    [x, y]
+}
+
+/// What makes white the light of another: `temperature` steps of 100 mired to
+/// the warm side, `tint` to magenta. How light a grey is stays.
+pub fn white(temperature: f32, tint: f32) -> Matrix {
+    const MIRED: f64 = 1_000_000.0 / 6504.0;
+    let (was, to) = (glow(6504.0), glow(1_000_000.0 / (MIRED + f64::from(temperature) * 100.0)));
+    let (x, y) = (D65[0] + to[0] - was[0], D65[1] + to[1] - was[1]);
+    // the tint across it, on the chart where distances are more alike (CIE 1960)
+    let n = -2.0 * x + 12.0 * y + 3.0;
+    let (u, v) = (4.0 * x / n, 6.0 * y / n - 0.03 * f64::from(tint));
+    let n = 2.0 * u - 8.0 * v + 4.0;
+    let (x, y) = (3.0 * u / n, 2.0 * v / n);
+    let eye = |x: f64, y: f64| CAT16.map(|r| r[0] * x / y + r[1] + r[2] * (1.0 - x - y) / y);
+    let (from, to) = (eye(D65[0], D65[1]), eye(x, y));
+    let there = times(&CAT16, &XYZ);
+    let mut mid = there;
+    for i in 0..3 { for v in &mut mid[i] { *v *= to[i] / from[i]; } }
+    times(&crate::light::inverse(there), &mid)
+}
+
+// OKLab, from the wide colours
+const LMS: Matrix = [[0.412_221_470_8, 0.536_332_536_3, 0.051_445_992_9], [0.211_903_498_2, 0.680_699_545_1, 0.107_396_956_6], [0.088_302_461_9, 0.281_718_837_6, 0.629_978_700_5]];
+const LAB: Matrix = [[0.210_454_255_3, 0.793_617_785_0, -0.004_072_046_8], [1.977_998_495_1, -2.428_592_205_0, 0.450_593_709_9], [0.025_904_037_1, 0.782_771_766_2, -0.808_675_766_0]];
+
+/// A colour as OKLab has it: how light, and two of its colour.
+pub struct Ok { to: M3, lab: M3, from_lab: M3, from: M3 }
+impl Default for Ok {
+    fn default() -> Self {
+        let lms = times(&LMS, &NARROW);
+        Self { to: single(&lms), lab: single(&LAB), from_lab: single(&crate::light::inverse(LAB)), from: single(&times(&WIDE, &crate::light::inverse(LMS))) }
+    }
+}
+impl Ok {
+    #[inline(always)]
+    pub fn of(&self, p: [f32; 3]) -> [f32; 3] { through(&self.lab, through(&self.to, p).map(fast::cbrt)) }
+    #[inline(always)]
+    pub fn back(&self, p: [f32; 3]) -> [f32; 3] { through(&self.from, through(&self.from_lab, p).map(|v| v * v * v)) }
+}
+
+// where a hue stands round the circle, from 0 to 4, by a and b alone
+#[inline(always)]
+fn round(a: f32, b: f32) -> f32 {
+    let p = b / (a.abs() + b.abs() + 1e-12);
+    if a >= 0.0 { if b >= 0.0 { p } else { 4.0 + p } } else { 2.0 - p }
+}
+const HUES: usize = 1024;
+// the mixer's eight, in degrees of OKLab's circle (sRGB's own of each)
+const EIGHT: [f64; 8] = [29.0, 56.0, 105.0, 142.0, 195.0, 260.0, 300.0, 340.0];
+
+// for every hue what the mixer makes of it: turned (cosine and sine, times how
+// much more colour) and how much lighter. Each of the eight fades into the next
+fn mixed(m: &Mixer) -> Vec<[f32; 3]> {
+    (0..=HUES).map(|i| {
+        let q = (i % HUES) as f64 * 4.0 / HUES as f64;
+        // the angle at that place of `round`
+        let (k, p) = (q as u32, q.fract());
+        let (a, b) = match k { 0 => (1.0 - p, p), 1 => (-p, 1.0 - p), 2 => (p - 1.0, -p), _ => (p, p - 1.0) };
+        let deg = f64::atan2(b, a).to_degrees().rem_euclid(360.0);
+        let n = EIGHT.iter().rposition(|h| *h <= deg).unwrap_or(7);
+        let (h0, h1) = (EIGHT[n], EIGHT[(n + 1) % 8]);
+        let span = (h1 - h0).rem_euclid(360.0);
+        let t = (deg - h0).rem_euclid(360.0) / span;
+        let t = t * t * (3.0 - 2.0 * t);
+        let [hue, sat, lig] = [0, 1, 2].map(|j| f64::from(m.0[n][j]) * (1.0 - t) + f64::from(m.0[(n + 1) % 8][j]) * t);
+        let (turn, much) = ((hue * 30.0).to_radians(), 1.0 + sat);
+        [(turn.cos() * much) as f32, (turn.sin() * much) as f32, (lig * 0.3) as f32]
+    }).collect()
+}
+
+#[inline(always)]
+fn smooth(from: f32, to: f32, v: f32) -> f32 { let t = ((v - from) / (to - from)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// The colour part of one pixel.
+pub struct Colour { ok: Ok, vibrance: f32, saturation: f32, mixer: Option<Vec<[f32; 3]>> }
+impl Colour {
+    fn of(s: &Set) -> Option<Self> {
+        (s.vibrance != 0.0 || s.saturation != 0.0 || s.mixer.is_some()).then(|| Self { ok: Ok::default(), vibrance: s.vibrance, saturation: s.saturation, mixer: s.mixer.as_ref().map(mixed) })
+    }
+    #[inline(always)]
+    fn at(&self, p: [f32; 3]) -> [f32; 3] {
+        let [mut l, mut a, mut b] = self.ok.of(p);
+        if let Some(m) = &self.mixer {
+            let x = round(a, b) * (HUES as f32 / 4.0);
+            let i = (x as usize).min(HUES - 1);
+            let (p, q, t) = (m[i], m[i + 1], x - i as f32);
+            let [c, s, lig] = [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * t);
+            // (greys have no hue to speak of: nothing is done to them)
+            let much = smooth(0.0, 0.04, (a * a + b * b).sqrt());
+            let (c, s) = (1.0 + (c - 1.0) * much, s * much);
+            (a, b) = (a * c - b * s, a * s + b * c);
+            l *= 1.0 + lig * much;
+        }
+        let mut k = 1.0 + self.saturation;
+        if self.vibrance != 0.0 {
+            // the pale ones most, and skin half as much
+            let c = (a * a + b * b).sqrt();
+            let skin = smooth(0.9, 0.98, (a * 0.642_8 + b * 0.766) / (c + 1e-9)) * smooth(0.0, 0.03, c);
+            k *= 1.0 + self.vibrance * (1.0 - smooth(0.03, 0.3, c)) * if self.vibrance > 0.0 { 0.9 - 0.45 * skin } else { 0.8 };
+        }
+        self.ok.back([l, a * k, b * k])
+    }
+}
+
+/// Haze between the camera and what it saw, which adds light of its own
+/// colour and takes away of the rest: one amount for the whole photo, as one
+/// for each place makes light edges round what is near.
+struct Haze { air: [f32; 3], times: f32 }
+impl Haze {
+    fn of(small: &Picture, much: f32) -> Self {
+        // the haze's own light: the mean of the twentieth with the most light
+        // in its weakest colour
+        let weak: Vec<f32> = small.px.iter().map(|p| p[0].min(p[1]).min(p[2]).max(0.0)).collect();
+        let few = (weak.len() / 20).clamp(1, weak.len().max(1));
+        let mut by: Vec<u32> = (0..weak.len() as u32).collect();
+        if weak.len() > few { by.select_nth_unstable_by(few, |a, b| weak[*b as usize].total_cmp(&weak[*a as usize])); }
+        let mut air = [0f32; 3];
+        for i in by.iter().take(few) { for (a, p) in air.iter_mut().zip(small.px[*i as usize]) { *a += p / few as f32; } }
+        let air = air.map(|v| v.max(0.05));
+        if much < 0.0 { return Self { air, times: 1.0 + 0.6 * much }; }
+        // what is darkest in the photo would be black without it
+        let mut part: Vec<f32> = small.px.iter().map(|p| (0..3).map(|k| p[k] / air[k]).fold(f32::INFINITY, f32::min).clamp(0.0, 1.0)).collect();
+        let at = part.len() / 50;
+        let veil = if part.is_empty() { 0.0 } else { *part.select_nth_unstable_by(at, f32::total_cmp).1 };
+        // (a little where there is none: it is asked for)
+        Self { air, times: 1.0 / (1.0 - much * veil.clamp(0.12, 0.8)) }
+    }
+    #[inline(always)]
+    fn at(&self, p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| (p[i] - self.air[i]) * self.times + self.air[i]) }
+}
+
+/// One edit's light and colour, measured and ready for every pixel.
+pub struct Adjust {
+    haze: Option<Haze>,
+    white: Option<M3>,
+    // surroundings' light: for Highlights and Shadows, and for Clarity
+    around: Option<Around>,
+    near: Option<Shares>,
+    clear: Option<Shares>,
+    whole: Option<Table>,
+    each: Option<[Table; 3]>,
+    colour: Option<Colour>,
+}
+
+// A light as a number that is about as far from another as the eye sees them
+// apart (its third root): what surroundings are measured in
+#[inline(always)]
+fn seen(p: [f32; 3]) -> f32 { fast::cbrt(luminance(p).max(0.0)) }
+
+// a function of that number, straight between its entries
+struct Shares(Vec<f32>);
+const FINE: f32 = 1024.0;
+impl Shares {
+    fn new(f: impl Fn(f64) -> f64) -> Self { Self((0..=4 * FINE as usize + 1).map(|i| f((i as f64 / f64::from(FINE)).powi(3)) as f32).collect()) }
+    // how many times the light: `f` is by levels
+    fn gain(f: impl Fn(f64) -> f64) -> Self { Self::new(move |v| { let v = v.max(1e-7); light(f(level(v))) / v }) }
+    #[inline(always)]
+    fn at(&self, seen: f32) -> f32 {
+        let x = (seen * FINE).clamp(0.0, 4.0 * FINE);
+        let i = x as usize;
+        self.0[i] + (self.0[i + 1] - self.0[i]) * (x - i as f32)
+    }
+}
+
+// a level the photo's brightest thousandth is past
+fn top(px: &[f32]) -> f64 {
+    let mut v: Vec<f32> = px.to_vec();
+    if v.is_empty() { return 1.0; }
+    let at = v.len() - 1 - v.len() / 1000;
+    let (_, t, _) = v.select_nth_unstable_by(at, f32::total_cmp);
+    level(f64::from(*t))
+}
+
+impl Adjust {
+    /// `small`: the photo as it comes to this, `MEASURED` on its longer side.
+    pub fn new(s: &Set, small: &Picture) -> Self {
+        let (w, h) = (small.width as usize, small.height as usize);
+        let haze = (s.dehaze != 0.0).then(|| Haze::of(small, s.dehaze));
+        let white = (s.temperature != 0.0 || s.tint != 0.0 || s.exposure != 0.0).then(|| {
+            let (m, k) = (white(s.temperature, s.tint), f64::from(s.exposure).exp2());
+            single(&m.map(|r| r.map(|v| v * k)))
+        });
+        let whole = |v: f64| -> f64 {
+            let y = tone::blacks(tone::whites(tone::contrast(level(v), s.contrast.into()), s.whites.into()), s.blacks.into());
+            light(s.curves.as_ref().map_or(y, |c| tone::Points::new(&c.light).at(y)))
+        };
+        let mut out = Self { haze, white, around: None, near: None, clear: None, whole: None, each: None, colour: Colour::of(s) };
+        if s.highlights != 0.0 || s.shadows != 0.0 || s.clarity != 0.0 {
+            let mut now = small.clone();
+            out.draw(&mut now);
+            let l: Vec<f32> = now.px.iter().map(|p| seen(*p)).collect();
+            out.around = Some(Around::calm(&l, w, h, (w.max(h) / 32).max(2)));
+            if s.highlights != 0.0 || s.shadows != 0.0 {
+                let most = if s.highlights < 0.0 { top(&now.px.iter().map(|p| luminance(*p)).collect::<Vec<_>>()) } else { 1.0 };
+                let (hi, sh) = (f64::from(s.highlights), f64::from(s.shadows));
+                out.near = Some(Shares::gain(move |y| tone::shadows(tone::highlights(y, hi, most), sh)));
+            }
+            if s.clarity != 0.0 {
+                let k = s.clarity * if s.clarity > 0.0 { 0.7 } else { 0.5 };
+                // the middle lights most, black and white not at all
+                let much = Shares::new(move |v| { let y = level(v.max(0.0)).clamp(0.0, 1.0); f64::from(k) * 4.0 * y * (1.0 - y) });
+                out.clear = Some(much);
+            }
+        }
+        if s.contrast != 0.0 || s.whites != 0.0 || s.blacks != 0.0 || s.curves.as_ref().is_some_and(|c| !c.light.is_empty()) { out.whole = Some(Table::new(whole)); }
+        out.each = s.curves.as_ref().filter(|c| c.each.iter().any(|p| !p.is_empty())).map(|c| c.each.clone().map(|p| { let f = tone::Points::new(&p); Table::new(move |v| light(f.at(level(v)))) }));
+        // (colour is not drawn on what `near` was measured of)
+        out
+    }
+
+    /// A row's piece: `src` from column `x` of row `y` of a picture `w` by `h`.
+    #[inline(always)]
+    fn line(&self, at: &Places, y: usize, x: usize, px: &mut [[f32; 3]]) {
+        // (one thing at a time over the piece, so that each loop is a small one)
+        if let Some(h) = &self.haze { for p in px.iter_mut() { *p = h.at(*p); } }
+        if let Some(m) = &self.white { for p in px.iter_mut() { *p = through(m, *p); } }
+        if let Some(n) = &self.around {
+            for (i, p) in px.iter_mut().enumerate() {
+                let (l, [a, b]) = (seen(*p), at.of(n, x + i, y));
+                let s = a * l + b;
+                let mut k = self.near.as_ref().map_or(1.0, |t| t.at(s));
+                if let Some(t) = &self.clear {
+                    let more = 1.0 + (t.at(s) * (l - s) / (l + 1e-3)).clamp(-0.7, 3.0);
+                    k *= more * more * more;
+                }
+                *p = p.map(|v| v * k);
+            }
+        }
+        if let Some(t) = &self.whole {
+            for p in px.iter_mut() {
+                let was = luminance(*p);
+                let to = t.at(stops(was));
+                // (where there is next to no light there is no colour to keep)
+                let k = (to / was.max(1e-5)).clamp(-16.0, 16.0);
+                let rest = to - was.max(0.0) * k;
+                *p = p.map(|v| v * k + rest);
+            }
+        }
+        if let Some(t) = &self.each {
+            for p in px.iter_mut() { *p = [0, 1, 2].map(|k| t[k].at(stops(p[k])) + p[k].min(0.0)); }
+        }
+        if let Some(c) = &self.colour { for p in px.iter_mut() { *p = c.at(*p); } }
+    }
+
+    fn places(&self, w: usize, h: usize) -> Places {
+        self.around.as_ref().map_or_else(Places::default, |n| Places { across: between(w, n.width), down: between(h, n.height) })
+    }
+
+    pub fn draw(&self, p: &mut Picture) {
+        let (w, h) = (p.width as usize, p.height as usize);
+        let at = self.places(w, h);
+        rows(&mut p.px, w, |y, part| for (row, line) in part.chunks_exact_mut(w).enumerate() { for (i, px) in line.chunks_mut(PIECE).enumerate() { self.line(&at, y + row, i * PIECE, px); } });
+    }
+
+    /// `p` drawn straight to what a screen shows, without a copy of it between.
+    pub fn shown(&self, p: &Picture) -> image::RgbImage {
+        let (w, h) = (p.width as usize, p.height as usize);
+        let (at, screen) = (self.places(w, h), crate::light::Screen::default());
+        let mut out = vec![[0u8; 3]; p.px.len()];
+        rows(&mut out, w, |y, part| {
+            let mut px = [[0f32; 3]; PIECE];
+            for (row, line) in part.chunks_exact_mut(w).enumerate() {
+                let y = y + row;
+                for (i, out) in line.chunks_mut(PIECE).enumerate() {
+                    let px = &mut px[..out.len()];
+                    px.copy_from_slice(&p.px[y * w + i * PIECE..][..out.len()]);
+                    self.line(&at, y, i * PIECE, px);
+                    screen.show(px, out);
+                }
+            }
+        });
+        image::RgbImage::from_raw(p.width, p.height, out.into_flattened()).unwrap_or_default()
+    }
+}
+const PIECE: usize = 256;
+// where the picture's columns and rows are on what was measured
+#[derive(Default)]
+struct Places { across: Vec<(u32, f32)>, down: Vec<(u32, f32)> }
+impl Places {
+    #[inline(always)]
+    fn of(&self, n: &Around, x: usize, y: usize) -> [f32; 2] {
+        let ((x0, fx), (y0, fy)) = (self.across[x], self.down[y]);
+        let (x1, y1) = ((x0 as usize + 1).min(n.width - 1), (y0 as usize + 1).min(n.height - 1));
+        let (a, b) = (&n.ab[y0 as usize * n.width..][..n.width], &n.ab[y1 * n.width..][..n.width]);
+        let (p, q, r, s) = (a[x0 as usize], a[x1], b[x0 as usize], b[x1]);
+        [0, 1].map(|k| { let t = p[k] + (q[k] - p[k]) * fx; let u = r[k] + (s[k] - r[k]) * fx; t + (u - t) * fy })
+    }
+}

@@ -38,19 +38,30 @@ pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> 
 }
 
 // Adjust's sliders
-const SLIDERS: [&str; 1] = ["exposure"];
+const SLIDERS: [&str; 12] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze"];
+// and what is more than one slider, as the edit keeps it
+const WHOLE: [&str; 2] = ["curves", "mixer"];
 
-// each slider by its name, a number; 0 or null puts it back
+// each slider by its name, a number; 0 or null puts it back. Curves and the
+// mixer as they are kept (photos-core, adjust.rs); null or {} puts them back
 fn adjust(r: &mut Recipe, v: &Value, _: &dyn Seen) -> Result<Value, String> {
     let asked = v.as_object().ok_or("sliders by their names")?;
     for (name, v) in asked {
+        if let Some(spec) = TOOLS.iter().find(|t| t.name == name && WHOLE.contains(&t.name)) {
+            if !v.is_null() && !v.is_object() { return Err(format!("{name} takes its parts by their names")); }
+            let tool = Tool::new(spec.version, v.clone());
+            (spec.check)(&tool).map_err(|e| format!("{name}: {e}"))?;
+            r.set(name, (!tool.set.is_empty()).then_some(tool));
+            continue;
+        }
         let spec = TOOLS.iter().find(|t| t.name == name && SLIDERS.contains(&t.name)).ok_or_else(|| format!("no slider is named {name}"))?;
         let to = if v.is_null() { 0.0 } else { v.as_f64().ok_or_else(|| format!("{name} takes a number"))? };
         let tool = Tool::new(spec.version, json!({ "amount": to }));
         (spec.check)(&tool).map_err(|e| format!("{name} takes {e}"))?;
         r.set(name, (to != 0.0).then_some(tool));
     }
-    Ok(Value::Object(SLIDERS.iter().filter_map(|n| Some((n.to_string(), r.tool(n)?.set.get("amount")?.clone()))).collect()))
+    let whole = WHOLE.iter().filter_map(|n| Some((n.to_string(), Value::Object(r.tool(n)?.set.clone()))));
+    Ok(Value::Object(SLIDERS.iter().filter_map(|n| Some((n.to_string(), r.tool(n)?.set.get("amount")?.clone()))).chain(whole).collect()))
 }
 
 #[cfg(test)]
@@ -68,12 +79,20 @@ mod tests {
         assert_eq!(r.tool("exposure").unwrap().amount(), 0.5);
         asked(&mut r, json!({ "adjust": { "exposure": 0 } })).unwrap();
         assert!(r.is_empty(), "back at 0 it is no edit");
+        // every tool of Adjust by its name, and back
+        for n in crate::adjust::TOOLS {
+            let to = match *n { "curves" => json!({ "light": [[0, 0.1], [1, 1]] }), "mixer" => json!({ "blue": [0, -50, 0] }), _ => json!(-2) };
+            assert_eq!(asked(&mut r, json!({ "adjust": { *n: to } })).unwrap()["adjust"][n], to, "{n}");
+            assert!(r.tool(n).is_some());
+            asked(&mut r, json!({ "adjust": { *n: null } })).unwrap();
+            assert!(r.is_empty(), "{n}");
+        }
     }
 
     #[test]
     fn what_is_refused_changes_nothing() {
         let mut r = Recipe::default();
-        for bad in [json!({ "unknown": {} }), json!({ "adjust": 3 }), json!({ "adjust": { "exposure": 9 } }), json!({ "adjust": { "exposure": "1" } }), json!({ "adjust": { "exposure": 1, "turns": 2 } })] {
+        for bad in [json!({ "unknown": {} }), json!({ "adjust": 3 }), json!({ "adjust": { "exposure": 9 } }), json!({ "adjust": { "exposure": "1" } }), json!({ "adjust": { "tint": 101 } }), json!({ "adjust": { "curves": 3 } }), json!({ "adjust": { "mixer": { "blue": 3 } } }), json!({ "adjust": { "exposure": 1, "turns": 2 } })] {
             assert!(asked(&mut r, bad.clone()).is_err(), "{bad}");
             assert!(r.is_empty(), "{bad}");
         }

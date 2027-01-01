@@ -3,6 +3,7 @@
 //! the whole photo as it was taken and upright, in linear light (light.rs), so
 //! neither the crop nor the size it is shown at changes what it does. Turning,
 //! straightening and cropping come after them all, then the marks (edit.rs).
+use crate::adjust::{self, Adjust, Set};
 use crate::light::Picture;
 use commonty_photos_core::recipe::Recipe;
 use image::RgbImage;
@@ -19,7 +20,7 @@ pub struct Stage {
 pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
     // 2 light and colour: Adjust
-    Stage { tools: &["exposure"], draw: exposure },
+    Stage { tools: adjust::TOOLS, draw: light_and_colour },
     // 3 looks: Filters
     // 4 what lies over it all: vignette, grain
 ];
@@ -76,13 +77,19 @@ impl Photo {
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
     /// what the editor lays its own frame and marks on.
-    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> { Ok(self.light(recipe)?.shown()) }
+    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> {
+        // light and colour alone, as while a slider is dragged: straight to the
+        // screen's picture, by the same sums
+        if let [one] = STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>()[..] {
+            if one.tools == adjust::TOOLS { return Ok(Adjust::new(&Set::recipe(recipe), &self.small).shown(&self.taken)); }
+        }
+        Ok(self.light(recipe)?.shown())
+    }
 }
 
-// so many stops more light
-fn exposure(p: &mut Picture, see: &See) -> Result<(), String> {
-    let k = see.amount("exposure").exp2();
-    p.each(|c| c.map(|v| v * k));
+// Adjust's, in one pass (adjust/mod.rs)
+fn light_and_colour(p: &mut Picture, see: &See) -> Result<(), String> {
+    Adjust::new(&Set::recipe(see.recipe), see.small).draw(p);
     Ok(())
 }
 
