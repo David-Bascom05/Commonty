@@ -63,6 +63,10 @@ const SETTING: RecordId = [1; 16];
 const TRASH_DAYS: Latest = Latest::new("trash_days");
 
 const YES: &str = "1";
+// taken off. Written as a value: the store's empty one takes away only what its
+// writer saw, and a later "no" would lose to an earlier "yes" made apart
+const NO: &str = "\0";
+fn given(b: &[u8]) -> &[u8] { if b == NO.as_bytes() { &[] } else { b } }
 type Id = [u8; 32];
 
 /// What Photos asks of the store for its lists
@@ -222,10 +226,10 @@ fn write_facts(e: &mut Edit, r: RecordId, before: &Map<String, Value>, after: &M
     for name in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
         let (was, is) = (before.get(name), after.get(name));
         if was == is { continue; }
-        let text = is.map(Value::to_string).unwrap_or_default();
-        if name == "dates" { e.put(r, DATES, text); continue; }
+        let text = is.map(Value::to_string);
+        if name == "dates" { e.put(r, DATES, text.unwrap_or_default()); continue; }
         let Some(at) = FACTS.iter().position(|f| f.name() == name) else { return Err(format!("Photos keeps no fact called {name}")) };
-        e.put(r, FACTS[at], text);
+        e.put(r, FACTS[at], text.as_deref().unwrap_or(NO));
     }
     Ok(())
 }
@@ -263,10 +267,12 @@ fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
         State::Library => {}
     }
     (i.taken, i.offset_minutes) = to_taken(taken).unwrap_or_default();
+    let [caption, favourite, hidden] = [caption, favourite, hidden].map(given);
     if !caption.is_empty() { i.caption = String::from_utf8(caption.to_vec()).ok(); }
     (i.favourite, i.hidden) = (!favourite.is_empty(), !hidden.is_empty());
     if let Some(p) = to_place(place) { i.place = p; }
     for (f, b) in FACTS.iter().map(|f| f.name()).zip(facts).chain([("dates", &dates)]) {
+        let b = given(b);
         if !b.is_empty() { if let Some(v) = to_fact(b) { i.other.insert(f.into(), v); } }
     }
     if !edits.is_empty() { (i.edits, i.changed) = (Some(recipe(edits)), edit_number(edits)); }
@@ -280,6 +286,7 @@ fn first(db: &Db, view: View, open: bool) -> (Vec<Count>, Vec<Item>) {
     if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Default::default(); }
     let month = |taken: &[u8], favourite: &[u8], hidden: &[u8], gone: &[u8], held: &[u8]| {
         let state = Holds::of(&mut members(held)).state(!gone.is_empty());
+        let (favourite, hidden) = (given(favourite), given(hidden));
         let shown = state != State::Gone && (open || hidden.is_empty()) && view.holds(!hidden.is_empty(), !favourite.is_empty(), state == State::Trash);
         let (taken, offset) = to_taken(taken).unwrap_or_default();
         shown.then(|| index::month_of(taken, offset))
@@ -344,7 +351,7 @@ pub(crate) fn library(db: &Db) -> Read {
 
 fn album(db: &Db, r: RecordId, lib: &mut Library) {
     let id = hex::encode(r);
-    let text = |f: Latest| db.text(&ALBUMS, r, f).unwrap_or_default();
+    let text = |f: Latest| db.text(&ALBUMS, r, f).filter(|t| t != NO).unwrap_or_default();
     let created = db.bytes(&ALBUMS, r, CREATED).and_then(|b| to_number(&b)).unwrap_or(0);
     let d = Details { about: text(ABOUT), cover: Some(text(COVER)).filter(|c| !c.is_empty()), by_hand: !text(BY_HAND).is_empty() };
     if d != Details::default() { lib.details.insert(id.clone(), d); }
@@ -408,9 +415,9 @@ impl Facts {
             if before.place != after.place { e.put(r, WHERE, place_now(after.place.as_ref())); }
             write_facts(e, r, &before.other, &after.other)?;
             if taken(before) != taken(after) { e.put(r, TAKEN, taken(after)); }
-            if before.caption != after.caption { e.put(r, CAPTION, after.caption.as_deref().unwrap_or("")); }
+            if before.caption != after.caption { e.put(r, CAPTION, after.caption.as_deref().unwrap_or(NO)); }
             for (field, was, is) in [(FAVOURITE, before.favourite, after.favourite), (HIDDEN, before.hidden, after.hidden)] {
-                if was != is { e.put(r, field, if is { YES } else { "" }); }
+                if was != is { e.put(r, field, if is { YES } else { NO }); }
             }
             match (before.trashed, after.trashed) {
                 (None, Some(at)) => {
@@ -437,7 +444,7 @@ impl Facts {
                 let r = record(id);
                 if state_in(e, r) != State::Trash { continue; }
                 let at = e.bytes(r, TRASHED).and_then(|b| to_number(&b)).unwrap_or(0);
-                if at != *since || (e.bytes(r, HIDDEN).is_some() && !hidden) { continue; }
+                if at != *since || (e.bytes(r, HIDDEN).is_some_and(|b| !given(&b).is_empty()) && !hidden) { continue; }
                 e.remove(r, IN, LIBRARY);
                 e.remove(r, IN, KEPT);
                 e.put(r, GONE, format!("{now} {me}"));
@@ -587,9 +594,9 @@ impl Facts {
     pub(crate) fn album_details(&self, id: &str, before: &Details, after: &Details) -> Result<(), String> {
         let a = album_record(id)?;
         self.edit(&ALBUMS, |e| {
-            if before.about != after.about { e.put(a, ABOUT, &after.about); }
-            if before.cover != after.cover { e.put(a, COVER, after.cover.as_deref().unwrap_or("")); }
-            if before.by_hand != after.by_hand { e.put(a, BY_HAND, if after.by_hand { YES } else { "" }); }
+            if before.about != after.about { e.put(a, ABOUT, if after.about.is_empty() { NO } else { &after.about }); }
+            if before.cover != after.cover { e.put(a, COVER, after.cover.as_deref().unwrap_or(NO)); }
+            if before.by_hand != after.by_hand { e.put(a, BY_HAND, if after.by_hand { YES } else { NO }); }
         })
     }
 }

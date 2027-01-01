@@ -639,6 +639,22 @@ fn the_later_of_two_changes_made_apart_shows() {
             assert_eq!((i.caption.as_deref(), i.favourite, i.hidden, i.other["archived"].as_str()), (Some(want.as_str()), false, false, Some(want.as_str())));
             assert_eq!(l.albums[SUMMER].name, want);
         });
+        // put on by one, and taken off by the other later
+        let said = |w: &mut World, d: usize, on: bool| {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            w.change(d, T, |l, id| l.caption(id, on.then(|| "x".into()))).unwrap();
+            fact(w, d, &id, "archived", on.then(|| true.into())).unwrap();
+            let (b, p) = &mut w.devices[d];
+            p.album_details(b, SUMMER, |a| (a.about, a.by_hand) = (if on { "x".into() } else { String::new() }, on)).unwrap();
+        };
+        said(&mut w, first, true);
+        said(&mut w, later, true);
+        said(&mut w, later, false);
+        w.sync();
+        w.both(|l| {
+            let i = l.get(&id).unwrap();
+            assert!(i.caption.is_none() && !i.other.contains_key("archived") && !l.details.contains_key(SUMMER), "{i:?} {:?}", l.details);
+        });
     }
 }
 
