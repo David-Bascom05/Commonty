@@ -1,0 +1,416 @@
+box_head.dense0.bias 51656 768
+box_head.dense0.weight 54728 768 768
+box_head.dense1.bias 2414024 768
+box_head.dense1.weight 2417096 768 768
+box_head.dense2.bias 4776392 4
+box_head.dense2.weight 4776408 768 4
+class_head.dense0.bias 4788696 512
+class_head.dense0.weight 4790744 768 512
+class_head.logit_scale.bias 6363608 1
+class_head.logit_scale.weight 6363612 768 1
+class_head.logit_shift.bias 6366684 1
+class_head.logit_shift.weight 6366688 768 1
+layer_norm.bias 6369760 768
+layer_norm.weight 6372832 768
+objectness_head.dense0.bias 6375904 768
+objectness_head.dense0.weight 6378976 768 768
+objectness_head.dense1.bias 8738272 768
+objectness_head.dense1.weight 8741344 768 768
+objectness_head.dense2.bias 11100640 1
+objectness_head.dense2.weight 11100644 768 1
+say.embeddings.position_embedding.weight 11103720 512 16
+say.embeddings.token_embedding.weight 11136488 512 49408
+say.0.layer_norm1.bias 112324072 512
+say.0.layer_norm1.weight 112326120 512
+say.0.layer_norm2.bias 112328168 512
+say.0.layer_norm2.weight 112330216 512
+say.0.mlp.fc1.bias 112332264 2048
+say.0.mlp.fc1.weight 112340456 512 2048
+say.0.mlp.fc2.bias 116534760 512
+say.0.mlp.fc2.weight 116536808 2048 512
+say.0.self_attn.k_proj.bias 120731112 512
+say.0.self_attn.k_proj.weight 120733160 512 512
+say.0.self_attn.out_proj.bias 121781736 512
+say.0.self_attn.out_proj.weight 121783784 512 512
+say.0.self_attn.q_proj.bias 122832360 512
+say.0.self_attn.q_proj.weight 122834408 512 512
+say.0.self_attn.v_proj.bias 123882984 512
+say.0.self_attn.v_proj.weight 123885032 512 512
+say.1.layer_norm1.bias 124933608 512
+say.1.layer_norm1.weight 124935656 512
+say.1.layer_norm2.bias 124937704 512
+say.1.layer_norm2.weight 124939752 512
+say.1.mlp.fc1.bias 124941800 2048
+say.1.mlp.fc1.weight 124949992 512 2048
+say.1.mlp.fc2.bias 129144296 512
+say.1.mlp.fc2.weight 129146344 2048 512
+say.1.self_attn.k_proj.bias 133340648 512
+say.1.self_attn.k_proj.weight 133342696 512 512
+say.1.self_attn.out_proj.bias 134391272 512
+say.1.self_attn.out_proj.weight 134393320 512 512
+say.1.self_attn.q_proj.bias 135441896 512
+say.1.self_attn.q_proj.weight 135443944 512 512
+say.1.self_attn.v_proj.bias 136492520 512
+say.1.self_attn.v_proj.weight 136494568 512 512
+say.10.layer_norm1.bias 137543144 512
+say.10.layer_norm1.weight 137545192 512
+say.10.layer_norm2.bias 137547240 512
+say.10.layer_norm2.weight 137549288 512
+say.10.mlp.fc1.bias 137551336 2048
+say.10.mlp.fc1.weight 137559528 512 2048
+say.10.mlp.fc2.bias 141753832 512
+say.10.mlp.fc2.weight 141755880 2048 512
+say.10.self_attn.k_proj.bias 145950184 512
+say.10.self_attn.k_proj.weight 145952232 512 512
+say.10.self_attn.out_proj.bias 147000808 512
+say.10.self_attn.out_proj.weight 147002856 512 512
+say.10.self_attn.q_proj.bias 148051432 512
+say.10.self_attn.q_proj.weight 148053480 512 512
+say.10.self_attn.v_proj.bias 149102056 512
+say.10.self_attn.v_proj.weight 149104104 512 512
+say.11.layer_norm1.bias 150152680 512
+say.11.layer_norm1.weight 150154728 512
+say.11.layer_norm2.bias 150156776 512
+say.11.layer_norm2.weight 150158824 512
+say.11.mlp.fc1.bias 150160872 2048
+say.11.mlp.fc1.weight 150169064 512 2048
+say.11.mlp.fc2.bias 154363368 512
+say.11.mlp.fc2.weight 154365416 2048 512
+say.11.self_attn.k_proj.bias 158559720 512
+say.11.self_attn.k_proj.weight 158561768 512 512
+say.11.self_attn.out_proj.bias 159610344 512
+say.11.self_attn.out_proj.weight 159612392 512 512
+say.11.self_attn.q_proj.bias 160660968 512
+say.11.self_attn.q_proj.weight 160663016 512 512
+say.11.self_attn.v_proj.bias 161711592 512
+say.11.self_attn.v_proj.weight 161713640 512 512
+say.2.layer_norm1.bias 162762216 512
+say.2.layer_norm1.weight 162764264 512
+say.2.layer_norm2.bias 162766312 512
+say.2.layer_norm2.weight 162768360 512
+say.2.mlp.fc1.bias 162770408 2048
+say.2.mlp.fc1.weight 162778600 512 2048
+say.2.mlp.fc2.bias 166972904 512
+say.2.mlp.fc2.weight 166974952 2048 512
+say.2.self_attn.k_proj.bias 171169256 512
+say.2.self_attn.k_proj.weight 171171304 512 512
+say.2.self_attn.out_proj.bias 172219880 512
+say.2.self_attn.out_proj.weight 172221928 512 512
+say.2.self_attn.q_proj.bias 173270504 512
+say.2.self_attn.q_proj.weight 173272552 512 512
+say.2.self_attn.v_proj.bias 174321128 512
+say.2.self_attn.v_proj.weight 174323176 512 512
+say.3.layer_norm1.bias 175371752 512
+say.3.layer_norm1.weight 175373800 512
+say.3.layer_norm2.bias 175375848 512
+say.3.layer_norm2.weight 175377896 512
+say.3.mlp.fc1.bias 175379944 2048
+say.3.mlp.fc1.weight 175388136 512 2048
+say.3.mlp.fc2.bias 179582440 512
+say.3.mlp.fc2.weight 179584488 2048 512
+say.3.self_attn.k_proj.bias 183778792 512
+say.3.self_attn.k_proj.weight 183780840 512 512
+say.3.self_attn.out_proj.bias 184829416 512
+say.3.self_attn.out_proj.weight 184831464 512 512
+say.3.self_attn.q_proj.bias 185880040 512
+say.3.self_attn.q_proj.weight 185882088 512 512
+say.3.self_attn.v_proj.bias 186930664 512
+say.3.self_attn.v_proj.weight 186932712 512 512
+say.4.layer_norm1.bias 187981288 512
+say.4.layer_norm1.weight 187983336 512
+say.4.layer_norm2.bias 187985384 512
+say.4.layer_norm2.weight 187987432 512
+say.4.mlp.fc1.bias 187989480 2048
+say.4.mlp.fc1.weight 187997672 512 2048
+say.4.mlp.fc2.bias 192191976 512
+say.4.mlp.fc2.weight 192194024 2048 512
+say.4.self_attn.k_proj.bias 196388328 512
+say.4.self_attn.k_proj.weight 196390376 512 512
+say.4.self_attn.out_proj.bias 197438952 512
+say.4.self_attn.out_proj.weight 197441000 512 512
+say.4.self_attn.q_proj.bias 198489576 512
+say.4.self_attn.q_proj.weight 198491624 512 512
+say.4.self_attn.v_proj.bias 199540200 512
+say.4.self_attn.v_proj.weight 199542248 512 512
+say.5.layer_norm1.bias 200590824 512
+say.5.layer_norm1.weight 200592872 512
+say.5.layer_norm2.bias 200594920 512
+say.5.layer_norm2.weight 200596968 512
+say.5.mlp.fc1.bias 200599016 2048
+say.5.mlp.fc1.weight 200607208 512 2048
+say.5.mlp.fc2.bias 204801512 512
+say.5.mlp.fc2.weight 204803560 2048 512
+say.5.self_attn.k_proj.bias 208997864 512
+say.5.self_attn.k_proj.weight 208999912 512 512
+say.5.self_attn.out_proj.bias 210048488 512
+say.5.self_attn.out_proj.weight 210050536 512 512
+say.5.self_attn.q_proj.bias 211099112 512
+say.5.self_attn.q_proj.weight 211101160 512 512
+say.5.self_attn.v_proj.bias 212149736 512
+say.5.self_attn.v_proj.weight 212151784 512 512
+say.6.layer_norm1.bias 213200360 512
+say.6.layer_norm1.weight 213202408 512
+say.6.layer_norm2.bias 213204456 512
+say.6.layer_norm2.weight 213206504 512
+say.6.mlp.fc1.bias 213208552 2048
+say.6.mlp.fc1.weight 213216744 512 2048
+say.6.mlp.fc2.bias 217411048 512
+say.6.mlp.fc2.weight 217413096 2048 512
+say.6.self_attn.k_proj.bias 221607400 512
+say.6.self_attn.k_proj.weight 221609448 512 512
+say.6.self_attn.out_proj.bias 222658024 512
+say.6.self_attn.out_proj.weight 222660072 512 512
+say.6.self_attn.q_proj.bias 223708648 512
+say.6.self_attn.q_proj.weight 223710696 512 512
+say.6.self_attn.v_proj.bias 224759272 512
+say.6.self_attn.v_proj.weight 224761320 512 512
+say.7.layer_norm1.bias 225809896 512
+say.7.layer_norm1.weight 225811944 512
+say.7.layer_norm2.bias 225813992 512
+say.7.layer_norm2.weight 225816040 512
+say.7.mlp.fc1.bias 225818088 2048
+say.7.mlp.fc1.weight 225826280 512 2048
+say.7.mlp.fc2.bias 230020584 512
+say.7.mlp.fc2.weight 230022632 2048 512
+say.7.self_attn.k_proj.bias 234216936 512
+say.7.self_attn.k_proj.weight 234218984 512 512
+say.7.self_attn.out_proj.bias 235267560 512
+say.7.self_attn.out_proj.weight 235269608 512 512
+say.7.self_attn.q_proj.bias 236318184 512
+say.7.self_attn.q_proj.weight 236320232 512 512
+say.7.self_attn.v_proj.bias 237368808 512
+say.7.self_attn.v_proj.weight 237370856 512 512
+say.8.layer_norm1.bias 238419432 512
+say.8.layer_norm1.weight 238421480 512
+say.8.layer_norm2.bias 238423528 512
+say.8.layer_norm2.weight 238425576 512
+say.8.mlp.fc1.bias 238427624 2048
+say.8.mlp.fc1.weight 238435816 512 2048
+say.8.mlp.fc2.bias 242630120 512
+say.8.mlp.fc2.weight 242632168 2048 512
+say.8.self_attn.k_proj.bias 246826472 512
+say.8.self_attn.k_proj.weight 246828520 512 512
+say.8.self_attn.out_proj.bias 247877096 512
+say.8.self_attn.out_proj.weight 247879144 512 512
+say.8.self_attn.q_proj.bias 248927720 512
+say.8.self_attn.q_proj.weight 248929768 512 512
+say.8.self_attn.v_proj.bias 249978344 512
+say.8.self_attn.v_proj.weight 249980392 512 512
+say.9.layer_norm1.bias 251028968 512
+say.9.layer_norm1.weight 251031016 512
+say.9.layer_norm2.bias 251033064 512
+say.9.layer_norm2.weight 251035112 512
+say.9.mlp.fc1.bias 251037160 2048
+say.9.mlp.fc1.weight 251045352 512 2048
+say.9.mlp.fc2.bias 255239656 512
+say.9.mlp.fc2.weight 255241704 2048 512
+say.9.self_attn.k_proj.bias 259436008 512
+say.9.self_attn.k_proj.weight 259438056 512 512
+say.9.self_attn.out_proj.bias 260486632 512
+say.9.self_attn.out_proj.weight 260488680 512 512
+say.9.self_attn.q_proj.bias 261537256 512
+say.9.self_attn.q_proj.weight 261539304 512 512
+say.9.self_attn.v_proj.bias 262587880 512
+say.9.self_attn.v_proj.weight 262589928 512 512
+say.final_layer_norm.bias 263638504 512
+say.final_layer_norm.weight 263640552 512
+text_projection.weight 263642600 512 512
+see.embeddings.class_embedding 264691176 768
+see.embeddings.patch_embedding.weight 264694248 768 768
+see.embeddings.position_embedding.weight 267053544 768 3601
+see.0.layer_norm1.bias 278115816 768
+see.0.layer_norm1.weight 278118888 768
+see.0.layer_norm2.bias 278121960 768
+see.0.layer_norm2.weight 278125032 768
+see.0.mlp.fc1.bias 278128104 3072
+see.0.mlp.fc1.weight 278140392 768 3072
+see.0.mlp.fc2.bias 287577576 768
+see.0.mlp.fc2.weight 287580648 3072 768
+see.0.self_attn.k_proj.bias 297017832 768
+see.0.self_attn.k_proj.weight 297020904 768 768
+see.0.self_attn.out_proj.bias 299380200 768
+see.0.self_attn.out_proj.weight 299383272 768 768
+see.0.self_attn.q_proj.bias 301742568 768
+see.0.self_attn.q_proj.weight 301745640 768 768
+see.0.self_attn.v_proj.bias 304104936 768
+see.0.self_attn.v_proj.weight 304108008 768 768
+see.1.layer_norm1.bias 306467304 768
+see.1.layer_norm1.weight 306470376 768
+see.1.layer_norm2.bias 306473448 768
+see.1.layer_norm2.weight 306476520 768
+see.1.mlp.fc1.bias 306479592 3072
+see.1.mlp.fc1.weight 306491880 768 3072
+see.1.mlp.fc2.bias 315929064 768
+see.1.mlp.fc2.weight 315932136 3072 768
+see.1.self_attn.k_proj.bias 325369320 768
+see.1.self_attn.k_proj.weight 325372392 768 768
+see.1.self_attn.out_proj.bias 327731688 768
+see.1.self_attn.out_proj.weight 327734760 768 768
+see.1.self_attn.q_proj.bias 330094056 768
+see.1.self_attn.q_proj.weight 330097128 768 768
+see.1.self_attn.v_proj.bias 332456424 768
+see.1.self_attn.v_proj.weight 332459496 768 768
+see.10.layer_norm1.bias 334818792 768
+see.10.layer_norm1.weight 334821864 768
+see.10.layer_norm2.bias 334824936 768
+see.10.layer_norm2.weight 334828008 768
+see.10.mlp.fc1.bias 334831080 3072
+see.10.mlp.fc1.weight 334843368 768 3072
+see.10.mlp.fc2.bias 344280552 768
+see.10.mlp.fc2.weight 344283624 3072 768
+see.10.self_attn.k_proj.bias 353720808 768
+see.10.self_attn.k_proj.weight 353723880 768 768
+see.10.self_attn.out_proj.bias 356083176 768
+see.10.self_attn.out_proj.weight 356086248 768 768
+see.10.self_attn.q_proj.bias 358445544 768
+see.10.self_attn.q_proj.weight 358448616 768 768
+see.10.self_attn.v_proj.bias 360807912 768
+see.10.self_attn.v_proj.weight 360810984 768 768
+see.11.layer_norm1.bias 363170280 768
+see.11.layer_norm1.weight 363173352 768
+see.11.layer_norm2.bias 363176424 768
+see.11.layer_norm2.weight 363179496 768
+see.11.mlp.fc1.bias 363182568 3072
+see.11.mlp.fc1.weight 363194856 768 3072
+see.11.mlp.fc2.bias 372632040 768
+see.11.mlp.fc2.weight 372635112 3072 768
+see.11.self_attn.k_proj.bias 382072296 768
+see.11.self_attn.k_proj.weight 382075368 768 768
+see.11.self_attn.out_proj.bias 384434664 768
+see.11.self_attn.out_proj.weight 384437736 768 768
+see.11.self_attn.q_proj.bias 386797032 768
+see.11.self_attn.q_proj.weight 386800104 768 768
+see.11.self_attn.v_proj.bias 389159400 768
+see.11.self_attn.v_proj.weight 389162472 768 768
+see.2.layer_norm1.bias 391521768 768
+see.2.layer_norm1.weight 391524840 768
+see.2.layer_norm2.bias 391527912 768
+see.2.layer_norm2.weight 391530984 768
+see.2.mlp.fc1.bias 391534056 3072
+see.2.mlp.fc1.weight 391546344 768 3072
+see.2.mlp.fc2.bias 400983528 768
+see.2.mlp.fc2.weight 400986600 3072 768
+see.2.self_attn.k_proj.bias 410423784 768
+see.2.self_attn.k_proj.weight 410426856 768 768
+see.2.self_attn.out_proj.bias 412786152 768
+see.2.self_attn.out_proj.weight 412789224 768 768
+see.2.self_attn.q_proj.bias 415148520 768
+see.2.self_attn.q_proj.weight 415151592 768 768
+see.2.self_attn.v_proj.bias 417510888 768
+see.2.self_attn.v_proj.weight 417513960 768 768
+see.3.layer_norm1.bias 419873256 768
+see.3.layer_norm1.weight 419876328 768
+see.3.layer_norm2.bias 419879400 768
+see.3.layer_norm2.weight 419882472 768
+see.3.mlp.fc1.bias 419885544 3072
+see.3.mlp.fc1.weight 419897832 768 3072
+see.3.mlp.fc2.bias 429335016 768
+see.3.mlp.fc2.weight 429338088 3072 768
+see.3.self_attn.k_proj.bias 438775272 768
+see.3.self_attn.k_proj.weight 438778344 768 768
+see.3.self_attn.out_proj.bias 441137640 768
+see.3.self_attn.out_proj.weight 441140712 768 768
+see.3.self_attn.q_proj.bias 443500008 768
+see.3.self_attn.q_proj.weight 443503080 768 768
+see.3.self_attn.v_proj.bias 445862376 768
+see.3.self_attn.v_proj.weight 445865448 768 768
+see.4.layer_norm1.bias 448224744 768
+see.4.layer_norm1.weight 448227816 768
+see.4.layer_norm2.bias 448230888 768
+see.4.layer_norm2.weight 448233960 768
+see.4.mlp.fc1.bias 448237032 3072
+see.4.mlp.fc1.weight 448249320 768 3072
+see.4.mlp.fc2.bias 457686504 768
+see.4.mlp.fc2.weight 457689576 3072 768
+see.4.self_attn.k_proj.bias 467126760 768
+see.4.self_attn.k_proj.weight 467129832 768 768
+see.4.self_attn.out_proj.bias 469489128 768
+see.4.self_attn.out_proj.weight 469492200 768 768
+see.4.self_attn.q_proj.bias 471851496 768
+see.4.self_attn.q_proj.weight 471854568 768 768
+see.4.self_attn.v_proj.bias 474213864 768
+see.4.self_attn.v_proj.weight 474216936 768 768
+see.5.layer_norm1.bias 476576232 768
+see.5.layer_norm1.weight 476579304 768
+see.5.layer_norm2.bias 476582376 768
+see.5.layer_norm2.weight 476585448 768
+see.5.mlp.fc1.bias 476588520 3072
+see.5.mlp.fc1.weight 476600808 768 3072
+see.5.mlp.fc2.bias 486037992 768
+see.5.mlp.fc2.weight 486041064 3072 768
+see.5.self_attn.k_proj.bias 495478248 768
+see.5.self_attn.k_proj.weight 495481320 768 768
+see.5.self_attn.out_proj.bias 497840616 768
+see.5.self_attn.out_proj.weight 497843688 768 768
+see.5.self_attn.q_proj.bias 500202984 768
+see.5.self_attn.q_proj.weight 500206056 768 768
+see.5.self_attn.v_proj.bias 502565352 768
+see.5.self_attn.v_proj.weight 502568424 768 768
+see.6.layer_norm1.bias 504927720 768
+see.6.layer_norm1.weight 504930792 768
+see.6.layer_norm2.bias 504933864 768
+see.6.layer_norm2.weight 504936936 768
+see.6.mlp.fc1.bias 504940008 3072
+see.6.mlp.fc1.weight 504952296 768 3072
+see.6.mlp.fc2.bias 514389480 768
+see.6.mlp.fc2.weight 514392552 3072 768
+see.6.self_attn.k_proj.bias 523829736 768
+see.6.self_attn.k_proj.weight 523832808 768 768
+see.6.self_attn.out_proj.bias 526192104 768
+see.6.self_attn.out_proj.weight 526195176 768 768
+see.6.self_attn.q_proj.bias 528554472 768
+see.6.self_attn.q_proj.weight 528557544 768 768
+see.6.self_attn.v_proj.bias 530916840 768
+see.6.self_attn.v_proj.weight 530919912 768 768
+see.7.layer_norm1.bias 533279208 768
+see.7.layer_norm1.weight 533282280 768
+see.7.layer_norm2.bias 533285352 768
+see.7.layer_norm2.weight 533288424 768
+see.7.mlp.fc1.bias 533291496 3072
+see.7.mlp.fc1.weight 533303784 768 3072
+see.7.mlp.fc2.bias 542740968 768
+see.7.mlp.fc2.weight 542744040 3072 768
+see.7.self_attn.k_proj.bias 552181224 768
+see.7.self_attn.k_proj.weight 552184296 768 768
+see.7.self_attn.out_proj.bias 554543592 768
+see.7.self_attn.out_proj.weight 554546664 768 768
+see.7.self_attn.q_proj.bias 556905960 768
+see.7.self_attn.q_proj.weight 556909032 768 768
+see.7.self_attn.v_proj.bias 559268328 768
+see.7.self_attn.v_proj.weight 559271400 768 768
+see.8.layer_norm1.bias 561630696 768
+see.8.layer_norm1.weight 561633768 768
+see.8.layer_norm2.bias 561636840 768
+see.8.layer_norm2.weight 561639912 768
+see.8.mlp.fc1.bias 561642984 3072
+see.8.mlp.fc1.weight 561655272 768 3072
+see.8.mlp.fc2.bias 571092456 768
+see.8.mlp.fc2.weight 571095528 3072 768
+see.8.self_attn.k_proj.bias 580532712 768
+see.8.self_attn.k_proj.weight 580535784 768 768
+see.8.self_attn.out_proj.bias 582895080 768
+see.8.self_attn.out_proj.weight 582898152 768 768
+see.8.self_attn.q_proj.bias 585257448 768
+see.8.self_attn.q_proj.weight 585260520 768 768
+see.8.self_attn.v_proj.bias 587619816 768
+see.8.self_attn.v_proj.weight 587622888 768 768
+see.9.layer_norm1.bias 589982184 768
+see.9.layer_norm1.weight 589985256 768
+see.9.layer_norm2.bias 589988328 768
+see.9.layer_norm2.weight 589991400 768
+see.9.mlp.fc1.bias 589994472 3072
+see.9.mlp.fc1.weight 590006760 768 3072
+see.9.mlp.fc2.bias 599443944 768
+see.9.mlp.fc2.weight 599447016 3072 768
+see.9.self_attn.k_proj.bias 608884200 768
+see.9.self_attn.k_proj.weight 608887272 768 768
+see.9.self_attn.out_proj.bias 611246568 768
+see.9.self_attn.out_proj.weight 611249640 768 768
+see.9.self_attn.q_proj.bias 613608936 768
+see.9.self_attn.q_proj.weight 613612008 768 768
+see.9.self_attn.v_proj.bias 615971304 768
+see.9.self_attn.v_proj.weight 615974376 768 768
+see.post_layernorm.bias 618333672 768
+see.post_layernorm.weight 618336744 768
+see.pre_layernorm.bias 618339816 768
+see.pre_layernorm.weight 618342888 768

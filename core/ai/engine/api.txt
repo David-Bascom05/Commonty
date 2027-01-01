@@ -88,6 +88,7 @@ crate: pub mod graph
 crate: pub mod net
 crate: pub mod onnx
 crate: pub mod reading
+crate: pub mod owl
 crate: pub mod sam
 crate: pub mod tflite
 crate: pub mod reading
@@ -197,6 +198,34 @@ crate::reading: pub struct Files<'a>
 crate::reading: pub struct Files<'a> :: pub finds: &'a Path
 crate::reading: pub struct Files<'a> :: pub letters: &'a Path
 crate::reading: pub struct Files<'a> :: pub reads: &'a Path
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing :: pub at: [f32; 4]
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing :: pub sure: f32
+crate::owl: #[derive(Clone, Debug, PartialEq)] pub struct Seen
+crate::owl: impl Drop for Owl
+crate::owl: impl Owl
+crate::owl: impl Owl :: pub fn look(&self, rgb: &[[f32; 3]], w: usize, h: usize) -> Result<Seen, Error>
+crate::owl: impl Owl :: pub fn open(path: &Path, threads: usize) -> Result<Owl, Error>
+crate::owl: impl Owl :: pub fn words(&self, ids: &[i32; LONG], last: usize) -> Result<Vec<f32>, Error>
+crate::owl: impl Pieces
+crate::owl: impl Pieces :: pub fn line(&self, words: &str) -> Option<([i32; LONG], usize)>
+crate::owl: impl Pieces :: pub fn new(list: &str) -> Result<Pieces, Error>
+crate::owl: impl Seen
+crate::owl: impl Seen :: pub fn named(&self, words: &[f32]) -> Result<Vec<Thing>, Error>
+crate::owl: impl Seen :: pub fn things(&self) -> Vec<Thing>
+crate::owl: pub const LONG: usize
+crate::owl: pub const PATCH: usize
+crate::owl: pub const PIECES_SHA256: &str
+crate::owl: pub const PIECES_SIZE: u64
+crate::owl: pub const PIECES_URL: &str
+crate::owl: pub const SHA256: &str
+crate::owl: pub const SIZE: u64
+crate::owl: pub const URL: &str
+crate::owl: pub const WIDE: usize
+crate::owl: pub struct Owl
+crate::owl: pub struct Pieces
+crate::owl: unsafe impl Send for Owl
+crate::owl: unsafe impl Sync for Owl
 crate::sam: #[derive(Clone)] pub struct Sam
 crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say
 crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: From = 2

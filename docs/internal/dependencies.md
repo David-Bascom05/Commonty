@@ -253,6 +253,11 @@ this table when it lands.
   `src/net.rs`, with no runtime added ([measured](../design/photos-text.md)).
   The engine's test of it reads a picture with `png` (MIT or Apache-2.0),
   which was in the tree already.
+- OWLv2 base (ensemble), Google's model that finds what words name in a photo
+  (code and weights Apache-2.0, 620 MB, and its list of word pieces, OpenAI's for
+  CLIP, MIT, 0.5 MB): run the same way (`native/shim_owl.cpp`, `src/owl.rs`,
+  `owl.table`), Google's own files by their hashes. Taught with public picture and
+  caption sets from the web; Google's card says it is meant for research.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

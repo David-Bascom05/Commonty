@@ -211,3 +211,26 @@ fn a_further_tap_puts_the_thing_right_and_never_changes_it_for_another() {
     s.ask(&Mends, Ask::Point(Point { x: 0.85, y: 0.85 }), How::Add).unwrap();
     assert_eq!(wide(&s), 4.0);
 }
+
+// two things found by words: each goes at a tap, whole, and comes back at one
+#[test]
+fn what_words_found_is_tapped_off_one_by_one() {
+    struct Two;
+    impl Reading for Two {
+        fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why> {
+            let one = |x: u32| Found { name: "ball".into(), sure: 0.9, mask: Mask::new(60, 40, (0..2400).map(|i| if (x..x + 10).contains(&(i % 60)) && (10..20).contains(&(i / 60)) { 255 } else { 0 }).collect()).unwrap() };
+            Ok(match ask { Ask::Words(_) => vec![one(10), one(40)], _ => vec![] })
+        }
+    }
+    let mut s = Selecting::new("a", Picture::new(60, 40, vec![[0.5; 3]; 2400]).unwrap()).unwrap();
+    assert_eq!(s.ask(&Two, Ask::Words("balls".into()), How::New), Ok(2));
+    let both = s.mask().clone();
+    let at = |x: f32| Ask::Point(P(x, 0.37));
+    assert_eq!(s.ask(&Two, at(0.25), How::Take), Ok(1));
+    assert!(s.mask().at(0.25, 0.37) < 0.1 && s.mask().at(0.75, 0.37) > 0.9);
+    // where nothing is selected there is nothing to take
+    assert_eq!(s.ask(&Two, at(0.25), How::Take), Ok(0));
+    assert_eq!(s.ask(&Two, at(0.25), How::Add), Ok(1));
+    assert_eq!(*s.mask(), both);
+    assert!(s.undo() && s.mask().at(0.25, 0.37) < 0.1);
+}

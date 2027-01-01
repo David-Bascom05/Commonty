@@ -55,6 +55,7 @@ commonty photos hide <id>
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy that is in no album, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `edit` takes every slider of **Adjust** by name, such as `--highlights -40`. `--auto` sets them for you, from 0 to 100 how much. `--like` takes another photo's light and colour, not its crop or what is drawn on it. Given several photos, it saves a copy of each.
 - `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first: the thing is pink, and its shadow, which goes with it, is blue. Add `--keep-shadow` to leave it.
+- `select <id> --words "the red car"` finds everything the words name, in English. `--ready` takes `subject`, `background`, `people`, `behind` (the people further off), `sky`, or `others --but 0.4,0.6` for everyone but the person there. Both need a model you download once: in Photos, edit a photo, open **Remove** and press **Find**.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` puts back the last thing taken out.
 - `edit --background-blur 60 --subject <selection>` blurs what is behind the thing you selected. `--background '#ffffff'` puts a colour there, `--background-photo <id>` another photo.
 - `select <id> --selection <selection> --cutout dog.png` saves the thing by itself, with nothing behind it.

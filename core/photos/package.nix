@@ -13,7 +13,11 @@ let
     if name == "commonty-photos-portrait" then
       (rust.tested m).test.overrideAttrs { COMMONTY_TEST_PORTRAIT_MODELS = portrait; }
     else if name == "commonty-photos-look" then
-      (rust.tested m).test.overrideAttrs { COMMONTY_TEST_SAM_MODEL = models.sam; }
+      (rust.tested m).test.overrideAttrs {
+        COMMONTY_TEST_SAM_MODEL = models.sam;
+        COMMONTY_TEST_OWL_MODEL = models.owl;
+        COMMONTY_TEST_OWL_PIECES = models.owlPieces;
+      }
     else
       (rust.tested m).test;
   members =

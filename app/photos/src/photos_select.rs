@@ -69,7 +69,7 @@ fn read(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Photo>, String> {
 }
 
 /// The editor opened the tool: the photo is read before anything is tapped.
-pub fn begin(device: &Device, id: &Key, hidden: bool) -> Result<(), String> { read(device, id, hidden).map(|_| ()) }
+fn begin(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Photo>, String> { read(device, id, hidden) }
 
 // what a program or the window may say beside what photos-select asks for
 fn step(s: &mut Selecting, photo: &Photo, name: &str, v: &Value, how: How) -> Result<usize, String> {
@@ -128,14 +128,15 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
 /// whether Hidden is open.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
     matches!(what, "select" | "selecting" | "selectCut" | "selectModel" | "selectGet" | "asked").then(|| {
-        if what == "selectGet" { model_get(device)?; }
+        if what == "selectGet" { model_get(device, action["words"] == true)?; }
         if matches!(what, "selectModel" | "selectGet") { return Ok(model_state(device)); }
         let i = crate::photos::id(action)?;
         let p = library_of(device)?;
         let may = || p.read().check(&[i], device.hidden_open());
         may()?;
         let said = match what {
-            "selecting" => { begin(device, &i, hidden)?; json!({ "ok": true }) }
+            // `words`: what they need is read too, while the person types
+            "selecting" => { let p = begin(device, &i, hidden)?; if action["words"] == true { p.reading.ahead(); } json!({ "ok": true }) }
             "select" => {
                 let ask = action["ask"].as_object().ok_or("say what to select")?;
                 let (mut said, mask, shade) = select(device, &By::Window, &i, hidden, action["selection"].as_str(), action["how"].as_str(), ask)?;
@@ -209,51 +210,71 @@ pub fn leave(device: &Device, photo: Option<&Key>) {
 /// What the window shows of the model: whether this device can run it, and
 /// how much of it is here.
 pub fn model_state(device: &Device) -> Value { model::state(device) }
-/// Its download, begun behind the window or gone on with.
-pub fn model_get(device: &Device) -> Result<(), String> { model::get(device) }
+/// Its download, or that of the one for words, begun behind the window or gone
+/// on with.
+pub fn model_get(device: &Device, words: bool) -> Result<(), String> { model::get(device, words) }
 
 // on computers; a phone has no engine for it yet and finds by colour alone
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod model {
     use super::*;
     use commonty_ai_runtime::{fetch::Https, list::ModelFile, store::Store};
-    use commonty_photos_look::{Model, SHA256, SIZE, URL};
+    use commonty_photos_look::{words::{self, Words}, Model, SHA256, SIZE, URL};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    fn file() -> ModelFile { ModelFile { quant: "F32".into(), url: URL.into(), sha256: SHA256.into(), size: SIZE, projector: None } }
+    fn one(url: &str, sha256: &str, size: u64) -> ModelFile { ModelFile { quant: "F32".into(), url: url.into(), sha256: sha256.into(), size, projector: None } }
+    fn file() -> ModelFile { one(URL, SHA256, SIZE) }
+    // what finds by words comes by itself: it is four times as large, and a tap does without
+    fn for_words() -> [ModelFile; 2] { [one(words::PIECES_URL, words::PIECES_SHA256, words::PIECES_SIZE), one(words::URL, words::SHA256, words::SIZE)] }
+    fn files(words: bool) -> Vec<ModelFile> { if words { for_words().into() } else { vec![file()] } }
     fn store(d: &Device) -> Result<Store, String> { Store::new(&d.dir.join("models")).map_err(|e| e.to_string()) }
+    fn threads() -> usize { std::thread::available_parallelism().map_or(1, |n| n.get()) }
 
     // only a file whose bytes were checked against its hash is opened
-    pub fn open(d: &Device) -> Option<Arc<dyn Finder>> {
-        let (s, f) = (store(d).ok()?, file());
-        s.path(&f)?;
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        match s.checked(&f).map_err(|e| e.to_string()).and_then(|p| Model::open(&p, threads).map_err(said)) {
-            Ok(m) => Some(Arc::new(m)),
+    fn opened<T>(s: &Store, files: &[ModelFile], open: impl FnOnce(&[std::path::PathBuf]) -> Result<T, Why>) -> Option<T> {
+        for f in files { s.path(f)?; }
+        let paths = files.iter().map(|f| s.checked(f).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>();
+        match paths.and_then(|p| open(&p).map_err(said)) {
+            Ok(m) => Some(m),
             Err(e) => { eprintln!("Photos: the model for selecting: {e}"); None }
         }
     }
-
-    static GETTING: AtomicBool = AtomicBool::new(false);
-
-    pub fn state(d: &Device) -> Value {
-        let (s, f) = (store(d).ok(), file());
-        let here = s.as_ref().is_some_and(|s| s.path(&f).is_some());
-        json!({ "offered": true, "ready": here, "size": f.size, "got": if here { f.size } else { s.map_or(0, |s| s.partial_len(&f)) }, "getting": GETTING.load(Ordering::SeqCst) })
+    fn open_words(s: &Store) -> Option<Words> { opened(s, &for_words(), |p| Words::open(&p[1], &p[0], threads())) }
+    pub fn open(d: &Device) -> Option<Arc<dyn Finder>> {
+        let (s, w) = (store(d).ok()?, store(d).ok()?);
+        opened(&s, &[file()], |p| Model::open(&p[0], threads(), Box::new(move || open_words(&w)))).map(|m| Arc::new(m) as Arc<dyn Finder>)
     }
 
-    pub fn get(d: &Device) -> Result<(), String> {
-        if GETTING.swap(true, Ordering::SeqCst) { return Ok(()); }
-        let began = d.behind("photos", |s| {
-            let done = store(s.device()).and_then(|st| st.fetch(&file(), &Https::default(), &mut |_| {}).map_err(|e| e.to_string()));
-            GETTING.store(false, Ordering::SeqCst);
+    // the one for taps, and the one for words
+    static GETTING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+    fn state_of(d: &Device, words: bool) -> Value {
+        let (s, all) = (store(d).ok(), files(words));
+        let here = |f: &ModelFile| s.as_ref().is_some_and(|s| s.path(f).is_some());
+        let got: u64 = all.iter().map(|f| if here(f) { f.size } else { s.as_ref().map_or(0, |s| s.partial_len(f)) }).sum();
+        json!({ "offered": true, "ready": all.iter().all(here), "size": all.iter().map(|f| f.size).sum::<u64>(), "got": got, "getting": GETTING[usize::from(words)].load(Ordering::SeqCst) })
+    }
+    pub fn state(d: &Device) -> Value {
+        let mut v = state_of(d, false);
+        v["words"] = state_of(d, true);
+        v
+    }
+
+    pub fn get(d: &Device, words: bool) -> Result<(), String> {
+        // words say where a thing is, and the other model where it ends
+        if words && !state_of(d, false)["ready"].as_bool().unwrap_or(false) { get(d, false)?; }
+        let getting = &GETTING[usize::from(words)];
+        if getting.swap(true, Ordering::SeqCst) { return Ok(()); }
+        let began = d.behind("photos", move |s| {
+            let done = store(s.device()).and_then(|st| files(words).iter().try_for_each(|f| st.fetch(f, &Https::default(), &mut |_| {}).map(|_| ()).map_err(|e| e.to_string())));
+            getting.store(false, Ordering::SeqCst);
             match done {
                 // photos are read anew, with it
-                Ok(_) => drop(s.memory(|m: &mut Selections| { m.finder = Once::default(); m.read.clear(); })),
+                Ok(()) => drop(s.memory(|m: &mut Selections| { m.finder = Once::default(); m.read.clear(); })),
                 Err(e) => eprintln!("Photos: the model for selecting: {e}"),
             }
         });
-        if began { Ok(()) } else { GETTING.store(false, Ordering::SeqCst); Err("locked".into()) }
+        if began { Ok(()) } else { getting.store(false, Ordering::SeqCst); Err("locked".into()) }
     }
 
     #[cfg(test)]
@@ -269,12 +290,23 @@ mod model {
             assert!(store(&d).unwrap().path(&file()).is_some(), "it is where the model is looked for");
             assert!(open(&d).is_none());
         }
+        #[test]
+        fn nor_is_one_for_words() {
+            let dir = tempfile::tempdir().unwrap();
+            let d = commonty_app_device::testing::alone(dir.path());
+            let s = store(&d).unwrap();
+            for f in for_words() { std::fs::File::create(d.dir.join("models").join(&f.sha256)).unwrap().set_len(f.size).unwrap(); }
+            assert_eq!(state(&d)["words"]["ready"], true, "they are where the model is looked for");
+            // (neither is read: a file of nothing but zeros would be refused by the engine, a list of them by its reader)
+            let mut opened_any = false;
+            assert!(opened(&s, &for_words(), |_| { opened_any = true; Ok(()) }).is_none() && !opened_any);
+        }
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod model {
     use super::*;
     pub fn open(_: &Device) -> Option<Arc<dyn Finder>> { None }
-    pub fn state(_: &Device) -> Value { json!({ "offered": false, "ready": false }) }
-    pub fn get(_: &Device) -> Result<(), String> { Err("this device cannot run it yet".into()) }
+    pub fn state(_: &Device) -> Value { json!({ "offered": false, "ready": false, "words": { "offered": false, "ready": false } }) }
+    pub fn get(_: &Device, _: bool) -> Result<(), String> { Err("this device cannot run it yet".into()) }
 }
