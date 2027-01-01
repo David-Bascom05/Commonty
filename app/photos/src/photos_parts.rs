@@ -34,3 +34,35 @@ impl OfParts {
     #[cfg(test)]
     pub fn holds(&self, id: &[u8; 32]) -> bool { self.all().iter().any(|p| p.holds(id)) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct One(Mutex<Vec<[u8; 32]>>);
+    #[derive(Default)]
+    struct Other(Mutex<Vec<[u8; 32]>>);
+    impl Part for One {
+        fn locked(&self) { self.0.lock().unwrap().clear(); }
+        fn hidden_closed(&self) {}
+        fn holds(&self, id: &[u8; 32]) -> bool { self.0.lock().unwrap().contains(id) }
+    }
+    impl Part for Other {
+        fn locked(&self) { self.0.lock().unwrap().clear(); }
+        fn hidden_closed(&self) { self.locked(); }
+        fn holds(&self, id: &[u8; 32]) -> bool { self.0.lock().unwrap().contains(id) }
+    }
+
+    #[test]
+    fn each_part_has_its_own_and_lets_it_go_when_it_says() {
+        let p = OfParts::default();
+        p.of::<One>().0.lock().unwrap().push([1; 32]);
+        p.of::<Other>().0.lock().unwrap().push([2; 32]);
+        assert!(p.holds(&[1; 32]) && p.holds(&[2; 32]) && !p.holds(&[3; 32]));
+        p.hidden_closed();
+        assert!(p.holds(&[1; 32]) && !p.holds(&[2; 32]));
+        p.locked();
+        assert!(!p.holds(&[1; 32]));
+    }
+}
