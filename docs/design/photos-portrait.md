@@ -137,9 +137,24 @@ How each of ours is done:
 | Video and motion photo: the above without the made-up ones, set apart for parts of it; fill light; head to shoulders | step 4, every tool but those that make | |
 | Whole faces redrawn in a style ("younger", "Korean", "refined") | not done: it makes another face. Auto and looks keep the person's own | |
 
+## The groups, whole
+
+photos.md's table of groups, with what Meitu has and it lacked.
+
+| Group | Tools |
+| --- | --- |
+| Skin | Smooth with its texture kept, detail, even tone, lighter or warmer tone, face and body alike, shine and glow, wrinkles by place, fuller places (cheeks, temples, under the eyes), blemishes by themselves or by a tap, hairs on arms and legs, a concealer brush |
+| Eyes | Under-eyes, whites, iris, catchlight, colour (lenses), pupil, size, height, length, distance, position, tilt, corners, eyelids, closed eyes, gaze, red-eye |
+| Teeth and mouth | Whiten, stains, straighten, brace, smile and other expressions, lips' colour, fullness, size, position, tilt and bow |
+| Brows and lashes | Position, thickness, distance, tilt, arch, fullness, colour |
+| Hair | Volume, crown, stray hairs, smoothness, gloss, grease, roots, colour over all or in streaks, hairline, thin places, beard, fringe and other styles |
+| Makeup | Foundation, blush, contour, nose shadow, highlight, eye shadow, liner, crease, lashes, lipstick and its line, freckles, marks, glitter; whole looks, a person's own or taken from a photo; mending smudged makeup, clearing it |
+| Face shape | Width, length, jaw, chin, double chin, temples, cheekbones, forehead, middle and lower face, nose by its parts, mouth, head size and a small turn of it, fullness, both sides alike; ready shapes and a person's own |
+| Body | Height, neck, shoulders, back, chest, waist, belly, hips, arms and legs by their parts, straight legs, muscle; ready shapes; a free push and pull |
+
 ## What was missing from our spec
 
-Added to photos.md's table: the skin's detail, glow and match with the body;
+Missing from photos.md's table, and added here: the skin's detail, glow and match with the body;
 fuller places of the face; catchlight and eyelids; position and tilt of eyes,
 brows and mouth; hair's gloss, smoothness, thin places; freckles and marks; both
 sides alike; neck, chest, back and single parts of arms and legs; settings
