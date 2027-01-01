@@ -64,7 +64,11 @@ impl Photo {
     pub fn of(img: &RgbImage, whole: (u32, u32)) -> Self { Self::taken(Picture::of(img), whole) }
     /// The same from linear light: a RAW developed, a file with more than
     /// eight bits or a colour profile of its own.
-    pub fn taken(taken: Picture, whole: (u32, u32)) -> Self { Self { small: taken.small(MEASURED), taken, whole } }
+    pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
+        // (a size nobody knew)
+        let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
+        Self { small: taken.small(MEASURED), taken, whole }
+    }
 
     /// Through every stage, and not yet cut to what a screen shows.
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {

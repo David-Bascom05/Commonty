@@ -64,6 +64,8 @@ globalThis.page = {
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
   look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
   fitted: () => ({ w: 400, h: 300 }), deep() {},
+  TABS: [{ name: "Crop" }, { name: "Adjust" }, { name: "Filters" }, { name: "Markup" }, { name: "Test", open: (ed) => (page.ed = ed, { tools: () => [el("div", { className: "test-tools" })], let: () => page.lets++, leave: () => page.gone++ }) }],
+  lets: 0, gone: 0, lookUrl: (id, n) => `${id}/${n}`, looked: (ask, show) => ({ want: (tools) => { page.wanted = tools; }, on: false, leave() {}, ask, show }),
   filters: () => [el("div")], lookOf: () => "none",
   cropper: () => ({ cut: el("div"), tools: el("div"), show() {}, by() {}, let() {}, forget() {} }),
   corrector: () => ({ button: el("button"), tools: el("div"), open: false, show() {}, draw() {}, auto() {}, close() {}, let() {}, rest: () => null }),
@@ -85,7 +87,7 @@ async function opened() {
   const answer = async (label) => { question.foot.find((n) => n.label === label).onclick(); await settled(); };
   const dial = () => screen.all().find((n) => n.className === "ph-dial");
   const key = (k, more = {}) => document.fire("keydown", { key: k, ...more, target: screen });
-  return { press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
+  return { screen, press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
 }
 
 test("Cancel asks before unsaved work goes: Save, Discard or Keep editing", async () => {
@@ -490,4 +492,27 @@ test("another device's edits that lie beside the stored ones are asked about too
   assert.equal(e.edits().at(-1).recipe.turns, 3);
   photoEdit.leave();
   kept = there = null;
+});
+
+test("a tab of its own file sets a tool of the edit, a step like any other", async () => {
+  const e = await opened();
+  const { ed } = page;
+  page.lets = page.gone = 0;
+  const strip = () => e.screen.all().some((n) => n.className === "test-tools");
+  assert.equal(strip(), false);
+  e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
+  assert.ok(strip(), "its tools are in the strip");
+  ed.use("exposure", { amount: 0.5 });
+  assert.deepEqual([ed.tool("exposure"), page.wanted], [{ v: 1, amount: 0.5 }, { exposure: { v: 1, amount: 0.5 } }], "drawn while it moves");
+  ed.done();
+  ed.use("exposure", null);
+  assert.equal(ed.tool("exposure"), null);
+  ed.done();
+  await e.press("Undo");
+  assert.equal(ed.tool("exposure").amount, 0.5);
+  assert.ok(page.lets > 0, "put down before a step back");
+  await e.press("Save");
+  assert.deepEqual(e.edits()[0].recipe.tools, { exposure: { v: 1, amount: 0.5 } });
+  photoEdit.leave();
+  assert.equal(page.gone, 1);
 });

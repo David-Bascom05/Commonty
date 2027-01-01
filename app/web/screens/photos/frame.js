@@ -19,10 +19,12 @@ export function perspective(r) {
 }
 // the edit with these numbers and lines; none where they change nothing
 export function withPerspective(r, { vertical, horizontal, skew, lens, guides = [] }) {
-  const { [TOOL]: _, ...tools } = r.tools ?? {}, { tools: __, ...rest } = r;
+  const tools = seenTools(r);
   if (vertical || horizontal || skew || guides.length) tools[TOOL] = { v: 1, vertical, horizontal, skew, lens, ...(guides.length ? { guides } : {}) };
-  return Object.keys(tools).length ? { ...rest, tools } : rest;
+  return { ...r, tools };
 }
+// the tools that change what the photo looks like, and not only where it is
+export function seenTools(r) { const { [TOOL]: _, ...tools } = r.tools ?? {}; return tools; }
 const other = (g) => ({ ...g, kind: g.kind === "upright" ? "level" : "upright" });
 // 0, never -0: an edit is compared as it is written
 const less = (v) => (v ? -v : 0);

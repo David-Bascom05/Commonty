@@ -9,7 +9,7 @@ import { colourMenu } from "../../kit/colour.js";
 import { hex, two } from "../../kit/colours.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { wordsLayer, wordsOnly, letWordsGo } from "./words.js";
-import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine } from "./marks.js";
+import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine, known } from "./marks.js";
 import { css, scale } from "./frame.js";
 import { dropper } from "./dropper.js";
 
@@ -302,7 +302,7 @@ export function markup(ed) {
   // --- drawing
   // `who`: which of the photo's texts it is, `many` how many there are
   function one(g, m, W, H, who, many) {
-    if (m.kind === "blur") return; // the photo's own, under them all (`blurs`)
+    if (m.kind === "blur" || !known(m)) return; // the photo's own, under them all (`blurs`)
     g.strokeStyle = g.fillStyle = m.color;
     g.lineWidth = Math.max(1, (m.width ?? 0.01) * W);
     g.lineCap = g.lineJoin = "round";
@@ -374,6 +374,8 @@ export function markup(ed) {
       panes.push(pane);
       host.append(pane);
     }
+    // (drawn anew by a tool, it is another picture)
+    for (const p of panes) if (p.firstChild.firstChild.src !== picture.src) p.firstChild.replaceChildren(Object.assign(picture.cloneNode(), { draggable: false }));
     all.forEach((m, i) => {
       const s = panes[i].style, q = panes[i].firstChild.style, small = k / closer;
       s.cssText = `left:${m.rect.x * 100}%;top:${m.rect.y * 100}%;width:${m.rect.w * 100}%;height:${m.rect.h * 100}%`;
