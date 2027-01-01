@@ -46,6 +46,7 @@ pub fn manifest() -> Manifest {
         ],
         actions: vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
+            action("photos.text", "Read the words in a photo", "Read the words in one photo the member named or selected", vec![item("id", "photo")], Effect::Read, "photos.text", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.best-of", "The best of some days", "The best photos from one day to another, at most twenty", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Read, "photos.memories", None, "photos"),
             action("photos.make-video", "Make a video", "Make a short video of the best photos from one day to another; it is added to Photos", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Change, "photos.video", None, "photos"),
@@ -271,6 +272,8 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.backup-check", "did my photos back up"), p("photos.backup-check", "where do I see the backup"),
         p("photos.list", "list my photos from last summer"), p("photos.list", "what photos do I have of the beach"), p("photos.list", "list my videos"),
         p("photos.list", "photos from 2025"), p("photos.list", "find pictures of the dog"),
+        p("photos.text", "what does this photo say"), p("photos.text", "read the text in this picture"), p("photos.text", "what is written on the sign in this photo"),
+        p("photos.text", "read out the receipt in this photo"), p("photos.text", "give me the words in this picture"),
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
         p("photos.make-video", "make a video of our summer"), p("photos.make-video", "turn June 2025 into a video"), p("photos.make-video", "a film of our trip to Lisbon"),
         p("photos.make-video", "make a short video of last Christmas"), p("photos.make-video", "video of our holiday in May"),

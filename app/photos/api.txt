@@ -39,6 +39,7 @@ crate: pub mod photos_similar
 crate: pub mod photos_switches
 crate: pub mod photos_talk
 crate: pub mod photos_towns
+crate: pub mod photos_words
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod towns
@@ -473,6 +474,8 @@ crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
 crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
 crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
+crate::photos_search: impl Query :: pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], read: impl Fn(&str) -> bool) -> bool
+crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
 crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
@@ -518,6 +521,28 @@ crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Va
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
 crate::photos_towns: pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)>
 crate::photos_undo: impl OfSitting for Lately
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_words: #[derive(Default)] pub struct Held
+crate::photos_words: impl Drop for After<'_>
+crate::photos_words: impl Held
+crate::photos_words: impl Held :: pub fn read(&self) -> RwLockReadGuard<'_, Option<Words>>
+crate::photos_words: pub fn again(device: &Device)
+crate::photos_words: pub fn follow(device: &Device)
+crate::photos_words: pub fn for_program(device: &Device, item: &Item) -> Value
+crate::photos_words: pub fn forget(device: &Device) -> Result<(), String>
+crate::photos_words: pub fn keep(device: &Device, by: &str, read: &[(Item, Text)]) -> Result<(), String>
+crate::photos_words: pub fn line(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, typed: &str) -> Option<String>
+crate::photos_words: pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value
+crate::photos_words: pub fn open(device: &Device) -> Arc<Held>
+crate::photos_words: pub fn picture(device: &Device, id: &Id) -> Result<Option<Picture>, String>
+crate::photos_words: pub fn says(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, word: &str) -> bool
+crate::photos_words: pub fn wanting(device: &Device, by: &str) -> Result<Vec<Id>, String>
+crate::photos_words: pub struct After<'a>(pub &'a Device)
+crate::photos_words: pub struct Picture
+crate::photos_words: pub struct Picture :: pub height: u32
+crate::photos_words: pub struct Picture :: pub item: Item
+crate::photos_words: pub struct Picture :: pub rgb: Vec<u8>
+crate::photos_words: pub struct Picture :: pub width: u32
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

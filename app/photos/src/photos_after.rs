@@ -27,6 +27,7 @@ const PARTS: &[Line] = &[
     ("the drafts", crate::photos_draft::after),
     ("what memories saw", crate::photos_memories::after),
     ("the looks of similar photos", crate::photos_similar::after),
+    ("the text read in them", crate::photos_words::after),
     ("the family library", crate::photos_giving::after),
     ("the copies", crate::photos_saved::after),
     #[cfg(test)]

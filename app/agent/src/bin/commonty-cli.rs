@@ -1032,6 +1032,22 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             take_to(&mut c, size, std::path::Path::new(&dest), named.contains_key("force"))
         }
+        "text" => {
+            let req = Request::PhotosText { id: plain.first().ok_or("which photo?")?.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            if named.contains_key("json") {
+                say!("{v}");
+                return Ok(());
+            }
+            for l in v["lines"].as_array().into_iter().flatten() {
+                say!("{}", safe(l["text"].as_str().unwrap_or("")));
+            }
+            if v["read"] != true {
+                eprintln!("(not read yet)");
+            }
+            Ok(())
+        }
         "import" => {
             let files = pictures(&plain);
             if files.is_empty() {

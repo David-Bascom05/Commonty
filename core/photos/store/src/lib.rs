@@ -16,6 +16,7 @@
 //!   photos/looks           the person's own looks (looks.rs)
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
 //!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
+//!   photos/words/<month>   the text read in that month's photos (words.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/stickers        the person's own stickers and text styles (stickers.rs)
@@ -43,6 +44,7 @@ pub mod switches;
 pub mod talk;
 mod turns;
 pub mod tv;
+pub mod words;
 
 pub use library::{Added, Blobs, Given, Photos};
 pub use shared::Shared;

@@ -44,6 +44,8 @@ mod e2e_large;
 mod e2e_copies;
 #[cfg(all(test, unix))]
 mod e2e_talk;
+#[cfg(all(test, unix))]
+mod e2e_words;
 pub mod map;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
@@ -98,6 +100,7 @@ pub mod photos_similar;
 pub mod photos_switches;
 pub mod photos_talk;
 pub mod photos_towns;
+pub mod photos_words;
 pub mod when;
 pub mod photos_zoom;
 

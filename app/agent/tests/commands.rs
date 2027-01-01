@@ -102,6 +102,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "collage") => json!({ "do": "photos.collage", "ids": [photo], "size": "a4" }),
         ("photos", "fonts") => json!({ "do": "fonts.list" }),
         ("photos", "get") => json!({ "do": "photos.get", "id": photo, "what": "original" }),
+        ("photos", "text") => json!({ "do": "photos.text", "id": photo }),
         ("photos", "import") => json!({ "do": "photos.import", "name": "a.jpg", "size": 1 }),
         ("photos", "export") => json!({ "do": "photos.export", "album": album }),
         ("photos", "album-add") => json!({ "do": "photos.albumAdd", "album": album, "ids": [photo] }),

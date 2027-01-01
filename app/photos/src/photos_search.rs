@@ -83,7 +83,10 @@ impl Query {
     }
 
     /// `town`: the one it was taken near; `albums`: those it is in
-    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
+    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { self.finds_or(i, town, albums, |_| false) }
+
+    /// The same, or by what else may say a word: the text read in it
+    pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], read: impl Fn(&str) -> bool) -> bool {
         // a date in words holds when all the days the photo's may mean are of
         // its own, or as the words it is made of
         let date = commonty_photos_core::dates::date(i);
@@ -111,6 +114,7 @@ impl Query {
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
                 || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w.as_str())))
                 || (w.len() >= 3 && says(&i.name, w))
+                || read(w)
         })
     }
 }

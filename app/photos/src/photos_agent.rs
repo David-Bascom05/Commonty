@@ -266,7 +266,7 @@ fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
 // the photos a list or an export picks, newest first
 #[allow(clippy::too_many_arguments)]
 fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, album: Option<&str>, from: Option<i64>, to: Option<i64>,
-    text: Option<&str>, kind: Option<&str>) -> Result<Vec<Item>, String> {
+    text: Option<&str>, kind: Option<&str>, read: &dyn Fn(&Item, &str) -> bool) -> Result<Vec<Item>, String> {
     if let Some(a) = album { album_ok(grant, a)?; }
     let reach = reach(lib, grant);
     let albums = lib.albums_shown(false);
@@ -280,7 +280,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, 
     let given: Vec<_> = albums.iter().filter(|(k, ..)| grant.albums.as_ref().is_none_or(|l| l.contains(k))).cloned().collect();
     let of = crate::photos_search::albums_of(&given);
     let query = text.map(|t| crate::photos_search::Query::of(t, crate::photos::search_now(lib, None)));
-    let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice)));
+    let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds_or(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), |w| read(i, w)));
     let mut out: Vec<Item> = lib.library().items.values()
         .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
@@ -336,8 +336,9 @@ impl PhotosAgentExt for Device {
         let adding = matches!(req, Request::PhotosAlbumAdd { .. });
         match req {
             Request::PhotosList { view: v, album, from, to, text, kind, limit, after } => {
+                let words = crate::photos_words::open(self);
                 let lib = p.read();
-                let all = pick(&lib, grant, v.as_deref(), album.as_deref(), from, to, text.as_deref(), kind.as_deref())?;
+                let all = pick(&lib, grant, v.as_deref(), album.as_deref(), from, to, text.as_deref(), kind.as_deref(), &|i, w| crate::photos_words::says(&words.read(), i, w))?;
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
                     None => 0,
@@ -402,8 +403,9 @@ impl PhotosAgentExt for Device {
                 Ok(Reply::Json(json!({ "id": hex::encode(id), "already": shared })))
             }
             Request::PhotosExport { album, from, to, text, .. } => {
+                let words = crate::photos_words::open(self);
                 let lib = p.read();
-                let ids: Vec<String> = pick(&lib, grant, None, album.as_deref(), from, to, text.as_deref(), None)?.iter().map(|i| hex::encode(i.id)).collect();
+                let ids: Vec<String> = pick(&lib, grant, None, album.as_deref(), from, to, text.as_deref(), None, &|i, w| crate::photos_words::says(&words.read(), i, w))?.iter().map(|i| hex::encode(i.id)).collect();
                 Ok(Reply::Json(json!({ "ids": ids })))
             }
             #[cfg(not(target_os = "android"))]
@@ -461,6 +463,10 @@ impl PhotosAgentExt for Device {
                     lib.album(&b, &album, |l| l.album_remove(&album, &keys))?;
                 }
                 Ok(Reply::Json(json!({ "ok": true })))
+            }
+            Request::PhotosText { id } => {
+                let item = reached(&p.read(), grant, &id_of(&id)?).ok_or("no such photo")?;
+                Ok(Reply::Json(crate::photos_words::for_program(self, &item)))
             }
             Request::PhotosTrash { ids } => {
                 write_ok(grant)?;

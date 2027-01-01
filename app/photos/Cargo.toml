@@ -18,6 +18,7 @@ commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-ai-reading = { path = "../../core/ai/reading" }
 commonty-feed = { path = "../../core/feed" }
 commonty-shared-notify = { path = "../shared/notify" }
 commonty-fonts = { path = "../../core/fonts" }

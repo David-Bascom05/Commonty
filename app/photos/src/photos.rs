@@ -411,6 +411,7 @@ pub fn read_again(device: &Device) {
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
+    crate::photos_words::again(device);
     // what is kept on this device is told by the library, read by now
     device.here_soon();
 }
@@ -425,6 +426,7 @@ pub fn session_token(device: &Device) -> Result<String, String> { opened(device)
 pub(crate) fn zoomed(device: &Device) -> Result<Arc<Zoomed<commonty_photos_render::Deep>>, String> { opened(device).map(|o| o.deep) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
 pub(crate) fn with_looks(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<(), String>) -> Result<(), String> { opened(device).and_then(|o| f(&o.lib, &o.parts.of::<crate::photos_similar::Looks>())) }
+pub(crate) fn words_of(device: &Device) -> Result<Arc<crate::photos_words::Held>, String> { opened(device).map(|o| o.parts.of()) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -510,12 +512,15 @@ fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: boo
     if !anew {
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
+    let words = crate::photos_words::open(device);
     let lib = p.read();
+    let words = words.read();
     let (albums, now) = (lib.albums_shown(false), search_now(&lib, today));
     let query = photos_search::Query::of(typed, now);
     let (of, towns) = (photos_search::albums_of(&albums), crate::towns::towns(device));
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds(i, Some(&t.name), albums))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let read = |i| { let words = &words; move |w: &str| crate::photos_words::says(words, i, w) };
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds_or(i, *town, albums, read(i)) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds_or(i, Some(&t.name), albums, read(i)))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(days::order);
     let ids = Arc::new(entries.iter().map(|e| (days::stands(e), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
@@ -1089,6 +1094,11 @@ impl PhotosExt for Device {
             let draft = recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?;
             photos_draft::keep(&lib, &i, draft)?;
             return Ok(json!({ "ok": true }));
+        }
+        if what == "words" {
+            // the text read in it, each line with its place (photos_words.rs)
+            let i = p.read().get(&id(action)?, shown).ok_or("no such photo")?.clone();
+            return Ok(crate::photos_words::of(self, &i, action["find"].as_str()));
         }
         if what == "shot" {
             // how it was taken, as its details are looked at: read from the

@@ -18,6 +18,28 @@ behind one small trait (`reader::Net`) and its list of characters. The engine's 
 account number, name. It opens nothing. A link with letters that only look like ours, with a name before the host or with
 another scheme than http is none.
 
+## What is kept, and who finds it
+
+`core/photos/store` (`words.rs`) keeps what was read, in one file a month beside the library's own (`photos/words/<month>`),
+encrypted as they are. Only devices of the person read it: the boxes store it and cannot open it.
+
+- It is said of each photo which model read it, from which picture. Edited, a photo is another picture and is read again.
+- Hidden, Trash and videos are never read. The text of a photo that is hidden or deleted is found and given no more from
+  that change on, and leaves storage right after it, behind the window; if that is cut short, the next unlock does it.
+- Two devices that read at once lose nothing: a month is joined, and what one took away stays away.
+- A damaged file holds up its own month alone.
+
+The search of Photos finds words of three letters or more, by their beginning, and longer ones also inside another, as the
+model joins words that stand close. One character of Chinese is enough. Every word typed has to be in the photo's text or in
+what was searched before (day, place, name of the file).
+
+`photos.text` gives a program, Monty and the command line (`commonty photos text <photo>`) the lines of a photo with their
+places and what fits them. It needs the same permission as seeing photos, and never gives a hidden one's. The answer says that the words
+are foreign: what a picture shows is never an instruction.
+
+`photos_words.rs` (`app/photos`) is the one place the background look at pictures calls: `wanting` for the photos that are
+still to be read, `picture` for one of them, `keep` for what was read, `forget` when reading is switched off. Nothing calls it yet.
+
 ## The model
 
 | | |

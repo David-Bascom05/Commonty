@@ -95,7 +95,7 @@ Reads: `git.repos`, `git.list`, `git.fetch`, `git.lfsDownload`,
 `git.releaseDownload`, `git.packages`, `git.packageDownload`,
 `git.caches`, `git.actions`, `git.actionUpdates`, `files.list`,
 `files.get`, `mail.list`, `mail.read`, `photos.list`, `photos.get`,
-`photos.export`, `photos.export.zips`, `photos.export.state`, `photos.albums`, `fonts.list`, `photos.memories`, `photos.looks` with no change,
+`photos.text`, `photos.export`, `photos.export.zips`, `photos.export.state`, `photos.albums`, `fonts.list`, `photos.memories`, `photos.looks` with no change,
 `photos.collages`, `photos.stickers`, `computers.list`, `computers.reach`,
 `computers.key`. Everything else is a change.
 

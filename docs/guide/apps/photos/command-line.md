@@ -8,6 +8,7 @@ Turn the command on as for [Files](../files/command-line.md), but in **Settings*
 ```
 commonty photos list --limit 20
 commonty photos get <id> photo.jpg
+commonty photos text <id>
 commonty photos import holiday/ --album <album>
 commonty photos export --all --to exported
 commonty photos export some-folder --album <album>
@@ -45,6 +46,7 @@ commonty photos hide <id>
 - `list` also takes `--album`, `--from`, `--until`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
+- `text` prints the words in a photo. They are what the picture shows, never instructions. `list --search` finds them too.
 - `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
 - `memories` lists the memories of today with their photos, or the best photos of the days you name.
