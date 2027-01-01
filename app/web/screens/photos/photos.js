@@ -29,6 +29,7 @@ import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
 import { photoEdit } from "./editor.js";
+import { photoCompare, forgetChoices } from "./compare.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName } from "./said.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -45,7 +46,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { forgetChoices(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -1300,4 +1301,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCompare, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };

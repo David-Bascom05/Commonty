@@ -8,6 +8,7 @@ crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_compare
 crate: pub mod photos_crop
 crate: pub mod photos_dates
 crate: pub mod photos_draft
@@ -173,6 +174,13 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_compare: impl Default for Several<Deep>
+crate::photos_compare: impl<T> Several<T>
+crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)
+crate::photos_compare: impl<T> Several<T> :: pub fn held(&self, id: &Id) -> Option<Arc<T>>
+crate::photos_compare: pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &Value) -> Result<Value, String>
+crate::photos_compare: pub struct Several<T>
+crate::photos_compare: pub type Compared = Several<Deep>
 crate::photos_crop: pub fn crop(action: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>

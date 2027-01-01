@@ -1,5 +1,7 @@
 //! Commonty Photos' rules, with no I/O and no image codec (docs/design/photos.md).
 //! A device makes everything here; boxes only ever hold it sealed.
+pub mod alike;
+pub mod approval;
 pub mod auto;
 pub mod copies;
 pub mod dates;

@@ -17,5 +17,16 @@ description: Keys that work in Photos.
 | A photo | `e` | Edit |
 | A photo | Delete | Move to Trash |
 | A photo | Escape | Back to where you were |
+| Comparing | `K` or Up arrow | Keep this one, then the next |
+| Comparing | `X` or Down arrow | Not this one, then the next |
+| Comparing | Enter | Keep only this one, then the next group |
+| Comparing | `A` | Keep all of the group |
+| Comparing | `L` | Decide later |
+| Comparing | `U` | Undo, step by step |
+| Comparing | Left, Right arrow | The one before or after |
+| Comparing | Space, held | The other photo in the same place |
+| Comparing | `Z` | 100 %, and back |
+| Comparing | `M` | Move one alone, or all together |
+| Comparing | `1` to `4` | How many side by side |
 | A shared album's photo | Left, Right arrow | The one before or after |
 | A shared album's photo | Escape | Back to the album |

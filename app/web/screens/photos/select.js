@@ -11,7 +11,7 @@ import "../../kit/iconbutton.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
-import { fail } from "../../app.js";
+import { go, fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
@@ -41,7 +41,7 @@ const RING = 42;
 // `view()` and `months()` as the grid has them now; `save(ids)` saves them
 export function selecting({ scroller, head, view, months, save }) {
   const chosen = new Map(); // id -> its entry, in the order they were taken
-  let on = false, last = null, press = null, hold = 0, strip = null, swallow = false, asked = 0, finger = false, busy = false;
+  let on = false, last = null, press = null, hold = 0, strip = null, swallow = false, asked = 0, finger = false, busy = false, compare = null;
   const tiles = () => scroller.querySelectorAll(".ph-tile");
   const count = el("h2", { role: "status" });
   const acts = el("span", { className: "ph-many-acts", role: "toolbar", ariaLabel: "Selected photos" });
@@ -73,7 +73,8 @@ export function selecting({ scroller, head, view, months, save }) {
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), trash];
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Date", "calendar", () => import("./dates.js").then((m) => m.correctDates(ids(), { done: () => start(false) }), fail)), act("Hide", "lock", () => does("hide")), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Date", "calendar", () => import("./dates.js").then((m) => m.correctDates(ids(), { done: () => start(false) }), fail)),
+      compare = act("Compare", "board", () => go("photoCompare", { groups: [{ ids: ids() }], back: ["photos", { view: v, at: scroller.scrollTop }] })), act("Hide", "lock", () => does("hide")), trash];
   }
 
   const mark = (t) => {
@@ -84,7 +85,7 @@ export function selecting({ scroller, head, view, months, save }) {
   function draw() {
     for (const t of tiles()) mark(t);
     if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
-    for (const b of acts.children) b.disabled = busy || !chosen.size;
+    for (const b of acts.children) b.disabled = busy || chosen.size < (b === compare ? 2 : 1);
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
     if (heart) heart.icon = loved() ? "heart-full" : "heart";
   }
