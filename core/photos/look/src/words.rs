@@ -135,7 +135,9 @@ impl Read {
             if has(&["people", "persons", "everyone", "everybody", "strangers", "others"]) && has(&["behind", "background"]) { out.extend(self.ready(&Ready::Behind)?); continue; }
             if matches!(low.as_str(), "text" | "writing" | "letters") || low.starts_with("text on ") || low.starts_with("writing on ") { out.extend(self.ready(&Ready::Text)?); continue; }
             let all = match low.as_str() { "people" | "persons" | "person" | "everyone" | "everybody" => looked.people(words)?, "sky" => looked.sky(words)?, _ => looked.named(words, &[&name], SURE)? };
-            out.extend(self.cuts(&name, &all)?);
+            let cut = self.cuts(&name, &all)?;
+            let (rgb, w, h) = &self.small;
+            out.extend(match crate::colour::asked(&name) { Some(c) => crate::colour::of_colour(cut, c, rgb, *w, *h), None => cut });
         }
         Ok(out)
     }

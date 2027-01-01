@@ -130,6 +130,13 @@ behind too.
 The spec's bar for selecting (nine of ten) is not met by this model. It was not
 measured by kind (people, hair, cars, wires, signs, pets).
 
+**Colours.** The model of words hardly tells them apart, so a name that begins with one
+("the red car") has its finds looked at pixel by pixel (`core/photos/look/src/colour.rs`),
+and only those of that colour stay; none where none has it. Looked at with 36 names on
+12 photos: before, all four frisbees were "the yellow frisbee", now one is. Not found
+were a dark brown car in shade, a white cake, red shoes on a small figure, and the
+second of two red cups. Two colours in one name are not looked at.
+
 **Sharper** was measured on eight openly licensed photos, blurred by 1.5 to 4 pixels,
 with and without noise: how wide the blur is was found to within a fifth or so from
 2.5 pixels up, and what came out was 0.6 to 4 dB nearer to the photo as it was. Of the

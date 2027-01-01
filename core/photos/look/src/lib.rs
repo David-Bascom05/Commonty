@@ -8,6 +8,7 @@ use commonty_photos_select::{Ask, Finder, Found, Mask, Picture, Reading, Why};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+mod colour;
 pub mod words;
 pub use commonty_ai_engine::sam::{SHA256, SIZE, URL};
 use words::{Looked, Small, Words};
