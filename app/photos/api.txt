@@ -123,8 +123,8 @@ crate::photos_agent: impl Originals
 crate::photos_agent: impl Originals :: pub fn allowed(&self, program: &str)
 crate::photos_agent: impl Originals :: pub fn take(&self, program: &str, every: u64, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<(), String>
 crate::photos_agent: impl PhotosAgentExt for Device
-crate::photos_agent: impl Screen<'_>
 crate::photos_agent: impl commonty_photos_render::ask::Seen for Screen<'_>
+crate::photos_agent: impl<'a> Screen<'a>
 crate::photos_agent: pub fn allowed(s: &Sitting, program: &str)
 crate::photos_agent: pub fn originals(s: &Sitting) -> Option<Arc<Originals>>
 crate::photos_agent: pub trait PhotosAgentExt
