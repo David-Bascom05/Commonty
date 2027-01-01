@@ -5815,7 +5815,9 @@ const MANY_OPEN: &str = r#"(async () => {
     await visit('trash', () => __w.click('.ph-nav button', 'Trash'));
     await visit('fromTrash', () => __w.click('.ph-nav button', 'Photos'));
     const s = q('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; await wait(1500);
-    q('.ph-tile').click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
+    // one on the screen: the first in the page stands over it, and back from
+    // that one the grid goes elsewhere, which is another thing to measure
+    [...document.querySelectorAll('.ph-tile')].find((t) => t.getBoundingClientRect().top >= s.getBoundingClientRect().top).click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
     await visit('fromPhoto', () => q('.ph-act[aria-label=Back]').click());
     out.kept = Math.round(q('.ph-scroll').scrollTop / q('.ph-scroll').scrollHeight * 100);
     // scrolled steadily for two seconds, at a reading and at a searching pace
