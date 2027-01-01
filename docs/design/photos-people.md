@@ -181,3 +181,4 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
 
 **Not built**: looking on macOS, Windows and phones (they show what a computer with Linux found). The runner that calls
 the step is the search's.
+| A face that was blurred or drawn over is seen in a circle | `photos_a_face_that_was_covered_is_in_no_circle` |

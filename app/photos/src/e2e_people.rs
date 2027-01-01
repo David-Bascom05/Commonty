@@ -157,6 +157,27 @@ fn photos_people_are_named_found_and_told_apart() {
     assert!(cards(&d).iter().any(|c| c.0 == "Bo"));
 }
 
+// Threat: a face that was blurred or drawn over is shown as it was taken, in a circle
+#[test]
+fn photos_a_face_that_was_covered_is_in_no_circle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    let turned = json!({ "turns": 1 });
+    ask(&d, json!({ "do": "edit", "id": ids[2], "recipe": turned }));
+    let cover = |id: &Value, over: &Value| ask(&d, json!({ "do": "edit", "id": id, "over": over, "recipe": { "markup": [{ "kind": "blur", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "size": 0.05 }] } }));
+    let her = ask(&d, json!({ "do": "personCover", "key": key(&d, 0), "id": ids[1] }))["key"].clone();
+    let circle = || ask(&d, json!({ "do": "person", "key": her }))["cover"]["photo"].clone();
+    assert_eq!(circle(), ids[1]);
+    cover(&ids[1], &Value::Null);
+    assert!(circle() == ids[0] || circle() == ids[2], "another photo's");
+    assert_ne!(ask(&d, json!({ "do": "peopleIn", "id": ids[1] }))[0]["cover"]["photo"], ids[1]);
+    assert!(d.photos(&json!({ "do": "personCover", "key": her, "id": ids[1] })).unwrap_err().contains("drawn"));
+    cover(&ids[0], &Value::Null);
+    assert_eq!(circle(), ids[2], "turned alone covers nothing");
+    cover(&ids[2], &turned);
+    assert!(circle().is_null());
+}
+
 /// Anyone can be hidden: gone from People, search and each photo's details; the photos stay
 #[test]
 fn photos_a_hidden_person_is_named_nowhere_and_their_photos_stay() {
