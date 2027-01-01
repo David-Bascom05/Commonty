@@ -248,7 +248,7 @@ phone itself can read those previews.
   the phone cannot open them and says the topic.
 - A comment in a shared album sends a note too, `{comment}` in place of
   `{count}`: "Ben commented in Family", never what was written. A space whose
-  news the person turned off (photos.md, News) stays in the store marked
+  news the person turned off (photos-shared-albums.md, News) stays in the store marked
   `quiet`, and the phone says nothing at all of it.
 - Unlocked, nothing changes: the app follows again and shows the real
   notification from what it fetched.

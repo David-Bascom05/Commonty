@@ -1,5 +1,5 @@
 // Likes and comments on a photo of a shared album, or on the album itself
-// (docs/design/photos.md, Likes and comments). What is pressed or sent is on
+// (docs/design/photos-shared-albums.md, Likes and comments). What is pressed or sent is on
 // the screen at once; the device sends it on.
 "use strict";
 

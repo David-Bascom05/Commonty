@@ -1,4 +1,4 @@
-//! News of a shared album (photos.md, News) end to end, on the test family.
+//! News of a shared album (photos-shared-albums.md, News) end to end, on the test family.
 use crate::e2e_family::{jpeg, Family};
 use crate::photos_news;
 use crate::prelude::*;
