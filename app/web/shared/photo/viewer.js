@@ -122,7 +122,15 @@ export function viewer({ title = null, actions, step, close, again, original, le
   byHand(matchMedia("(pointer: coarse)").matches);
   // over the page itself: a mouse that comes back from a menu is heard too
   let tapped = null, woken = -Infinity;
-  left.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") { byHand(false); wake(); } });
+  // (a page that changes under a mouse at rest says it moved, to where it is)
+  let mouse = "";
+  left.addEventListener("pointermove", (e) => {
+    const at = `${e.clientX} ${e.clientY}`;
+    if (e.pointerType === "touch" || at === mouse) return;
+    mouse = at;
+    byHand(false);
+    wake();
+  });
   left.addEventListener("pointerdown", (e) => {
     byHand(e.pointerType === "touch");
     if (e.pointerType !== "touch" || e.target.closest("button")) { tapped = null; wake(); return; }

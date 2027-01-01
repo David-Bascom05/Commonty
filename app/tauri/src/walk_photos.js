@@ -177,7 +177,7 @@ window.__hands = (() => {
       // what was saved once the system's dialog is answered and gone
       const saved = async () => { for (let i = 0; i < 80; i++) { const got = await downloads(); if (got) { await wait(300); return got; } await wait(100); } return "nothing"; };
       const choices = () => [...document.querySelectorAll(".c-menu [role=menuitem]")];
-      const down = async () => { await click($('.ph-viewer [aria-label="Download"]')); await wait(300); };
+      const down = async () => { await click($('.ph-viewer [aria-label="More"]')); const line = () => choices().find((b) => b.textContent.trim() === "Download"); if (!await until(line)) throw new Error("no Download under More"); await wait(200); await click(line()); await wait(300); };
       await downloads();
       await down();
       if (choices().length || await saved() !== "edited") wrong.push("one without edits is not saved at once");
