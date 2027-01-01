@@ -988,7 +988,10 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("exportPick") => {
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
-            let picked = app.dialog().file().set_title("The folder the zips go to").blocking_pick_folder().and_then(|p| p.into_path().ok());
+            let picked = match crate::agenttest::picked(true) {
+                Some(there) => there.into_iter().next(),
+                None => app.dialog().file().set_title("The folder the zips go to").blocking_pick_folder().and_then(|p| p.into_path().ok()),
+            };
             commonty_app_photos::photos_export::picked(&device, picked)
         }
         #[cfg(not(target_os = "android"))]
