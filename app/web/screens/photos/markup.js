@@ -12,7 +12,7 @@ import { wordsLayer, wordsOnly, letWordsGo } from "./words.js";
 import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine, known } from "./marks.js";
 import { corners, isPut, lined, ordered, putSized, sizeOf } from "./put.js";
 import { another, asWords, letPutGo, paintCovers, paintPut, putRow } from "./putbar.js";
-import { css, cover, turned } from "./frame.js";
+import { carried, css, cover, turned } from "./frame.js";
 import { dropper } from "./dropper.js";
 
 const TOOLS = [["select", "Select", "V"], ["pen", "Pen", "P"], ["highlighter", "Highlighter", "H"], ["arrow", "Arrow", "A"], ["line", "Line", "L"], ["rect", "Rectangle", "R"], ["ellipse", "Ellipse", "E"], ["text", "Text", "T"], ["sticker", "Sticker", "S"], ["cover", "Cover", "C"], ["blur", "Blur", "B"], ["eraser", "Eraser", "X"]];
@@ -52,7 +52,8 @@ export function markup(ed) {
     set(f, step = true) { if (!now()) return; const m = structuredClone(f.length && now().kind === "text" ? asWords(now(), wide, size()) : now()); f(m); replace(picked, m); show(); ed.paint(); if (step) ed.done(); },
     order(by) { const o = ordered(marks(), picked, by); if (o.i === picked) return; ed.recipe.markup = o.list; picked = o.i; show(); ed.paint(); ed.done(); },
     copy() { const m = now(); put(moved(another({ ...m, locked: undefined }), 0.03, 0.03, size(), wide)); },
-    put,
+    put, ed,
+    add(more, from = ed.recipe) { if (!more.length) return; ed.recipe.markup = [...marks(), ...carried(more, ed.src, from, ed.recipe)]; picked = -1; show(); ed.paint(); ed.done(); },
   });
   tools.append(more.row);
   // one more mark, and it is the one picked

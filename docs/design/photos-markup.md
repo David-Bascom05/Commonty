@@ -51,6 +51,6 @@ everything else.
 
 - **Shared albums** refer to the original, so what is hidden is not hidden there. Saving says so, and
   adding such a photo to an album asks first, as for a blur.
-- **Finding numbers and addresses** to cover waits for the reading of text in photos. Until then the
-  person draws the cover.
+- **Finding numbers and addresses** to cover waits for the reading of text in photos. Its offer stands
+  beside Cover's own controls: a line in `COVER_OFFERS` (`putbar.js`). Until then the person draws the cover.
 - **Cut-out stickers** wait for the tab that selects things in a photo.
