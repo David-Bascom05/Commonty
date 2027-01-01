@@ -1133,10 +1133,10 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-photos-remove" = rec {
-      packageId = "commonty-photos-remove";
+    "commonty-photos-pieces" = rec {
+      packageId = "commonty-photos-pieces";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-photos-remove";
+        packageId = "commonty-photos-pieces";
       };
 
       # Debug support which might change between releases.
@@ -1153,10 +1153,10 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-photos-pieces" = rec {
-      packageId = "commonty-photos-pieces";
+    "commonty-photos-remove" = rec {
+      packageId = "commonty-photos-remove";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-photos-pieces";
+        packageId = "commonty-photos-remove";
       };
 
       # Debug support which might change between releases.
@@ -1193,20 +1193,20 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-photos-types" = rec {
-      packageId = "commonty-photos-types";
+    "commonty-photos-testing" = rec {
+      packageId = "commonty-photos-testing";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-photos-types";
+        packageId = "commonty-photos-testing";
       };
 
       # Debug support which might change between releases.
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-photos-testing" = rec {
-      packageId = "commonty-photos-testing";
+    "commonty-photos-types" = rec {
+      packageId = "commonty-photos-types";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-photos-testing";
+        packageId = "commonty-photos-types";
       };
 
       # Debug support which might change between releases.
@@ -7195,7 +7195,7 @@ rec {
           "stand-in" = [ "commonty-app-translate/stand-in" "commonty-translate/stand-in" ];
           "vulkan" = [ "commonty-app-ai/vulkan" ];
         };
-        resolvedDefaultFeatures = [ "stand-in" "vulkan" ];
+        resolvedDefaultFeatures = [ "preview" "stand-in" "vulkan" ];
       };
       "commonty-app-ai" = rec {
         crateName = "commonty-app-ai";
@@ -12925,36 +12925,32 @@ rec {
         ];
 
       };
-      "commonty-photos-remove" = rec {
-        crateName = "commonty-photos-remove";
+      "commonty-photos-pieces" = rec {
+        crateName = "commonty-photos-pieces";
         version = "0.1.0";
         edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/remove; };
-        libName = "commonty_photos_remove";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/pieces; };
+        libName = "commonty_photos_pieces";
         dependencies = [
           {
-            name = "base64";
-            packageId = "base64 0.22.1";
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
           }
           {
-            name = "commonty-photos-core";
-            packageId = "commonty-photos-core";
+            name = "fast_image_resize";
+            packageId = "fast_image_resize";
           }
           {
-            name = "commonty-photos-select";
-            packageId = "commonty-photos-select";
-          }
-          {
-            name = "flate2";
-            packageId = "flate2";
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" "webp" ];
           }
           {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
           }
-        ];
-        devDependencies = [
           {
             name = "serde_json";
             packageId = "serde_json";
@@ -13002,32 +12998,36 @@ rec {
         ];
 
       };
-      "commonty-photos-pieces" = rec {
-        crateName = "commonty-photos-pieces";
+      "commonty-photos-remove" = rec {
+        crateName = "commonty-photos-remove";
         version = "0.1.0";
         edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/pieces; };
-        libName = "commonty_photos_pieces";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/remove; };
+        libName = "commonty_photos_remove";
         dependencies = [
           {
-            name = "commonty-fonts";
-            packageId = "commonty-fonts";
+            name = "base64";
+            packageId = "base64 0.22.1";
           }
           {
-            name = "fast_image_resize";
-            packageId = "fast_image_resize";
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
           }
           {
-            name = "image";
-            packageId = "image";
-            usesDefaultFeatures = false;
-            features = [ "jpeg" "png" "webp" ];
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
           }
           {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
           }
+        ];
+        devDependencies = [
           {
             name = "serde_json";
             packageId = "serde_json";
@@ -13055,16 +13055,16 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
-            name = "commonty-photos-types";
-            packageId = "commonty-photos-types";
-          }
-          {
             name = "commonty-photos-remove";
             packageId = "commonty-photos-remove";
           }
           {
             name = "commonty-photos-select";
             packageId = "commonty-photos-select";
+          }
+          {
+            name = "commonty-photos-types";
+            packageId = "commonty-photos-types";
           }
           {
             name = "fast_image_resize";
@@ -13248,6 +13248,28 @@ rec {
         ];
 
       };
+      "commonty-photos-testing" = rec {
+        crateName = "commonty-photos-testing";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/testing; };
+        libName = "commonty_photos_testing";
+        dependencies = [
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" ];
+          }
+        ];
+
+      };
       "commonty-photos-types" = rec {
         crateName = "commonty-photos-types";
         version = "0.1.0";
@@ -13282,28 +13304,6 @@ rec {
             packageId = "rawler";
             usesDefaultFeatures = false;
             features = [ "crx" ];
-          }
-        ];
-
-      };
-      "commonty-photos-testing" = rec {
-        crateName = "commonty-photos-testing";
-        version = "0.1.0";
-        edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/testing; };
-        libName = "commonty_photos_testing";
-        dependencies = [
-          {
-            name = "commonty-photos-core";
-            packageId = "commonty-photos-core";
-          }
-        ];
-        devDependencies = [
-          {
-            name = "image";
-            packageId = "image";
-            usesDefaultFeatures = false;
-            features = [ "jpeg" "png" ];
           }
         ];
 
