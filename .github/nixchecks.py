@@ -31,7 +31,7 @@ mail-config ai-config buckets-config games-guest ci-images cargo-nix shipped-fea
 tree-window docs-window
 photos-window tv-window previews-window tips-window editor-window extension-window kit-picker projects ai monty-window monty-w9-ui ci-windows-lean-capability
 popups-window sizes-window
-accounts-worker friends-whole buckets control-worker control-way-back storage-released
+accounts-worker buckets control-worker control-way-back storage-released
 """.split()
 # built side by side, each part on a machine of its own (os.yml): cold, one
 # machine took an hour. Each of these builds our crates with features of its
