@@ -305,6 +305,7 @@ mod tests {
     #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn photos_are_planned_corrected_and_undone_in_one_step() {
+        crate::register();
         use crate::photos::PhotosExt;
         use commonty_app_device::testing::{alone, PIN};
         let tmp = tempfile::tempdir().unwrap();
