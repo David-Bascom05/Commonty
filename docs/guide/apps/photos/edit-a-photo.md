@@ -31,6 +31,7 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - **Eraser** cuts lines you drew and takes shapes, text, stickers, covers and blurs away whole.
    - Give text another font, a style or an outline in the row below. **Styles** has ready ones, and **Style** keeps yours.
    - **Sticker** puts on a sticker, an emoji or a picture of yours. Drag its corner to turn it and change its size.
+   - To make a sticker of something in a photo, select it with **Remove**, then press **Sticker**. It is then among your stickers, for photos and collages.
    - **Cover** hides a part for good, such as a number or an address. Drag over it. **Blend in** makes it look like what is round it, **Colour** fills it.
    - **Blur** makes a part unreadable. Drag over it. For numbers and addresses take **Cover**, as a blur can at times be read back.
    - With something selected, you can also bring it **Forward**, send it **Backward**, **Duplicate** it or **Lock** it in place.

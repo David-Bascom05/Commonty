@@ -209,7 +209,7 @@ crate::photos_collage: pub fn hide(d: &Device)
 crate::photos_collage: pub fn list(d: &Device, open: bool) -> Result<Vec<Value>, String>
 crate::photos_collage: pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String>
 crate::photos_collage: pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), String>
-crate::photos_collage: pub fn own(b: &dyn Blobs) -> Value
+crate::photos_collage: pub fn own(d: &Device, open: bool) -> Value
 crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool) -> Result<[u8; 32], String>
 crate::photos_collage: pub fn sizes() -> Value
 crate::photos_collage: pub fn templates() -> Value
@@ -248,6 +248,10 @@ crate::photos_days: pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entr
 crate::photos_days: pub fn order(a: &Entry, b: &Entry) -> Ordering
 crate::photos_days: pub fn stands(e: &Entry) -> Stands
 crate::photos_days: pub type Stands = (u32, u8)
+crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
+crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
+crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>
+crate::photos_cutout: pub fn window(d: &Device, a: &Value, open: bool) -> Result<Value, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -479,6 +483,7 @@ crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Op
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(crate::photos_days::Stands, Id)>>
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Program(String)
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Window

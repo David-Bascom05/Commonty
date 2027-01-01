@@ -31,6 +31,12 @@ pub struct Own {
     pub id: String,
     /// its height for a width of 1
     pub tall: f32,
+    /// the photo it was cut out of: it is seen where that one is
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// that photo was Hidden when it left for good
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -65,9 +71,12 @@ impl commonty_photos_pieces::Shelf for On<'_> { fn read(&self, id: &str, file: &
 impl commonty_photos_pieces::Kept for On<'_> { fn sticker(&self, of: &str) -> Option<std::sync::Arc<[u8]>> { picture(self.b, of).map(Into::into) } }
 
 /// Kept as one of the person's own; its name. A picture kept before is that one.
-pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String> {
+pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String> { keep_of(b, picture, None) }
+
+/// The same, cut out of the photo `from`.
+pub fn keep_of(b: &dyn Blobs, picture: &[u8], from: Option<String>) -> Result<Own, String> {
     let img = check_picture(picture)?;
-    let own = Own { id: format!("pic:{}", blake3::hash(picture).to_hex()), tall: img.height() as f32 / img.width() as f32, other: Map::new() };
+    let own = Own { id: format!("pic:{}", blake3::hash(picture).to_hex()), tall: img.height() as f32 / img.width() as f32, from, hidden: false, other: Map::new() };
     b.put(&file(&own.id).ok_or("no such sticker")?, picture)?;
     change(b, &mut |k| {
         k.stickers.retain(|s| s.id != own.id);
@@ -76,6 +85,13 @@ pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String> {
         Ok(())
     })?;
     Ok(own)
+}
+
+/// Before Hidden photos leave for good: what was cut out of them stays Hidden.
+pub(crate) fn leaving(b: &dyn Blobs, hidden: &[String]) -> Result<(), String> {
+    let of = |s: &Own| !s.hidden && s.from.as_ref().is_some_and(|f| hidden.contains(f));
+    if hidden.is_empty() || !read(b).stickers.iter().any(of) { return Ok(()); }
+    change(b, &mut |k| { for s in k.stickers.iter_mut() { if of(s) { s.hidden = true; } } Ok(()) }).map(|_| ())
 }
 
 /// Not among them any more. Its picture stays: a collage may have it.

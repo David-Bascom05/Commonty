@@ -220,6 +220,18 @@ pub struct PhotosCollage {
     pub set: Option<serde_json::Value>,
 }
 
+/// `photos.cutout`: what this program selected in a photo, kept as one of the
+/// person's own stickers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotosCutout {
+    pub id: String,
+    pub selection: String,
+    /// its colour, as #RRGGBB; none: no outline
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+}
+
 /// Every request there is. Nothing else parses
 /// What of a login is copied
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +604,9 @@ pub enum Request {
     /// the stickers and text styles for collages and Markup
     #[serde(rename = "photos.stickers")]
     PhotosStickers,
+    /// what is selected in one photo, kept as a sticker
+    #[serde(rename = "photos.cutout")]
+    PhotosCutout(PhotosCutout),
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -1102,6 +1117,7 @@ fn output_name(s: &str) -> bool {
         && !s.chars().any(|c| c.is_control() || c == '\\')
 }
 
+fn selection(n: &str) -> bool { n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()) }
 // photos' ids: 64 hex digits, between 1 and MOST_IDS of them
 fn photo_ids(ids: &[String]) -> Result<(), String> {
     if ids.is_empty() || ids.len() > MOST_IDS || ids.iter().any(|i| !hex(i, 64)) {
@@ -1204,7 +1220,7 @@ impl Request {
             Find { app, .. } => *app,
             PhotosList { .. } | PhotosGet { .. } | PhotosText { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosCutout(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1229,7 +1245,7 @@ impl Request {
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosCollage(_)
+            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosCutout(_) | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosCollage(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1295,6 +1311,7 @@ impl Request {
             PhotosCollages { .. } => "photos.collages",
             PhotosCollage(_) => "photos.collage",
             PhotosStickers => "photos.stickers",
+            PhotosCutout(_) => "photos.cutout",
             FontsList => "fonts.list",
             PhotosMemories { .. } => "photos.memories",
             PhotosVideo { .. } => "photos.video",
@@ -1751,7 +1768,7 @@ impl Request {
                 photo_ids(std::slice::from_ref(&s.id))?;
                 if s.cutout && (s.selection.is_none() || !s.ask.is_empty()) { return Err("a cutout is of a selection, and by itself".into()); }
                 if !s.cutout && s.ask.len() != 1 { return Err("say one thing to select".into()); }
-                if s.selection.as_ref().is_some_and(|n| n.len() != 32 || !n.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("not a selection's id".into()); }
+                if s.selection.as_ref().is_some_and(|n| !selection(n)) { return Err("not a selection's id".into()); }
                 if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
                 Ok(())
             }
@@ -1767,6 +1784,12 @@ impl Request {
                     Some(LookChange::Rename { look, name }) => { word(look)?; word(name) }
                     Some(LookChange::Delete { look }) => word(look),
                 }
+            }
+            PhotosCutout(c) => {
+                photo_ids(std::slice::from_ref(&c.id))?;
+                if !selection(&c.selection) { return Err("not a selection's id".into()); }
+                if c.outline.as_ref().is_some_and(|o| o.len() != 7 || !o.starts_with('#') || !o.bytes().skip(1).all(|b| b.is_ascii_hexdigit())) { return Err("an outline is a colour, #RRGGBB".into()); }
+                Ok(())
             }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),

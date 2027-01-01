@@ -62,7 +62,7 @@ pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, k
     if recipe.uncovers() { return Err(NEWER.into()); }
     let mut img = source(original)?;
     if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
-    let mut img = crate::warp::placed(img, recipe);
+    let mut img = framed(img, recipe);
     adjust(&mut img, recipe);
     let w = img.width() as f32;
     crate::put::cover(&mut img, recipe);
@@ -74,6 +74,11 @@ pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, k
         match m { Mark::Put(p) => crate::put::draw(&mut img, p, kept)?, m => draw(&mut img, m, w)? }
     }
     Ok(img)
+}
+
+/// Turned, straightened, set upright and cropped as the edit says.
+pub(crate) fn framed(img: RgbImage, recipe: &Recipe) -> RgbImage {
+    crate::warp::placed(img, recipe)
 }
 
 // CSS filters' own formulas (Filter Effects 1), on 0..1 values: the

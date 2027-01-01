@@ -190,6 +190,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
     fn size(&self) -> Result<(u32, u32), String> { self.lib.get(&self.id, false).map(|i| (i.width, i.height)).ok_or_else(|| "no such photo".into()) }
+    fn sticker(&self, of: &str) -> Result<(), String> { crate::photos_cutout::reached(self.b.0, self.lib, self.grant, of) }
     fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.b.0, &self.by, &self.id, id) }
     fn look(&self, name: &str) -> Result<commonty_photos_core::recipe::Recipe, String> { commonty_photos_store::looks::read(&self.b).find(name).map(|l| l.edit()) }
     // only one it reaches, never Hidden or Trash: nothing else is said of it
@@ -197,7 +198,6 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         Ok(commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default())
     }
-    fn sticker(&self, of: &str) -> Result<(), String> { commonty_photos_store::stickers::picture(&self.b, of).map(|_| ()).ok_or_else(|| "no such sticker".into()) }
     fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Ok(crate::photos_portrait::people(self.b.0, &self.id, false)?.people.clone()) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
@@ -450,6 +450,10 @@ impl PhotosAgentExt for Device {
             Request::PhotosCollage(ask) => {
                 write_ok(grant)?;
                 Ok(Reply::Json(crate::photos_collage_agent::make(self, grant, &ask)?))
+            }
+            Request::PhotosCutout(ask) => {
+                write_ok(grant)?;
+                Ok(Reply::Json(crate::photos_cutout::program(self, program, grant, &ask)?))
             }
             Request::PhotosStickers => Ok(Reply::Json(crate::photos_collage_agent::stickers(self, grant))),
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {

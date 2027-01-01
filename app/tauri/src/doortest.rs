@@ -464,7 +464,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "collages", "collageParts", "collagesWith", "collageNew", "collageOpen", "collageChange", "collageSave", "collageShow", "collageRemove", "collageGround", "collagePhoto", "collagePiece", "collagePreview",
-            "stickers", "stickerKeep", "stickerForget", "stickerStyle", "markCovers",
+            "stickers", "stickerKeep", "stickerForget", "stickerStyle", "stickerCut", "markCovers",
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "look", "filters", "compare", "compareWant", "compareDeep", "compareMeasure", "compareApprove", "compareUndo", "clean", "cleanSets", "cleanSeen", "similar", "series", "stand", "shot", "pixels", "crop", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "datesPlan", "datesSet", "datesUndo", "towns", "dayTowns", "trashKept", "trashDays", "switches", "switch", "memories", "memorySeen", "memoryAway", "memoryBack", "memoriesAway", "memoryVideo", "memoryVideoState", "memoryVideoStop", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",

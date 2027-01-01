@@ -9,6 +9,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, toast } from "../../app.js";
 import { colourMenu, swatch } from "../../kit/colour.js";
 import { iconButton } from "../../shared/photo/parts.js";
+import { cutoutButton } from "./cutout.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
 
 const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
@@ -191,7 +192,7 @@ export function remove(ed) {
       if (now.many) out.push(rule(), el("span", { className: "ph-getting", role: "status", text: `${now.many} found` }));
       if (now.shadow) out.push(rule(), Object.assign(iconButton("Shadow", "shadow", () => { shade = !shade; again(); }), { ariaPressed: String(shade) }));
       out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
-        iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
+        iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), cutoutButton(ed, now.id), el("c-button", { label: "Remove", size: "small", onclick: take }));
     } else if (last) {
       // a number where the strip's other buttons have a symbol, which iconButton (shared/photo/parts.js) cannot show
       out.push(rule(), ...Array.from({ length: RESULTS }, (_, i) => el("button", { type: "button", className: "ph-act ph-result", text: String(i + 1), ariaLabel: `Result ${i + 1}`, title: `Result ${i + 1}`, ariaPressed: String(last.which === i), onclick: () => result(i) }))); // by hand: see above

@@ -1371,6 +1371,32 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     assert!(new["id"].as_str().unwrap() != id, "{new}");
     laptop.photos(&json!({ "do": "trash", "id": new["id"] })).unwrap();
     assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
+    // kept as a sticker, to put on a photo: by who may add, and seen by who sees the photo
+    let cut = |name: &Value, grant: &Grant| send(json!({ "do": "photos.cutout", "id": id, "selection": name, "outline": "#FFFFFF" }), grant);
+    let adds = Grant { write: true, edit: true, albums: None };
+    assert!(cut(&name, &reads).is_err() && cut(&mine["selection"], &adds).unwrap_err().contains("no such selection"));
+    let some = |album: &str| Grant { write: true, edit: true, albums: Some(vec![album.into()]) };
+    assert_eq!(cut(&name, &some(&"ab".repeat(16))).unwrap_err(), "no such photo");
+    let sticker = cut(&name, &adds).unwrap().0["id"].clone();
+    let listed = |grant: &Grant| send(json!({ "do": "photos.stickers" }), grant).unwrap().0["own"].as_array().unwrap().iter().filter(|s| s["id"] == sticker).inspect(|s| assert!(s["from"].is_null())).count();
+    let put = |grant: &Grant| send(json!({ "do": "photos.edit", "id": id, "preview": true, "marks": [{ "kind": "sticker", "of": sticker, "at": { "x": 0.5, "y": 0.5, "w": 0.3 } }] }), grant);
+    assert!(listed(&reads) == 1 && listed(&some(&"ab".repeat(16))) == 0);
+    put(&adds).unwrap();
+    // the editor's: looked at, and kept only then
+    let window = || laptop.photos(&json!({ "do": "stickers" })).unwrap()["own"].as_array().unwrap().len();
+    let editor = |more: Value| { let mut v = json!({ "do": "stickerCut", "id": id, "selection": mine["selection"], "recipe": { "turns": 1 } }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); laptop.photos(&v) };
+    let had = window();
+    assert!(editor(json!({ "look": true })).unwrap()["png"].as_str().unwrap().starts_with("iVBOR") && window() == had);
+    editor(json!({})).unwrap();
+    assert_eq!(window(), had + 1);
+    // its photo is Hidden: so is it, to programs and while Hidden is closed
+    laptop.photos(&json!({ "do": "hide", "id": id, "on": true })).unwrap();
+    assert!(window() == had - 1 && listed(&reads) == 0);
+    let on_another = send(json!({ "do": "photos.list" }), &reads).unwrap().0["photos"].as_array().unwrap().iter().find_map(|p| p["id"].as_str().filter(|p| *p != id).map(str::to_string));
+    if let Some(p) = on_another { assert_eq!(send(json!({ "do": "photos.edit", "id": p, "preview": true, "marks": [{ "kind": "sticker", "of": sticker, "at": { "x": 0.5, "y": 0.5, "w": 0.3 } }] }), &adds).unwrap_err(), "marks: no such sticker"); }
+    let p = crate::photos::library_of(laptop).unwrap();
+    p.write().change(&crate::photos::Store(laptop), &hex_id(id), 1, |l| l.hide(&hex_id(id), false)).unwrap();
+    assert!(window() == had + 1 && listed(&reads) == 1);
     // the editor does the same to the edit it is at, and nothing is saved by it
     let did = laptop.photos(&json!({ "do": "asked", "id": id, "recipe": { "turns": 1 }, "tools": { "remove": { "selection": mine["selection"] } } })).unwrap();
     assert!(did["recipe"]["turns"] == 1 && did["recipe"]["tools"]["remove"]["v"] == 1 && did["said"]["remove"]["taken"] == 1, "{did}");

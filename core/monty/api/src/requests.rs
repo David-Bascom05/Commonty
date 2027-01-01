@@ -56,6 +56,7 @@ impl RequestSet {
             ("photos.select", Read),
             ("photos.looks", Change),
             ("photos.faces", Read),
+            ("photos.cutout", Change),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),
