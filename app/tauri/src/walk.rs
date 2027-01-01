@@ -6751,6 +6751,9 @@ fn shared_album(action: &Value) -> Result<Value, String> {
             let liked = w.liked.iter().any(|x| x == on);
             Ok(json!({ "likes": if liked { json!(["You"]) } else { json!([]) }, "liked": liked, "say": true, "unsaid": 0, "lines": w.talk.iter().filter(|l| l["on"] == on).collect::<Vec<_>>() }))
         }
+        "sharedNews" => Ok(json!({ "on": true })),
+        "sharedNewsSet" => Ok(json!({ "on": action["on"] == true })),
+        "sharedLooked" => Ok(json!({ "ok": true })),
         "sharedTalkCounts" => {
             let mut all = serde_json::Map::new();
             for (on, i) in w.liked.iter().map(|x| (x.clone(), 0)).chain(w.talk.iter().map(|l| (l["on"].as_str().unwrap_or_default().to_string(), 1))) {
