@@ -4556,7 +4556,23 @@ mod contacts {
         // a service started with no word of it is closed too
         w.s = w.restarted();
         refused(w.one(step(name_bob(), 4, 1)), "NotOpen");
+        // nor does a step that stops a contact who isn't there write one
+        for c in [C::No, C::Close, C::End] {
+            assert!(w.one(step(c, 4, 1)).is_err());
+        }
         assert!(w.records().iter().all(|r| !r.signed.action.ends_with("-contact")));
+    }
+
+    #[test]
+    fn closed_again_it_still_takes_what_stops_a_contact() {
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        w.s.set_contacts(false);
+        w.one(step(C::No, 4, 4)).unwrap();
+        w.now += 30 * DAY;
+        refused(as_bob(&mut w, step(C::Ask, 21, 5)), "NotOpen");
+        refused(w.one(step(C::Open, 4, 5)), "NotOpen");
+        w.one(step(C::End, 4, 5)).unwrap();
     }
 
     #[test]

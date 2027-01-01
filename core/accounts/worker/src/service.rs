@@ -1342,8 +1342,9 @@ impl Service {
                     return Err(Failure::Access("NotOpen".into()));
                 }
             }
-            // readers that do not know a recovery contact refuse the log with one
-            if matches!(p.act, Act::Contact(_)) && !self.contacts_open {
+            // readers that do not know a recovery contact refuse the log with
+            // one. Closed again later, it still takes what stops a contact
+            if matches!(&p.act, Act::Contact(e) if !e.change.stops()) && !self.contacts_open {
                 return Err(Failure::Access("NotOpen".into()));
             }
             // an expiry is the Worker's own (expire_due), never sent
