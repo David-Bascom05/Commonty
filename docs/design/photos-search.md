@@ -65,8 +65,8 @@ On a computer with Linux, unasked, while Photos is switched on in the account.
   each first by its own picture and later by four more out of its length. A photo that comes in is next, whenever it was taken.
   After those it takes one step of People's look (photos-people.md): there is one runner.
 - **It gives way:** to the person looking at photos, at once; below 30 % of the battery; for a minute
-  when the processor had to slow down for heat. Between two photos it rests as long as it worked, on a
-  battery three times that.
+  when the processor had to slow down for heat. Between two photos it rests half as long as it worked, on a
+  battery three times as long.
 - **One device looks at a time.** It says so in a small sealed file, `photos/looking`, with a time; another
   takes over ten minutes after that. Two that look at once cost time and do no harm.
 - **Kept** each 512 photos or every 20 seconds, which is when they are found here and go to the other devices.
@@ -173,11 +173,22 @@ measurement on it at the same time makes these times longer, never shorter.
 
 The networks open in 45 ms (pictures) and 167 ms (words).
 
-- **20,000 photos within an hour**: met from two threads on; with one it is a minute over.
-- **50 ms from a key to the photos at 20,000, 100 ms at 100,000**: the model and the
-  comparing take about 45 ms with four threads. That leaves 5 ms for the library and
-  the page, so the first is **not surely met**; the second is. What helps: words
-  already asked are kept; a graphics card; a smaller network for words.
+In the app, on the same machine, a release build (`e2e_look.rs`, the two tests run by hand), four threads:
+
+| | 20,000 photos | the spec |
+|---|---|---|
+| A search by words not asked before | 75 ms the middle one, 89 ms the longest | 50 ms |
+| of it reading the words | 64 ms | |
+| of it comparing | 3.5 ms | |
+| The same words again | 16 ms | 50 ms |
+| By name alone | 2 ms | 50 ms |
+| One photo looked at, of 400 real ones | 76 ms | |
+| 20,000 looked at, worked out from that | 25 min, 38 with the rests | 1 hour |
+
+- **The look within an hour**: met here; on a battery it rests longer and takes about 1 h 40 min.
+- **50 ms to the photos at 20,000: not met** for words not asked before. Reading the words is all but 11 ms of it, and
+  its network always reads 64 places, however short the line. What it would take: a words' network half the
+  size taught from this one, or a graphics card.
 
 ## Open
 
