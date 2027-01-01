@@ -62,6 +62,10 @@ class IphoneApp(unittest.TestCase):
             self.assertNotRegex(f.read_text(), r"SecItem|kSecAttrSynchronizable|NSUbiquitous", f.name)
         setup = (ROOT / "app/tauri/src/lib.rs").read_text()
         self.assertLess(setup.index("ios::no_backup(&dir)?"), setup.index("Device::open(&dir)"), "before anything is kept")
+        # a folder outside the app's own is never touched: a simulator's path has the Mac's own Library in it
+        keeps = (ROOT / "app/ios/Sources/Phone.swift").read_text()
+        keeps = keeps[keeps.index("func noBackup"):]
+        self.assertLess(keeps.index("hasPrefix(home) else { throw"), keeps.index("createDirectory"))
 
     def test_a_test_s_servers_are_named_to_a_simulator_alone(self):
         text = (ROOT / "app/device/src/ios.rs").read_text()
