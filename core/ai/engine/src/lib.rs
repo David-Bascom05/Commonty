@@ -7,10 +7,10 @@ pub mod asr_lang;
 pub mod backend;
 pub mod graph;
 pub mod net;
-pub mod any;
 mod form;
 pub mod reading;
 pub mod onnx;
+pub mod reading;
 pub mod sam;
 pub mod tflite;
 pub use backend::Ggml;
@@ -73,12 +73,6 @@ native! {
     fn ce_sam_look(s: *const Raw, rgb: *const c_float, threads: c_int) -> *mut Raw;
     fn ce_sam_forget(r: *mut Raw);
     fn ce_sam_ask(s: *const Raw, r: *const Raw, xy: *const c_float, say: *const c_int, n: c_int, before: *const c_float, threads: c_int, masks: *mut c_float, sure: *mut c_float, there: *mut c_float) -> c_int;
-    fn ce_any_open(threads: c_int, hurry: *const c_int) -> *mut Raw;
-    fn ce_any_close(n: *mut Raw);
-    fn ce_any_weight(n: *mut Raw, ne: *const i64, data: *const c_float) -> *mut Raw;
-    fn ce_any_begin(n: *mut Raw, ne: *const i64) -> *mut Raw;
-    fn ce_any_op(n: *mut Raw, op: c_int, a: *mut Raw, b: *mut Raw, i: *const i64, f: *const c_float) -> *mut Raw;
-    fn ce_any_run(n: *mut Raw, given: *mut Raw, from: *const c_float, out: *mut Raw, to: *mut c_float) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 

@@ -1573,6 +1573,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
  "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "image",
  "libc",

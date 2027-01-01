@@ -6537,6 +6537,10 @@ rec {
             packageId = "commonty-ai-faces";
           }
           {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
           }
@@ -6566,7 +6570,7 @@ rec {
             name = "image";
             packageId = "image";
             usesDefaultFeatures = false;
-            features = [ "jpeg" ];
+            features = [ "jpeg" "png" ];
           }
           {
             name = "sha2";

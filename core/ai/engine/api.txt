@@ -90,6 +90,7 @@ crate: pub mod onnx
 crate: pub mod reading
 crate: pub mod sam
 crate: pub mod tflite
+crate: pub mod reading
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -229,3 +230,9 @@ crate::tflite: impl Reading
 crate::tflite: impl<'a> Table<'a>
 crate::tflite: pub const MOST_BYTES: usize
 crate::tflite: pub fn read(b: &[u8]) -> Result<Graph, String>
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: u32, stop: &Arc<AtomicBool>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub letters: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub reads: &'a[u8]
