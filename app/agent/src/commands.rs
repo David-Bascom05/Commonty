@@ -341,7 +341,7 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Reads, prints: "One a line: its id, when it was taken, `photo` or `video`, and its name. `(more: narrow it, or raise --limit)` on standard error when there are more.",
     },
     Command {
-        group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --screen | --grid] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
+        group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --corrected | --screen | --grid] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
         opts: &[
             flag("edited", "As you edited it."),
             flag("corrected", "The original with the corrected date and place written in it: JPEG only."),
