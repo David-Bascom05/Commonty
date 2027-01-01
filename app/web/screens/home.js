@@ -1,13 +1,11 @@
-// Home: a greeting, one search for everything, and the apps. And the
-// search's results, mail and files together
+// Home: a greeting, the one search (screens/search.js), and the apps
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
-import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
-import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
+import { invoke, status, go, fail, hasScreen, asks } from "../app.js";
+import { inOrg, hasService, spaceList } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
-import { lineOf } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -54,7 +52,13 @@ export const home = {
     const org = inOrg();
     const words = "Search";
     const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: true,
-      onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
+      onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) { clearTimeout(first); go("search", { query: query.value.trim(), entered: true }); } } });
+    // the results come as one types: the first letter goes on in the header's
+    // field. Not in the middle of a character put together of several keys
+    let first = 0;
+    const typed = (e) => { clearTimeout(first); if (!e.isComposing && query.value.trim()) first = setTimeout(() => { if (!query.isConnected) return; go("search", { query: query.value }); document.getElementById("header").type(); }, 0); };
+    query.addEventListener("input", typed);
+    query.addEventListener("compositionend", typed);
     const count = el("span", { className: "count", hidden: true });
     const app = (key, name, label, tile, to, ...extra) => {
       const b = el("button", { type: "button", className: "app", onclick: () => go(to), ariaKeyShortcuts: "Alt+ArrowLeft Alt+ArrowRight" },
@@ -164,117 +168,5 @@ export const home = {
     drawn.append(across);
     rows.observe(across);
     return drawn;
-  },
-};
-
-// Search looks in every space; each result says which, and a filter
-// narrows to one (docs/design/app.md, Spaces)
-export const search = {
-  frame: "app",
-  service: "Commonty",
-  render(p) {
-    const q = (p.query ?? "").trim();
-    const spaces = spaceList();
-    const own = spaces[0] ?? null;
-    // "all", or one space's id ("" for the person's own)
-    const only = p.only ?? "all";
-    const filter = spaces.length > 1
-      ? el("c-tabs", { className: "where", active: only, tabs: [{ key: "all", label: "Everywhere" }, ...spaces.map((s) => ({ key: s.id ?? "", label: s.title }))] })
-      : null;
-    filter?.addEventListener("change", (e) => go("search", { query: q, only: e.detail }));
-    const page = (...parts) => el("div", { className: "results" }, el("h1", { text: `Results for “${q}”` }), filter, ...parts);
-    const selected = spaces.length ? spaces.filter((s) => only === "all" || (s.id ?? "") === only)
-      : [{ id: null, title: status.username, sections: ["mail", "files", "git"] }];
-    // an app turned off is not searched (Settings, Apps)
-    const looks = (space, key) => space.sections.includes(key) && appOn(key, space);
-    const sections = new Map();
-    const results = page();
-    const list = (service) => {
-      if (!sections.has(service)) {
-        const body = el("div", { className: "card" });
-        results.append(el("section", { className: "sect" }, el("h2", { text: service }), body));
-        sections.set(service, body);
-      }
-      return sections.get(service);
-    };
-    const hit = (space, name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
-      icon(name), el("span", { className: "what" }, el("b", { text: title, title }), el("span", { text: sub, title: sub }),
-        space && spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
-    const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
-    // what an app's own part in the one search finds (app/device/src/find.rs)
-    const ask = (app, space = "") => invoke("find", { asked: { app, words: q, space, most: 50, by: "results", turn: 0 } });
-    const open = (space, h) => async () => { await pickSpace(space); go(...h.open); };
-    const jobs = [];
-    const mine = own ?? selected[0];
-    if (selected.some((s) => !s.id) && status.account && appOn("mail", null)) {
-      list("Mail");
-      jobs.push(ask("mail").then((f) => show("Mail", f.hits.map((h) => hit(mine, "mail", h.title, h.under, when(h.at), open(null, h))))));
-    }
-    // Photos opens on all of them, so one line says how many
-    if (selected.some((s) => !s.id) && appOn("photos", null)) {
-      jobs.push(ask("photos").then(({ n }) => {
-        if (n) show("Photos", [hit(mine, "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view: `search/${q}`, query: q }))]);
-      }));
-    }
-    // Pages looks through every page there is, of all spaces, at once
-    if (selected.some((s) => !s.id) && appOn("pages", null)) {
-      jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
-        show("Pages", (answer.hits ?? []).map((h) => hit(own ?? selected[0], "pages", h.title || "Untitled", h.snippet, "", () => go("pages", { page: h.id }))));
-      }));
-    }
-    // Games is the person's own
-    if (selected.some((s) => !s.id) && appOn("games", null)) {
-      list("Games");
-      jobs.push(import("./games/games.js").then((g) => g.find(q)).then((found) => {
-        show("Games", [...found.servers, ...found.games].map((r) => hit(own ?? selected[0], "game", r.title, r.sub, "", async () => {
-          await pickSpace(null); go(...r.to);
-        })));
-      }));
-    }
-    // friends by any part of their name, and whoever has this exact username
-    if (selected.some((s) => !s.id) && asks !== null) {
-      list("People");
-      const said = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
-      const name = q.replace(/^@/u, "").toLowerCase();
-      // by the name they set and their username, as in Friends
-      const person = (f) => {
-        const is = said[f.state] ?? "Add as a friend";
-        const h = hit(null, "person", f.face?.name || f.name, f.face?.name ? `${f.name} · ${is}` : is, "", () => go("friends", { find: f.name }));
-        h.classList.add("person");
-        return h;
-      };
-      jobs.push(Promise.all([invoke("people", { action: { do: "list" } }),
-        invoke("people", { action: { do: "find", name, here: true } }).catch(() => null), // nobody has it: friends alone show
-      ]).then(([l, one]) => {
-        const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
-          .map((f) => ({ ...f, state: "friend" }));
-        if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-        show("People", found.length ? found.map(person)
-          : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
-      }));
-    }
-    for (const space of selected) {
-      if (looks(space, "files")) {
-        list("Files");
-        jobs.push(ask("files", space.id ?? "").then((f) => show("Files", f.hits.map((h) => {
-          const row = hit(space, "file", h.title, h.under || "Files", when(h.at, false), open(space.id, h));
-          if (h.line) { row.classList.add("said"); row.append(lineOf({ ...h.line, query: q })); }
-          return row;
-        }))));
-      }
-      if (looks(space, "git")) {
-        if (only !== "all") list("Git");
-        jobs.push(invoke("git", { space: space.id ?? "", action: { do: "search", q } }).then((answer) => {
-          show("Git", (answer.hits ?? []).slice(0, 50).map((r) => hit(space, "git", r.name, r.description, when(r.updated), async () => {
-            await pickSpace(space.id); go("git", { to: `/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}` });
-          })));
-        }));
-      }
-    }
-    Promise.allSettled(jobs).then((answers) => {
-      for (const answer of answers) if (answer.status === "rejected") fail(answer.reason);
-      for (const body of sections.values()) if (!body.children.length) body.append(el("div", { className: "empty", text: "Nothing found" }));
-    });
-    return results;
   },
 };

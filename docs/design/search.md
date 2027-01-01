@@ -56,8 +56,8 @@ keeps the words.
 
 ## One way in for apps
 
-Built for Photos, Files and Mail. The header's chips, results as one types and
-the index of pictures are not.
+Built for Photos, Files and Mail. Pages, Games, Friends and Git are still asked each
+in its own way by the page of results. The index of pictures is not built.
 
 - An app gives a `Finder` (`app/device/src/find.rs`, `hooks::Service::finder`):
   one function, from words and chips to ranked results, the chips that narrow
@@ -93,6 +93,32 @@ hidden, and ending when a newer one is asked.
 | An app's own files show among the person's | the list of the person's files decides | `files_are_found_by_name_then_by_what_they_say_and_narrowed` (`app/files`) |
 | An app that is off is searched | it is refused before it is asked | `an_app_that_is_off_is_not_searched` (`app/device`) |
 | One bad or slow app stops the search | each is asked by itself, a panic is caught | `an_app_that_panics_is_left_out_and_a_slow_one_ends_at_a_newer_key_and_at_the_lock` |
+
+## The field and the page
+
+- The header's field has chips before the words (`kit/header.js`). On an app's page
+  with a search it begins with that app's; what is typed there is that app's own
+  search. Taken off, by a press or by Backspace before the first letter, the same
+  words are looked for everywhere (`screens/search.js`).
+- On Home and on a page with no search of its own, the first letter opens the results, and
+  typing goes on in the header. A character that is put together of several keys, as in
+  Chinese, is waited for.
+- A chip is added by choosing it under the title, or by typing an app's name and a space at
+  the beginning. Inside an app a name typed is a word like any other, since "photos from
+  Ann" is a fair search of Mail.
+- Each app is one group. What is called exactly so is best, then what begins so, then by
+  name, by what it says, by what it looks like; Home's order decides between equals. Groups
+  wait 60 ms for one another, so that the best is first. After that one that is shown keeps
+  its place, and a slower one comes below.
+- With one app chosen the page shows what it found, up to 200, and "Show all" opens the
+  app's own page. With nothing found there, and in Photos', Files' and Mail's own
+  search, it says how many there are in the other apps.
+- A letter typed asks no box. Git still asks one, so it is searched at Enter alone.
+
+| Threat | What stops it | Test |
+|---|---|---|
+| A letter typed tells a box what is looked for | what asks a box is asked at Enter alone | `tests/window/one_search.mjs` |
+| The answer to older words is shown for newer ones | each search has a number, here and on the device | `tests/window/one_search.mjs` |
 
 ## The index
 
