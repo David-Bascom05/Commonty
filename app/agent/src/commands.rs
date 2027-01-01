@@ -302,6 +302,7 @@ pub const COMMANDS: &[Command] = &[
         group: "files", verb: "put", usage: "<file> [<name>]", note: "", about: "Puts a file into Commonty, under its own name or as `<name>`. One already there is replaced. A file is at most 4 GiB.", opts: &[], does: Does::Changes, prints: NOTHING,
     },
     Command { group: "files", verb: "delete", usage: "<name> [--dry-run]", note: "", about: "Deletes a file.", opts: &[flag("dry-run", "Say what it would delete, and delete nothing.")], does: Does::Asks, prints: "Nothing. With `--dry-run`, the file it would delete and its size in bytes." },
+    Command { group: "files", verb: "keep-back", usage: "<name>", note: "", about: "Keeps a file from your recovery contact, or a folder with all in it: end its name with a slash. Letting them open it again is done in the app.", opts: &[], does: Does::Changes, prints: NOTHING },
     // mail
     Command {
         group: "mail", verb: "list", usage: "[--unread] [--sent] [--spam] [--label <label>] [--search <text>] [--limit <n>]", note: "", about: "Lists your mail, newest first.",

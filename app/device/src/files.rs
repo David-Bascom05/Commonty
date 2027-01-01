@@ -33,6 +33,8 @@ pub enum Action {
     Delete { names: Vec<String> },
     /// kept at hand, or no longer
     Star { names: Vec<String>, on: bool },
+    /// kept back from a recovery contact, a folder with all in it, or no longer
+    KeepBack { names: Vec<String>, on: bool },
     /// into the folder `to`, beside what is there
     Copy { names: Vec<String>, to: String },
     /// a file's versions, the newest first
@@ -284,7 +286,7 @@ fn new_folder(c: &mut Client, name: &str) -> Result<Value, String> {
 pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
     let all = entries(c);
     let mut taken = taken(&all);
-    let starred = stars(c, &taken);
+    let had = [STARS, KEPT_BACK].map(|of| (of, marks(c, of, &taken)));
     let (mut moves, mut got, mut going) = (Vec::new(), Vec::new(), BTreeSet::new());
     for (from, to) in wanted {
         if is_folder(from) && to.starts_with(from.as_str()) && to != from {
@@ -310,9 +312,13 @@ pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) 
         let picked: Vec<&str> = wanted.iter().filter(|(from, to)| from != to).map(|(from, _)| from.as_str()).collect();
         keep_folders(c, &all, &picked, &going)?;
     }
-    c.rename_all(&moves).map_err(|e| e.to_string())?;
+    // what is on them is on the new names first: a file is under no name without it
     let moved: Vec<(String, String)> = wanted.iter().zip(&got).map(|((from, _), to)| (from.clone(), to.clone())).collect();
-    stars_follow(c, &starred, &moved)?;
+    let old = had.iter().map(|(of, had)| marks_follow(c, of, had, &moved)).collect::<Result<Vec<_>, _>>()?.concat();
+    c.rename_all(&moves).map_err(|e| e.to_string())?;
+    if !old.is_empty() {
+        c.delete_all(&old).map_err(|e| e.to_string())?;
+    }
     Ok(json!({ "names": got }))
 }
 
@@ -320,57 +326,65 @@ pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) 
 // writing over each other's. Its name is made of the name shown, which alone
 // says what has one: none is read for it
 const STARS: &str = ".commonty/files/stars/";
+// what the person keeps back from a recovery contact
+// (docs/design/recovery-contacts.md) is marked the same way
+const KEPT_BACK: &str = ".commonty/files/kept-back/";
 
-fn star_at(name: &str) -> String {
+fn mark_at(of: &str, name: &str) -> String {
     use sha2::Digest;
-    format!("{STARS}{}", hex::encode(&sha2::Sha256::digest(name.as_bytes())[..16]))
+    format!("{of}{}", hex::encode(&sha2::Sha256::digest(name.as_bytes())[..16]))
 }
 
-// those of `names` with a star
-fn stars(c: &Client, names: &BTreeSet<String>) -> BTreeSet<String> {
-    let there: BTreeSet<String> = c.list().into_iter().filter(|l| l.path.starts_with(STARS)).map(|l| l.path).collect();
+// those of `names` that are marked
+fn marks(c: &Client, of: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
+    let there: BTreeSet<String> = c.list().into_iter().filter(|l| l.path.starts_with(of)).map(|l| l.path).collect();
     if there.is_empty() {
         return BTreeSet::new();
     }
-    names.iter().filter(|n| there.contains(&star_at(n))).cloned().collect()
+    names.iter().filter(|n| there.contains(&mark_at(of, n))).cloned().collect()
 }
 
-fn star(c: &mut Client, names: &[String], on: bool) -> Result<Value, String> {
+fn mark(c: &mut Client, of: &str, names: &[String], on: bool) -> Result<Value, String> {
     let all = taken(&entries(c));
-    let had = stars(c, &names.iter().cloned().collect());
+    let had = marks(c, of, &names.iter().cloned().collect());
     if on {
         if let Some(n) = names.iter().find(|n| !all.contains(*n)) {
             return Err(none(n));
         }
         for n in names.iter().filter(|n| !had.contains(*n)) {
-            c.put(&star_at(n), n.as_bytes()).map_err(|e| e.to_string())?;
+            c.put(&mark_at(of, n), n.as_bytes()).map_err(|e| e.to_string())?;
         }
     } else if !had.is_empty() {
-        c.delete_all(&had.iter().map(|n| star_at(n)).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+        c.delete_all(&had.iter().map(|n| mark_at(of, n)).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
     }
     Ok(json!({ "names": names }))
 }
 
-// the stars of what moved go with it: `had` those there were, `moved` is
-// (from, to), as shown
-fn stars_follow(c: &mut Client, had: &BTreeSet<String>, moved: &[(String, String)]) -> Result<(), String> {
+// the marks of what moves go with it: `had` those there are, `moved` is
+// (from, to), as shown. Put on the new names; the old ones, to take away after
+fn marks_follow(c: &mut Client, of: &str, had: &BTreeSet<String>, moved: &[(String, String)]) -> Result<Vec<String>, String> {
     let (mut old, mut new) = (Vec::new(), Vec::new());
     for s in had {
         let to = moved.iter().find_map(|(from, to)| if is_folder(from) { s.strip_prefix(from.as_str()).map(|r| format!("{to}{r}")) } else { (s == from).then(|| to.clone()) });
         if let Some(to) = to.filter(|to| to != s) {
-            old.push(star_at(s));
+            old.push(mark_at(of, s));
             new.push(to);
         }
     }
     for n in &new {
-        c.put(&star_at(n), n.as_bytes()).map_err(|e| e.to_string())?;
+        c.put(&mark_at(of, n), n.as_bytes()).map_err(|e| e.to_string())?;
     }
-    // a name another moved into keeps its star
-    old.retain(|o| !new.iter().any(|n| star_at(n) == *o));
-    if !old.is_empty() {
-        c.delete_all(&old).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    // a name another moves into keeps its mark
+    old.retain(|o| !new.iter().any(|n| mark_at(of, n) == *o));
+    Ok(old)
+}
+
+/// The person's own files, each with whether it is kept back from a recovery
+/// contact: it, or a folder it is in
+pub fn kept_back(c: &Client) -> Vec<(Shown, bool)> {
+    let back = marks(c, KEPT_BACK, &taken(&entries(c)));
+    let out = |n: &str| back.contains(n) || n.match_indices('/').any(|(i, _)| back.contains(&n[..=i]));
+    shown(c).into_iter().map(|s| { let out = out(&s.name); (s, out) }).collect()
 }
 
 fn copy(c: &mut Client, names: &[String], to: &str, arranges: bool) -> Result<Value, String> {
@@ -404,6 +418,10 @@ fn copy(c: &mut Client, names: &[String], to: &str, arranges: bool) -> Result<Va
     if copies.is_empty() && folders.is_empty() {
         return Err("There is no file in it to copy".into());
     }
+    // a copy of what is kept back is kept back as well
+    let had = marks(c, KEPT_BACK, &taken);
+    let copied: Vec<(String, String)> = names.iter().cloned().zip(got.iter().cloned()).collect();
+    marks_follow(c, KEPT_BACK, &had, &copied)?;
     c.copy_all(&copies).map_err(|e| e.to_string())?;
     for f in &folders { make(c, f)?; }
     Ok(json!({ "names": got }))
@@ -568,6 +586,7 @@ impl Device {
         }
         let done = self.own_files(action, settings.files_apps);
         if done.is_ok() && !matches!(action, Action::List {} | Action::Trash {} | Action::Versions { .. } | Action::Star { .. }) {
+            crate::hooks::contact_things_changed(self, "files");
             self.uploads_follow();
         }
         done
@@ -587,7 +606,8 @@ impl Device {
             Action::List {} => {
                 let c = self.read_copy()?;
                 let all = entries(&c);
-                let starred = stars(&c, &taken(&all));
+                let names = taken(&all);
+                let (starred, back) = (marks(&c, STARS, &names), marks(&c, KEPT_BACK, &names));
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = all.into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| {
                     let mut t = json!({ "name": e.shown, "size": e.size, "time": e.time });
@@ -595,14 +615,15 @@ impl Device {
                     t
                 }).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "stars": starred, "token": self.files_token()?, "arranges": self.arranges(), "apps": if with_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "stars": starred, "keptBack": back, "token": self.files_token()?, "arranges": self.arranges(), "apps": if with_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
                 Ok(json!(gone(&c).into_iter().map(|(name, l)| json!({ "name": name, "version": version_said(l.version), "size": l.size, "time": l.time })).collect::<Vec<_>>()))
             }
             Action::NewFolder { .. } | Action::Rename { .. } | Action::Move { .. } | Action::MoveBack { .. } if !self.arranges() => Err("not in this version".into()),
-            Action::Star { names, on } => change(&|c| star(c, names, *on)),
+            Action::Star { names, on } => change(&|c| mark(c, STARS, names, *on)),
+            Action::KeepBack { names, on } => change(&|c| mark(c, KEPT_BACK, names, *on)),
             Action::Versions { name } => {
                 let c = self.read_copy()?;
                 let of = versions(&c, name)?;
@@ -1011,6 +1032,40 @@ mod tests {
         assert_eq!(of(), json!(["g/a.txt", "g/c.txt"]));
         for bad in [json!(["photos/state"]), json!(["none"])] { assert!(star(bad, true).is_err()); }
         assert!(all(&d).iter().all(|n| !n.contains("stars")), "{:?}", all(&d));
+    }
+
+    // a folder with all in it, and a file; it goes with a move and into a copy,
+    // and what is put in such a folder later is kept back from then on
+    #[test]
+    fn what_is_kept_back_stays_so_under_every_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["f/a.txt", "f/in/b.txt", "c.txt", "d.txt"]);
+        let back = || {
+            let mut all: Vec<String> = kept_back(&d.read_copy().unwrap()).into_iter().filter(|x| x.1).map(|x| x.0.name).collect();
+            all.sort();
+            all
+        };
+        let keep = |names: Value, on: bool| ask(&d, json!({ "do": "keepBack", "names": names, "on": on }));
+        assert_eq!(back(), Vec::<String>::new());
+        keep(json!(["f/", "c.txt"]), true).unwrap();
+        assert_eq!(ask(&d, json!({ "do": "list" })).unwrap()["keptBack"], json!(["c.txt", "f/"]));
+        assert_eq!(back(), ["c.txt", "f/a.txt", "f/in/b.txt"]);
+        ask(&d, json!({ "do": "rename", "name": "f/", "to": "g" })).unwrap();
+        ask(&d, json!({ "do": "rename", "name": "c.txt", "to": "e.txt" })).unwrap();
+        assert_eq!(back(), ["e.txt", "g/a.txt", "g/in/b.txt"]);
+        // the old name is anybody's again
+        put(&d, &["f/new.txt", "c.txt", "g/new.txt"]);
+        assert_eq!(back(), ["e.txt", "g/a.txt", "g/in/b.txt", "g/new.txt"]);
+        ask(&d, json!({ "do": "copy", "names": ["g/", "e.txt"], "to": "" })).unwrap();
+        assert_eq!(back().len(), 8, "{:?}", back());
+        // deleted and put back, it is kept back again
+        let undo = ask(&d, json!({ "do": "delete", "names": ["g/"] })).unwrap()["undo"].clone();
+        ask(&d, undo).unwrap();
+        assert!(back().contains(&"g/a.txt".to_string()));
+        keep(json!(["g/", "g (2)/", "e.txt", "e (2).txt"]), false).unwrap();
+        assert_eq!(back(), Vec::<String>::new());
+        assert!(keep(json!(["photos/state"]), true).is_err() && keep(json!(["none"]), true).is_err());
     }
 
     // beside what is there, a folder with its empty ones, never into itself

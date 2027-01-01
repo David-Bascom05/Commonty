@@ -121,6 +121,7 @@ function free(l) {
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
+  if (a.do === "keepBack") { const keptBack = new Set(l.keptBack); for (const n of a.names) keptBack[a.on ? "add" : "delete"](n); return { ...l, keptBack }; }
   if (a.do === "star") { const stars = new Set(l.stars); for (const n of a.names) stars[a.on ? "add" : "delete"](n); return { ...l, stars }; }
   // what a read has already is not added again
   const more = (add) => { const there = new Set(l.things.map((t) => t.name)); return [...l.things, ...add.filter((t) => !there.has(t.name))]; };
@@ -149,10 +150,11 @@ function after(l, a) {
   const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
   // a star goes with what it is on; one on what is deleted waits for its return
-  const stars = a.do === "delete" ? l.stars : new Set([...(l.stars ?? [])].map((s) => { const f = s.endsWith("/"), n = to(f ? s.slice(0, -1) : s, f); return f ? `${n}/` : n; }));
+  const along = (of) => (a.do === "delete" ? of : new Set([...(of ?? [])].map((s) => { const f = s.endsWith("/"), n = to(f ? s.slice(0, -1) : s, f); return f ? `${n}/` : n; })));
+  const stars = along(l.stars), keptBack = along(l.keptBack);
   // a folder that was emptied stays
   const kept = a.do === "rename" || !l.arranges ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
-  return { ...l, things, stars, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
+  return { ...l, things, stars, keptBack, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
 }
 
 export async function read(bySent) {
@@ -162,7 +164,7 @@ export async function read(bySent) {
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
     token = r.token ?? token;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, bins: r.bins === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, bins: r.bins === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []), keptBack: new Set(r.keptBack ?? []) };
     for (const a of asked) if ((a.space ?? "") === key) l = after(l, a);
     seen.set(key, l);
     for (const t of l.things) if (t.label) labels.set(t.name, t.label);
@@ -301,6 +303,10 @@ export function move(list, to) {
   const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
   undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
 }
+// from a recovery contact: it, or a folder it is in, whose own choice it then is
+export const keptBack = (t) => !!list()?.keptBack?.has(wired(t));
+export const keptBackIn = (t) => [...(list()?.keptBack ?? [])].some((f) => f.endsWith("/") && f !== wired(t) && wired(t).startsWith(f));
+export function keepBack(list, on) { change({ do: "keepBack", names: list.map(wired), on }, { do: "keepBack", names: list.map(wired), on }); }
 export const starred = (t) => !!list()?.stars?.has(wired(t));
 export function star(list, on) { change({ do: "star", names: list.map(wired), on }, { do: "star", names: list.map(wired), on }); }
 // beside what is there

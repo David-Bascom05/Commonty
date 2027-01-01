@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [...(device.stars ?? [])] }),
+  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [...(device.stars ?? [])], keptBack: [...(device.keptBack ?? [])] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -329,6 +329,33 @@ const tests = {
       device.stars = ["In/"];
       await until("gone from there", () => names().join() === "In");
     } finally { device.more = {}; delete device.stars; }
+  },
+  async "a file or folder is kept from a recovery contact, and only while there is one"() {
+    await fresh(["a.txt", "b.txt", "In/c.txt"]);
+    const { files } = await import("/screens/files/files.js"), { go, status } = await import("/app.js");
+    device.more.keepBack = ({ names }) => ({ names });
+    const menu = async (id) => {
+      files.pick([id]);
+      row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+      await until("the menu", () => all(".c-menu button").length > 0);
+      return all(".c-menu button").map((x) => x.textContent.trim());
+    };
+    const press = (label) => all(".c-menu button").find((x) => x.textContent.trim() === label).click();
+    const said = (id) => row(id).textContent.includes("Kept back");
+    try {
+      check("nothing without a contact", !(await menu("a.txt")).some((l) => l.includes("recovery contact")));
+      press("Star");
+      status.account.contact = true;
+      await menu("In"); press("Keep from recovery contact");
+      await until("said", () => said("In") && !said("a.txt"));
+      await until("the device is asked", () => device.asked.at(-1)?.do === "keepBack");
+      check("asked", JSON.stringify(device.asked.at(-1)) === JSON.stringify({ do: "keepBack", names: ["In/"], on: true }), device.asked);
+      device.keptBack = ["In/"];
+      window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+      go("files", { folder: "In" });
+      await until("in it", () => row("In/c.txt") && said("In/c.txt"));
+      check("the folder's own choice", !(await menu("In/c.txt")).some((l) => l.includes("recovery contact")));
+    } finally { device.more = {}; delete device.keptBack; delete status.account.contact; }
   },
   async "a copy is there at once, beside what is there, and an earlier version is put back"() {
     await fresh(["a.txt", "In/b.txt"]);

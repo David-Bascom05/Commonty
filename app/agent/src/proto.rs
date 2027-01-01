@@ -343,6 +343,10 @@ pub enum Request {
     FilesPut { name: String, size: u64 },
     #[serde(rename = "files.delete")]
     FilesDelete { name: String },
+    /// a file, or a folder (ends with a slash) with all in it, kept from a
+    /// recovery contact. Letting them open it again is the window's
+    #[serde(rename = "files.keepBack")]
+    FilesKeepBack { name: String },
     #[serde(rename = "mail.list")]
     MailList {
         #[serde(default)]
@@ -1013,7 +1017,7 @@ impl Request {
             | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
             | GitPackageDelete { .. } => Service::Git,
-            FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
+            FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } | FilesKeepBack { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. } => Service::Photos,
@@ -1042,7 +1046,7 @@ impl Request {
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | FilesKeepBack { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } | RecoverySave { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1104,6 +1108,7 @@ impl Request {
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosAlbumKeepBack { .. } => "photos.albumKeepBack",
+            FilesKeepBack { .. } => "files.keepBack",
             PhotosTrash { .. } => "photos.trash",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
@@ -1406,6 +1411,7 @@ impl Request {
                 _ => Ok(()),
             },
             FilesGet { name } | FilesDelete { name } => file_name(name),
+            FilesKeepBack { name } => file_name(name.strip_suffix('/').unwrap_or(name)),
             FilesPut { name, size } => {
                 file_name(name)?;
                 if *size > MOST_FILE {

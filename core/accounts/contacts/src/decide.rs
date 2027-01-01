@@ -35,7 +35,8 @@ pub trait App {
     /// whether it can say of each of its things whether it is kept back.
     /// false: its switch can't be turned on
     fn answers(&self) -> bool;
-    /// the folders its files lie in; a file anywhere else is refused
+    /// the folders its files lie in, and files by their own names; a file
+    /// anywhere else is refused
     fn folders(&self) -> Vec<String>;
     /// every thing it has, by its own names
     fn things(&self) -> Result<Vec<String>, String>;
@@ -120,7 +121,7 @@ pub fn app_out(on: &Switches, app: &dyn App) -> Option<Why> {
 
 fn within(path: &str, folders: &[String]) -> bool {
     let plain = path.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
-    plain && folders.iter().any(|f| !f.is_empty() && path.strip_prefix(f.trim_end_matches('/')).is_some_and(|rest| rest.starts_with('/')))
+    plain && folders.iter().any(|f| !f.is_empty() && path.strip_prefix(f.trim_end_matches('/')).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
 /// What of `app`'s goes in, of the person whose storage is `owner`.

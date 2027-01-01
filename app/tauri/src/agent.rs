@@ -504,6 +504,11 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
             })?;
             Ok(Reply::Json(Value::Null))
         }
+        // one way only: what lets a recovery contact open more is the window's
+        Request::FilesKeepBack { name } => {
+            device.files(&commonty_app_device::files::Action::KeepBack { names: vec![name], on: true })?;
+            Ok(Reply::Json(Value::Null))
+        }
         _ => Err("not a files request".into()),
     }
 }

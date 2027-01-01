@@ -634,6 +634,12 @@ fn files(args: &[String]) -> Result<(), String> {
             Client::connect(Service::Files)?.call(&req)?;
             Ok(())
         }
+        "keep-back" => {
+            let req = Request::FilesKeepBack { name: plain.first().ok_or("which file?")?.clone() };
+            req.check()?;
+            Client::connect(Service::Files)?.call(&req)?;
+            Ok(())
+        }
         _ => Err(commands::usage()),
     }
 }

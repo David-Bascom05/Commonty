@@ -194,6 +194,16 @@ very thing. No answer, an error, or an app that doesn't know: out.
   word counts, and of two at the same second the one that keeps back. Deleting such an album lets its photos in
   again, and the line with Undo says so.
 
+## Files
+
+`app/files/src/contact.rs`. A thing is one of the person's own files, by the name they see; never what an app keeps
+in the same storage (files.md, Names), nor a shared space's.
+
+- Out: a file kept back, or one in a folder that is, however deep, also if it comes there later.
+- What is kept back is marked like a star, by a small file of its own (`.commonty/files/kept-back/`). The mark goes
+  on the new name before the file is renamed or moved, and a copy gets it too. A file moved out of a folder
+  kept back is in, unless it has a mark itself.
+
 ## Threats, and the test each gets
 
 | Threat | What stops it |
@@ -232,7 +242,7 @@ Not changed now. Each is true while the switch is off:
 somebody let this account open, and copies of it among one's own files. Naming, ending, "No", opening and the switches
 are account actions, so no request from outside the app says them (agent.md): a program that could name a contact, or
 turn an app on, could hand the files to somebody else.
-`photos album-keep-back` keeps something back, which only ever closes; letting it in again is done in the window.
+`photos album-keep-back` and `files keep-back` keep something back, which only ever closes; letting it in again is done in the window.
 
 ## In which order
 

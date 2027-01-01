@@ -160,6 +160,7 @@ Files:
 
 ```
 files list [<folder>] | get <name> [<file>|-] | put <file> [<name>] | delete <name> (asks)
+  | keep-back <name>
 + files info <name>           size, changed, versions kept
 + files move <from> <to>      a rename; over an existing name asks
 + --in <organisation> on each: an organisation's shared Files, by the person's own grant there

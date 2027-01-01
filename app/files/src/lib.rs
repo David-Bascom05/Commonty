@@ -9,6 +9,7 @@ mod fs;
 mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
+mod contact;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]
@@ -37,6 +38,9 @@ impl Service for Files {
 
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         commonty_app_device::files::stored(device, id)
+    }
+    fn contact_app(&self, device: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
+        contact::answers(device)
     }
     fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(hooks::Said<'_>) -> bool) -> Result<(), String> {
         search::texts(device, wanted, take)
