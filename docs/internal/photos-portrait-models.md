@@ -4,7 +4,9 @@ What Portrait needs to know of a photo (design/photos.md, Portrait: the spec):
 where each face is and its parts, what is hair, skin and clothes, and where a
 body's joints are. Four files of Google's MediaPipe do it. They run on the
 device, in our own small reader of that kind of file
-(`core/photos/portrait/src/net.rs`), on Android too. Nothing tells one person
+(`core/photos/portrait/src/net.rs`), on Android too. That reader is for now: the
+people's models bring one place that runs small models, `core/ai/engine`, and
+these four move onto it, with the same tests. Nothing tells one person
 from another, and nothing found is kept but with an edit.
 
 The files are fetched by address and SHA-256 (`core/photos/portrait/src/models.rs`;
