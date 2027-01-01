@@ -1581,6 +1581,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-fonts",
  "commonty-games-core",
  "commonty-git",
  "commonty-loopback",
@@ -1768,6 +1769,7 @@ dependencies = [
  "commonty-buckets-files",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-fonts",
  "commonty-held",
  "commonty-network",
  "commonty-shared-notify",
@@ -2547,6 +2549,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-fonts"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "hex",
+ "rustybuzz",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-games-box"
 version = "0.1.0"
 dependencies = [
@@ -3065,6 +3077,7 @@ dependencies = [
 name = "commonty-pdf"
 version = "0.1.0"
 dependencies = [
+ "commonty-fonts",
  "flate2",
  "image",
  "png",
@@ -3190,6 +3203,7 @@ name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "commonty-fonts",
  "commonty-photos-core",
  "commonty-photos-types",
  "fast_image_resize",

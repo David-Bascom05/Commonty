@@ -447,6 +447,10 @@ pub enum Request {
     },
     #[serde(rename = "photos.albums")]
     PhotosAlbums,
+    /// the fonts text can be set in (app.md, Fonts). Text is set in Photos, so
+    /// a program allowed there may ask
+    #[serde(rename = "fonts.list")]
+    FontsList,
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -1036,7 +1040,7 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. } | PhotosEdit(_) => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
@@ -1056,7 +1060,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1122,6 +1126,7 @@ impl Request {
             PhotosImport { .. } => "photos.import",
             PhotosExport { .. } => "photos.export",
             PhotosAlbums => "photos.albums",
+            FontsList => "fonts.list",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
@@ -1490,7 +1495,7 @@ impl Request {
                 Ok(())
             }
             PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
-            PhotosAlbums => Ok(()),
+            PhotosAlbums | FontsList => Ok(()),
             PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
@@ -1849,6 +1854,8 @@ mod tests {
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
+        let fonts = p(json!({ "do": "fonts.list" })).unwrap();
+        assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
         assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
     }
 

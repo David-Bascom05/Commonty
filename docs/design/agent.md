@@ -90,6 +90,7 @@ photos.get    { id, what }                   the photo's bytes (original, edited
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
 photos.albums
+fonts.list                                   the fonts text can be set in (app.md, Fonts); allowed with Photos
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time

@@ -1190,6 +1190,15 @@ in
     cat log
     mv log $out
   '';
+  # the shared fonts in a real Chromium: the words the Rust that writes files
+  # draws, with the same files, look the same (tests/window/fonts.mjs)
+  fonts-window = inBrowser "fonts-window" [ ] ''
+    node ${./window}/fonts.mjs ${../core/fonts} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # and the crate's own tests
+  fonts = pkgs.callPackage ../core/fonts/package.nix { runTests = true; };
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''

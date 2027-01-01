@@ -345,6 +345,7 @@ impl PhotosAgentExt for Device {
                     .map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect();
                 Ok(Reply::Json(json!(list)))
             }
+            Request::FontsList => Ok(Reply::Json(self.fonts_list()?)),
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {
                 write_ok(grant)?;
                 album_ok(grant, &album)?;

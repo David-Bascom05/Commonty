@@ -72,6 +72,7 @@ members = [
     "core/accounts/testing",
     "core/accounts/keys",
     "core/mail/core",
+    "core/fonts",
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",

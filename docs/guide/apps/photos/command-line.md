@@ -11,6 +11,7 @@ commonty photos get <id> photo.jpg
 commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
+commonty photos fonts
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos edit <id> --exposure 0.5 --to <album>
@@ -30,4 +31,4 @@ commonty photos hide <id>
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `favourite --off` takes photos out of Favourites.
 
-`list` shows each photo's id, and `albums` shows each album's.
+`list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.
