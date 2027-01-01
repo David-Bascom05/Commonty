@@ -122,6 +122,12 @@ crate::dates: pub fn span(d: &Date) -> (i64, i64)
 crate::dates: pub fn undo(i: &mut Item, was: &Dates, made: &Dates, now: i64) -> bool
 crate::dates: pub fn words(d: &Date) -> String
 crate::dates: pub fn zone(w: &str) -> Option<i16>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -146,6 +152,7 @@ crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
+crate::exif: pub fn with_details(jpeg: &[u8], k: &Known) -> Vec<u8>
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub about: String
