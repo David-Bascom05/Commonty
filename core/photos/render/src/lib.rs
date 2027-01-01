@@ -5,7 +5,7 @@
 //! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
 use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageReader, RgbImage};
+use image::{DynamicImage, ImageReader};
 use std::io::Cursor;
 
 pub mod ask;
@@ -15,7 +15,8 @@ pub mod light;
 pub mod stages;
 mod text;
 pub use deep::Deep;
-pub use edit::{edited, edited_of};
+pub use edit::{edited, edited_of, source};
+pub use image::RgbImage;
 pub use stages::Photo;
 pub use text::{layer, Layer};
 

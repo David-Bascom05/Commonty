@@ -1239,10 +1239,12 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
+photos.edit    { id, was?, preview?, <tool>: {...} }                       its tools by name; preview gives the picture and saves nothing
 photos.exportAll                                                           asks every time
 ```
 
-- Scope, chosen in the question: "Read" or "Read and add", over "Whole
+- Scope, chosen in the question: "Read" or "Read and add", with "Edit photos"
+  or without, over "Whole
   library" or "These albums" (picked in the question). A program given
   albums sees only those albums' photos, in list, get and export; one given
   Read never imports, adds or removes. Hidden is never reachable by a
