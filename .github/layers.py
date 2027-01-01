@@ -77,6 +77,8 @@ LAYERS = {
     "app/agent": DEVICE,
     "app/updater": DEVICE,
     "app/org": DEVICE,
+    # what looks at pictures, for every app that has some (docs/design/photos-search.md)
+    "app/looks": DEVICE,
     "app/tauri": SHELL,
     # the box's program for computers, with the games on them
     "core/compute/program": SHELL,

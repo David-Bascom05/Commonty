@@ -130,6 +130,7 @@ fn written(row: &Row, out: &mut Vec<u8>) {
 
 /// An app's index as this device has read it. Kept for a sitting and no
 /// longer: it says much of what the pictures show
+#[derive(Clone)]
 pub struct Index {
     at: String,
     model: Model,
@@ -158,6 +159,22 @@ impl Index {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    /// These are found no more, here alone: in a copy that is searched while `sweep` takes them out of the files
+    pub fn without(&mut self, ids: &BTreeSet<Id>) {
+        self.rows.retain(|id, _| !ids.contains(id));
+        self.keep_vectors(|id| !ids.contains(id));
+    }
+
+    /// Each picture, and which state of it was looked at
+    pub fn each(&self) -> impl Iterator<Item = (&Id, u64)> {
+        self.rows.iter().map(|(id, (_, state))| (id, *state))
+    }
+
+    /// Whether anything is known of it, in whatever state
+    pub fn any(&self, id: &Id) -> bool {
+        self.rows.contains_key(id)
     }
 
     /// Whether the picture was looked at as it is now

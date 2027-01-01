@@ -1,0 +1,234 @@
+//! The look at the library and what is found by it, on made-up devices, with
+//! a model made up by hand (commonty_looks::made_up) in the engine's own
+//! process: it knows red, green and blue.
+use crate::e2e_filing::{two, Two};
+use crate::photos::{PhotosExt, Store};
+use crate::photos_after::tests::{nowhere, HIDES};
+use crate::photos_look;
+use commonty_ai_device::worker;
+use commonty_ai_runtime::list::ModelFile;
+use commonty_ai_runtime::store::Store as Models;
+use commonty_app_core::lock::Why;
+use commonty_app_device::device::Device;
+use commonty_app_device::find::{find, Asked, Chip, Found, How};
+use commonty_app_device::testing::{alone, PIN};
+use commonty_app_looks as looks;
+use commonty_looks::models::Files;
+use commonty_photos_store::Blobs;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const RED: [u8; 3] = [230, 20, 20];
+const GREEN: [u8; 3] = [20, 220, 30];
+const BLUE: [u8; 3] = [20, 30, 230];
+
+const ENGINE: &str = "COMMONTY_TEST_LOOKS";
+/// Not a test by itself: the engine's process of the others
+#[test]
+fn the_engine() {
+    if std::env::var_os(ENGINE).is_some() {
+        let mut out = std::fs::OpenOptions::new().write(true).open("/dev/fd/3").unwrap();
+        std::process::exit(worker::serve_to(&mut out));
+    }
+}
+fn as_engine() -> std::process::Command {
+    let mut c = std::process::Command::new("sh");
+    c.args(["-c", "exec \"$0\" \"$@\" 3>&1 1>&2"]).arg(std::env::current_exe().unwrap());
+    c.args(["--exact", "e2e_look::the_engine", "--nocapture"]).env(ENGINE, "1");
+    c
+}
+
+/// The made-up model's files, in place of the real one's from here on
+fn model() -> &'static [(ModelFile, PathBuf); 2] {
+    static M: OnceLock<[(ModelFile, PathBuf); 2]> = OnceLock::new();
+    M.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let (p, w) = commonty_looks::made_up::model(&dir);
+        let of = |p: PathBuf| {
+            let b = std::fs::read(&p).unwrap();
+            (ModelFile { quant: "t".into(), url: p.display().to_string(), sha256: commonty_ai_runtime::sha256_hex(&b), size: b.len() as u64, projector: None }, p)
+        };
+        let all = [of(p), of(w)];
+        let _ = looks::INSTEAD.set(Files { pictures: all[0].0.clone(), words: all[1].0.clone(), wide: 32 });
+        let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
+        all
+    })
+}
+/// The model is on this device, and the look begins
+fn looking(d: &Device) {
+    let s = Models::new(&d.dir.join("models")).unwrap();
+    for (f, at) in model() { s.receive(f, &mut std::fs::File::open(at).unwrap(), &mut |_| ()).unwrap(); }
+    photos_look::watch(d);
+}
+
+fn jpeg(c: [u8; 3]) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&image::RgbImage::from_pixel(160, 120, image::Rgb(c))).unwrap();
+    out
+}
+const DAY: i64 = 86_400;
+fn add(d: &Device, photos: &[(&str, [u8; 3])]) -> Vec<Value> {
+    // (each its own bytes: the same twice is one photo)
+    static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let files = photos.iter().enumerate().map(|(i, (name, c))| {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 20;
+        (format!("{name}.jpg"), jpeg([c[0].saturating_add(n), c[1].saturating_add(n / 2), c[2]]), 1_735_000_000 + i as i64 * 200 * DAY)
+    }).collect();
+    d.photos_add(files).unwrap().as_array().unwrap().iter().map(|a| a["id"].clone()).collect()
+}
+fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{v}: {e}")) }
+fn until(what: &str, f: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !f() {
+        assert!(began.elapsed() < Duration::from_secs(40), "never: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+fn search(d: &Device, words: &str, chips: Vec<Chip>) -> Found {
+    find(d, Asked { app: "photos".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap()
+}
+fn ids(f: &Found) -> Vec<Value> { f.hits.iter().map(|h| json!(h.id)).collect() }
+fn seen(d: &Device) -> (Value, Value) {
+    let s = photos_look::state(d).unwrap();
+    (s["seen"].clone(), s["of"].clone())
+}
+fn all_seen(d: &Device, n: usize) { until("all looked at", || seen(d) == (json!(n), json!(n))); }
+/// Whether what is kept of looks, in storage, names this photo
+fn kept(d: &Device, id: &Value) -> bool {
+    let id = hex::decode(id.as_str().unwrap()).unwrap();
+    let b = Store(d);
+    b.list("photos/l/").unwrap().iter().any(|(n, _)| b.get(n).is_ok_and(|f| f.windows(32).any(|w| w == id)))
+}
+fn device(dir: &std::path::Path) -> Device {
+    crate::register();
+    let d = alone(dir);
+    d.unlock(Some(PIN)).unwrap();
+    d
+}
+
+#[test]
+fn photos_are_found_by_what_they_show_under_those_found_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of = add(&d, &[("a", RED), ("b", GREEN), ("red car", BLUE), ("c", RED)]);
+    assert_eq!(ids(&search(&d, "red", vec![])), [of[2].clone()], "by its name alone, before anything was looked at");
+    looking(&d);
+    all_seen(&d, 4);
+    let f = search(&d, "red", vec![]);
+    assert_eq!(f.n, Some(3));
+    assert_eq!((f.hits[0].id.as_str(), f.hits[0].how), (of[2].as_str().unwrap(), How::Named));
+    assert!(f.hits[1..].iter().all(|h| h.how == How::Looks) && ids(&f).contains(&of[0]) && ids(&f).contains(&of[3]));
+    // German too, and a word the model does not know finds nothing
+    assert_eq!(ids(&search(&d, "grün", vec![])), [of[1].clone()]);
+    assert_eq!(search(&d, "xylophone", vec![]).n, Some(0));
+    // a year narrows what looks like the rest, typed or chosen
+    let year = |y: &str| vec![Chip { kind: "year".into(), value: y.into(), n: None }];
+    assert_eq!(ids(&search(&d, "rot 2024", vec![])), [of[0].clone()]);
+    assert_eq!(ids(&search(&d, "rot", year("2024"))), [of[0].clone()]);
+    // one that comes in is found soon, by itself
+    let new = add(&d, &[("d", GREEN)]);
+    until("the new photo", || ids(&search(&d, "green", vec![])).contains(&new[0]));
+    // and in Photos' own view of a search: under the months, with no month of its own
+    let o = ask(&d, json!({ "do": "open", "view": "search/red" }));
+    assert_eq!(o["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2], "{o}");
+    assert_eq!(o["summary"][1]["month"], 0);
+    assert_eq!(ask(&d, json!({ "do": "month", "view": "search/red", "month": 0 })).as_array().unwrap().len(), 2);
+}
+
+/// The threat: a hidden or deleted photo is found still, or its numbers stay
+#[test]
+fn photos_a_hidden_or_deleted_photo_is_found_by_nothing_and_its_numbers_go() {
+    for (way, hide) in HIDES {
+        let dir = tempfile::tempdir().unwrap();
+        let d = device(dir.path());
+        let of = add(&d, &[("a", RED), ("b", RED), ("c", GREEN)]);
+        looking(&d);
+        all_seen(&d, 3);
+        assert!(kept(&d, &of[0]) && search(&d, "red", vec![]).n == Some(2), "{way}");
+        hide(&d, &of[..1]);
+        nowhere(&d, &crate::photos_after::tests::ids(&of[..1]), way);
+        assert_eq!(ids(&search(&d, "red", vec![])), [of[1].clone()], "{way}");
+        until(way, || !kept(&d, &of[0]));
+        // the look goes on, and not at that one
+        let new = add(&d, &[("new", GREEN)]);
+        until("a new one", || kept(&d, &new[0]));
+        assert!(!kept(&d, &of[0]), "{way}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of = add(&d, &[("a", RED), ("b", RED)]);
+    looking(&d);
+    all_seen(&d, 2);
+    ask(&d, json!({ "do": "trash", "id": of[0], "on": true }));
+    assert_eq!(ids(&search(&d, "red", vec![])), [of[1].clone()]);
+    until("Trash", || !kept(&d, &of[0]));
+    ask(&d, json!({ "do": "restore", "id": of[0] }));
+    until("looked at again", || search(&d, "red", vec![]).n == Some(2));
+}
+
+/// Cropped or coloured anew, it is another picture
+#[test]
+fn photos_an_edited_photo_is_found_by_what_it_shows_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    // red on the left and green on the right
+    let img = image::RgbImage::from_fn(200, 100, |x, _| image::Rgb(if x < 100 { RED } else { GREEN }));
+    let mut both = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut both, 95).encode_image(&img).unwrap();
+    let id = d.photos_add(vec![("x.jpg".into(), both, 1_735_000_000)]).unwrap()[0]["id"].clone();
+    looking(&d);
+    all_seen(&d, 1);
+    let recipe = serde_json::to_value(commonty_photos_core::recipe::Recipe { crop: Some(commonty_photos_core::recipe::Rect { x: 0.0, y: 0.0, w: 0.45, h: 1.0 }), ..Default::default() }).unwrap();
+    ask(&d, json!({ "do": "edit", "id": id, "recipe": recipe }));
+    until("the crop", || !ids(&search(&d, "red", vec![])).is_empty() && ids(&search(&d, "green", vec![])).is_empty());
+}
+
+/// The threats: what the lock leaves in memory; what the switch leaves anywhere
+#[test]
+fn photos_a_lock_ends_the_look_and_the_switch_takes_all_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of = add(&d, &[("a", RED), ("b", GREEN)]);
+    looking(&d);
+    all_seen(&d, 2);
+    let s = d.this_sitting().unwrap();
+    assert!(!photos_look::like(&s, "red").is_empty());
+    d.lock(Why::Asked);
+    assert!(photos_look::like(&s, "red").is_empty() && looks::words(&s, "red").is_err());
+    d.unlock(Some(PIN)).unwrap();
+    photos_look::watch(&d);
+    // what was learned is read, and not learned again
+    until("as before", || ids(&search(&d, "red", vec![])) == [of[0].clone()]);
+    ask(&d, json!({ "do": "switch", "key": "looks", "on": false }));
+    assert_eq!(search(&d, "red", vec![]).n, Some(0));
+    assert!(Store(&d).list("photos/l/").unwrap().is_empty() && !looks::here(&d));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(Store(&d).list("photos/l/").unwrap().is_empty(), "nothing looks any more");
+    ask(&d, json!({ "do": "switch", "key": "looks", "on": true }));
+    looking(&d);
+    until("made anew", || ids(&search(&d, "red", vec![])) == [of[0].clone()]);
+}
+
+/// One device looks, the other finds: it has read the numbers, sealed, from the box, which learns nothing of them
+#[test]
+fn photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes() {
+    let Two { _w, laptop, other, store } = two();
+    let of = add(&laptop, &[("a", RED), ("b", GREEN)]);
+    looking(&laptop);
+    all_seen(&laptop, 2);
+    // (the other has the model, and no reason to look)
+    looking(&other);
+    let heard = || other.sync_on_signal(&commonty_app_device::feed::Pending { gap: true, ..Default::default() }, &|| {});
+    until("the other finds it", || { heard(); ids(&search(&other, "red", vec![])) == [of[0].clone()] });
+    use commonty_storage::boxes::PieceStore;
+    let id = hex::decode(of[0].as_str().unwrap()).unwrap();
+    let names = |b: &[u8]| b.windows(32).any(|w| w == id) || b.windows(8).any(|w| w == b"photos/l");
+    let all = store.list("").unwrap();
+    assert!(!all.is_empty());
+    for n in all { assert!(!names(n.as_bytes()) && !store.get(&n).is_ok_and(|b| names(&b)), "{n}"); }
+    // hidden on one, its numbers go from both
+    ask(&laptop, json!({ "do": "hide", "id": of[0], "on": true }));
+    until("gone from the other", || { heard(); ids(&search(&other, "red", vec![])).is_empty() && !kept(&other, &of[0]) });
+}

@@ -16,6 +16,7 @@ testing = []
 commonty-ai-engine = { path = "../engine" }
 commonty-ai-faces = { path = "../faces" }
 commonty-ai-runtime = { path = "../runtime" }
+commonty-looks = { path = "../../looks" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -26,6 +27,7 @@ rustix = { version = "1", features = ["process"] }
 libc = "0.2"
 
 [dev-dependencies]
+commonty-looks = { path = "../../looks", features = ["testing"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 sha2 = "0.10"
 tempfile = "3"

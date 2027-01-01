@@ -39,6 +39,8 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "photos/gone/{hex64}-{n}",
             "photos/h/{hex64}",
             "photos/marks/{hex64}",
+            "photos/l/{hex16}/{hex32}",
+            "photos/looking",
             "photos/o/{hex64}",
             "photos/o/{hex64}-{n}",
             "photos/p/{id}/{n}-{n}",

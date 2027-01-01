@@ -494,7 +494,12 @@ fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), who(i))).collect();
     let mut entries: Vec<_> = all.iter().filter(|(i, town, albums, who)| query.finds(i, *town, albums, who)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
-    let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
+    let mut ids: Vec<_> = entries.iter().map(|e| (e.month(), e.id)).collect();
+    // what only looks like the words, under the rest: a month of no number
+    let shown = |i: &[u8; 32]| lib.get(i, false).filter(|i| !i.hidden && i.trashed.is_none());
+    let like = crate::photos_find::like(&s, typed, shown, &ids);
+    ids.extend(like.into_iter().map(|i| (0, i)));
+    let ids = Arc::new(ids);
     let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
     s.memory(|m: &mut photos_search::Last| m.0 = Some((typed.to_string(), ids.clone()))).ok_or("locked")?;
     Ok((ids, suggested))
@@ -525,7 +530,7 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
+pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
@@ -1324,7 +1329,7 @@ fn named(n: &str) -> Option<([u8; 32], Option<i64>)> {
 
 // A photo in the grid. One with edits is drawn from its screen picture where
 // that is here, so a small part of it cut out is still sharp, else from its tile
-fn tile(device: &Device, lib: &Shared, size: Size, i: &[u8; 32], shown: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn tile(device: &Device, lib: &Shared, size: Size, i: &[u8; 32], shown: bool) -> Result<Vec<u8>, String> {
     let (item, larger) = {
         let lib = lib.read();
         let item = lib.get(i, shown).cloned().ok_or("no such picture")?;

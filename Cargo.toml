@@ -131,6 +131,7 @@ members = [
     "app/authn",
     "app/device",
     "app/org",
+    "app/looks",
     "app/photos",
     "app/movies",
     "app/files",

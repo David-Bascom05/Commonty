@@ -1,6 +1,6 @@
 //! Photos in the one search (docs/design/search.md): what its own search
-//! finds (photos_search.rs), by day, place, album, camera and kind, and the
-//! chips that narrow it. Hidden and Trash are never in it.
+//! finds (photos_search.rs), by day, place, album, camera and kind, then what
+//! looks like the words (photos_look.rs), and the chips that narrow it. Hidden and Trash are never in it.
 use crate::photos::{library_of, used_here};
 use crate::photos_search::{self, MONTHS, Query};
 use commonty_app_device::find::{Ask, Chip, Finder, Found, Hit, How, narrowing};
@@ -8,6 +8,8 @@ use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use serde_json::json;
 use std::collections::HashMap;
+
+type Id = [u8; 32];
 
 /// chips of one kind
 const CHIPS: usize = 3;
@@ -43,32 +45,50 @@ impl Finder for Photos {
         if !ask.space.is_empty() || !used_here(ask.device()) { return Ok(Found::default()); }
         // before the library is held: it reads it too
         let named = if self.people { crate::photos_people::names(ask.device()) } else { HashMap::new() };
+        // the words are read beside the names, which answer first
+        let (show, days) = photos_search::days_apart(&ask.words);
+        std::thread::scope(|t| {
+            let like = t.spawn(|| crate::photos_look::like(ask.sitting(), &show));
+            self.found(ask, &named, days.as_ref(), || like.join().unwrap_or_default())
+        })
+    }
+}
+
+impl Photos {
+    fn found(&self, ask: &Ask, named: &HashMap<String, Vec<String>>, days: Option<&Query>, like: impl FnOnce() -> Vec<(Id, f32)>) -> Result<Found, String> {
         let p = library_of(ask.device())?;
         let lib = p.read();
         let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words));
         if let Some(given) = &self.albums { albums.retain(|(id, _, _)| given.contains(id)); }
         let of = photos_search::albums_of(&albums);
         let mut found = Vec::new();
+        let mut rest = HashMap::new();
         for (n, i) in lib.timeline().into_iter().filter(|i| !i.hidden).enumerate() {
             if n % 4096 == 0 && ask.ended() { return Ok(Found::default()); }
             let town = i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon));
             let albums = of.get(&i.id).map_or(&[][..], Vec::as_slice);
             if self.albums.is_some() && albums.is_empty() { continue; }
             let people = named.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
-            if !ask.words.is_empty() && !query.finds(i, town, albums, people) { continue; }
             let is = chips_of(i, town, albums, people);
-            if ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) { found.push((i, town, is)); }
+            if ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) {
+                let it = (i, town, is);
+                if ask.words.is_empty() || query.finds(i, town, albums, people) { found.push(it); }
+                else if days.is_none_or(|d| d.finds(i, town, albums, people)) { rest.insert(i.id, it); }
+            }
         }
         found.sort_by(|a, b| b.0.taken.cmp(&a.0.taken).then(a.0.id.cmp(&b.0.id)));
+        // what only looks like the words comes under what is called so, the nearest first
+        let names = found.len();
+        if !ask.words.is_empty() && !ask.ended() { found.extend(like().into_iter().filter_map(|(id, _)| rest.remove(&id))); }
         let chips: Vec<Chip> = narrowing(found.len(), found.iter().flat_map(|f| f.2.iter().cloned()), &["person", "place", "album", "year", "kind"], CHIPS, &ask.chips);
-        let hits = found.iter().take(ask.most).map(|(i, town, _)| {
+        let hits = found.iter().take(ask.most).enumerate().map(|(n, (i, town, _))| {
             let (y, m, d) = day(i);
             let id = hex::encode(i.id);
             let on = format!("{d} {} {y}", MONTHS[(m - 1) as usize]);
             Hit {
                 title: i.caption.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| i.name.clone()),
                 under: town.map_or_else(|| on.clone(), |t| format!("{t}, {on}")),
-                at: Some(i.taken), how: How::Named, line: None,
+                at: Some(i.taken), how: if n < names { How::Named } else { How::Looks }, line: None,
                 picture: lib.has_tile(&i.id).then(|| id.clone()),
                 open: ("photo".into(), json!({ "id": id, "view": "timeline", "month": commonty_photos_core::library::entry(i).month(), "media": i.media })),
                 id,
@@ -76,4 +96,12 @@ impl Finder for Photos {
         }).collect();
         Ok(Found { n: Some(found.len()), more: found.len() > ask.most, hits, chips, ..Found::default() })
     }
+}
+
+/// What looks like the words, for Photos' own view of a search: of what it may show, and not in `found` by its name already
+pub(crate) fn like<'a>(s: &commonty_app_device::sitting::Sitting, typed: &str, all: impl Fn(&Id) -> Option<&'a Item>, found: &[(u32, Id)]) -> Vec<Id> {
+    let (show, days) = photos_search::days_apart(typed);
+    let named: std::collections::HashSet<&Id> = found.iter().map(|(_, i)| i).collect();
+    crate::photos_look::like(s, &show).into_iter().map(|(i, _)| i).filter(|i| !named.contains(i))
+        .filter(|i| all(i).is_some_and(|i| days.as_ref().is_none_or(|d| d.finds(i, None, &[], &[])))).collect()
 }
