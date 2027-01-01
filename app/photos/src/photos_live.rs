@@ -75,7 +75,7 @@ pub fn moment(i: &Item, action: &Value) -> Result<commonty_photos_store::library
     let bytes = action["picture"].as_str().and_then(|p| base64::engine::general_purpose::STANDARD.decode(p).ok()).filter(|b| b.starts_with(&[0xff, 0xd8])).ok_or("no picture of the film")?;
     let stem = i.name.rsplit_once('.').map_or(&*i.name, |(n, _)| n);
     let name = match action["at"].as_u64() { Some(ms) => format!("{stem} {:.1} s.jpg", ms as f64 / 1000.0), None => format!("{stem} long exposure.jpg") };
-    let given = commonty_photos_store::library::Given { taken: Some(i.taken), offset: Some(i.offset_minutes), place: i.place.map(|p| (p.lat, p.lon)), hidden: i.hidden, facts: commonty_photos_core::facts::Facts { copy_of: Some(i.id), ..Default::default() }, ..Default::default() };
+    let given = commonty_photos_store::library::Given { taken: Some(i.taken), offset: Some(i.offset_minutes), place: i.place.as_ref().map(|p| (p.lat, p.lon)), hidden: i.hidden, facts: commonty_photos_core::facts::Facts { copy_of: Some(i.id), ..Default::default() }, ..Default::default() };
     Ok(commonty_photos_store::library::Upload { name, bytes, from: Some("added".into()), modified: i.taken, given })
 }
 

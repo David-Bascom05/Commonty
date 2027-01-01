@@ -1138,8 +1138,9 @@ impl PhotosExt for Device {
         }
         // (it asks no more of the library than any other file that is added)
         if what == "moment" {
-            let up = { let lib = p.read(); photos_live::moment(lib.get(&id(action)?, shown).ok_or("no such photo")?, action)? };
-            return match added_whatever_answers(self, || Ok(Bring::Whole(up.clone())))? { Added::Failed(e) => Err(e), a => Ok(added_json(&up.name, &a)) };
+            let up = || photos_live::moment(p.read().get(&id(action)?, shown).ok_or("no such photo")?, action);
+            let name = up()?.name;
+            return match added_whatever_answers(self, || up().map(Bring::Whole))? { Added::Failed(e) => Err(e), a => Ok(added_json(&name, &a)) };
         }
         let deleted = opened(self)?.deleted;
         // one thing to many photos, and what takes the last back (photos_many.rs,
