@@ -6,7 +6,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "./parts.js";
 import { el, icon } from "../../kit/dom.js";
-import { popup, confirmPopup } from "../../kit/popup.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, toast, fail } from "../../app.js";
 import { saidUnkept, noted, thumb, ownThumbs, sharedThumbs, tileUrl, sharedTile } from "./photos.js";
 import { spaceList } from "../../space.js";
@@ -31,24 +31,17 @@ function coverOf(a) {
   return box;
 }
 
-// Whether all of them are in the shared album now. Its members would see what
-// is blurred here, so nothing is added before the person has said so. The
-// album as it is then; false when the person said no
+// All of them into the shared album, each as it is seen here: an edited one is
+// drawn with its edit by the device. The album as it is then
 export async function addShared(album, ids) {
-  let whole = false, said;
+  let said;
+  const copies = [];
   for (let i = 0; i < ids.length; i += 1000) {
-    const add = () => ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000), ...(whole ? { whole } : {}) });
-    said = await add();
-    if (said?.blurred) {
-      whole = await new Promise((answer) => confirmPopup({ title: "Add without the blur?", danger: false,
-        text: said.blurred === 1 ? "One of these photos has a blur. The album would show the whole photo, without the blur." : `${said.blurred} of these photos have a blur. The album would show the whole photos, without the blur.`,
-        yes: "Add without the blur", onyes: () => answer(true), onclose: () => answer(false) }));
-      if (!whole) return false;
-      said = await add();
-    }
+    said = await ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000) });
+    copies.push(...(said?.copies ?? []));
     saidUnkept(said);
   }
-  return said;
+  return { ...said, copies };
 }
 
 // Put in an album and said, with Undo for just the photos it had not before.
@@ -61,8 +54,9 @@ export async function addTo(to, ids, name = UNTITLED) {
   }
   const had = new Set(made ? [] : to.own ? (await ask({ do: "albums" })).find((a) => a.id === to.key)?.items : (await ask({ do: "sharedOpen", album: to.key }))?.entries?.map((e) => e.id));
   if (to.own) for (let i = 0; i < ids.length; i += 1000) await ask({ do: "albumAdd", album: to.key, ids: ids.slice(i, i + 1000) });
-  else if (await addShared(to.key, ids) === false) return false;
-  const added = ids.filter((i) => !had.has(i));
+  // (an edited one is there as the picture drawn of it, which has an id of its own)
+  const drawn = new Map(to.own ? [] : (await addShared(to.key, ids)).copies.map((c) => [c.copy, c]));
+  const added = ids.map((i) => drawn.get(i)?.id ?? i).filter((i) => !had.has(i));
   if (!added.length) { toast(`Already in ${to.name}`); return true; }
   toast(`Added to ${to.name}`, "", async () => {
     try {

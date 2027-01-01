@@ -13,7 +13,7 @@ const stands = {
   "kit/popup.js": `export const popup = (o) => (globalThis.page.popped = o, { close() {} }); export const confirmPopup = (o) => (globalThis.page.question = o);`,
   "web/app.js": `const p = () => globalThis.page;
     export const invoke = (c, a) => p().invoke(c, a.action); export const go = (to, params) => p().went.push([to, params]);
-    export const fail = (e) => p().failed.push(e); export const toast = (t) => p().said.push(t); export const when = () => ""; export const size = () => ""; export const status = {};`,
+    export const fail = (e) => p().failed.push(e); export const toast = (t, _, undo) => { p().said.push(t); p().undo = undo; }; export const when = () => ""; export const size = () => ""; export const status = {};`,
   "photos/photos.js": `export const ready = async () => {}; export const side = () => null; export const tileUrl = (i) => i; export const videoUrl = tileUrl;
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
@@ -24,6 +24,7 @@ const stands = {
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
+  "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
   "photos/show.js": `export const slideshow = () => {};`,
@@ -150,24 +151,19 @@ test("sharing tells the device what went, and says when the own album stays", as
   assert.deepEqual(page.went.at(-1), ["photoShared", { album: "theirs" }]);
 });
 
-test("a blur in one of them: nothing is shared, and nothing of one's own goes, before the person says so", async () => {
+test("sharing fails part way: the person's own album stays, and it is one shared album however often it is tried", async () => {
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
-  page.answers = { sharedAdd: () => (page.asked.at(-1).whole ? { ok: true } : { blurred: 1 }) };
-  const added = () => page.asked.filter((a) => a.do === "sharedAdd").map((a) => a.whole ?? false);
+  page.answers = { sharedAdd: () => { throw new Error("no box answers"); } };
   labelled(page, "Share").onclick();
   labelled(page, "Family").onclick();
   await settled();
-  assert.match(page.question.text, /blur/);
-  page.question.onclose();
-  await settled();
-  assert.deepEqual([added(), removed(page)], [[false], []]);
+  assert.deepEqual(removed(page), []);
+  page.answers = {};
   labelled(page, "Family").onclick();
   await settled();
-  page.question.onyes();
-  await settled();
-  assert.deepEqual(added(), [false, false, true]);
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
-  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1, "one shared album, however often it was tried");
+  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1);
+  assert.ok(page.asked.filter((a) => a.do === "sharedAdd").every((a) => !("whole" in a)), "no page asks for the photo without its edit");
 });
 
 test("a photo opened from an album stays in it: the arrows and Back", async () => {
@@ -230,4 +226,17 @@ test("picking for an album offers the family's library first, and not one that m
   await settled();
   const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
   assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
+});
+
+test("Undo after adding takes out just what went in, an edited photo as the picture drawn of it", async () => {
+  const page = await open({ ...empty, name: "Maine", entries: [photo("1")] }, { album: "a" });
+  const { addTo } = await import("../../app/web/screens/photos/pick.js");
+  page.answers = { sharedOpen: () => ({ entries: [photo("there")] }), sharedAdd: () => ({ album: "theirs", copies: [{ copy: "edited", id: "drawn", before: [] }] }), sharedRemove: () => ({}) };
+  await addTo({ key: "theirs", name: "Family" }, ["there", "plain", "edited"]);
+  await page.undo();
+  assert.deepEqual(page.asked.filter((a) => a.do === "sharedRemove"), [{ do: "sharedRemove", album: "theirs", ids: ["plain", "drawn"] }]);
+  // drawn and there before: nothing went in, and there is nothing to take back
+  page.answers.sharedOpen = () => ({ entries: [photo("drawn")] });
+  await addTo({ key: "theirs", name: "Family" }, ["edited"]);
+  assert.equal(page.said.at(-1), "Already in Family");
 });

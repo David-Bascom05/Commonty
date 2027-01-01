@@ -1735,7 +1735,7 @@ impl Device {
             return;
         }
         let settings = self.settings();
-        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+        let notify = crate::notify::refresh(&me, &settings, &self.feed.readers());
         if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
             self.feed.set_push(handle);
         }
@@ -2752,10 +2752,11 @@ impl Device {
         if matches!(name, "cacheMb" | "keepMobile") {
             self.here_soon();
         }
-        // a service's previews turned on or off: its keys in or out of the store
+        // a service's previews turned on or off, or a space's news: its keys
+        // in or out of the store, or quiet in it
         #[cfg(target_os = "android")]
-        if name == "previews" {
-            crate::notify::again(&|s| next.preview_on(s), &self.feed.readers());
+        if matches!(name, "previews" | "notes") {
+            crate::notify::again(&next, &self.feed.readers());
         }
         Ok(next)
     }

@@ -51,7 +51,8 @@
 /* its controls stand in the middle, so go half the way */
 .mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
-.ph-page .ph-shared-mid .ph-controls { padding-right: calc(16px + var(--corner-w)); }
+/* a photo's details end above him */
+.ph-viewer .ph-info { padding-bottom: var(--corner-h); }
 /* (the window's own bar is the video's lower edge) */
 .ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
 .ph-map-credit { right: calc(8px + var(--corner-w)); }

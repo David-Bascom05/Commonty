@@ -2151,6 +2151,7 @@ dependencies = [
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-shared-notify",
  "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-ffmpeg",

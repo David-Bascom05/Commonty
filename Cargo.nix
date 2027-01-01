@@ -8893,6 +8893,10 @@ rec {
             packageId = "commonty-photos-store";
           }
           {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
+          }
+          {
             name = "commonty-shared-take";
             packageId = "commonty-shared-take";
           }
@@ -12424,6 +12428,10 @@ rec {
             name = "rustybuzz";
             packageId = "rustybuzz";
           }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
         ];
         devDependencies = [
           {
@@ -12439,10 +12447,6 @@ rec {
           {
             name = "jpeg-encoder";
             packageId = "jpeg-encoder";
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
           }
           {
             name = "sha2";

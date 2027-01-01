@@ -41,6 +41,7 @@ impl RequestSet {
             ("photos.albumAdd", Change),
             ("photos.albumRemove", Change),
             ("photos.trash", Risky),
+            ("photos.edit", Change),
             ("photos.restore", Change),
             ("photos.favourite", Change),
             ("photos.hide", Risky),

@@ -20,17 +20,34 @@ mod e2e_filing;
 mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_used;
+#[cfg(all(test, unix))]
+mod e2e_family;
+#[cfg(all(test, unix))]
+mod e2e_giving;
+#[cfg(all(test, unix))]
+mod e2e_news;
+#[cfg(all(test, unix))]
+mod e2e_shared_view;
+#[cfg(all(test, unix))]
+mod e2e_large;
+#[cfg(all(test, unix))]
+mod e2e_copies;
+#[cfg(all(test, unix))]
+mod e2e_talk;
 pub mod map;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod photos;
 pub mod photos_adding;
+mod photos_after;
+mod photos_parts;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
 pub mod photos_dates;
+mod photos_dates_shared;
 pub mod towns;
 pub mod photos_draft;
 pub mod photos_filing;
@@ -39,13 +56,21 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_look;
 pub mod photos_many;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_giving;
+mod photos_copies;
+mod photos_looked;
+mod photos_shared_view;
 mod photos_undo;
 pub mod photos_named;
+mod photos_news;
+mod photos_saved;
 pub mod photos_search;
+pub mod photos_talk;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
@@ -69,6 +94,7 @@ pub mod prelude {
     pub use crate::photos_locked::PhotosLockedExt;
     pub use crate::photos_import::PhotosImportExt;
     pub use crate::photos_mend::PhotosMendExt;
+    pub use crate::photos_talk::PhotosTalkExt;
 }
 
 struct Photos;
@@ -95,6 +121,10 @@ impl Service for Photos {
         photos_phone::send(device);
         // what a phone of the account sent while it was locked (photos_filing.rs)
         device.photos_file_in();
+        // likes and comments not in their albums yet (photos_talk.rs)
+        device.photos_talk_send();
+        // news of shared albums that a lock left unsaid (photos_news.rs)
+        photos_news::wait(device);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
         // what arrived while the library was not being watched
@@ -109,6 +139,10 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn after_sync(&self, device: &Device) {
+        // what waited for a box (photos_talk.rs)
+        device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); photos_giving::round(s.device()); });
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

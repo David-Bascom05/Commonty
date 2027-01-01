@@ -14,6 +14,7 @@ import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, mo
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { saver } from "./many.js";
 import { slideshow } from "./show.js";
+import { card as freshCard } from "./news.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
 
@@ -78,6 +79,8 @@ export const photoAlbums = {
       const cover = el("span", { className: "ph-cover" });
       if (a.shared) {
         if (a.cover) picture(sharedThumbs, cover, sharedTile(a.album, a.cover, a.coverTile));
+        const fresh = freshCard(a.new);
+        if (fresh) cover.append(el("span", { className: "ph-new", ariaLabel: fresh.label, title: fresh.label, text: fresh.text }));
         cover.append(el("span", { className: "ph-shared-mark", ariaLabel: "Shared" }, icon("team", 16)));
       } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(ownThumbs, cover, tileUrl(a.cover)); }
       if (window.__albums.first < 0 && a.cover) window.__albums.first = performance.now() - t0;
@@ -377,8 +380,7 @@ export const photoAlbum = {
             theirs = made.album;
           }
           const ids = a.entries.map((e) => e.id);
-          // not all of them, for the blur in one: the own album stays
-          if (await addShared(theirs, ids) === false) return;
+          await addShared(theirs, ids);
           // hidden here, or added elsewhere meanwhile: the own one stays
           if ((await change({ do: "albumDelete", album: id, shared: ids }))?.kept) toast("Your album is kept too");
           a = null;
