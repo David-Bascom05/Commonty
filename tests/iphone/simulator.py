@@ -206,12 +206,19 @@ def main(app, pictures, users):
         simctl("launch", "--terminate-running-process", phone.id, APP_ID)
         time.sleep(8)
         phone.picture("opened")
-        sign_in(phone, users)
+        # the walk runs whatever became of the sign-in: each says its own faults
+        wrong = []
+        try:
+            sign_in(phone, users)
+        except SystemExit as e:
+            wrong.append(str(e))
         said = phone.run("--walk", most=WALKS, env={"WALK_SHOT": "1"} | {k: v for k, v in os.environ.items() if k.startswith("WALK_")})
         until = os.environ.get("WALK_UNTIL")
         held = (lambda l: l == f"walk: stopped after {until} (WALK_UNTIL)") if until else (lambda l: l.endswith(" screens, no errors"))
         if not any(l.startswith("walk: ") and held(l) for l in said):
-            raise SystemExit("the walk did not pass")
+            wrong.append("the walk did not pass")
+        if wrong:
+            raise SystemExit("; ".join(wrong))
     finally:
         phone.crashes()
         phone.gone()
