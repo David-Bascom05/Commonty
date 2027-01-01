@@ -80,6 +80,8 @@ class Shared(unittest.TestCase):
                 mock.patch.object(changes, "units_of", changes.units_of.__wrapped__):
             out = changes.app(BASE, NOW, "test", "workflow_dispatch")
         walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")}
+        # every machine walks the shell; the first may walk it alone, beside its other tests
+        walk = walk - {"shell"} or walk
         return {**out, "linux": out["linux"].split(), "walk": walk, "platforms": json.loads(out["platforms"])}
 
     def everything(self, out):

@@ -117,6 +117,31 @@ class Units(unittest.TestCase):
     def test_the_windows_own_code_walks_everything(self):
         self.assertEqual(plan("app/tauri/src/commands.rs")["sections"], units.SECTIONS)
 
+    def test_the_apps_tests_of_itself_start_the_first_machine_alone(self):
+        with open(os.path.join(units.ROOT, "app/check-native-ui.sh"), encoding="utf-8") as f:
+            script = f.read()
+        for name in ("agenttest", "doortest", "smoke"):
+            path = f"app/tauri/src/{name}.rs"
+            self.assertTrue(os.path.exists(os.path.join(units.ROOT, path)), path)
+            some = plan(path)
+            self.assertTrue(some["walk"], path)
+            self.assertEqual(some["sections"], ["shell"], path)
+            self.assertEqual(units.shards(some["sections"]), [{"shard": 1, "sections": "shell", "agent": True}], path)
+        self.assertEqual(plan("app/tauri/src/frametest.rs")["sections"], ["shell", "photos"])
+        # one the walk itself uses is walked by more than the shell
+        src = os.path.join(units.ROOT, "app/tauri/src")
+        for at, _, files in os.walk(src):
+            for f in files:
+                if os.path.relpath(os.path.join(at, f), src).startswith("walk"):
+                    with open(os.path.join(at, f), encoding="utf-8") as t:
+                        for name in re.findall(r"\b(agenttest|doortest|frametest|smoke)::", t.read()):
+                            self.assertNotEqual(plan(f"app/tauri/src/{name}.rs")["sections"], ["shell"], f"{f} uses {name}.rs")
+        # that machine is where the script runs them
+        self.assertIn("beside=${UI_AGENT:-1}", script)
+        # with anything else of the window, every section still walks
+        self.assertEqual(plan("app/tauri/src/doortest.rs", "app/tauri/src/lib.rs")["sections"], units.SECTIONS)
+        self.assertEqual(plan("app/tauri/src/doortest.rs", "app/web/screens/mail/mail.js")["sections"], ["shell", "mail"])
+
     def test_a_walk_fixture_walks_its_section(self):
         self.assertEqual(plan("app/tauri/src/walk_movies.rs")["sections"], ["shell", "movies"])
         self.assertEqual(plan("app/tauri/src/walk.rs")["sections"], units.SECTIONS)
@@ -167,13 +192,29 @@ class Shards(unittest.TestCase):
         for asked in (units.SECTIONS, ["shell", "org", "settings"], ["shell", "mail"], ["shell"]):
             got = units.shards(asked)
             walked = [s for m in got for s in m["sections"].split(",")]
-            self.assertEqual(sorted(walked), sorted(s for s in asked if s != "shell") or ["shell"])
+            # a first machine with the tests beside the walk alone walks the shell
+            self.assertEqual(sorted(s for s in walked if s != "shell"), sorted(s for s in asked if s != "shell"))
+            self.assertNotIn("shell", [s for m in got[1:] for s in m["sections"].split(",")])
             self.assertLessEqual(len(got), units.SHARDS)
             self.assertEqual([m["agent"] for m in got], [True] + [False] * (len(got) - 1))
             for m in got:
                 if "org" in m["sections"].split(","):
                     self.assertIn("settings", m["sections"].split(",")) if "settings" in asked else None
         self.assertEqual(units.shards([]), [])
+
+    def test_a_few_sections_never_wait_for_the_tests_beside_the_walk(self):
+        def took(m):
+            return sum(units.SECONDS.get(s, 0) for s in m["sections"].split(",")) + (units.AGENT if m["agent"] else 0)
+        for s in set(units.SECONDS) - set(units.TOGETHER):
+            got = units.shards(["shell", s])
+            self.assertLessEqual(max(map(took, got)), units.AGENT + units.ALONE, s)
+        self.assertEqual([m["sections"] for m in units.shards(["shell", "photos"])], ["shell", "photos"])
+        self.assertEqual([m["sections"] for m in units.shards(["shell", "mail"])], ["mail"])
+        # a second machine brings a job for the build: less than that is not worth it
+        self.assertEqual([m["sections"] for m in units.shards(["shell", "git"])], ["git"])
+        self.assertEqual([m["sections"] for m in units.shards(["shell", "git", "photos"])], ["shell", "photos", "git"])
+
+    def test_every_section_has_its_seconds(self):
         self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
 
     def test_no_machine_comes_near_the_walks_time_limit(self):
