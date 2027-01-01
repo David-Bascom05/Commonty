@@ -721,7 +721,12 @@ photos.edit { id, was, crop: { turns?, flip?, shape?, frame?, straighten?, verti
   refuses a program, in the same words.
 - The CLI: `commonty photos edit <id> --straighten auto`,
   `--guide upright:0.21,0.90,0.24,0.10`, `--shape 4:5`, `--preview <file>`.
-- Open: editing as a permission of its own, beside "Read" and "Read and add".
+- Editing is a permission of its own, asked for beside "Read" and "Read and add"
+  and over the same scope (whole library or these albums). A program that may
+  read and add changes no photo without it.
+- Every tool the editor gets, in any tab, comes to `photos.edit` and the CLI
+  together with its buttons, with the same limits and answers. A tool without
+  them is not done.
 
 **Threats, each with a test**
 
