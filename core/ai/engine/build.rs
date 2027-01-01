@@ -19,13 +19,37 @@ fn find_libs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The NDK's compiler, as its own CMake file sets it up: the one named for this processor (app/android.nix), or the NDK's
+fn android(arch: &str) -> Vec<String> {
+    let under = std::env::var("TARGET").unwrap_or_default().replace('-', "_");
+    let named = format!("CMAKE_TOOLCHAIN_FILE_{under}");
+    println!("cargo:rerun-if-env-changed={named}");
+    let file = std::env::var(&named).ok().or_else(|| {
+        let ndk = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"].iter().find_map(|n| std::env::var(n).ok())?;
+        Some(format!("{ndk}/build/cmake/android.toolchain.cmake"))
+    });
+    let file = file.expect("ANDROID_NDK_HOME must name the NDK to build the engine for a phone");
+    let abi = if arch == "aarch64" { "arm64-v8a" } else { "x86_64" };
+    // minSdk in app/android/app/build.gradle.kts
+    vec![format!("-DCMAKE_TOOLCHAIN_FILE={file}"), format!("-DANDROID_ABI={abi}"), "-DANDROID_PLATFORM=android-28".into()]
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=vendor");
     let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
     let (os, windows_ms) = (target("OS"), target("ENV") == "msvc");
-    // the phone's app has no engine: Dictation's Android part is not built yet (lib.rs, `native!`)
-    if os == "android" {
+    // a phone has the networks alone (net.rs): Dictation's part for it is not built yet (lib.rs, `native!`). A TV of 32
+    // bits has neither
+    let phone = os == "android";
+    println!("cargo:rustc-check-cfg=cfg(commonty_nets)");
+    println!("cargo:rerun-if-env-changed=COMMONTY_NO_C");
+    if phone && target("ARCH") == "arm" {
+        return;
+    }
+    println!("cargo:rustc-cfg=commonty_nets");
+    // a lint for a phone on a computer without its compiler (.github/ready.py): nothing of it is linked
+    if phone && std::env::var_os("COMMONTY_NO_C").is_some() {
         return;
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -40,6 +64,9 @@ fn main() {
     if os == "macos" {
         // the processor this app is for, which may be the other Mac's
         configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if target("ARCH") == "aarch64" { "arm64" } else { "x86_64" }));
+    }
+    if phone {
+        configure.arg("-DCOMMONTY_NETS_ONLY=ON").args(android(&target("ARCH")));
     }
     run(&mut configure);
     let mut build = Command::new("cmake");
@@ -82,6 +109,8 @@ fn main() {
     // the C++ library and what ggml asks of the system
     let system: &[&str] = match os.as_str() {
         "macos" => &["c++", "framework=Accelerate"],
+        // the NDK's own, put into the library: the app carries no other
+        "android" => &["static:-bundle=c++_static", "static:-bundle=c++abi", "m", "dl"],
         "windows" if windows_ms => &["advapi32"],
         "windows" => &["stdc++", "advapi32"],
         _ => &["stdc++", "m", "pthread", "dl"],
