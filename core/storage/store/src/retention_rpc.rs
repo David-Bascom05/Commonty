@@ -405,8 +405,12 @@ pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()> {
 }
 
 fn worker_slots(ram_bytes: u64, cgroup_bytes: Option<u64>) -> usize {
+    bodies(ram_bytes, cgroup_bytes).min(2)
+}
+/// How many requests' bodies fit this service's memory, four copies of each.
+fn bodies(ram_bytes: u64, cgroup_bytes: Option<u64>) -> usize {
     let budget = cgroup_bytes.map_or(ram_bytes / 16, |limit| (ram_bytes / 16).min(limit / 2));
-    (budget / (4 * MAX_BODY as u64)).min(2) as usize
+    (budget / (4 * MAX_BODY as u64)) as usize
 }
 pub(crate) fn memory_limits() -> (u64,Option<u64>) {
     let ram = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s|
@@ -443,30 +447,46 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
 pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>,readers:Vec<u32>)->io::Result<()> {
     let disks = Arc::new(disks);
     // Limit body/response residency, not just pending socket count. Small
-    // boxes serialize authority operations; larger boxes get two workers.
-    let workers = authority_workers();
+    // boxes serialize authority operations; larger boxes do two at once.
+    let (ram, cgroup) = memory_limits();
+    let (workers, all) = (worker_slots(ram, cgroup), bodies(ram, cgroup));
     if workers == 0 {
         // Not a crash loop: stay up, refuse each request before reading its
         // body, and let the status alert say why.
         eprintln!("ALERT: {MEMORY_FLOOR_MESSAGE}");
         return refuse_all(listener);
     }
-    let (tx, rx) = std::sync::mpsc::sync_channel::<(crate::coverage::DeadlineStream,bool)>(8);
-    let rx = Arc::new(Mutex::new(rx));
-    for _ in 0..workers {
-        let (rx, disks) = (rx.clone(), disks.clone());
-        std::thread::spawn(move || loop {
-            let Ok((mut stream,reader)) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { break };
+    let (turns, places) = (Arc::new(Turns::new(workers, all)), Arc::new(Places { each: workers + 8, held: Mutex::default() }));
+    for connection in listener.incoming() {
+        // Waiting is part of the same deadline. Past its places a socket is
+        // closed before its body is read or allocated.
+        let connection = connection?;
+        let reader = is_reader(&connection,&readers);
+        let mut stream = crate::coverage::DeadlineStream::new(connection,std::time::Duration::from_secs(60));
+        let Some(place) = Places::take(&places, None) else { continue };
+        let (disks, turns, places) = (disks.clone(), turns.clone(), places.clone());
+        // no thread to be had: closed as well, and the caller asks again
+        let _ = std::thread::Builder::new().spawn(move || {
+            // kept until the answer is written: that is in memory too
+            let (mut waits, mut works) = (None, None);
             let result = (|| {
                 let req: Request = serde_json::from_slice(&frame(&mut stream, MAX_HEADER)?).map_err(invalid)?;
                 let limit=if matches!(req.op,Op::Put|Op::Commit|Op::CommitListed|Op::Certificate|Op::SharedAuthorization){MAX_BODY}else{0};
+                let Some(disk) = disks.get(req.disk as usize).and_then(Option::as_ref) else {
+                    drain(&mut stream, limit)?;
+                    return Err(io::Error::new(io::ErrorKind::NotFound, "retention disk unavailable"));
+                };
+                // among those of its disk from here on, no longer of those unread
+                drop(place);
+                waits = Places::take(&places, Some(req.disk));
+                let turn = if waits.is_some() { turns.take(req.disk, stream.deadline()) } else { Err(io::Error::other("too many wait for that disk")) };
+                works = match turn { Ok(turn) => Some(turn), Err(busy) => { drain(&mut stream, limit)?; return Err(busy); } };
                 let body = frame(&mut stream, limit)?;
                 // the whole request is off the socket first: the caller reads this
                 // answer instead of a broken pipe
                 if reader && !req.op.only_reads() {
                     return Err(io::Error::new(io::ErrorKind::PermissionDenied, "this program may only read the store"));
                 }
-                let disk = disks.get(req.disk as usize).and_then(Option::as_ref).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "retention disk unavailable"))?;
                 disk.dispatch(req, &body)
             })();
             let (response, body) = match result {
@@ -478,29 +498,92 @@ pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Opt
                 }
             };
             if let Ok(header) = json(&response) { let _ = write_frame(&mut stream, &header).and_then(|_| write_frame(&mut stream, &body)); }
+            drop((works, waits));
         });
     }
-    for connection in listener.incoming() {
-        // Queue residence is part of the same deadline. A full queue closes
-        // excess sockets before reading or allocating their body.
-        let connection = connection?;
-        let reader = is_reader(&connection,&readers);
-        let stream = crate::coverage::DeadlineStream::new(connection,std::time::Duration::from_secs(60));
-        match tx.try_send((stream,reader)) {
-            Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Err(invalid("retention workers stopped")),
+    Ok(())
+}
+
+/// How many requests may wait, of each disk (`None`: not read yet, so nobody
+/// knows), so that those for one that does not answer leave room for the rest.
+#[cfg(unix)]
+struct Places { each: usize, held: Mutex<BTreeMap<Option<u64>, usize>> }
+#[cfg(unix)]
+struct Place(Arc<Places>, Option<u64>);
+#[cfg(unix)]
+impl Places {
+    fn take(places: &Arc<Places>, of: Option<u64>) -> Option<Place> {
+        let mut held = places.held.lock().unwrap_or_else(|e| e.into_inner());
+        let n = held.entry(of).or_default();
+        if *n >= places.each { return None; }
+        *n += 1;
+        Some(Place(places.clone(), of))
+    }
+}
+#[cfg(unix)]
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut held = self.0.held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = held.get_mut(&self.1) { *n -= 1; if *n == 0 { held.remove(&self.1); } }
+    }
+}
+
+/// Who works on a disk now, each with a body in memory: `most` at once. A disk
+/// that failed can keep its caller for ever (a pulled one: a listing never came
+/// back out of the kernel), and with it the turn: after `LENT` that one counts for its own disk
+/// alone, and the others go on. Never more than `all` hold one together, however
+/// many disks are slow: out of memory, every disk of the box would stop.
+#[cfg(unix)]
+struct Turns { most: usize, all: usize, at: Mutex<Vec<(u64, std::time::Instant)>>, next: std::sync::Condvar }
+#[cfg(unix)]
+const LENT: std::time::Duration = std::time::Duration::from_millis(500);
+#[cfg(unix)]
+struct Turn<'a>(&'a Turns, (u64, std::time::Instant));
+#[cfg(unix)]
+impl Turns {
+    fn new(most: usize, all: usize) -> Turns { Turns { most, all: all.max(most + 1), at: Mutex::default(), next: std::sync::Condvar::new() } }
+    fn take(&self, disk: u64, until: std::time::Instant) -> io::Result<Turn<'_>> {
+        let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
+        let mut full = None;
+        loop {
+            let now = std::time::Instant::now();
+            // a moment for one of them to end, and no longer: they may be stuck
+            let until = if at.len() < self.all { full = None; until } else { until.min(*full.get_or_insert(now + LENT)) };
+            let live: Vec<_> = at.iter().filter(|(_, since)| now - *since < LENT).collect();
+            if at.len() < self.all && live.len() < self.most && at.iter().filter(|(d, _)| *d == disk).count() < self.most {
+                at.push((disk, now));
+                return Ok(Turn(self, (disk, now)));
+            }
+            if now >= until { return Err(io::Error::new(io::ErrorKind::TimedOut, if at.len() < self.all { "that disk does not answer" } else { "busy: too many disks are slow" })); }
+            // until one ends, or the next of them no longer counts
+            let wake = live.iter().map(|(_, since)| *since + LENT).min().unwrap_or(until).min(until);
+            at = self.next.wait_timeout(at, wake.saturating_duration_since(now)).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-    Ok(())
+}
+#[cfg(unix)]
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut at = self.0.at.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = at.iter().position(|t| *t == self.1) { at.swap_remove(i); }
+        self.0.next.notify_all();
+    }
+}
+
+/// Takes the request's body off the socket without keeping it, so the caller
+/// reads the answer instead of a broken pipe.
+#[cfg(unix)]
+fn drain(stream:&mut crate::coverage::DeadlineStream,limit:usize)->io::Result<()> {
+    let mut n=[0;8];stream.read_exact(&mut n)?;let n=u64::from_le_bytes(n);
+    if n>limit as u64{return Err(invalid("retention frame exceeds limit"));}
+    io::copy(&mut stream.take(n),&mut io::sink())?;Ok(())
 }
 
 #[cfg(unix)]
 fn refuse_all(listener:std::os::unix::net::UnixListener)->io::Result<()> {
     for connection in listener.incoming() {
         let mut stream=crate::coverage::DeadlineStream::new(connection?,std::time::Duration::from_secs(5));
-        // take the request off the socket without keeping it, so the caller
-        // reads this answer instead of a broken pipe
-        let drained=(||->io::Result<()>{let _=frame(&mut stream,MAX_HEADER)?;let mut n=[0;8];stream.read_exact(&mut n)?;io::copy(&mut (&mut stream).take(u64::from_le_bytes(n).min(MAX_BODY as u64)),&mut io::sink())?;Ok(())})();
+        let drained=frame(&mut stream,MAX_HEADER).and_then(|_|drain(&mut stream,MAX_BODY));
         if drained.is_err(){continue;}
         let response=Response{error:Some(("unavailable".into(),MEMORY_FLOOR_MESSAGE.into()))};
         if let Ok(header)=json(&response){let _=write_frame(&mut stream,&header).and_then(|_|write_frame(&mut stream,&[]));}
@@ -551,6 +634,84 @@ mod resource_tests {
         assert_eq!(worker_slots(2*gib,Some(2*gib/5)),1);
         assert_eq!(worker_slots(4*gib,Some(4*gib/5)),2);
         assert_eq!(worker_slots(32*gib,Some(128<<20)),0);
+    }
+    // a disk pulled out of a box: a listing of it never came back out of the
+    // kernel, and it held the one worker every disk of the box was served by
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_that_hangs_holds_up_no_other(){
+        let (stuck,well)=(tempfile::tempdir().unwrap(),tempfile::tempdir().unwrap());
+        let disk=|dir:&tempfile::TempDir|{let store=Arc::new(DirStore::create_local(dir.path()).unwrap());store.put("o/a/x",b"here").unwrap();Some(Arc::new(Disk::new(store,0)))};
+        let disks=vec![disk(&stuck),disk(&well)];
+        // a read of this name waits until somebody writes to it
+        let name=stuck.path().join(".retained-v1/names/aa/name");std::fs::create_dir_all(name.parent().unwrap()).unwrap();
+        rustix::fs::mknodat(rustix::fs::CWD,&name,rustix::fs::FileType::Fifo,rustix::fs::Mode::from_raw_mode(0o600),0).unwrap();
+        let socket=well.path().join("authority.sock");
+        let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move||serve_listener(listener,disks).unwrap());
+        let list=|disk|{let client=DirStore::remote(well.path(),&socket,disk);loop{match client.list_page("o/a/","",8){Err(e) if e.to_string().contains("pending")=>{},answer=>break answer}}};
+        std::thread::scope(|s|{
+            // more of them than there are workers
+            let hung:Vec<_>=(0..6).map(|_|s.spawn(||list(0))).collect();
+            let writer=loop{use std::os::unix::fs::OpenOptionsExt;match std::fs::OpenOptions::new().write(true).custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32).open(&name){Ok(f)=>break f,Err(_)=>std::thread::sleep(std::time::Duration::from_millis(5))}};
+            let (said,on)=std::sync::mpsc::channel();
+            let list=&list;s.spawn(move||{let _=said.send(list(1).unwrap());});
+            let answered=on.recv_timeout(std::time::Duration::from_secs(1));
+            // the disk is back: each of those that waited for it is answered
+            std::fs::write(stuck.path().join("aside"),b"o/a/x").unwrap();std::fs::rename(stuck.path().join("aside"),&name).unwrap();
+            drop(writer);
+            for one in hung {one.join().unwrap().unwrap();}
+            assert_eq!(answered.expect("the other disk waits for the one that hangs"),["o/a/x"]);
+        });
+    }
+    // each disk that is slow would have held bodies of its own, until the
+    // service was out of memory and every disk stopped
+    #[cfg(unix)]
+    #[test]
+    fn however_many_disks_are_slow_their_bodies_fit_the_memory(){
+        let gib=1u64<<30;
+        // the smallest box that stores, with the fifth of its memory the service may have
+        let (ram,cgroup)=(2*gib,2*gib/5);
+        let turns=Turns::new(worker_slots(ram,Some(cgroup)),bodies(ram,Some(cgroup)));
+        assert!((turns.all*4*MAX_BODY) as u64<=cgroup*3/5,"{} bodies at once",turns.all);
+        let soon=||std::time::Instant::now()+std::time::Duration::from_secs(60);
+        let mut slow=Vec::new();
+        for disk in 0..turns.all as u64 {slow.push(turns.take(disk,soon()).ok().unwrap());}
+        // one slow disk more than may hold any, then one that is well
+        for disk in [7,8] {
+            let asked=std::time::Instant::now();
+            let busy=turns.take(disk,soon()).err().unwrap();
+            assert!(busy.to_string().starts_with("busy"),"{busy}");
+            assert!(asked.elapsed()<std::time::Duration::from_secs(2));
+        }
+        assert_eq!(turns.at.lock().unwrap().len(),turns.all);
+        slow.pop();
+        assert!(turns.take(8,soon()).is_ok());
+    }
+    // a place was kept for every number a caller made up, with its threads
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_the_box_does_not_have_is_refused_before_it_waits(){
+        let dir=tempfile::tempdir().unwrap();
+        let store=Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let socket=dir.path().join("authority.sock");
+        let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move||serve_listener(listener,vec![Some(Arc::new(Disk::new(store,0))),None]).unwrap());
+        for disk in [1,2,u64::MAX] {
+            let client=Client::new(socket.clone(),disk);
+            // told so, and not by a broken pipe, with a body on its way
+            let error=client.call(client.request(Op::Put,"o/a/x"),&vec![7;4_000_000]).unwrap_err();
+            assert_eq!(error.kind(),io::ErrorKind::NotFound,"{error}");
+        }
+        // one number after another, each with a body that never comes: together
+        // they get no more room than any connection nobody has read yet
+        let held:Vec<_>=(100..130).filter_map(|disk|{
+            let mut stream=std::os::unix::net::UnixStream::connect(&socket).unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_millis(50))).unwrap();
+            write_frame(&mut stream,&json_limit(&Client::new(socket.clone(),disk).request(Op::Put,"o/a/x"),MAX_HEADER).unwrap()).ok()?;
+            match stream.read(&mut [0]) {Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut)=>Some(stream),_=>None}
+        }).collect();
+        assert!(held.len()<=authority_workers()+8,"{} held",held.len());
     }
     #[cfg(unix)]
     #[test]
