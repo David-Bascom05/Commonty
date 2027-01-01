@@ -1,4 +1,5 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod adjust
 crate: pub mod copies
 crate: pub mod exif
 crate: pub mod index
@@ -11,6 +12,16 @@ crate: pub mod recipe
 crate: pub mod takeout
 crate: pub mod tools
 crate: pub use commonty_storage_media::fingerprint
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub each: [Curve; 3]
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub light: Curve
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mixer(pub[[f32; 3]; 8])
+crate::adjust: pub const COLOURS: [&str; 8]
+crate::adjust: pub const CURVES: [&str; 4]
+crate::adjust: pub const MOST_POINTS: usize
+crate::adjust: pub fn curves(t: &Tool) -> Result<Curves, String>
+crate::adjust: pub fn mixer(t: &Tool) -> Result<Mixer, String>
+crate::adjust: pub type Curve = Vec<[f32; 2]>
 crate::copies: pub fn alone(i: &mut Item)
 crate::copies: pub fn beside(i: &Item) -> Vec<&str>
 crate::copies: pub fn contents(i: &Item) -> impl Iterator<Item = &str>
