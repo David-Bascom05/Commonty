@@ -871,8 +871,6 @@ and app/photos/src/photos_copies.rs.
 - It is kept in its adder's storage like a photo's files, and
   `photos/drawn/<album>/<id>` says which photo it was drawn from. That record is
   the adder's alone. Taken out of the album by its adder, file and record go.
-  Taken out by someone who manages the album, nobody can read it any more, and
-  the file stays in the adder's storage.
 - The photo in the library can go: what was drawn of it stays in the album.
 
 | Threat | Met by | Tested |

@@ -4,7 +4,7 @@
 //! record is commonty_photos_store::drawn.
 use crate::photos::{library_of, whole_edit, PhotosExt, Sending, Store};
 use crate::photos_albums::{named, PhotosAlbumsExt};
-use commonty_accounts::access::{allows, Rung, Service, Where};
+use commonty_accounts_core::access::{allows, Rung, Service, Where};
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_photos_core::library::Item;

@@ -46,7 +46,7 @@ test("nothing is chosen for a person, and how many go in is said before they can
   answer({ count: 2, edited: 1 });
   await settled();
   assert.equal(page.button("Turn on").disabled, false);
-  assert.ok(page.part((e) => e.textContent === "2 photos go in now. 1 with a blur stays out. Hidden photos never go in."));
+  assert.ok(page.part((e) => e.textContent === "2 photos go in now. 1 edited one stays out. Hidden photos never go in."));
   await page.button("Turn on").onclick();
   const set = page.asked.at(-1);
   assert.deepEqual([set.do, set.on, set.since === Math.floor(new Date().setHours(0, 0, 0, 0) / 1000), page.closed], ["sharedGivingSet", true, true, true]);
