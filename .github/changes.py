@@ -374,7 +374,8 @@ def app(base, head, mode, event):
     if mode == "cache":
         # after a merge no Mac, the scarce machines: the daily run builds theirs
         systems = systems[1:] if event == "schedule" else systems[:1]
-        return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
+        # one machine, whose build is every later run's
+        return {"linux": json.dumps([{"part": 1, "units": " ".join(linux), "app_build": True}]), "walk": "[]", "lint": "", "android": True,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
     files, plan = asked(base, head), units_of(base, head)
@@ -388,9 +389,10 @@ def app(base, head, mode, event):
         return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, what, n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux], "units")
-    # the window and the commands, which the app's and Git's tests run
-    out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"] if n not in plan["audits"])
-    out["linux"] = " ".join(out["linux"])
+    # app_build: the window and the commands, which the app's and Git's tests run
+    out["linux"] = json.dumps([{"part": i + 1, "units": " ".join(some), "app_build": any(
+        DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in some if n not in plan["audits"])}
+        for i, some in enumerate(units.halves(out["linux"], DIRS))])
     window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]

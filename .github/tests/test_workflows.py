@@ -228,7 +228,7 @@ class App(unittest.TestCase):
         plan = re.search(r"run: \|\n((?: {10}.*\n)+)", self.jobs["changes"].split("id: plan")[1]).group(1)
         script = plan.replace("python3 -B .github/changes.py app", 'echo "$GITHUB_EVENT_NAME"')
         self.assertIn("echo", script)
-        only = "linux=\nandroid=false\n"
+        only = "linux=[]\nandroid=false\n"
         for macs, ref, code, said, out in (("true", "main", 0, "schedule", only), ("false", "main", 0, "workflow_dispatch", ""),
                                            ("", "main", 0, "workflow_dispatch", ""), ("true", "queue/1", 1, None, ""),
                                            ("false", "queue/1", 0, "workflow_dispatch", "")):

@@ -251,7 +251,7 @@ class Files(unittest.TestCase):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))
         # a complete run's plan (changes.py): app.yml's linux job, and storage's
         with mock.patch.object(changes.History, "runs", []):
-            ran |= set(changes.plan("app", "", "HEAD")["linux"].split()) | set(changes.STORAGE)
+            ran |= {u for m in json.loads(changes.plan("app", "", "HEAD")["linux"]) for u in m["units"].split()} | set(changes.STORAGE)
         missing = sorted(n for n, (_, tests) in crates().items() if tests and n not in ran)
         self.assertEqual(missing, [], "no workflow runs these crates' tests")
 

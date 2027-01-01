@@ -1131,7 +1131,8 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 
 ```
 job                    tests
-app  linux             every crate's tests and clippy but storage's
+app  linux             every crate's tests and clippy but storage's,
+                       on two machines where they are many
      walk              the window driven, by section, on up to five machines
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
@@ -1217,7 +1218,10 @@ are in memory where 4 GB are free: the tests waited mostly for the disk.
 The walk's machines share one build (`walk-build` in `app.yml`), handed over as
 an archive of the five programs the walk runs. A walk of one machine builds for
 itself, which is sooner than waiting for another job. The Linux tests build
-their own: they link the crates, not only the programs.
+their own: they link the crates, not only the programs. Where the crates a run
+tests take more than five minutes they are shared by two machines (`halves`,
+`.github/units.py`), each with its own crates' clippy, build and tests; both
+must pass. Main's cache is one machine's build of them all.
 
 ### Debug information and optimisation
 

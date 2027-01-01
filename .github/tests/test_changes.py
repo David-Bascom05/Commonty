@@ -63,6 +63,11 @@ def there(f):
         return t.read()
 
 
+def crates(app):
+    """The crates the linux job tests, on all its machines"""
+    return [u for m in json.loads(app["linux"]) for u in m["units"].split()]
+
+
 class Shared(unittest.TestCase):
     """A file all the app's jobs share counts for what differs in it"""
 
@@ -80,7 +85,7 @@ class Shared(unittest.TestCase):
                 mock.patch.object(changes, "units_of", changes.units_of.__wrapped__):
             out = changes.app(BASE, NOW, "test", "workflow_dispatch")
         walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")}
-        return {**out, "linux": out["linux"].split(), "walk": walk, "platforms": json.loads(out["platforms"])}
+        return {**out, "linux": crates(out), "machines": json.loads(out["linux"]), "walk": walk, "platforms": json.loads(out["platforms"])}
 
     def everything(self, out):
         self.assertEqual(set(out["linux"]) | set(changes.STORAGE), set(changes.NAMES.values()))
@@ -152,7 +157,7 @@ class Shared(unittest.TestCase):
     def test_a_page_starts_its_screen_and_the_audits_alone(self):
         for screen in ("passwords", "music", "photos"):
             out = self.app({}, [f"app/web/screens/{screen}/{screen}.js"])
-            self.assertEqual((out["walk"], out["linux"], out["app_build"], out["platforms"], out["lint"], out["android"]),
+            self.assertEqual((out["walk"], out["linux"], any(m["app_build"] for m in out["machines"]), out["platforms"], out["lint"], out["android"]),
                              ({screen}, ["commonty-app-core"], False, [], "", False))
 
     def test_what_a_desktop_system_runs_starts_them(self):
@@ -163,7 +168,7 @@ class Shared(unittest.TestCase):
 class Asked(Case):
     def test_a_complete_run_asks_for_everything(self):
         app = self.plan("app")
-        self.assertEqual(set(app["linux"].split()) | set(changes.STORAGE), set(changes.NAMES.values()))
+        self.assertEqual(set(crates(app)) | set(changes.STORAGE), set(changes.NAMES.values()))
         self.assertEqual(sorted(s for m in json.loads(app["walk"]) for s in m["sections"].split(",")), sorted(units.SECONDS))
         self.assertEqual([p["os"] for p in json.loads(app["platforms"])], ["windows-latest", "macos-latest", "macos-15-intel"])
         for p in json.loads(app["platforms"]):
@@ -188,8 +193,8 @@ class Asked(Case):
     def test_notes_start_nothing(self):
         files = ["docs/design/ci.md", "proofs/README.md"]
         app = self.plan("app", files)
-        self.assertEqual((app["linux"], app["walk"], app["platforms"], app["lint"], app["android"]), ("commonty-monty-docs", "[]", "[]", "", "false")
-                         if "commonty-monty-docs" in app["linux"] else ("", "[]", "[]", "", "false"))
+        self.assertLessEqual(set(crates(app)), {"commonty-monty-docs"})
+        self.assertEqual((app["walk"], app["platforms"], app["lint"], app["android"]), ("[]", "[]", "", "false"))
         self.assertEqual(self.plan("vm", files)["vm"], "[]")
         self.assertEqual(self.plan("storage", files)["tests"], "false")
 
@@ -197,7 +202,7 @@ class Asked(Case):
         files = ["core/storage/store/src/lib.rs"]
         self.assertEqual(self.plan("storage", files)["tests"], "true")
         app = self.plan("app", files)
-        self.assertEqual((app["linux"], app["platforms"], app["walk"]), ("", "[]", "[]"))
+        self.assertEqual((app["linux"], app["platforms"], app["walk"]), ("[]", "[]", "[]"))
         asked = [t["check"] for t in json.loads(self.plan("vm", files)["vm"])]
         self.assertIn("storage-boxes", asked)
         self.assertNotIn("storage-mixed", asked)
@@ -442,14 +447,19 @@ class Passed(Case):
 
     def test_a_queue_run_vouches_only_for_the_units_it_tested(self):
         kw = {"runs": [run(1, branch="queue/7", title=f"app queue/base {BASE}")], "jobs": {1: {"linux": "success"}}}
-        linux = self.plan("app", before=["app/git/src/lib.rs"], **kw)["linux"].split()
+        linux = crates(self.plan("app", before=["app/git/src/lib.rs"], **kw))
         self.assertNotIn("commonty-app-git", linux)
         self.assertIn("commonty-app-mail", linux)
 
+    def test_one_red_machine_of_two_vouches_for_neither(self):
+        for ended, runs in (("success", False), ("failure", True)):
+            kw = {"runs": [run(1)], "jobs": {1: {"linux (1)": "success", "linux (2)": ended}}}
+            self.assertEqual(bool(crates(self.plan("app", **kw))), runs, ended)
+
     def test_a_changed_unit_runs_with_every_unit_built_from_it(self):
         kw = {"runs": [run(1)], "jobs": {1: {"linux": "success"}}}
-        self.assertEqual(self.plan("app", **kw)["linux"], "")
-        linux = self.plan("app", since=["core/photos/core/src/lib.rs"], **kw)["linux"].split()
+        self.assertEqual(self.plan("app", **kw)["linux"], "[]")
+        linux = crates(self.plan("app", since=["core/photos/core/src/lib.rs"], **kw))
         self.assertIn("commonty-photos-core", linux)
         self.assertIn("commonty-app-photos", linux)
         self.assertNotIn("commonty-mail-core", linux)
@@ -518,7 +528,7 @@ class Passed(Case):
     def test_the_app_s_jobs_changed_run_again(self):
         for file in (".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"):
             app = self.plan("app", runs=[run(1)], jobs={1: {"linux": "success", "platforms (windows-latest)": "success"}}, since=[file])
-            self.assertIn("commonty-app", app["linux"].split(), file)
+            self.assertIn("commonty-app", crates(app), file)
             self.assertIn("windows-latest", app["platforms"], file)
 
 

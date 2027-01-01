@@ -163,6 +163,16 @@ class Units(unittest.TestCase):
 
 
 class Shards(unittest.TestCase):
+    def test_the_linux_tests_are_on_two_machines_where_they_are_many(self):
+        where = {n: d for d, n in units.graph()[0].items()}
+        two = units.halves(list(where), where)
+        self.assertEqual(sorted(two[0] + two[1]), sorted(where))
+        takes = [sum(units.seconds(n, where[n], set(where.values())) for n in m) for m in two]
+        self.assertLess(abs(takes[0] - takes[1]), 15, takes)
+        self.assertEqual(units.halves(["commonty-app-mail"], where), [["commonty-app-mail"]])
+        self.assertEqual(units.halves([], where), [])
+        self.assertLessEqual(set(units.TESTS), set(where), "a crate that is no more")
+
     def test_every_section_is_walked_once_beside_what_it_starts_from(self):
         for asked in (units.SECTIONS, ["shell", "org", "settings"], ["shell", "mail"], ["shell"]):
             got = units.shards(asked)
