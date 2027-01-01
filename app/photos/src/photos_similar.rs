@@ -209,6 +209,17 @@ pub fn groups(looks: &Looks, lib: &Photos) -> Value {
     })
 }
 
+/// What follows a change to photos: nothing is kept of one that is not shown.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> { crate::photos::parts(a.device)?.of::<Looks>().tidy(&a.lib.read()) }
+
+impl crate::photos_parts::Part for Looks {
+    fn locked(&self) { *held(&self.of) = None; }
+    // (never of a hidden one)
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, id: &[u8; 32]) -> bool { held(&self.of).as_ref().is_some_and(|k| k.looks.contains_key(id) || k.closer.keys().any(|(a, b)| a == id || b == id)) }
+}
+
 #[cfg(all(test, unix, not(target_os = "android")))]
 mod tests {
     use super::*;

@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub(crate) fn part(device: &Device, given: &Value, giving: &mut Giving) -> Result<TvPart, String> {
     let albums: BTreeSet<String> = serde_json::from_value(given.clone()).map_err(|e| e.to_string())?;
     let shared = library_of(device)?;
-    shared.refresh(&Store(device))?;
+    crate::photos_after::refresh(device, &shared)?;
     // as it stands: held by nobody
     let lib = shared.read();
     // a photo this device could not read would be taken back

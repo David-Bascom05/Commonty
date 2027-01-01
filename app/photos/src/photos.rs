@@ -21,6 +21,8 @@ use crate::photos_search;
 use crate::{photos_many, photos_undo};
 use crate::photos_days as days;
 use crate::photos_fit::Fitted;
+use crate::photos_glance::Glances;
+use crate::photos_parts::OfParts;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
@@ -56,12 +58,10 @@ struct Opened {
     looks: Arc<crate::photos_look::Looks>,
     // those being compared, theirs (photos_compare.rs)
     compared: Arc<crate::photos_compare::Compared>,
-    // every photo in 16 colours, for the grid (photos_glance.rs)
-    glances: Arc<crate::photos_glance::Glances>,
     // a pass looking at them for memories (photos_memories.rs)
     looking: Arc<crate::photos_memories::Looking>,
-    // the looks of photos, by which series and copies are found (photos_similar.rs)
-    alike: Arc<crate::photos_similar::Looks>,
+    // what each part holds, by its type (photos_parts.rs): no field for each
+    parts: Arc<OfParts>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -74,7 +74,7 @@ impl OfSitting for Open {
 impl Drop for Open {
     // the threads fitting pictures are done with them first
     fn drop(&mut self) {
-        if let Some(o) = &self.0 { o.fitted.close(); }
+        if let Some(o) = &self.0 { o.fitted.close(); o.parts.locked(); }
     }
 }
 fn open(s: &Sitting) -> Option<Opened> { s.memory(|o: &mut Open| o.0.clone()).flatten() }
@@ -93,7 +93,7 @@ impl OfSitting for Keys {
 static OPENING: Mutex<()> = Mutex::new(());
 
 // this device's Photos cache key, sealed to its device key: made the first time
-fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+pub(crate) fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     commonty_storage::keys::key_in(dir, device_key).map_err(|e| e.to_string())
 }
@@ -401,19 +401,13 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
     Ok(Bring::Big(file, up))
 }
 
-/// After photos were hidden: nothing small is kept of them here. (Where that
-/// fails they are hidden all the same, and the next pass drops it.)
-pub fn hidden_now(device: &Device) {
-    if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&o.lib.read())) { eprintln!("photos: glances not tidied: {e}"); }
-    if let Err(e) = opened(device).and_then(|o| crate::photos_memories::tidy(&o.lib.read())) { eprintln!("photos: what memories saw of them is not tidied: {e}"); }
-    // nor does a family library keep them (photos_giving.rs)
-    device.behind("photos", |s| crate::photos_giving::round(s.device()));
-}
-
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
-    let done = opened(device).and_then(|o| { o.lib.refresh(&Store(device))?; crate::photos_compare::bring_back(device, &o.lib) });
+    let done = opened(device).and_then(|o| {
+        crate::photos_after::refresh(device, &o.lib)?;
+        crate::photos_after::around(device, &o.lib, || crate::photos_compare::bring_back(device, &o.lib))
+    });
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
@@ -422,11 +416,8 @@ pub fn read_again(device: &Device) {
 }
 
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
-/// After hiding: the small pictures of what is hidden go. One that could not
-/// go is hidden all the same, and the next pass drops it.
-pub(crate) fn tidied(device: &Device, done: photos_many::What) {
-    if matches!(done, photos_many::What::Hide(_)) { hidden_now(device); }
-}
+/// What each part of Photos holds while the library is open.
+pub(crate) fn parts(device: &Device) -> Result<Arc<OfParts>, String> { opened(device).map(|o| o.parts) }
 
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
@@ -477,7 +468,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), glances: Arc::default(), looking: Arc::default(), alike: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), parts: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -694,7 +685,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { o.deep.clear(); o.looks.clear(); o.compared.clear(); }
+            if let Some(o) = open(&s) { o.deep.clear(); o.looks.clear(); o.compared.clear(); o.parts.hidden_closed(); }
             crate::photos_select::leave(self, None);
         }
         Ok(json!({ "ok": true }))
@@ -708,10 +699,9 @@ impl PhotosExt for Device {
         // it frees originals: only on what the others wrote, taken in lately
         if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
-        match p.weekly(&Store(self), commonty_app_device::device::now() as i64) {
+        match crate::photos_after::around(self, &p, || p.weekly(&Store(self), commonty_app_device::device::now() as i64)) {
             Ok(Some(f)) => {
                 eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals);
-                if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
             }
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
@@ -932,7 +922,7 @@ impl PhotosExt for Device {
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
         drop(lib);
-        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_memories::pass(self, &o.lib, &o.looking); crate::photos_similar::pass(self, &o.lib, &o.alike, || o.glances.quiet()); }
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.parts.of::<Glances>()); crate::photos_memories::pass(self, &o.lib, &o.looking); crate::photos_similar::pass(self, &o.lib, &o.parts.of::<crate::photos_similar::Looks>(), || o.parts.of::<Glances>().quiet()); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -949,9 +939,9 @@ impl PhotosExt for Device {
         if what.starts_with("compare") {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
-        if what == "similar" { return Ok(crate::photos_similar::groups(&opened(self)?.alike, &p.read())); }
+        if what == "similar" { return Ok(crate::photos_similar::groups(&parts(self)?.of::<crate::photos_similar::Looks>(), &p.read())); }
         if what == "refresh" {
-            p.refresh(&b)?;
+            crate::photos_after::refresh(self, &p)?;
             return Ok(json!({ "ok": true }));
         }
         let shown = self.hidden_open();
@@ -1160,9 +1150,7 @@ impl PhotosExt for Device {
         if what == "towns" { return Ok(photos_dates::towns(self, action["text"].as_str().unwrap_or_default())); }
         if what == "datesUndo" { return photos_dates::undo(self, &p, action["undo"].as_u64().ok_or("say what to undo")?); }
         if what == "emptyTrash" {
-            let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
-            if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
-            crate::photos_saved::alone(self);
+            let gone = crate::photos_after::around(self, &p, || p.purge(&b, commonty_app_device::device::now() as i64, true, shown))?;
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
@@ -1173,29 +1161,26 @@ impl PhotosExt for Device {
             let (done, did, with) = if what == "undo" {
                 let word = action["of"].as_str().ok_or("say what to take back")?;
                 let (back, ids) = photos_undo::take(self, word)?;
-                let did = photos_many::each(&p, &b, back, &ids, now);
+                let did = photos_many::each(self, &p, back, &ids, now);
                 if did.error.is_some() { photos_undo::left(self, word, back, ids.into_iter().filter(|i| !did.changed.contains(i)).collect()); }
                 (back, did, None)
             } else {
                 let ids = checked(&p.read(), action, shown)?;
                 let what = photos_many::What::of(action["what"].as_str().unwrap_or_default(), action["on"].as_bool().unwrap_or(true))?;
-                (what, photos_many::many(&p, &b, what, &ids, now, shown)?, action["with"].as_str())
+                (what, photos_many::many(self, &p, what, &ids, now, shown)?, action["with"].as_str())
             };
-            tidied(self, done);
             let undo = photos_undo::did(self, done.back(), &did.changed, with);
             return Ok(json!({ "changed": did.changed.iter().map(hex::encode).collect::<Vec<_>>(), "error": did.error, "undo": undo }));
+        }
+        if matches!(what, "hide" | "trash" | "restore") {
+            // one is many of one
+            let what = photos_many::What::of(what, action["on"].as_bool().unwrap_or(true))?;
+            let did = photos_many::many(self, &p, what, &[id(action)?], commonty_app_device::device::now() as i64, shown)?;
+            return did.error.map_or_else(|| Ok(json!({ "ok": true })), Err);
         }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
-            "hide" | "trash" | "restore" => {
-                let (i, on, now) = (id(action)?, action["on"].as_bool().unwrap_or(true), commonty_app_device::device::now() as i64);
-                lib.change_all(&b, &i, now, |l, i| match what { "hide" => l.hide(i, on), "trash" => l.trash(i, now), _ => l.restore(i) })?;
-                // in place first, so that a pass making glances meanwhile keeps none of it
-                drop(lib);
-                if what == "hide" { hidden_now(self); }
-                Ok(json!({ "ok": true }))
-            }
             "favourite" | "caption" => {
                 let i = id(action)?;
                 let on = action["on"].as_bool().unwrap_or(true);
@@ -1317,7 +1302,7 @@ impl PhotosExt for Device {
         // a view's photos in 16 colours each: refused for Hidden, never kept
         if kind == "gl" {
             let v = view(&json!({ "view": rest }))?;
-            return Ok((o.glances.view(&o.lib.read(), v)?, "application/octet-stream", false));
+            return Ok((o.parts.of::<Glances>().view(&o.lib.read(), v)?, "application/octet-stream", false));
         }
         if kind == "l" {
             // the editor's look of that number: never kept by the window
@@ -1327,7 +1312,7 @@ impl PhotosExt for Device {
             let file = n.parse().ok().and_then(|n| o.looks.file(&i, n)).ok_or("no such picture")?;
             return Ok((file.to_vec(), "image/bmp", false));
         }
-        o.glances.asked();
+        o.parts.of::<Glances>().asked();
         if kind == "d" {
             // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
             let mut at = rest.splitn(3, '/');

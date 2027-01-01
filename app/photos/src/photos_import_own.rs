@@ -159,7 +159,7 @@ fn one(device: &Device, o: &Own, ids: &BTreeMap<Id, Id>) -> Result<Ready, String
         };
         if p.read().made_from(&b, &id, &hash)? {
             // the person wants what they import
-            if trashed { p.write().change_all(&b, &id, now() as i64, |l, i| l.restore(i))?; }
+            if trashed { if let Some(e) = crate::photos_many::each(device, &p, crate::photos_many::What::Restore, &[id], now() as i64).error { return Err(e); } }
             return Ok(Ready::Here(id));
         }
         // another photo has its id here: that one is not touched

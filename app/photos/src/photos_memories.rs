@@ -67,6 +67,9 @@ pub fn tidy(lib: &Photos) -> Result<(), String> {
     if all.len() == had { Ok(()) } else { keep(lib, &all) }
 }
 
+/// What follows a change to photos.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> { tidy(&a.lib.read()) }
+
 /// Whether a pass is under way, of the open library: one at a time.
 #[derive(Default)]
 pub struct Looking(AtomicBool);

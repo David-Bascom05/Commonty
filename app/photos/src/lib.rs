@@ -44,6 +44,8 @@ pub mod map;
 mod e2e_no_wait;
 pub mod photos;
 pub mod photos_adding;
+mod photos_after;
+mod photos_parts;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
