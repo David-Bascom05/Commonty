@@ -44,7 +44,7 @@ impl Service {
             Service::Photos => "Photos",
             Service::Computers => "Computers",
             Service::Passwords => "Passwords",
-            Service::Recovery => "Recovery contact",
+            Service::Recovery => "Recovery",
         }
     }
 }
