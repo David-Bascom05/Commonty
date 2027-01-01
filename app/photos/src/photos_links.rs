@@ -23,6 +23,12 @@ type Id = [u8; 32];
 const TILE: &str = "tile";
 const SCREEN: &str = "screen";
 
+/// Others add to an album alone: there its owner is asked about each
+/// (photos_guests.rs).
+pub(crate) fn takes(from: &[String]) -> bool {
+    matches!(from, [one] if !one.starts_with("photo/"))
+}
+
 /// `from`: `album/<id>`, `shared/<album>`, or `photo/<id>` for each.
 pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Want>), String> {
     if let [one] = from {

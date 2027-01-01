@@ -25,7 +25,7 @@ const APP = `(() => {
     if (name === "links") {
       if (args.action.do === "on") return Promise.resolve({ on: true, any: false });
       if (args.action.do === "make") (window.__made ??= []).push(args.action);
-      return Promise.resolve({ made: "l1", links: [{ id: "l1", app: "photos", from: args.action.from ?? window.__made?.at(-1).from, title: "Trip", state: "sending", address: "https://links.example/#x", until: 0, size: 5, items: 1 }] });
+      return Promise.resolve({ made: "l1", links: [{ id: "l1", app: "photos", from: args.action.from ?? window.__made?.at(-1).from, title: "Trip", takes: !String((args.action.from ?? window.__made?.at(-1).from)[0]).startsWith("photo/"), state: "sending", address: "https://links.example/#x", until: 0, size: 5, items: 1 }] });
     }
     if (name !== "photos") return new Promise(() => {});
     const { do: what, month: m } = args.action;
@@ -178,7 +178,7 @@ for (const [width, height] of [[390, 844], [1000, 700]]) {
     const made = await p.run("window.__made");
     hold(made?.length === 1 && made[0].app === "photos" && made[0].from.length === 1 && made[0].from[0].startsWith(from), `${where}: ${JSON.stringify(made)}`);
     const said = await p.run("document.querySelector('.c-popup').innerText");
-    hold(said.includes(from.startsWith("photo") ? "Others may add files" : "Others may add photos"), `${where}: what others may do: ${said}`);
+    hold(said.includes("Others may add photos") === !from.startsWith("photo") && !said.includes("Others may add files"), `${where}: others may add to an album alone: ${said}`);
     const box = await p.run("(() => { const r = document.querySelector('.c-popup').getBoundingClientRect(); return [r.left, r.right, r.bottom, document.documentElement.scrollWidth]; })()");
     hold(box[0] >= 0 && box[1] <= width && box[2] <= height && box[3] <= width, `${where}: its options are in the window: ${box}`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `link-${screen}-${width}.png`), await p.shot()); }

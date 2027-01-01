@@ -36,7 +36,7 @@ fn guests(d: &Device, c: &Client) -> Result<Vec<Guest>, String> {
     }
     let all = c.list().into_iter().filter(|l| kind(&l.path).is_some());
     Ok(all.filter_map(|file| {
-        let (from, _) = links.iter().find(|(from, folder)| matches!(&from[..], [one] if !one.starts_with("photo/")) && file.path.starts_with(folder))?;
+        let (from, _) = links.iter().find(|(from, folder)| crate::photos_links::takes(from) && file.path.starts_with(folder))?;
         Some(Guest { from: from[0].clone(), file })
     }).collect())
 }

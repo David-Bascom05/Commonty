@@ -113,6 +113,9 @@ impl Service for Photos {
     fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
         Some(photos_links::linked(device, from))
     }
+    fn link_takes(&self, from: &[String]) -> bool {
+        photos_links::takes(from)
+    }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]
     }

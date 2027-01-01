@@ -155,6 +155,23 @@ fn only(b: &mut [u8], body: usize, end: usize, stay: &[&[u8; 4]]) -> Option<Vec<
     Some(out)
 }
 
+/// What a track is called, and what made its pictures: words anyone may choose.
+fn nameless(b: &mut [u8], kind: [u8; 4], from: usize, to: usize) -> Option<()> {
+    if &kind == b"hdlr" {
+        b[(from + 24).min(to)..to].fill(0);
+    } else if &kind == b"stsd" {
+        let mut at = from + 8;
+        while at + 8 <= to {
+            let end = at.checked_add(n(b, at, 4)? as usize).filter(|end| *end >= at + 8 && *end <= to)?;
+            if end - at >= 86 {
+                b[at + 50..at + 82].fill(0);
+            }
+            at = end;
+        }
+    }
+    Some(())
+}
+
 #[derive(Default)]
 struct Track {
     id: u64,
@@ -259,6 +276,7 @@ fn index(b: &mut [u8], body: usize) -> Option<Vec<Track>> {
             continue;
         }
         let t = track(&b[from..to])?;
+        let pictures = find(&b[from..to], &[b"mdia", b"hdlr"])?.get(8..12)? != b"soun";
         if !t.shown {
             let head = if n(b, from - 16, 4) == Some(1) && &b[from - 12..from - 8] == b"trak" { 16 } else { 8 };
             free(b, from - head, from, to);
@@ -271,12 +289,18 @@ fn index(b: &mut [u8], body: usize) -> Option<Vec<Track>> {
                 continue;
             }
             for (kind, from, to) in only(b, from, to, &[b"mdhd", b"hdlr", b"minf", b"elng"])? {
+                nameless(b, kind, from, to)?;
                 if &kind != b"minf" {
                     continue;
                 }
                 for (kind, from, to) in only(b, from, to, &[b"vmhd", b"smhd", b"hdlr", b"dinf", b"stbl"])? {
+                    nameless(b, kind, from, to)?;
                     if &kind == b"stbl" {
-                        only(b, from, to, &[b"stsd", b"stts", b"ctts", b"cslg", b"stsc", b"stsz", b"stz2", b"stco", b"co64", b"stss", b"stps", b"sgpd", b"sbgp", b"sdtp"])?;
+                        let stays = only(b, from, to, &[b"stsd", b"stts", b"ctts", b"cslg", b"stsc", b"stsz", b"stz2", b"stco", b"co64", b"stss", b"stps", b"sgpd", b"sbgp", b"sdtp"])?;
+                        // sound's has other facts in that place
+                        for (kind, from, to) in stays.into_iter().filter(|_| pictures) {
+                            nameless(b, kind, from, to)?;
+                        }
                     }
                 }
             }
@@ -416,6 +440,30 @@ fn element(r: &Ahead<'_>, at: u64) -> Result<(u64, Option<u64>, u64), String> {
     Ok((n(&h, 0, a).ok_or(ODD)?, (len != most).then_some(len), (a + b) as u64))
 }
 
+/// What a player needs of the film's own facts: how time is counted, how long
+/// it is, and the day. Not its title, nor what made it.
+const FACTS: [u64; 3] = [0x2a_d7b1, 0x4489, 0x4461];
+/// And of a track: everything but its name and what is not known here.
+const TRACK: [u64; 20] = [
+    0xd7, 0x73c5, 0x83, 0xb9, 0x88, 0x55aa, 0x9c, 0x23_e383, 0x23_4e7a, 0x55ee, 0x6de7, 0x6df8, 0x22_b59c, 0x22_b59d, 0x86, 0x63a2, 0x56aa, 0x56bb, 0xe0, 0xe1,
+];
+
+/// An element of nothing, as long as the one that was there.
+fn void(all: u64) -> Vec<u8> {
+    if all - 2 < 127 { vec![0xec, 0x80 | (all - 2) as u8] } else { [&[0xec, 1][..], &(all - 9).to_be_bytes()[1..]].concat() }
+}
+
+/// The elements from `at` to `end`: those of `kept` stay, nothing of the others.
+fn elements(r: &Ahead<'_>, cut: &mut Cut, mut at: u64, end: u64, kept: &[u64]) -> Result<(), String> {
+    while at < end {
+        let (name, len, head) = element(r, at)?;
+        let to = len.and_then(|len| (at + head).checked_add(len)).filter(|to| *to <= end).ok_or(ODD)?;
+        if kept.contains(&name) { cut.keep.push(at..to) } else { cut.other.push((at, void(to - at))) }
+        at = to;
+    }
+    Ok(())
+}
+
 fn matroska(r: &Ahead<'_>) -> Result<Cut, String> {
     let mut cut = Cut::default();
     let (mut at, mut seen, mut tracks) = (0, 0, 0);
@@ -434,8 +482,13 @@ fn matroska(r: &Ahead<'_>) -> Result<Cut, String> {
         let end = len.and_then(|len| (at + head).checked_add(len)).filter(|end| *end <= r.total).ok_or(ODD)?;
         match name {
             // pictures and sound, in groups or loose; where each is; what made it
-            0x1a45_dfa3 | 0x1f43_b675 | 0x1c53_bb6b | 0x114d_9b74 | 0x1549_a966 | 0xe7 | 0xa3 | 0xa0 | 0xa7 | 0xab => cut.keep.push(at..end),
+            0x1a45_dfa3 | 0x1f43_b675 | 0x1c53_bb6b | 0x114d_9b74 | 0xe7 | 0xa3 | 0xa0 | 0xa7 | 0xab => cut.keep.push(at..end),
+            0x1549_a966 => {
+                cut.keep.push(at..at + head);
+                elements(r, &mut cut, at + head, end, &FACTS)?;
+            }
             0x1654_ae6b => {
+                cut.keep.push(at..at + head);
                 let mut track = at + head;
                 while track < end {
                     let (name, len, head) = element(r, track)?;
@@ -450,14 +503,18 @@ fn matroska(r: &Ahead<'_>) -> Result<Cut, String> {
                         tracks += usize::from(name == 0x83);
                         inner += head + len.ok_or(ODD)?;
                     }
+                    if name == 0xae {
+                        cut.keep.push(track..track + head);
+                        elements(r, &mut cut, track + head, to, &TRACK)?;
+                    } else {
+                        cut.other.push((track, void(to - track)));
+                    }
                     track = to;
                 }
-                cut.keep.push(at..end);
             }
             // tags, files beside it, chapters
             _ => {
-                let all = end - at;
-                cut.other.push((at, if all - 2 < 127 { vec![0xec, 0x80 | (all - 2) as u8] } else { [&[0xec, 1][..], &(all - 9).to_be_bytes()[1..]].concat() }));
+                cut.other.push((at, void(end - at)));
             }
         }
         at = end;

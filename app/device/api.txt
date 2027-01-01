@@ -688,6 +688,7 @@ crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String>
 crate::hooks: pub fn link_asks(device: &Device, name: &str, from: &[String]) -> Result<bool, String>
 crate::hooks: pub fn link_leaves(device: &Device, name: &str, from: &[String]) -> Option<String>
+crate::hooks: pub fn link_takes(name: &str, from: &[String]) -> bool
 crate::hooks: pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String>
 crate::hooks: pub fn links_open_so_often(name: &str) -> bool
 crate::hooks: pub fn on_unclean(f: Unclean)
@@ -722,6 +723,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &S
 crate::hooks: pub trait Service: Sync + Send :: fn kept_files(&self, _device: &Device, _id: &str) -> Result<Option<Vec<String>>, String>
 crate::hooks: pub trait Service: Sync + Send :: fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String>
 crate::hooks: pub trait Service: Sync + Send :: fn link_leaves(&self, _device: &Device, _from: &[String]) -> Option<String>
+crate::hooks: pub trait Service: Sync + Send :: fn link_takes(&self, _from: &[String]) -> bool
 crate::hooks: pub trait Service: Sync + Send :: fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn links_open_so_often(&self) -> bool
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)

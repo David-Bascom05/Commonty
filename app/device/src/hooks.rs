@@ -93,6 +93,10 @@ pub trait Service: Sync + Send {
     fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String> {
         Ok(false)
     }
+    /// Whether whoever opens a link to `from` may be let add files to it
+    fn link_takes(&self, _from: &[String]) -> bool {
+        true
+    }
     /// What of `from` a link leaves out, said to the person whose link it is and
     /// to nobody who opens it. None: nothing
     fn link_leaves(&self, _device: &Device, _from: &[String]) -> Option<String> {
@@ -493,6 +497,11 @@ pub fn links_open_so_often(name: &str) -> bool {
 /// What a link of the app `name` to `from` leaves out, for its owner alone
 pub fn link_leaves(device: &Device, name: &str, from: &[String]) -> Option<String> {
     services().into_iter().find(|(n, _)| *n == name).and_then(|(_, s)| s.link_leaves(device, from))
+}
+
+/// Whether others may be let add through a link of the app `name` to `from`
+pub fn link_takes(name: &str, from: &[String]) -> bool {
+    services().into_iter().find(|(n, _)| *n == name).is_none_or(|(_, s)| s.link_takes(from))
 }
 
 /// Whether the app `name` wants the device PIN for a link to `from`

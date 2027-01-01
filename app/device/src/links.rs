@@ -454,7 +454,7 @@ impl Device {
                 if r.edition > 0 && *until != r.until {
                     return Err("Its last day is changed where it was made".into());
                 }
-                if *adds && (r.opens > 0 || r.edition > 0) {
+                if *adds && (r.opens > 0 || r.edition > 0 || !crate::hooks::link_takes(&r.app, &r.from)) {
                     return Err("Nothing is added through this link".into());
                 }
                 if *adds && !r.adds {
@@ -732,7 +732,7 @@ impl Device {
                 _ => "sending",
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": files, "size": size,
-                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "own": r.edition > 0, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
+                "address": r.address, "made": r.made, "until": r.until, "password": r.password, "times": r.opens, "own": r.edition > 0, "adds": r.adds, "takes": r.adds || crate::hooks::link_takes(&r.app, &r.from), "added": self.link_added(&s, &seen, &id)?, "state": state,
                 "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready"),
                 "leaves": crate::hooks::link_leaves(self, &r.app, &r.from) }));
         }

@@ -440,18 +440,20 @@ function one(among, n) {
   };
   (async () => {
     if ((kind === "video" || kind === "audio") && type) {
+      // a film or someone's video has pictures: without them here, that is said (HEVC)
+      const watched = kind === "video" && (list.photos || list.films.includes(item) || Boolean(item.parts.tile));
       const e = el(kind, { controls: true, autoplay: false, playsInline: true, preload: "metadata" });
       if (await plays()) {
         if (signal.aborted) return;
         token = crypto.randomUUID();
         playing.set(token, { part, type, signal });
         put(e);
-        if (list.films.includes(item) || item.parts.tile) await film(e);
+        if (watched) await film(e);
         if (!signal.aborted) e.src = `/_/play/${token}`;
       } else if (part.size <= MOST_SHOWN) {
         url = await blob(part, type, signal, told);
         put(e, url);
-        if (list.films.includes(item) || item.parts.tile) film(e);
+        if (watched) film(e);
       } else none();
     } else if (kind === "picture" && item.parts.screen) {
       // made to be looked at, and shown where the browser has no HEIC

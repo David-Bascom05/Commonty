@@ -40,8 +40,7 @@ seen in the picture.
 3. Pick the ones you want and press **Add**, or press **Delete**.
 
 Nobody else sees a photo before you add it. Deleted ones are in the trash in
-Files. This is for albums: what people add through a link to one photo goes to
-Files, under Added by link.
+Files. This is for albums: a link to one photo cannot be added to.
 
 ## End a link
 

@@ -652,6 +652,62 @@ async function photos() {
   await p.close();
 }
 
+// ---- films as a link gives them, their place taken out (film.rs): each is
+// played beside the film it was made of, and shows and sounds the same. What
+// this browser has no decoder for is said, and saved all the same
+
+async function cleaned() {
+  const dir = process.env.FILMS ?? join(core, "../photos/core/tests/films");
+  // what a browser makes of a film: its size, its length, a picture of its middle, and whether it is heard
+  const SEEN = `(async () => {
+    const v = document.querySelector(".lk-stage video");
+    v.muted = true;
+    v.currentTime = 1.5;
+    await new Promise((done) => v.addEventListener("seeked", done, { once: true }));
+    const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+    const x = c.getContext("2d"); x.drawImage(v, 0, 0);
+    const px = x.getImageData(0, 0, c.width, c.height).data, hash = await crypto.subtle.digest("SHA-256", px);
+    await v.play();
+    for (let i = 0; i < 100 && v.currentTime < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    const on = v.currentTime >= 2, sound = v.webkitAudioDecodedByteCount > 0;
+    v.pause();
+    return JSON.stringify({ w: v.videoWidth, h: v.videoHeight, length: Math.round(v.duration * 10), on, sound, error: v.error?.message ?? null, shades: new Set(px).size > 50, picture: Array.from(new Uint8Array(hash)).join() });
+  })()`;
+  for (const [name, [w, h]] of [["plain.mp4", [160, 90]], ["turned.mov", [90, 160]], ["pieces.mp4", [160, 90]], ["vp9.mp4", [160, 90]], ["vp9.webm", [160, 90]]]) {
+    const saw = [];
+    for (const from of [name, `${name}.cut`]) {
+      const one = await link({ title: name, kind: "photos", items: [[name, await readFile(join(dir, from)), { w, h, length: 3000 }, {}]] });
+      links.set(one.id, one);
+      const p = await open(one.hash, { width: 390, height: 780 });
+      await p.until("document.querySelector('.lk-stage video')?.readyState >= 2", `${from} can be played`);
+      saw.push(JSON.parse(await p.run(SEEN)));
+      if (from !== name) {
+        const box = JSON.parse(await p.run("JSON.stringify(document.querySelector('.lk-stage video').getBoundingClientRect())"));
+        check(`${name} is in the window`, box.left >= 0 && box.right <= 390 && box.bottom <= 780, box);
+        await shot(p, `cleaned-${name}`);
+      }
+      await p.close();
+    }
+    const [was, cut] = saw;
+    check(`${name}, cleaned, is played with its picture and its sound`, cut.on && cut.sound && cut.shades && !cut.error && cut.w === w && cut.h === h, cut);
+    check(`${name}, cleaned, is what it was`, JSON.stringify(was) === JSON.stringify(cut), saw);
+  }
+  const hevc = await readFile(join(dir, "hevc.mov.cut")), one = await link({ title: "hevc.mov", kind: "photos", items: [["hevc.mov", hevc, { w: 160, h: 90, length: 3000 }, {}]] });
+  links.set(one.id, one);
+  const p = await open(one.hash, { width: 390, height: 780 });
+  if (await p.run(`document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')`)) {
+    await p.until("document.querySelector('.lk-stage video')?.readyState >= 2", "HEVC, where the browser has it");
+    const saw = JSON.parse(await p.run(SEEN));
+    check("HEVC, cleaned, is played", saw.on && saw.sound && saw.shades && saw.w === 160, saw);
+  } else {
+    await p.until("document.querySelector('.lk-none')?.textContent.includes(\"This browser can't play it\") || document.querySelector('.lk-none')?.textContent.includes(\"This browser can't show it\")", "that there is no HEVC here");
+    await press(p, "document.querySelector('.lk-none c-button')");
+    await p.until("saved.length === 1", "it is saved all the same");
+    check("HEVC is saved whole", await bytesOf(p) === await sha(hevc));
+  }
+  await p.close();
+}
+
 // ---- an album of 1,000 photos on a phone with a poor line: what is seen is
 // what is fetched, the last is as near as the first, and all of it is saved
 
@@ -812,7 +868,7 @@ async function phone() {
   await m.close();
 }
 
-for (const f of [vectors, soon, phone, outside, adds, photos, thousand, movies, music, written, once, sent, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, soon, phone, outside, adds, photos, cleaned, thousand, movies, music, written, once, sent, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

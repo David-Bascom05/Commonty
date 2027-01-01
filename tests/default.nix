@@ -1240,7 +1240,7 @@ in
     cp ${./window/corner.mjs} window/corner.mjs
     cp ${../core/links/boxes/src/serving.rs} core/boxes/src/serving.rs
     cp ${../core/links/tests/vectors.json} core/tests/vectors.json
-    export KIT=${../app/web/kit/kit.css}
+    export KIT=${../app/web/kit/kit.css} FILMS=${../core/photos/core/tests/films}
     node links/page.mjs ${pkgs.callPackage ../app/links-site.nix { }} "$PWD/core" "$chromium" ffmpeg > log
     cat log
     mv log $out

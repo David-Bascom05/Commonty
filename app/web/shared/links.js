@@ -46,7 +46,7 @@ const came = (l) => (l.added?.count ? `${files(l.added.count)} added` : null);
 const broken = (l) => (l.added?.broken ? `${files(l.added.broken)} did not arrive whole` : null);
 const addsSaid = (l) => [howAdded(l), l.added?.broken ? `${broken(l)} and ${l.added.broken === 1 ? "was" : "were"} left out.` : null].filter(Boolean).join(" ");
 // an album asks about each (screens/photos/guests.js)
-const album = (l) => l.app === "photos" && l.from?.length === 1 && !l.from[0].startsWith("photo/");
+const album = (l) => l.app === "photos";
 const howAdded = (l) => {
   const a = l.added;
   if (a?.failed) return `Something was added and is not here yet: ${a.failed}.`;
@@ -90,7 +90,7 @@ export function options(link, changed) {
   open.hidden = !l.added?.count || !go;
   const adds = switched(album(l) ? "Others may add photos" : "Others may add files", Boolean(l.adds), el("div", { className: "lk-adds" }, into, open));
 
-  adds.row.hidden = Boolean(l.times || l.own);
+  adds.row.hidden = Boolean(l.times || l.own || l.takes === false);
   // one its app looks after goes on the day chosen there
   ends.row.hidden = Boolean(l.own);
 

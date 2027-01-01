@@ -144,6 +144,10 @@ fn an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where() {
     // some photos of the library, and one alone
     let two = ask(d, json!({ "do": "make", "app": "photos", "from": [format!("photo/{}", id(0)), format!("photo/{}", id(5))] }))["made"].as_str().unwrap().to_string();
     assert_eq!((ready(d, &two)["title"].as_str(), ready(d, &two)["files"].as_u64()), (Some("2 photos"), Some(2)));
+    // others add to an album alone; the switch is not there for photos
+    let of_photos = link(d, &two).unwrap();
+    assert_eq!((&of_photos["takes"], &link(d, &link_id).unwrap()["takes"]), (&json!(false), &json!(true)));
+    assert!(d.links(&serde_json::from_value(json!({ "do": "set", "id": two, "until": 0, "password": null, "adds": true })).unwrap()).is_err());
     let hidden = d.links(&serde_json::from_value(json!({ "do": "make", "app": "photos", "from": [format!("photo/{}", id(3))] })).unwrap());
     assert!(hidden.is_err(), "a hidden photo is in no link");
     d.lock(Why::Asked);

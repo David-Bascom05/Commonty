@@ -204,7 +204,8 @@ What waits whole is never dropped for its age.
 - **Of a film only its pictures, its sound and the day it was made are given**
   (`core/photos/core/src/film.rs`); the rest of the file is zeroes. So the track
   of places a camera writes along is gone, whoever made the camera, and so are
-  places loose in the file, tags, XMP, subtitles and the camera's name. It works for
+  places loose in the file, tags, titles, the names of its tracks, XMP, subtitles
+  and the camera's name. It works for
   MP4, MOV, 3GP, WebM, MKV and AVI. Another kind, or one with subtitles among its
   pictures (MKV, AVI), is not given, and the list of links says why. A moving
   picture in a photo is treated the same.
@@ -221,7 +222,8 @@ What waits whole is never dropped for its age.
   into the library and the album, and its file to the trash of Files. Deleted, it
   goes there too. The limits are those of Adding.
 - Only a photo or a film that Photos can keep is asked about; anything else is
-  only in Files, and so is what is added through a link to a single photo. The
+  only in Files. Others add to an album alone: a link to photos picked by
+  themselves has no such switch. The
   folder is the link's own: one that holds something already is passed over, so
   the album asks about nothing that came another way.
 - The pictures to choose by are made on the device, and the window gets those,
@@ -248,6 +250,7 @@ What waits whole is never dropped for its age.
 | A member shows others' photos to strangers without the right to, or after losing it; a link says where another member was, or who they are | `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | What a stranger adds is in the library, the album or the link unasked; the album acts on a file that did not come through its link; what waits is forgotten when the link ends | `what_others_add_to_an_album_waits_for_its_owner` (`app/photos/src/e2e_links.rs`); `tests/web/albums.test.mjs` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
+| A film is harmed by what is taken out, or a browser that cannot play it shows a black picture and says nothing | `cleaned` in `tests/links/page.mjs`, on the films that `what_the_links_page_is_tested_with_is_what_a_link_gives` holds to the code |
 | A film has the track a camera wrote along with it, or a place loose in the file | `the_track_a_camera_writes_goes_whoever_made_the_camera` and the others in `film.rs` |
 
 ## Music
