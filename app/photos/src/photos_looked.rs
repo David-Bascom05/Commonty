@@ -1,5 +1,5 @@
 //! What is new in the shared albums since the person last looked
-//! (docs/design/photos.md, What is new; the record is
+//! (docs/design/photos-shared-albums.md, What is new; the record is
 //! commonty_photos_store::looked). One door: what is new (`fresh`), and that
 //! it was looked at (`looked`).
 use crate::photos_talk::{change, load, named};

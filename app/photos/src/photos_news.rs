@@ -1,4 +1,4 @@
-//! News of shared albums on this device (docs/design/photos.md, News; the
+//! News of shared albums on this device (docs/design/photos-shared-albums.md, News; the
 //! core is commonty_photos_store::news): what others added or wrote, gathered
 //! and said through the app's own notices (app/device/src/notes.rs).
 use crate::photos_talk::load;
