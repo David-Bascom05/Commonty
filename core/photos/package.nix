@@ -6,6 +6,13 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
+  models = import ./models.nix { inherit (pkgs) fetchurl linkFarm; };
+  tested =
+    name: m:
+    if name == "commonty-photos-portrait" then
+      (rust.tested m).test.overrideAttrs { COMMONTY_TEST_PORTRAIT_MODELS = models; }
+    else
+      (rust.tested m).test;
   members =
     lib.getAttrs [
       "commonty-photos-core"
@@ -14,6 +21,8 @@ let
       "commonty-photos-render"
       "commonty-photos-store"
       "commonty-photos-import"
+      "commonty-photos-portrait"
+      "commonty-photos-testing"
     ]
       (rust.workspace { }).workspaceMembers;
 in
@@ -21,7 +30,7 @@ if runTests then
   pkgs.linkFarm "commonty-photos-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      path = tested name m;
     }) members
   )
 else

@@ -3111,6 +3111,7 @@ dependencies = [
 name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-storage-media",
  "hex",
@@ -3144,6 +3145,18 @@ dependencies = [
  "commonty-monty-api",
  "commonty-photos-core",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-photos-portrait"
+version = "0.1.0"
+dependencies = [
+ "commonty-photos-core",
+ "commonty-photos-testing",
+ "image",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]
@@ -3186,6 +3199,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-photos-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-photos-core",
+ "image",
 ]
 
 [[package]]
