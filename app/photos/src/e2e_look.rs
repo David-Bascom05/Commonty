@@ -168,6 +168,31 @@ fn photos_a_hidden_or_deleted_photo_is_found_by_nothing_and_its_numbers_go() {
     until("looked at again", || search(&d, "red", vec![]).n == Some(2));
 }
 
+/// A program lists by looks too, of what it may see alone
+#[test]
+fn photos_a_program_finds_by_looks_only_in_the_albums_it_was_given() {
+    use crate::photos_agent::PhotosAgentExt;
+    use commonty_agent::proto::{Grant, Request};
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of = add(&d, &[("a", RED), ("b", GREEN), ("c", RED)]);
+    let album = "a".repeat(32);
+    ask(&d, json!({ "do": "albumNew", "album": album, "name": "One" }));
+    ask(&d, json!({ "do": "albumAdd", "album": album, "ids": of[..2] }));
+    looking(&d);
+    all_seen(&d, 3);
+    let say = |grant: &Grant, req: Value| match d.photos_agent(serde_json::from_value::<Request>(req).unwrap(), "p", grant, None, &mut |_| Ok(true)).unwrap() { commonty_agent::server::Reply::Json(v) => v, _ => panic!() };
+    let red = json!({ "do": "photos.list", "looks_like": "red" });
+    let n = |v: &Value| v["photos"].as_array().unwrap().len();
+    assert_eq!(n(&say(&Grant::read_only(), red.clone())), 2);
+    let some = Grant { write: false, albums: Some(vec![album]), people: false };
+    let one = say(&some, red.clone());
+    assert!(n(&one) == 1 && one["photos"][0]["id"] == of[0], "{one}");
+    assert_eq!(say(&some, json!({ "do": "find", "app": "photos", "words": "red" }))["n"], 1);
+    ask(&d, json!({ "do": "hide", "id": of[0], "on": true }));
+    assert_eq!(n(&say(&some, red)), 0);
+}
+
 /// Cropped or coloured anew, it is another picture
 #[test]
 fn photos_an_edited_photo_is_found_by_what_it_shows_now() {
@@ -195,7 +220,11 @@ fn photos_a_lock_ends_the_look_and_the_switch_takes_all_of_it() {
     all_seen(&d, 2);
     let s = d.this_sitting().unwrap();
     assert!(!photos_look::like(&s, "red").is_empty());
+    // whoever still holds it holds nothing after the lock
+    let here = crate::photos::parts(&d).unwrap().of::<photos_look::Here>();
+    assert!(here.index().is_some());
     d.lock(Why::Asked);
+    assert!(here.index().is_none());
     assert!(photos_look::like(&s, "red").is_empty() && looks::words(&s, "red").is_err());
     d.unlock(Some(PIN)).unwrap();
     photos_look::watch(&d);

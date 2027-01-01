@@ -247,12 +247,18 @@ impl PhotosAgentExt for Device {
         let now = commonty_app_device::device::now() as i64;
         let adding = matches!(req, Request::PhotosAlbumAdd { .. });
         match req {
-            Request::PhotosList { view: v, album, from, to, text, kind, person, limit, after } => {
+            Request::PhotosList { view: v, album, from, to, text, kind, person, looks_like, limit, after } => {
+                let like = looks_like.map(|l| crate::photos_look::like(&s, &l));
                 // (worked out before the library is held)
                 let theirs = person.map(|who| { people_ok(grant)?; crate::photos_people::photos_of(self, &who) }).transpose()?;
                 let lib = p.read();
                 let mut all = pick(&lib, grant, v.as_deref() == Some("favourites"), album.as_deref(), from, to, text.as_deref(), kind.as_deref())?;
                 all.retain(|i| theirs.as_ref().is_none_or(|t| t.contains(&hex::encode(i.id))));
+                if let Some(l) = like {
+                    let place: std::collections::HashMap<Key, usize> = l.iter().enumerate().map(|(n, (i, _))| (*i, n)).collect();
+                    all.retain(|i| place.contains_key(&i.id));
+                    all.sort_by_key(|i| place[&i.id]);
+                }
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
                     None => 0,

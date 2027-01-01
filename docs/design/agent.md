@@ -85,7 +85,7 @@ files.delete  { name }                       asks every time
 mail.list     { unread?, sent?, spam?, label?, text?, limit? }
 mail.read     { id }
 mail.send     { to, subject, body }          asks every time
-photos.list   { view?, album?, from?, to?, text?, kind?, limit?, after? }
+photos.list   { view?, album?, from?, to?, text?, kind?, person?, looks_like?, limit?, after? }
 photos.get    { id, what }                   the photo's bytes (original, edited, screen, grid)
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
