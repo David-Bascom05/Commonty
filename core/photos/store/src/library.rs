@@ -331,6 +331,8 @@ const MOST_HEADS: usize = 32 << 20;
 const PACK_HEAD: u64 = 64 << 10;
 // what of a big file is looked at to tell what it is
 const BIG_HEAD: u64 = 64 << 10;
+// the largest TIFF drawn: one is held whole for it
+const MOST_TIFF: u64 = 512 << 20;
 
 // a video's opening seconds, on this device only: where its playable file
 // starts in the kept form (8 bytes), then its first bytes
@@ -508,6 +510,12 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
         let d = raw::details(&head, preview.as_deref());
         let r = preview.and_then(|p| commonty_photos_render::picture(&p, d.orientation.unwrap_or(1)).ok());
         (r, d)
+    } else if kind == Kind::Tiff && len <= MOST_TIFF {
+        // a TIFF is large as a rule (16 bits a colour, hardly packed), so one
+        // is read whole for its pictures
+        let mut all = Vec::new();
+        open().map_err(io)?.take(len).read_to_end(&mut all).map_err(io)?;
+        (commonty_photos_render::make(&all).ok(), exif::read(&all))
     } else {
         (None, exif::read(&first))
     };

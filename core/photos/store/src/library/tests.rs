@@ -481,6 +481,20 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
 }
 
+#[test]
+fn a_big_tiff_has_its_pictures() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let v = include_bytes!("../../../types/tests/files/lzw.tif").to_vec();
+    let open = || Ok(Box::new(std::io::Cursor::new(v.clone())) as Box<dyn ReadSeek>);
+    let Added::Entry { id, .. } = p.add_big(&b, &open, up("scan.tif", Vec::new(), T), T).unwrap() else { panic!() };
+    let item = p.library().get(&id).unwrap();
+    // its orientation tag turns it
+    assert_eq!((item.kind.as_str(), item.width, item.height), ("tiff", 32, 48));
+    assert!(p.has_tile(&id));
+}
+
 // A video too large to hold is kept streamable from its file read in
 // parts, as one held whole is, and plays; a file that changes between its
 // two reads is refused, with nothing stored

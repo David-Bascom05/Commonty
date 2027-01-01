@@ -32,15 +32,17 @@ pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, Str
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("a file that cannot be read".into()))
 }
 
-/// A photo's file opened, or why this device cannot: JPEG, PNG, WebP, a GIF's
-/// first picture, and a camera's raw file developed. See-through parts are
-/// laid on white.
+/// A photo's file opened, or why this device cannot: JPEG, PNG, WebP, the
+/// first picture of a GIF or a TIFF, JPEG XL, and a camera's raw file
+/// developed. See-through parts are laid on white.
 pub fn open(file: &[u8]) -> Result<Photo, String> {
     let format = match kept::sniff(file) {
         Kind::Jpeg => ImageFormat::Jpeg,
         Kind::Png => ImageFormat::Png,
         Kind::Webp => ImageFormat::WebP,
         Kind::Gif => ImageFormat::Gif,
+        Kind::Tiff => return guarded(|| crate::tiff::decoded(file)),
+        Kind::Jxl => return guarded(|| crate::jxl::decoded(file)),
         k if raw::is_raw(k) => return crate::raw::developed(file, k),
         _ => return Err("not a picture this device draws".into()),
     };

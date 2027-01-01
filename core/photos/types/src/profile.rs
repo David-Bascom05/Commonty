@@ -269,6 +269,13 @@ pub(crate) fn lit(m: &[[f32; 3]; 3], hlg: bool, v: [f32; 3]) -> [f32; 3] {
     v.map(|c| c * y.powf(0.2) * 1000.0 / 203.0)
 }
 
+pub(crate) const ONE: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+// `b` and then `a`, and the way back of `m`
+pub(crate) fn after(a: &[[f32; 3]; 3], b: &[[f32; 3]; 3]) -> [[f32; 3]; 3] { single(times(&double(a), &double(b))) }
+pub(crate) fn back(m: &[[f32; 3]; 3]) -> [[f32; 3]; 3] { single(inverse(&double(m))) }
+fn double(m: &[[f32; 3]; 3]) -> Matrix { m.map(|r| r.map(f64::from)) }
+
 #[inline]
 pub(crate) fn apply(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] { m.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) }
 

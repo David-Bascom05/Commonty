@@ -10,12 +10,14 @@
 //! Libraries read and write the formats and parse profiles. They are behind
 //! `Photo` and `write`: no type of theirs is in what this crate offers. A file
 //! is hostile: see `open`.
+mod jxl;
 mod open;
 mod profile;
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod raw;
+mod tiff;
 mod write;
 
 pub use open::{open, open_or_inside, Photo};
