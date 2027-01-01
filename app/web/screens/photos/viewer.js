@@ -12,7 +12,7 @@ import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { chooseAlbum } from "./pick.js";
 import { share, shares } from "./share.js";
-import { day, full } from "./said.js";
+import { brief, day, full } from "./said.js";
 import { addFact, addViewAct, drawAgain, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
 import { onPhone } from "./phone.js";
@@ -114,6 +114,7 @@ const albumPhotos = async (album) => noted((await invoke("photos", { action: { d
 export const photo = {
   frame: "app",
   service: "Photos",
+  whole: true,
   render(p) {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
@@ -180,15 +181,12 @@ export const photo = {
     // kept on this device, by its own id: what it is said to be there has
     // nothing of the photo but its day
     const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${day(line.now)}` }];
-    const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
-    const drawKept = () => {
-      if (!line.now?.taken) return;
+    const keep = () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); };
+    const keeper = () => {
       const { state, pct } = here.stateOf(keeps());
-      keeper.classList.toggle("here", state === "kept");
-      keeper.ariaLabel = keeper.title = { "": "Keep on this device", kept: "On this device. Stop keeping it" }[state] ?? `Coming to this device, ${Math.floor(pct)}%. Stop keeping it`;
+      return { label: { "": "Keep on this device", kept: "On this device" }[state] ?? `Coming to this device, ${Math.floor(pct)} %`, icon: onPhone() ? "phone" : "laptop", many: true, checked: Boolean(state), onpick: keep };
     };
-    const unkept = here.watch(drawKept);
-    here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
+    here.read().catch(() => {}); // the menu alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const trashed = view === "trash" || view === "hiddenTrash", hidden = hiddenView(view);
     const edit = () => line.now.collage ? go("photoCollage", { id: line.now.collage, hidden: hiddenView(view), back: { name: "photos", params: { view } } }) : go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
@@ -197,15 +195,16 @@ export const photo = {
     const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
-    const narrow = innerWidth <= 720; // no room for them all: Download and Hide are under More
+    const narrow = innerWidth <= 720; // no room for what others add: it is under More
     const own = narrow ? [] : adds.filter((a) => a.bar), rest = adds.filter((a) => !own.includes(a));
     const sends = !p.readOnly && !hidden && !trashed && shares({ ids: [p.id], entries: [first] }) ? () => share({ ids: [line.now.id], entries: [line.now] }) : null;
     const hides = () => away("hide", !hidden);
-    const less = narrow && !p.readOnly ? [{ label: "Download", icon: "download", onpick: () => save(more) }, { label: hidden ? "Unhide" : "Hide", icon: "lock", onpick: hides }] : [];
+    const less = () => [{ label: "Download", icon: "download", onpick: () => save(more) },
+      ...(hidden || trashed ? [] : [keeper()]), { label: hidden ? "Unhide" : "Hide", icon: "lock", onpick: hides }];
     const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key })]);
     const more = act("More", "more", () => {
       const now = one();
-      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, [...less, ...rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) }))], { label: "More" }), fail);
+      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, [...rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) })), ...less()], { label: "More" }), fail);
     });
     const drawAdded = () => {
       const now = one();
@@ -215,23 +214,21 @@ export const photo = {
         b.replaceChildren(icon(said(a.icon, [now.entry]), 20));
         if (a.on) b.ariaPressed = String(Boolean(a.on(now)));
       }
-      more.hidden = !less.length && !rest.some((a) => a.has(now));
     };
+    // when it was taken, and where once its details are read
+    const on = el("b"), at = el("small"), when = el("div", { className: "ph-when" }, on, at);
+    const drawWhen = (e) => { const t = brief(e); if (on.textContent === t && on.dataset.id === e.id) return; on.textContent = t; on.dataset.id = e.id; at.textContent = ""; };
     const eye = viewer({
       close,
+      title: when,
       // looked at from another app: nothing here changes it
-      actions: p.readOnly ? [act("Back", "back", close, { key: "Esc" }), el("span", { className: "grow" }), "details"] : [
-        act("Back", "back", close, { key: "Esc" }),
-        el("span", { className: "grow" }),
+      actions: p.readOnly ? ["details"] : [
         ...(sends ? [act("Share", "invite", sends, { key: "s" })] : []),
-        "details",
         heart,
         act("Edit", "pen", edit, { key: "e" }),
-        ...(hidden || trashed ? [] : [keeper]),
-        ...(narrow ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
+        "details",
         ...added.map(([, b]) => b),
-        ...(narrow ? [] : [act(hidden ? "Unhide" : "Hide", "lock", hides)]),
-        trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
+        trashed ? act("Restore", "undo", out, { words: true }) : act("Move to Trash", "trash", out, { key: "Delete" }),
         more,
       ],
       // what is in Trash has nowhere further to go by a key
@@ -247,7 +244,7 @@ export const photo = {
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); unkept(); eye.leave(); leftHidden(); };
+    photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -262,7 +259,7 @@ export const photo = {
       const e = line.now;
       ends();
       line.more().catch(fail);
-      drawKept();
+      drawWhen(e);
       drawHeart();
      
       drawAdded();
@@ -285,6 +282,8 @@ export const photo = {
       let d;
       try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
       if (line.now !== e) return;
+      drawWhen({ id: e.id, taken: d.taken, offset: d.offset_minutes, sure: d.sure });
+      at.textContent = d.near ?? "";
       const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
       below?.leave();
       below = rows(d, one());

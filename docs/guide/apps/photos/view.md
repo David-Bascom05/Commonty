@@ -30,6 +30,8 @@ A winter is called by the year it begins in. Summer is in December where most of
 4. Type in **Caption** to describe it. It is saved when you leave the box.
 5. Click **Back** or press Escape to return to where you were.
 
+The buttons go when nothing moves. Move the mouse, or tap the photo on a phone, to bring them back.
+
 A video plays when you open it.
 
 ## Correct a date
@@ -53,13 +55,13 @@ The file is never changed. **Back to the file's date** shows its own date again.
 ## Mark a favourite
 
 1. Open the photo.
-2. Click the heart at the top, or press `f`. It is filled in for a favourite.
+2. Click the heart, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo
 
 1. Open the photo.
-2. Click **Download** at the top.
+2. Open **More** and click **Download**.
 3. If you edited the photo, choose **With your edits** or **Original, without them**.
 4. Pick where to save it.
 
@@ -70,8 +72,8 @@ With your edits it is saved as a new JPEG. A phone saves files of up to 100 MB: 
 What you keep opens without a connection, as it was added.
 
 1. Open the photo.
-2. Click **Keep on this device** at the top. The button turns green once all of it is here.
-3. To undo it, click the button again. The photo stays on your boxes.
+2. Open **More** and click **Keep on this device**. It says **On this device** once all of it is here.
+3. To undo it, click it again. The photo stays on your boxes.
 
 To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 

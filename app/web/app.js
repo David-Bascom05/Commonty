@@ -236,7 +236,9 @@ export function go(name, params = {}, sure = false) {
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
   const header = $("header");
-  header.hidden = screen.frame !== "app";
+  // `whole`: the window is the screen's alone, as an open photo has it
+  header.hidden = screen.frame !== "app" || Boolean(screen.whole);
+  document.documentElement.classList.toggle("whole", Boolean(screen.whole));
   if (screen.frame === "app") {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
