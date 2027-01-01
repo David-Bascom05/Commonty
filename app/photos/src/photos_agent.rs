@@ -272,7 +272,7 @@ impl PhotosAgentExt for Device {
                 }
                 let file = input.ok_or("no bytes came")?;
                 let place = place.as_deref().and_then(|p| p.split_once(',')).and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
-                let given = Given { taken, place, caption, favourite: false, id: None };
+                let given = Given { taken, place, caption, ..Given::default() };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
                 if let Some(a) = &album {
                     if !p.read().albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }

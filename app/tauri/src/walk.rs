@@ -6358,7 +6358,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "addedLater" => Ok(json!([])),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
-            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
+            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
                 "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [] }))
         }
         "open" if PHOTOS_OPEN_FAILS.load(Ordering::SeqCst) => Err("Photos is catching up with your other devices; try again in a moment".into()),

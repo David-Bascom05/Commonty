@@ -1216,7 +1216,8 @@ export const photoSettings = {
   },
 };
 
-// Import: an Ente library and Google Photos (its Takeout export). What to import
+// Import: an Ente library, Google Photos (its Takeout export) and a library
+// Commonty exported. What to import
 // is picked in the system's dialog; the Ente key is optional and only used
 // for this import (photos_import.rs)
 export const photoImport = {
@@ -1225,7 +1226,7 @@ export const photoImport = {
   render() {
     const ask = (action, pin) => invoke("photos", { action, pin: pin ?? null });
     const picked = (label) => el("span", { className: "ph-picked", text: label });
-    const folders = picked(""), records = picked(""), dump = picked(""), takeout = picked("");
+    const folders = picked(""), records = picked(""), dump = picked(""), takeout = picked(""), own = picked("");
     const key = el("input", { type: "password", className: "ph-input", id: "ente-key", autocomplete: "off", placeholder: "Optional", ariaLabel: "Ente master key" });
     const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
     const status = el("p", { className: "ph-status" });
@@ -1237,8 +1238,9 @@ export const photoImport = {
       records.textContent = st.records ?? "None";
       dump.textContent = st.dump ?? "None";
       takeout.textContent = st.takeout ?? "None";
+      own.textContent = st.own?.length ? st.own.join(", ") : "None";
       // a long path cut short says itself whole on hover
-      for (const p of [folders, records, dump, takeout]) p.title = p.textContent;
+      for (const p of [folders, records, dump, takeout, own]) p.title = p.textContent;
       runBox.hidden = !st.running && !st.total && !st.stage;
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
@@ -1270,6 +1272,9 @@ export const photoImport = {
       card("Google Photos",
         row("Takeout export", takeout, btn("Choose folder", () => pick("takeout"))),
         el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true))),
+      card("Commonty",
+        row("Exported library", own, btn("Choose zips", () => pick("own")), btn("Choose folder", () => pick("ownFolder"))),
+        el("div", { className: "ph-tools" }, btn("Import from Commonty", () => start("own"), true))),
       runBox)));
   },
 };

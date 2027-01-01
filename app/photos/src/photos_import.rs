@@ -35,9 +35,11 @@ struct Draft {
     records: Option<PathBuf>,
     dump: Option<PathBuf>,
     takeout: Option<PathBuf>,
+    // zips Commonty exported, or a folder of one (photos_import_own.rs)
+    own: Vec<PathBuf>,
 }
 #[derive(Clone, Default)]
-struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String, by_program: Option<std::time::Instant>, waiting: usize }
+pub(crate) struct Progress { pub(crate) running: bool, pub(crate) total: usize, pub(crate) done: usize, pub(crate) failed: Vec<String>, pub(crate) stage: String, by_program: Option<std::time::Instant>, pub(crate) waiting: usize }
 
 // A file an import has not brought in yet, and how its source was when the
 // import began: one that changed since is refused, never stored half
@@ -84,7 +86,7 @@ impl Pending {
     }
     fn upload(&self, bytes: Vec<u8>) -> Upload {
         Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
-            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite, id: None } }
+            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite, ..Given::default() } }
     }
     // the source as it was when listed, or why not
     fn unchanged(&self) -> Result<(), String> {
@@ -109,7 +111,11 @@ impl OfSitting for Import {
     const APP: &'static str = "photos";
 }
 // one import at a time: the last sitting's ends at its next step
-static ONE: Mutex<()> = Mutex::new(());
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
+
+// for the import of an export (photos_import_own.rs): it shows where this does
+pub(crate) fn progress(s: &commonty_app_device::sitting::Sitting, f: impl FnOnce(&mut Progress)) { s.memory(|i: &mut Import| f(&mut i.progress)); }
+pub(crate) fn own_picked(s: &commonty_app_device::sitting::Sitting) -> Vec<PathBuf> { s.memory(|i: &mut Import| i.draft.as_ref().map(|d| d.own.clone())).flatten().unwrap_or_default() }
 
 fn names(paths: &[PathBuf]) -> Vec<String> { paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect() }
 
@@ -148,6 +154,7 @@ impl PhotosImportExt for Device {
             "records": d.and_then(|d| d.records.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
             "dump": d.and_then(|d| d.dump.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
             "takeout": d.and_then(|d| d.takeout.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
+            "own": d.map(|d| names(&d.own)).unwrap_or_default(),
             "running": p.running, "total": p.total, "done": p.done, "failed": p.failed.len(), "failures": p.failed.iter().take(20).collect::<Vec<_>>(), "stage": p.stage,
             // what an import has still to bring in, by itself later
             "waiting": if p.running { p.waiting } else { self.photos_pending() },
@@ -163,6 +170,7 @@ impl PhotosImportExt for Device {
                 "records" => d.records = paths.into_iter().next(),
                 "dump" => d.dump = paths.into_iter().next(),
                 "takeout" => d.takeout = paths.into_iter().next(),
+                "own" | "ownFolder" if !paths.is_empty() => d.own = paths,
                 _ => {}
             } });
         }
@@ -232,7 +240,7 @@ impl PhotosImportExt for Device {
 
     /// One file sent on its own (backup): streamed when too large to hold.
     fn photos_send_one(&self, f: Found) -> Result<(), String> {
-        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, id: None };
+        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, ..Given::default() };
         let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
         let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
         let one = if size >= BIG {
@@ -285,7 +293,7 @@ impl PhotosImportExt for Device {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
         if self.this_sitting().and_then(|s| s.memory(|i: &mut Import| i.progress.running)) != Some(false) { return; }
         let list = match self.pending_read() { Ok(l) => l, Err(e) => return eprintln!("photos: {e}") };
-        if list.is_empty() { return; }
+        if list.is_empty() { return crate::photos_import_own::go_on(self); }
         self.photos_import_pending(list, "Going on with the import");
     }
 
