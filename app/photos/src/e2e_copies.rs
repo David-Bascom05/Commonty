@@ -247,3 +247,79 @@ fn from_save_to_what_the_other_member_gets() {
     // (and the member still has the picture of the copy that is gone)
     assert_eq!(ravi.shared_original(&w.album, new[0]).unwrap().1, got);
 }
+
+// an app from before `photos/drawn/`, on another device of the same person,
+// changes the album: it names what members may open from its library alone
+#[test]
+fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
+    use crate::photos_copies::open_again;
+    use commonty_photos_store::album;
+    let (w, ann, ravi) = Family::new();
+    let ns = parse(&w.album).unwrap();
+    let (id, plain) = (adds(&ann, 70), adds(&ann, 71));
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": { "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0 } } })).unwrap();
+    let said = ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [id] })).unwrap();
+    let entry = said["copies"][0]["id"].as_str().unwrap().to_string();
+    ann.sync_now().unwrap().unwrap();
+    entries(&ravi, &w.album);
+    ravi.shared_original(&w.album, &entry).unwrap();
+
+    let library = |i: &[u8; 32]| crate::photos::library_of(&ann).unwrap().read().library().get(i).filter(|i| !i.hidden).cloned();
+    let item = library(&key(&plain)).unwrap();
+    for f in album::files(&item) {
+        let mut sent = std::collections::HashSet::new();
+        while let Some(up) = ann.with_client(|c| c.own_keys(&f, &mut sent).map_err(|e| e.to_string())).unwrap() { crate::photos::send(&ann, up).unwrap(); }
+    }
+    let adds_it = || crate::photos_albums::in_space(&ann, &ns, |s, of| album::add(s, &library, &[&item], &|_| None, of)).unwrap();
+    let takes_it = || crate::photos_albums::in_space(&ann, &ns, |s, of| album::remove(s, &library, &[item.id], of)).unwrap();
+    // asked of the users service, as a box asks: a box remembers for ten seconds
+    let (e, _) = ravi.shared_entry(&ns, &key(&entry)).unwrap();
+    let named = |files: [String; 3]| {
+        let bundles: Vec<_> = files.iter().flat_map(|n| ann.with_client_mut(|c| c.shared_file(n).map_err(|e| e.to_string())).unwrap().chunks).map(|c| c.stripe.bundle).collect();
+        bundles.iter().filter(|b| ann.users().unwrap().content_granted(&ns, &e.storage, b).unwrap()).count() == bundles.len()
+    };
+    let drawn = || named(album::files(&commonty_photos_store::drawn::all(&crate::photos::Store(&ann), &w.album).unwrap()[0].item));
+    let mine = || {
+        let mut all = Vec::new();
+        crate::photos_albums::in_space(&ann, &ns, |s, _| { all = album::entries(s); Ok(()) }).unwrap();
+        all
+    };
+    assert!(drawn() && !open_again(&ann, &ns, &mine()).unwrap(), "nothing is missing, and nothing done");
+
+    for (what, change) in [("added", &adds_it as &dyn Fn()), ("taken out", &takes_it)] {
+        change();
+        assert!(!drawn(), "{what}: the older app names no drawn picture");
+        // a member's device can do nothing about it, and does nothing
+        entries(&ravi, &w.album);
+        assert!(!drawn());
+        // the newer app opens the album, and no more
+        entries(&ann, &w.album);
+        let start = std::time::Instant::now();
+        while !drawn() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "{what}: members still cannot open it");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!open_again(&ann, &ns, &mine()).unwrap(), "{what}: once is enough");
+        let original = library(&key(&id)).unwrap();
+        assert!(!named(album::files(&original)), "{what}: and nothing of the original is named");
+    }
+    let start = std::time::Instant::now();
+    while let Err(e) = ravi.shared_original(&w.album, &entry) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(20), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // hidden since: it is not opened to anybody again
+    ann.photos(&json!({ "do": "hide", "id": id, "on": true })).unwrap();
+    adds_it();
+    assert!(!open_again(&ann, &ns, &mine()).unwrap() && !drawn());
+
+    // an album of 5,000: what is asked about is found from what was read
+    let one = mine().into_iter().find(|e| e.id == key(&w.photo)).unwrap();
+    let many: Vec<_> = (0..5000u32).map(|n| { let mut e = one.clone(); e.id[..4].copy_from_slice(&n.to_be_bytes()); e }).chain(mine()).collect();
+    ann.photos_open_hidden(&Some(zeroize::Zeroizing::new(commonty_app_device::testing::PIN.into()))).unwrap();
+    ann.photos(&json!({ "do": "hide", "id": id, "on": false })).unwrap();
+    let start = std::time::Instant::now();
+    assert!(open_again(&ann, &ns, &many).unwrap() && drawn());
+    eprintln!("5,000 photos looked at and the album opened again in {:?}", start.elapsed());
+}
