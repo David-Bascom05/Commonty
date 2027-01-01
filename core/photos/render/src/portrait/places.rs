@@ -123,7 +123,7 @@ impl Skin {
         let face = who.face.as_ref()?;
         let (w, h, e) = (p.w, p.h, p.e);
         let mut parts = Plane::new(w, h);
-        for (ids, by) in [(&EYES[0][..], 0.06), (&EYES[1][..], 0.06), (&BROWS[0][..], 0.05), (&BROWS[1][..], 0.05), (&LIPS[..], 0.035)] { parts = parts.with(&p.grown(ids, by), f32::max); }
+        for (ids, by) in [(&EYES[0][..], 0.06), (&EYES[1][..], 0.06), (&BROWS[0][..], 0.08), (&BROWS[1][..], 0.08), (&LIPS[..], 0.035)] { parts = parts.with(&p.grown(ids, by), f32::max); }
         let oval = p.filled(&OVAL);
         let (hair, other) = (part(&face.round, &[Part::Hair], s.grid, size), part(&face.round, &[Part::Clothes, Part::Other], s.grid, size));
         let (own, mut body) = (part(&face.round, &[Part::Face], s.grid, size), part(&face.round, &[Part::Body], s.grid, size));

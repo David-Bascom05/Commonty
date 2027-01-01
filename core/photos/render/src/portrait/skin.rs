@@ -13,15 +13,22 @@ pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32) {
         let calm = soft.calm(skin, 0.10 * e, edge);
         calm.with(&soft, |a, b| a - b)
     });
-    for (now, d) in s.now.iter_mut().zip(&even) { for ((v, d), w) in now.v.iter_mut().zip(&d.v).zip(&skin.v) { *v += d * w * k; } }
+    // a mole is small, deep and dark: it is theirs, and stays
+    let deep = Plane { w: skin.w, h: skin.h, v: (0..skin.v.len()).map(|i| rise(0.14, 0.30, even[0].v[i] - 0.6 * even[1].v[i])).collect() }.blur(0.012 * e);
+    for i in 0..skin.v.len() { let w = skin.v[i] * k * rise(0.30, 0.05, deep.v[i]); for (now, d) in s.now.iter_mut().zip(&even) { now.v[i] += d.v[i] * w; } }
 }
 
 /// Blotches of red and brown drawn to the face's own middle; light and shade stay.
 pub fn even(s: &mut Sheet, e: f32, skin: &Skin, k: f32) {
-    let soft = three(|c| if c == 0 { Plane::default() } else { s.now[c].blur_in(&skin.face, 0.03 * e) });
-    for c in 1..3 {
-        let to = skin.tone[c].0;
-        for ((v, l), w) in s.now[c].v.iter_mut().zip(&soft[c].v).zip(&skin.face.v) { *v += (to - l) * w * k * 0.75; }
+    let (soft, wide) = two(|| three(|c| s.now[c].blur_in(&skin.face, 0.03 * e)), || s.now[0].blur_in(&skin.face, 0.16 * e));
+    for i in 0..wide.v.len() {
+        let w = skin.face.v[i] * k * 0.75;
+        if w == 0.0 { continue; }
+        // hair is darker than any blotch, and a light on the skin has less
+        // colour by right: colour is not put into either
+        let up = soft[0].v[i] - wide.v[i];
+        let (w, more) = (w * rise(-0.7, -0.3, up), rise(0.30, 0.04, up));
+        for c in 1..3 { let d = skin.tone[c].0 - soft[c].v[i]; s.now[c].v[i] += d * w * if d > 0.0 { more } else { 1.0 }; }
     }
 }
 
@@ -57,13 +64,14 @@ pub fn shine(s: &mut Sheet, e: f32, skin: &Skin, k: f32) {
     for i in 0..w * h {
         let much = less.v[i] * k * 0.92;
         if much < 1e-5 { continue; }
-        let p = light[i];
+        // from the soft colour there, and the same step for the texture on it
+        let p = [0, 1, 2].map(|c| soft[c].v[i].max(1e-4));
         let to = (lum(p) - much).max(0.05 * lum(p));
         // where the photo itself is white no colour is left: the skin's own
         let lost = rise(0.85, 0.98, p[0].max(p[1]).max(p[2]));
         let px = [0, 1, 2].map(|c| ((p[c] - much) * (1.0 - lost) + own[c] * to * lost).max(0.02 * p[c]));
-        let d = apart(px.map(|v| v - super::sheet::EPS));
-        for c in 0..3 { s.now[c].v[i] = d[c]; }
+        let (was, to) = (apart(p), apart(px));
+        for c in 0..3 { s.now[c].v[i] += to[c] - was[c]; }
     }
 }
 

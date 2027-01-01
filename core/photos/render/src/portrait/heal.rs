@@ -54,8 +54,10 @@ pub fn find(s: &Sheet, p: &Places, skin: &Skin) -> Vec<Blob> {
         if !clear { continue; }
         let mean = |p: &Plane| all.iter().map(|&i| p.v[i]).sum::<f32>() / n;
         let (d, b, r) = (-mean(&dark), mean(&brown), mean(&red));
-        // a mole: brown and deep, or darker than any spot, and no redder for it
-        if b > 0.30 && b > r || d + 0.5 * b.max(0.0) > 0.55 && r < 0.25 { continue; }
+        // a mole is brown, or takes the red light too: blood hardly does, on
+        // any skin
+        let red_light = all.iter().map(|&i| -super::sheet::together([dark.v[i], brown.v[i], red.v[i]])[0]).fold(0.0, f32::max);
+        if b > 0.30 && b > r || red_light > 0.28 { continue; }
         let much = d + 0.5 * b.max(0.0) + 0.66 * r.max(0.0);
         let peak = mean(&score);
         out.push(Blob { x: mx, y: my, r: wide * e / 2.0 * 1.35 + 0.012 * e, sure: rise(2.4, 7.0, peak) * rise(0.03, 0.16, much), red: r });

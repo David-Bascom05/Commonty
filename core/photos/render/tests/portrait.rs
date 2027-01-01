@@ -124,6 +124,22 @@ fn smoothing_keeps_the_pores() {
     }
 }
 
+// subtle, and never anybody's skin colour or a mole
+#[test]
+fn auto_leaves_the_skin_s_colour_and_moles() {
+    for tone in [1, 3, 5, 7, 8, 10] {
+        let l = Look { tone, moles: 1.0, shine: 0.0, ..Look::default() };
+        let d = drawn(&l);
+        let after = with(&d, &Value::Object(commonty_photos_core::portrait::auto(50.0)));
+        let face = d.found.people[0].face.as_ref().unwrap();
+        // the middle of the cheeks and the forehead
+        let mean = |img: &RgbImage| { let mut s = [0f32; 3]; for i in [50, 280, 151, 205, 425] { for dy in 0..12 { for dx in 0..12 { let p = img.get_pixel((face.at[i].x * 640.0) as u32 + dx, (face.at[i].y * 800.0) as u32 + dy); for c in 0..3 { s[c] += f32::from(p[c]) / 720.0; } } } } s };
+        let (a, b) = (mean(&d.img), mean(&after));
+        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.5), "tone {tone}: {a:?} to {b:?}");
+        for (p, r) in truly(&l, true) { assert!(far(&after, &d.img, &|x, y| (x - p.x).hypot((y - p.y) * 1.25) < r * 0.5) < 0.12, "tone {tone}: a mole fades by {}", far(&after, &d.img, &|x, y| (x - p.x).hypot((y - p.y) * 1.25) < r * 0.5)); }
+    }
+}
+
 // what is behind, the hair and the clothes are the same to the last bit
 #[test]
 fn nothing_beside_the_person_changes() {

@@ -145,7 +145,7 @@ impl Plane {
             let row = &mut out.v[y * w..][..w];
             for s in 0..SUB {
                 let yy = y as f32 - 0.5 + (s as f32 + 0.5) / SUB as f32;
-                let mut cuts: Vec<f32> = line.iter().enumerate().filter_map(|(i, a)| { let b = line[(i + 1) % line.len()]; ((a.1 > yy) != (b.1 > yy)).then(|| a.0 + (yy - a.1) * (b.0 - a.0) / (b.1 - a.1)) }).collect();
+                let mut cuts: Vec<f32> = line.iter().enumerate().filter_map(|(i, a)| { let b = line[(i + 1) % line.len()]; if (a.1 > yy) != (b.1 > yy) { Some(a.0 + (yy - a.1) * (b.0 - a.0) / (b.1 - a.1)) } else { None } }).collect();
                 cuts.sort_by(f32::total_cmp);
                 for c in cuts.chunks_exact(2) {
                     let (from, to) = ((c[0] + 0.5).max(0.0), (c[1] + 0.5).min(w as f32));

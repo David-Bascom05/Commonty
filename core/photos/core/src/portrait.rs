@@ -43,6 +43,22 @@ pub const SLIDERS: &[Slider] = &[
 
 pub fn slider(group: &str, name: &str) -> Option<&'static Slider> { SLIDERS.iter().find(|s| s.group == group && s.name == name) }
 
+/// Portrait Auto at its usual strength, 50: what it sets. Nothing in it changes
+/// anyone's shape, the colour of their skin or a mole.
+const AUTO: [(&str, &str, f32); 9] = [("skin", "smooth", 30.0), ("skin", "blemishes", 50.0), ("skin", "even", 20.0), ("skin", "shine", 30.0), ("eyes", "under", 30.0),
+    ("eyes", "whites", 20.0), ("eyes", "iris", 15.0), ("eyes", "red", 50.0), ("teeth", "white", 20.0)];
+
+/// A person's settings as Auto makes them, `strength` 0 to 100.
+pub fn auto(strength: f32) -> Map<String, Value> {
+    let mut out = Map::new();
+    let k = strength.clamp(0.0, 100.0) / 50.0;
+    for (group, name, v) in AUTO {
+        let v = crate::tools::tidy(json!((v * k).min(100.0).round()));
+        if v != json!(0) { if let Some(g) = out.entry(group).or_insert_with(|| json!({})).as_object_mut() { g.insert(name.into(), v); } }
+    }
+    out
+}
+
 /// How far a slider is, -1 to 1, on each side.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Much { pub left: f32, pub right: f32 }
@@ -228,6 +244,15 @@ mod tests {
         change(&mut one, json!({ "skin": { "even": null, "light": 0 }, "eyes": { "under": 0 } })).unwrap();
         assert!(!set(&one), "{one:?}");
         assert!(change(&mut one, json!({ "found": {} })).is_err() && change(&mut one, json!({ "skin": { "nose": 1 } })).is_err());
+    }
+
+    #[test]
+    fn auto_is_settings_like_any_others() {
+        check(&tool(Value::Object(auto(50.0)))).unwrap();
+        check(&tool(Value::Object(auto(100.0)))).unwrap();
+        assert!(auto(0.0).is_empty());
+        for (g, _, _) in AUTO { assert!(["skin", "eyes", "teeth"].contains(&g)); }
+        assert!(!AUTO.iter().any(|a| ["light", "warmth", "match"].contains(&a.1)), "the colour of their skin is theirs");
     }
 
     #[test]

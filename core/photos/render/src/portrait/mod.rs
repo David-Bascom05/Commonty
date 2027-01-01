@@ -29,7 +29,8 @@ pub(crate) fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
 
 // how much a pixel may change: nothing where a brush held it
 fn held(lines: &[Stroke], w: f32, h: f32) -> impl Fn(f32, f32) -> f32 + Sync + use<> {
-    let all: Vec<(Vec<(f32, f32)>, f32, [f32; 4])> = lines.iter().map(|s| {
+    type Line = (Vec<(f32, f32)>, f32, [f32; 4]);
+    let all: Vec<Line> = lines.iter().map(|s| {
         let (at, r): (Vec<(f32, f32)>, f32) = (s.at.iter().map(|p| (p[0] * w, p[1] * h)).collect(), s.r * w);
         let b = at.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p.0 - r), b[1].min(p.1 - r), b[2].max(p.0 + r), b[3].max(p.1 + r)]);
         (at, r, b)
