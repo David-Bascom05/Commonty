@@ -175,13 +175,13 @@ parts.many = async () => {
   hold(!await p.run(toast("photos hidden")), "and not called done");
   // what another part of Photos adds (acts.js): under More, off when there are too many, and told the photos
   await p.run(`import("./screens/photos/acts.js").then(({ addAct }) => {
-    addAct({ title: "Collage", icon: "grid", most: 2, does: ({ ids, view }) => { window.__did = [ids.length, view]; } });
+    addAct({ title: "Two", icon: "grid", most: 2, does: ({ ids, view }) => { window.__did = [ids.length, view]; } });
     addAct({ title: (of) => "Look at " + of.length, icon: "photos", bar: true, views: ["timeline"], least: 2, does: () => false });
   })`);
   await go(p, "photos", { view: "timeline" });
   await p.until("document.querySelectorAll('.ph-tile canvas').length > 3", "the grid again");
   const inBar = "[...document.querySelectorAll('.ph-many-acts > *')].find((b) => /^Look at/.test(b.label))";
-  const inMore = "[...document.querySelectorAll('[role=menu] button')].find((b) => b.textContent.trim() === 'Collage')";
+  const inMore = "[...document.querySelectorAll('[role=menu] button')].find((b) => b.textContent.trim() === 'Two')";
   const more = () => p.run("[...document.querySelectorAll('.ph-many-acts button')].find((b) => b.ariaLabel === 'More').click()");
   await p.click(...await spot(p, 0, 16, 16));
   hold(await p.run(`${inBar}.disabled`), "one that takes two is off with one");
@@ -228,7 +228,7 @@ parts.many = async () => {
   await q.close();
   for (const width of [PHONE.width, 360]) {
     const n = await photos({ ...PHONE, width }, { photos: 60, years: 1 });
-    await n.run(`import("./screens/photos/acts.js").then(({ addAct }) => { addAct({ title: "Collage", icon: "grid", does: () => {} }); addAct({ title: "Archive", icon: "box", bar: true, does: () => {} }); })`);
+    await n.run(`import("./screens/photos/acts.js").then(({ addAct }) => { addAct({ title: "Archive", icon: "box", bar: true, does: () => {} }); })`);
     await n.press("Select");
     await n.tap(...await spot(n, 2));
     await n.settles(said(1), "one taken");

@@ -73,11 +73,15 @@ pub(crate) fn each(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64
 fn change(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64) -> Did {
     let b = &Store(device);
     let mut did = Did::default();
+    // (a collage is shown again after the photos that are shown with it)
+    let mut ids = ids.to_vec();
+    if what == What::Hide(false) { crate::photos_collage::last(&p.read(), &mut ids); }
     for some in ids.chunks(AT_ONCE) {
         let mut lib = p.write();
         for i in some {
             // (gone meanwhile, with Trash emptied: nothing to do)
             if lib.library().get(i).is_none_or(|x| what.so(x)) { continue; }
+            if let Err(e) = if what == What::Hide(false) { crate::photos_collage::may_show(&lib, b, i) } else { Ok(()) } { did.error = Some(e); return did; }
             // with what is shown as part of it
             let one = lib.change_all(b, i, now, |l, i| match what {
                 What::Trash => l.trash(i, now),
@@ -86,9 +90,16 @@ fn change(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64) -> Did 
                 What::Hide(on) => l.hide(i, on),
                 What::Archive(on) => l.archive(i, on),
             });
-            if let Err(e) = one { did.error = Some(e); return did; }
+            if let Err(e) = one { did.error = Some(e); break; }
             did.changed.push(*i);
         }
+        if did.error.is_some() { break; }
+    }
+    // and the collages that have one of them, whatever stopped it
+    if what == What::Hide(true) && !did.changed.is_empty() {
+        let (too, error) = crate::photos_collage::hide_with(&mut p.write(), b, now);
+        did.changed.extend(too);
+        did.error = did.error.or(error);
     }
     did
 }

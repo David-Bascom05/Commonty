@@ -373,6 +373,45 @@
      "kind": "photo"
     }
    ]
+  },
+  {
+   "id": "photos.restore",
+   "title": "Restore from Trash",
+   "description": "Take photos just moved to the Trash out of it again",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.favourite",
+   "title": "Favourite photos",
+   "description": "Make the chosen photos favourites, or no longer",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.hide",
+   "title": "Hide photos",
+   "description": "Move the chosen photos to Hidden, which opens with the PIN",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
   }
  ],
  "items": [

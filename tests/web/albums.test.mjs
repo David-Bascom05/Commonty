@@ -27,6 +27,7 @@ const stands = {
   "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
+  "collage/start.js": `export const ofAlbum = (id, name, entries) => globalThis.page.went.push(["photoCollage", { id, name, ids: entries.map((e) => e.id) }]);`,
   "photos/show.js": `export const slideshow = () => {};`,
   "video/video.js": `export const play = () => {}; export const takeHeld = () => null;`,
   "photo/viewer.js": `export const viewer = (o) => (globalThis.page.viewer = o, { root: globalThis.page.el("div"), stage: globalThis.page.el("div"),

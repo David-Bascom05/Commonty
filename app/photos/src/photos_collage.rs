@@ -155,6 +155,18 @@ pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), Str
     Ok(())
 }
 
+/// These photos with the collages among them last.
+pub(crate) fn last(lib: &Photos, ids: &mut [[u8; 32]]) { ids.sort_by_key(|i| lib.library().get(i).and_then(collages::of).is_some()); }
+
+/// After photos were hidden here: the collages that have one are too. Which
+/// those are, and what went wrong.
+pub(crate) fn hide_with(lib: &mut Photos, b: &dyn Blobs, now: i64) -> (Vec<[u8; 32]>, Option<String>) {
+    let hidden = |lib: &Photos| -> Vec<[u8; 32]> { lib.library().items.values().filter(|i| i.hidden && collages::of(i).is_some()).map(|i| i.id).collect() };
+    let was = hidden(lib);
+    let error = lib.hide_collages(b, now).err();
+    (hidden(lib).into_iter().filter(|i| !was.contains(i)).collect(), error)
+}
+
 /// Photos were hidden, here or by another device: the collages that have it are Hidden here too.
 pub fn hide(d: &Device) {
     let done = library_of(d).and_then(|p| {

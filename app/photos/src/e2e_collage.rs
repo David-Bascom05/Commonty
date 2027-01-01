@@ -97,6 +97,25 @@ fn a_collage_with_a_hidden_photo_is_nowhere_while_hidden_is_closed() {
 }
 
 #[test]
+fn many_hidden_at_once_hide_their_collages_and_one_undo_shows_them() {
+    let (_tmp, d, ids) = with(4);
+    let (id, _) = kept(&d, &ids[..3], "Ours");
+    let entry = ask(&d, json!({ "do": "collageShow", "id": id }))["entry"].clone();
+    let did = ask(&d, json!({ "do": "many", "what": "hide", "on": true, "ids": ids[1..3] }));
+    assert!(did["changed"].as_array().unwrap().contains(&entry) && did["error"].is_null(), "{did}");
+    assert!(timeline(&d) == 2 && ask(&d, json!({ "do": "collages" })).as_array().unwrap().is_empty());
+    // not shown by itself, in a selection either
+    assert!(d.photos(&json!({ "do": "many", "what": "hide", "on": false, "ids": [entry] })).is_err());
+    let back = ask(&d, json!({ "do": "undo", "of": did["undo"] }));
+    assert!(back["error"].is_null() && timeline(&d) == 5, "{back}");
+    // while one of them stays hidden it does too
+    ask(&d, json!({ "do": "many", "what": "hide", "on": true, "ids": ids[1..3] }));
+    d.photos_open_hidden(&Some(zeroize::Zeroizing::new("654321".into()))).unwrap();
+    let one = ask(&d, json!({ "do": "many", "what": "hide", "on": false, "ids": [ids[1], entry] }));
+    assert!(one["error"].is_string() && one["changed"] == json!([ids[1]]), "{one}");
+}
+
+#[test]
 fn a_collage_says_which_photos_it_has_and_keeps_those_that_go() {
     let (_tmp, d, ids) = with(4);
     let (id, c) = kept(&d, &ids[..3], "Three");
