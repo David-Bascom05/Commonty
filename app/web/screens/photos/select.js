@@ -119,7 +119,7 @@ export function selecting({ scroller, head, view, months, save }) {
   }
   function ring(e) {
     if (e.querySelector(".ph-day-ring")) return;
-    e.prepend(el("button", { type: "button", className: "ph-day-ring", ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) }));
+    e.prepend(el("button", { type: "button", className: "ph-day-ring", ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) })); // a tile's ring, for a day: the kit has none
   }
   // all of a day taken, or let go when it was
   async function day({ month: m, count: n, start: from, n: size }) {
