@@ -101,7 +101,7 @@ fn a_copy_that_was_never_marked_goes_into_no_family_library_and_asking_marks_not
 
     ann.photos(&json!({ "do": "edit", "id": id, "recipe": turned })).unwrap();
     assert_eq!(would(), json!({ "count": 0, "edited": 1 }));
-    ann.photos(&json!({ "do": "edit", "id": id, "recipe": null })).unwrap();
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": null, "over": turned })).unwrap();
     assert_eq!((would(), marked().len()), (json!({ "count": 1, "edited": 0 }), 0), "its edit taken back, it is a photo as any");
 
     let (p, b) = (library_of(&ann).unwrap(), Store(&ann));

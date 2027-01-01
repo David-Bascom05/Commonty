@@ -43,7 +43,7 @@ fn parsed(b: &[u8]) -> Result<Choice, String> { serde_json::from_slice(b).map_er
 /// Every library the person chose something for
 pub fn choices(b: &dyn Blobs) -> Result<Vec<Choice>, String> {
     // (what two devices chose at once lies beside the first until it is joined)
-    let names: BTreeSet<String> = b.list(GIVING)?.into_iter().filter_map(|(n, _)| Some(format!("{GIVING}{}", n.strip_prefix(GIVING)?.get(..32)?))).collect();
+    let names: BTreeSet<String> = b.list(GIVING)?.into_iter().map(|(n, _)| n.get(..GIVING.len() + 32).map_or(n.clone(), String::from)).collect();
     names.iter().filter_map(|n| now(b, n, later).transpose()).map(|x| parsed(&x?)).collect()
 }
 
