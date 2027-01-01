@@ -1294,7 +1294,7 @@ Built (`core/git/`):
   `commonty.git.site` names them. A username is served only for the owner the names log
   gives it; a record naming someone else's username takes nothing of theirs
   down. What no served tip reaches is pruned. On when fleet.json has
-  `gitUrl` and `usersUrl` (neither is set yet).
+  `gitUrl` and `usersUrl`, as it does: git.commonty.org answers from it.
 - The pages (Pages above), in the app (Git on Home, the window's `git`
   command calling `commonty_git::app`) and on the site (`packages.git-site`,
   the box's `commonty.git.site` by default): the member's repositories,
@@ -1318,28 +1318,139 @@ Built (`core/git/`):
   site's page for an anonymous visitor in Chromium, and the Markdown reader
   against hostile input.
 
-Not yet:
+- Issues and pull requests (Collaboration): the records, the counter, their
+  storage and the app's screens (Pages), with a pull request's changed files,
+  comments on lines, forks and the notifications page.
 
-- The tunnel and DNS for git.commonty.org (proposed below, not made).
-- The app mirrors with the git command (`commonty_git::app`), so Windows and
-  Android need git beside the app for now, and git-lfs for large files.
+Not yet, beside GitHub and Forgejo, in the order they are built, each its own
+small change. "App" is an app release; a box or Worker release is named where
+one is needed.
+
+### 1. Working together in a private repository
+
+- There: organisations and what each person may do in them (accounts.md,
+  Access), "One thing" to give out a single repository, and an organisation's
+  repositories in the app and with stock git (`app/git/src/shared.rs`): list,
+  read, make, branch, push, fetch, large files and releases, each checked
+  against the space's access record.
+- Missing: the owner at New; an organisation's repositories in Git's list
+  while one's own space is open; moving a repository of one's own into an
+  organisation; and issues and pull requests, whose records are read there as
+  the owner's alone, so no member's would count.
+- A person sees: New asks who owns it, themselves or an organisation they may
+  write in. Git's list has both, each with its owner. Settings has "Move to an
+  organisation", which says who can read it from then on. Code, issues, pull
+  requests and reviews are as on one's own, each under its writer's name.
+- Stands on: shared spaces (shared-content.md) and the access ladder.
+  Nothing of Git's own.
+- Release: app. A private one needs nothing of the boxes, which hold sealed
+  bytes and take a write by its ticket. A public one of an organisation needs
+  boxes that judge a push by the access record (`core/git/box/src/access.rs`).
+- Proved by: two people on two devices, one with Write and one with Read:
+  clone, push, issue, pull request, review and merge with stock git and in the
+  app; the reader's push refused; a person taken out reads nothing new. A move
+  stopped at each step leaves one whole repository. The walk makes one in an
+  organisation and opens it from the list.
+
+### 2. Notifications
+
+- There: the bell and its page, made on the device from signed records; three
+  choices a repository (Notifications); on Android, the wake, the notify-only
+  key and sealed previews that Mail and Photos use (feed.md).
+- Missing: a pop-up for Git on the phone and any pop-up on a computer; finer
+  choices; one thread followed or muted; the same choices on every device
+  (they are in a file of one device).
+- A person sees: on a repository's Watch, all activity, participating and
+  mentions, nothing, or custom with a switch each for issues, pull requests,
+  releases, pushes and failed runs. On an issue or pull request, Follow or
+  Mute. In Git's settings, for each kind, only in the bell or also as a
+  pop-up. A press opens the conversation.
+- Stands on: `core/feed/src/notify.rs`, `app/device/src/notify.rs` and
+  Android's `Push.kt`, extended where Git needs a kind they lack; the choices
+  are kept in the member's own storage. Computers have no shared pop-up yet:
+  it is made once, for every app.
+- Release: app. A locked phone names a private thread only with a sealed note
+  written beside the change; for another member's public repository it is
+  woken only by boxes that wake its followers, which is a box release.
+- Proved by: each choice against each kind of event; a choice made on one
+  device read on another; what one did oneself never told; a press opening
+  the thread in the walk, and on an Android emulator.
+
+### 3. Changing files
+
+- There: branches made and deleted in the app, pull requests opened and
+  merged, pushes checked against the branch's rules.
+- Missing: any change to a file.
+- A person sees: Edit on a file; New file and Upload on a folder; Delete. Then
+  a message, and either a commit on the branch or a new branch with a pull
+  request, the only choice where the rules ask for one. If the branch moved
+  meanwhile, both versions are shown and nothing typed is lost.
+- Stands on: the push the app already makes (`serve.rs`), and the editor and
+  previews other apps use.
+- Release: app.
+- Proved by: the commit read back by stock git with the right parent, author,
+  mode and unchanged other files; a rule that refuses it; a branch moved
+  between opening and saving; a file of Git LFS kept as one; the walk.
+
+### 4. Everything without git installed
+
+- There: trees, history, diffs, search and the first copy read with gitoxide.
+- Missing: packs made and joined, ancestry, merges in their three ways, and
+  the copy's upkeep call the git command (`gitcli.rs`, `collabapp.rs`,
+  `actions.rs`, `app.rs`). Windows needs git beside the app, and a phone only
+  reads.
+- A person sees: no difference on a computer without git, and on the phone
+  opening, reviewing and merging pull requests and changing files. Stock git
+  in a terminal still needs git.
+- Stands on: gitoxide, which the app has. A part of it that is not built in
+  today counts as a new library and is asked for first.
+- Release: app.
+- Proved by: every end-to-end test run a second time with no git in the path;
+  each merge's tree the same as git's over many made-up histories, conflicts
+  and renames included; on Windows in CI and on an Android emulator.
+
+### 5. A copy kept on GitHub
+
+- There: nothing in the app.
+- Missing: all of it.
+- A person sees: in a repository's settings, the GitHub repository, a token
+  typed once, when it was last sent and what failed. Branches and tags are
+  sent after each push, forward only: a branch that moved on GitHub is left
+  and said, never overwritten.
+- Stands on: a token sealed to the device, as programs' keys are, never in an
+  address or a log. The device that has it sends; the boxes never see it.
+- Release: app.
+- Proved by: a stand-in GitHub: sent, refused, moved there, limited, and the
+  app locked halfway.
+
+### 6. Bringing one from elsewhere
+
+- There: a push of everything into an empty repository, with stock git.
+- Missing: the words for it, and issues, pull requests, comments and releases.
+- A person sees: on an empty repository's page, "Bring one from elsewhere"
+  with the few commands to copy. The conversations come with a typed command,
+  which run again brings what is new.
+- Stands on: the same records as everyone's, each saying who wrote it on
+  GitHub and when.
+- Release: app.
+- Proved by: the page's own commands run on a made-up repository, its branches
+  and tags compared; the typed command against a stand-in GitHub, stopped at
+  each step and run again with nothing twice.
+
+### Small ones
+
+- The merge queue's screen: it is set and watched with `commonty` (Programs).
+  App.
+- Git LFS file locking (`git lfs lock`): not served. App for a private
+  repository; a box release for git-lfs over HTTP.
+
+### Known limits
+
 - Boxes never tell each other of a push: a box that missed one serves the
   older tip until a device of the owner's looks at the repository again.
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
-- Mirroring to and from GitHub, import from it, sharing. CI is in ci.md.
-  Issues and pull requests: the records, the counter, their storage and the
-  app's screens are built (Pages), with forks and notifications; line
-  comments are records without a screen.
-- Organisations' and shared repositories: the box's check of a push against
-  the access ladder is built (`core/git/box/src/access.rs`, with Git's own
-  rules in `commonty_git_core::rules`: branch protection and per-folder
-  write rules go there and only narrow a rung), not yet called, as no
-  repository is owned by an organisation yet.
-- Git LFS file locking (`git lfs lock`): not served.
-- The merge queue has no screen: it is set and watched with `commonty`
-  (Programs).
 
 ## A GitHub project's needs
 
