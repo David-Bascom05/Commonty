@@ -242,6 +242,27 @@ pub fn rank(heading: u32) -> u32 {
     y * 32 + match m { 50 => 0, 21..=24 => (m - 20) * 6, 0 => 1, m => m.min(12) * 2 + 1 }
 }
 
+/// The first and the last day a date may mean, in days since 1970, by the clock
+/// it is shown by: one day twice, a month's first and last, and so on. "About"
+/// a year is that year.
+pub fn span(d: &Date) -> (i64, i64) {
+    let day = d.local().div_euclid(DAY);
+    let (y, m, _) = civil(day);
+    // whole months from one on
+    let months = |y: i64, m: i64, n: i64| {
+        let to = m - 1 + n;
+        (days_from_civil(y, m, 1), days_from_civil(y + to / 12, to % 12 + 1, 1) - 1)
+    };
+    match d.sure {
+        Sure::Minute | Sure::Day => (day, day),
+        Sure::Month => months(y, m, 1),
+        // January and February are of the winter that began the year before
+        Sure::Season => months(if m < 3 { y - 1 } else { y }, 3 + 3 * season(m) as i64, 3),
+        Sure::Year | Sure::About => months(y, 1, 12),
+        Sure::Decade => months(y.div_euclid(10) * 10, 1, 120),
+    }
+}
+
 /// Something said, and when: of two devices the later one's is shown. `to`
 /// none: as the file says (a date), or none at all (a place).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -529,6 +550,27 @@ mod tests {
         let mut i = bare();
         sourced(&mut i, None, None, Some(here));
         assert_eq!((i.taken, i.dates().file_only), (NOW_FILE, true));
+    }
+
+    #[test]
+    fn a_date_means_every_day_of_its_time_and_no_other() {
+        let days = |said: &str, offset: i16| {
+            let (a, b) = span(&read(said).unwrap().date(offset));
+            let text = |n: i64| { let (y, m, d) = civil(n); format!("{y}-{m:02}-{d:02}") };
+            format!("{} {}", text(a), text(b))
+        };
+        for (said, all) in [
+            ("14 June 1974", "1974-06-14 1974-06-14"), ("14 June 1974 23:30", "1974-06-14 1974-06-14"),
+            ("June 1974", "1974-06-01 1974-06-30"), ("February 1976", "1976-02-01 1976-02-29"), ("December 1974", "1974-12-01 1974-12-31"),
+            ("spring 1974", "1974-03-01 1974-05-31"), ("summer 1974", "1974-06-01 1974-08-31"), ("winter 1974", "1974-12-01 1975-02-28"),
+            ("1974", "1974-01-01 1974-12-31"), ("about 1974", "1974-01-01 1974-12-31"), ("the 90s", "1990-01-01 1999-12-31"), ("1960s", "1960-01-01 1969-12-31"),
+        ] {
+            // by its own clock, wherever that is
+            for offset in [0, 840, -720] { assert_eq!(days(said, offset), all, "{said} at {offset}"); }
+        }
+        // its heading begins no later than it does, and one day further is not meant
+        let d = read("winter 1974").unwrap().date(0);
+        assert_eq!((heading(&d), civil(span(&d).1 + 1)), (197424, (1975, 3, 1)));
     }
 
     #[test]
