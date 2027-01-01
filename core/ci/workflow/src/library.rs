@@ -14,6 +14,10 @@ pub const BASES: &[(&str, Os)] = &[
     ("windows-11", Os::Windows),
 ];
 
+/// Bases of the fleet's own images alone: a member's entry names none of them
+/// until boxes build members' images on them
+pub const FLEET_BASES: &[(&str, Os)] = &[("debian-13", Os::Debian), ("fedora-45", Os::Fedora)];
+
 pub const MOST_FILE: usize = 256 << 10;
 pub const MOST_DISK_GIB: u64 = 256;
 pub const MOST_SCRATCH_GIB: u64 = 64;
@@ -32,6 +36,8 @@ pub enum Os {
     Nixos,
     Ubuntu,
     Windows,
+    Debian,
+    Fedora,
 }
 
 impl Os {
@@ -40,6 +46,8 @@ impl Os {
             Os::Nixos => "nixos",
             Os::Ubuntu => "ubuntu",
             Os::Windows => "windows",
+            Os::Debian => "debian",
+            Os::Fedora => "fedora",
         }
     }
 }
@@ -108,7 +116,7 @@ impl Definition {
     /// image's
     pub fn os(&self) -> Option<Os> {
         match &self.base {
-            Base::Fleet(b) => BASES.iter().find(|(n, _)| n == b).map(|(_, o)| *o),
+            Base::Fleet(b) => BASES.iter().chain(FLEET_BASES).find(|(n, _)| n == b).map(|(_, o)| *o),
             Base::Image(_) => None,
         }
     }
@@ -302,7 +310,8 @@ pub fn parse(bytes: &[u8], author: Author) -> Result<Definition, String> {
         ));
     }
     let base_s = text(get("base").ok_or("no base:")?, "base")?;
-    let base = if BASES.iter().any(|(b, _)| *b == base_s) {
+    let fleets = author == Author::Fleet && FLEET_BASES.iter().any(|(b, _)| *b == base_s);
+    let base = if fleets || BASES.iter().any(|(b, _)| *b == base_s) {
         Base::Fleet(base_s)
     } else if image_id_ok(&base_s) {
         Base::Image(base_s)
@@ -518,7 +527,11 @@ pub fn parse(bytes: &[u8], author: Author) -> Result<Definition, String> {
                 ));
             }
         }
-        None => {}
+        // the fleet's own, each a whole recipe
+        Some(Os::Debian | Os::Fedora) if d.nixos.is_some() || d.nixpkgs.is_some() || d.snapshot.is_some() || d.seal.is_some() => {
+            return Err("nixos, nixpkgs, snapshot and seal are other bases'".into());
+        }
+        Some(Os::Debian | Os::Fedora) | None => {}
     }
     if let Some(n) = &d.nixos {
         if !path_ok(n) || n.ends_with('/') {
@@ -986,6 +999,9 @@ pub const FLEET_DIR: &str = "core/ci/workflow/src/fleet";
 pub const FLEET: &[(&str, &str)] = &[
     ("nixos", include_str!("fleet/nixos.yml")),
     ("commonty", include_str!("fleet/commonty.yml")),
+    ("ubuntu", include_str!("fleet/ubuntu.yml")),
+    ("debian", include_str!("fleet/debian.yml")),
+    ("fedora", include_str!("fleet/fedora.yml")),
     ("ubuntu-slim", include_str!("fleet/ubuntu-slim.yml")),
     ("ubuntu-full", include_str!("fleet/ubuntu-full.yml")),
     ("android", include_str!("fleet/android.yml")),
@@ -1321,8 +1337,14 @@ setup:
                 .iter()
                 .filter(|d| d.uses.contains(&Use::Computers))
                 .count(),
-            1
+            4
         );
+        for base in ["debian-13", "fedora-45"] {
+            assert!(
+                parse(format!("name: a\nbase: {base}\n").as_bytes(), Author::Member).is_err(),
+                "a member's image is on none of the fleet's own bases"
+            );
+        }
         let entries = fleet_entries();
         assert!(
             entries.iter().all(|e| !e.shape_ok()),
@@ -1330,11 +1352,28 @@ setup:
         );
         assert_eq!(
             picker(&entries, FLEET_NIXOS),
-            vec![PickerItem {
-                id: FLEET_NIXOS.into(),
-                name: "nixos".into(),
-                base: Os::Nixos
-            }]
+            vec![
+                PickerItem {
+                    id: FLEET_NIXOS.into(),
+                    name: "nixos".into(),
+                    base: Os::Nixos
+                },
+                PickerItem {
+                    id: "commonty/debian".into(),
+                    name: "debian".into(),
+                    base: Os::Debian
+                },
+                PickerItem {
+                    id: "commonty/fedora".into(),
+                    name: "fedora".into(),
+                    base: Os::Fedora
+                },
+                PickerItem {
+                    id: "commonty/ubuntu".into(),
+                    name: "ubuntu".into(),
+                    base: Os::Ubuntu
+                },
+            ]
         );
     }
 

@@ -1,7 +1,7 @@
 // A computer's first-boot seed (cloud-init's NoCloud, a small disk labelled
 // CIDATA): the owner's login and SSH keys, public DNS resolvers (QEMU's own
 // relay would ask the box's, which the egress rules refuse), /home on its own
-// disk, the guest agent, and a static NIC on each private network it is on,
+// disk, and a static NIC on each private network it is on,
 // where its SSH is reached (by `name.owner.internal`). Every
 // file is JSON, which cloud-init reads as YAML, so nothing an owner names can
 // change the seed's shape.
@@ -85,12 +85,19 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
             Os::Fedora => ["wheel"],
             _ => ["sudo"],
         });
-        config["packages"] = json!(["qemu-guest-agent"]);
-        // /home is the second disk, made once: a rebuild's new system disk
-        // mounts the same one
+        // the image has the guest agent and sshd (core/compute/images), so a
+        // first boot fetches nothing. /home is the second disk, made once: a
+        // rebuild's new system disk mounts the same one, grown with its disk
         config["fs_setup"] = json!([{"label": "home", "filesystem": "ext4", "device": "/dev/vdb", "overwrite": false}]);
-        config["mounts"] = json!([["LABEL=home", "/home", "ext4", "defaults,nofail,x-systemd.device-timeout=30s", "0", "2"]]);
-        runcmd.push(json!(["systemctl", "enable", "--now", "qemu-guest-agent"]));
+        config["mounts"] = json!([["LABEL=home", "/home", "ext4", "defaults,nofail,x-systemd.growfs,x-systemd.device-timeout=30s", "0", "2"]]);
+        // a new system disk's first boot mounts /home after systemd looked for
+        // what to grow: later boots grow it by the mount's option
+        runcmd.push(json!(["systemctl", "start", "systemd-growfs@home.service"]));
+        // SELinux lets nobody log in to a /home without labels: a new disk's,
+        // or one another system wrote
+        if c.os == Os::Fedora {
+            runcmd.push(json!(["restorecon", "-R", "/home"]));
+        }
     }
     runcmd.push(json!(["systemctl", "try-restart", "systemd-resolved"]));
     config["users"] = json!([me]);
@@ -178,13 +185,18 @@ mod tests {
     }
 
     #[test]
-    fn public_dns_home_agent() {
+    fn public_dns_and_home_and_nothing_fetched() {
         let c = config(&seed(&Computer { os: Os::Debian, ..settings() }, 1, "dana", &[SSH.into()], &[]));
         let all = c.to_string();
         assert!(all.contains("1.1.1.1") && all.contains("Domains=~."));
         assert_eq!(c["mounts"][0][1], "/home");
         assert_eq!(c["fs_setup"][0]["overwrite"], false, "a rebuild keeps /home");
-        assert_eq!(c["packages"][0], "qemu-guest-agent");
+        assert!(c["mounts"][0][3].as_str().unwrap().split(',').any(|o| o == "x-systemd.growfs"), "/home grows with its disk");
+        assert_eq!(c["runcmd"][0], json!(["systemctl", "start", "systemd-growfs@home.service"]), "on a rebuild's first boot too");
+        assert!(c.get("packages").is_none() && !all.contains("apt"), "a first boot fetches nothing: the image has the guest agent");
+        assert!(!all.contains("restorecon"), "only Fedora has SELinux");
+        let f = config(&seed(&Computer { os: Os::Fedora, ..settings() }, 1, "dana", &[SSH.into()], &[]));
+        assert_eq!(f["runcmd"][1], json!(["restorecon", "-R", "/home"]));
         assert!(!all.contains("vsock"));
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);

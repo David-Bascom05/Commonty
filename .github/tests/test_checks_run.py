@@ -61,7 +61,8 @@ ALLOWED = {
 }
 
 # built as part of the VM tests that boot them (their very derivation)
-BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos"}
+BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos", "compute-image-ubuntu", "compute-image-debian",
+                     "compute-image-fedora"}
 
 # folders whose *.test.mjs are found and run by themselves, at any depth: a new
 # one needs no line anywhere. (the file that finds them, its line)

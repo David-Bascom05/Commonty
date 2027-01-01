@@ -20,6 +20,11 @@ let
   # os: the flake check that builds it, and the disk it may take (GiB)
   known = {
     nixos = { attribute = "compute-image-nixos"; disk = 8; };
+    # each distribution's own image, at most 0.6 GB, and as much again for its
+    # base; built once the pinned revision has them (`images` below)
+    ubuntu = { attribute = "compute-image-ubuntu"; disk = 4; };
+    debian = { attribute = "compute-image-debian"; disk = 4; };
+    fedora = { attribute = "compute-image-fedora"; disk = 4; };
     # the runtimes game servers reach for: SteamCMD, Wine, Java, .NET, Mono
     games = { attribute = "compute-image-games"; disk = 16; };
   };

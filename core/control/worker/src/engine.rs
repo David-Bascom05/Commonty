@@ -615,7 +615,7 @@ impl Engine {
                                 // the largest new computer each choice allows now, on one box
                                 let room = |mine_only| engine.compute.room(&owner, mine_only, "nixos", &boxes, &engine.compute_policy)
                                     .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
-                                serde_json::to_string(&serde_json::json!({ "computers": list, "room": { "any": room(false), "mine": room(true) } })).map_err(|e| e.to_string())?
+                                serde_json::to_string(&serde_json::json!({ "computers": list, "images": crate::compute::Computers::ready(&boxes), "room": { "any": room(false), "mine": room(true) } })).map_err(|e| e.to_string())?
                             }
                         }
                     }

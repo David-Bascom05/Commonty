@@ -633,11 +633,12 @@ Built:
   (no password, sudo) with only the type and key of each SSH key, public
   DNS (Cloudflare's and Quad9's: QEMU's relay would ask the box's
   resolvers, which are refused), /home on the second disk, made once and
-  kept by rebuilds, the guest agent, and a static NIC on each private
+  kept by rebuilds, and a static NIC on each private
   network the computer is on, its internet NIC by DHCP. Written as
   JSON, so nothing a member names can change its shape.
 - The NixOS image (`core/compute/images`), with the guest agent, sshd and
-  /home built in; its NICs from the seed.
+  /home built in; its NICs from the seed. The Ubuntu, Debian and Fedora images beside
+  it ([images.md](images.md), Other systems for computers).
 - A computer's private networks (`attach.rs`, `qmp::start`): its saved
   settings name each network and its node there (`name.owner`, at most 4,
   one NIC each). At start the box asks its network service's attach socket
@@ -652,7 +653,7 @@ Built:
 - Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
   strictly increasing sequence, so never twice; no two computers on a box
   share a user, and each user is the range's; disks only grow.
-- The `compute-boot` VM test: the controller's orders make and start a real
+- The `compute-boot` VM test (`compute-boot-ubuntu`, `-debian` and `-fedora` the same on theirs): the controller's orders make and start a real
   NixOS guest on its owner's private network; SSH from her laptop to
   `craft.alice.internal` over it, and from inside, the internet answers while
   10.0.2.2, the box's LAN and WAN addresses, its home's LAN, port 25 and a
@@ -922,9 +923,29 @@ Built:
   (`compute_game`, `commonty.storage.computeGame`). Two asks at once a
   connection, 300 a minute, an ask at most 8 MiB.
 
-Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
-streamed into storage with the scoped save key, always-on's restart on
-another box, a computer that stops on its own (a crash, the guest's own
+Not yet, in the order they are built (David, 2026-12-26):
+
+1. Boxes building Ubuntu, Debian and Fedora from the shared library
+   ([images.md](images.md), Other systems for computers).
+2. Backups. A computer's disks are on one box only: Save now freezes the
+   guest and marks the changed blocks, and nothing is copied out. Until it
+   is, losing the box loses the computer, and the form that makes one says
+   it has no backup yet. To build: the save key limited to that one
+   computer's folder, the changed blocks streamed into storage, automatic
+   saves and Save now as versions in storage's history, going back to an
+   earlier one, and the start on another box when its box is lost. A
+   restore goes beside what is there and never over the only good copy.
+3. Opening a website or program that runs on a computer from the app, over
+   the private network, no port opened (Remote computers, port forwarding).
+4. A desktop: a switch when a computer is made, and its screen, keyboard,
+   mouse and clipboard in the app over the same private network.
+5. One-click apps: a library of recipes that run in Docker on a computer,
+   each pinned by hash, its data in the computer's backup.
+
+How 2 is stored, how 4 carries the picture and the recipe format of 5 are
+designed here before they are built.
+
+Also not yet: always-on's restart on another box (it needs 2), a computer that stops on its own (a crash, the guest's own
 shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the

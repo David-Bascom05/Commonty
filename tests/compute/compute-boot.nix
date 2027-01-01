@@ -5,7 +5,7 @@
 # inside it: the internet answers; the box (10.0.2.2 and its own addresses),
 # its home's LAN, port 25 and a mining port do not. Then save now, resize,
 # rebuild keeping /home, Trash and back, and a replayed or forged order.
-{ inputs, self }:
+{ inputs, self, os ? "nixos" }:
 { lib, pkgs, ... }:
 let
   egress = import ./compute-egress.nix { inherit inputs self; } { inherit lib pkgs; };
@@ -45,6 +45,7 @@ let
 in
 egress
 // {
+  passthru.scriptEnv = { inherit os; };
   # the box is a container on the test's host, so the computer runs on the
   # host's KVM beside it (tests/lib/box-container.nix)
   containers.box = lib.mkMerge [
@@ -55,7 +56,7 @@ egress
         inherit pins;
         attach = "/run/privnet.sock";
         # what a box builds itself (os/services/compute/images.nix)
-        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs; }}";
+        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs os; }}";
         capacity = { cpuMillis = 2000; memory = 1610612736; };
       };
       environment.systemPackages = [ sign pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];

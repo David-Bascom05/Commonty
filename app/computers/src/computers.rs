@@ -43,10 +43,23 @@ pub fn system_disk(disk: u64) -> u64 {
 /// the one disk at least: the smallest system disk and 8 GiB of /home
 pub const MIN_DISK: u64 = 16;
 
-/// The OS images a computer may start from, as the page lists them: until
-/// the shared image library offers more (docs/design/compute.md), NixOS
+/// The library's images for computers (docs/design/images.md), as the page
+/// lists them: NixOS first
 pub fn images() -> Value {
-    json!([{ "id": "nixos", "name": "NixOS", "base": "nixos" }])
+    let name = |os: &str| match os {
+        "nixos" => "NixOS".to_string(),
+        _ => os[..1].to_ascii_uppercase() + &os[1..],
+    };
+    commonty_control_worker::compute::IMAGES.iter().map(|(_, os)| json!({ "id": os, "name": name(os), "base": os })).collect()
+}
+
+/// Those a box has ready for this member, by the controller's list; NixOS
+/// alone when it names none (no box yet, or a controller from before it did)
+pub fn offered(list: &Value) -> Value {
+    let all = images();
+    let ready = |i: &&Value| list["images"].as_array().is_some_and(|r| r.contains(&i["base"]));
+    let some: Vec<Value> = all.as_array().into_iter().flatten().filter(ready).cloned().collect();
+    if some.is_empty() { json!([all[0]]) } else { Value::Array(some) }
 }
 
 /// What the page sends to make one: cores in quarters, memory in MiB as GB
@@ -125,7 +138,7 @@ pub fn computers_only(list: &Value, username: &str) -> Vec<Value> {
 
 /// The list as the page takes it, from the controller's answer
 pub fn list_shown(all: &Value, username: &str) -> Value {
-    json!({ "computers": computers_only(all, username), "room": room(all), "images": images() })
+    json!({ "computers": computers_only(all, username), "room": room(all), "images": offered(all) })
 }
 
 /// The largest computer each choice allows now, as the page shows it: cores,

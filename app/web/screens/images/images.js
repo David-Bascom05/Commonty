@@ -13,7 +13,7 @@ import { invoke, go, fail, toast } from "../../app.js";
 // the library is the member's own, whatever space the header shows
 const git = (action) => invoke("git", { action, space: "" });
 
-const OS = { nixos: "NixOS", ubuntu: "Ubuntu", windows: "Windows" };
+const OS = { nixos: "NixOS", ubuntu: "Ubuntu", debian: "Debian", fedora: "Fedora", windows: "Windows" };
 const SEEN = { me: "Only me", organisation: "Organisation", public: "Public" };
 const BASES = [["nixos-25.11", "NixOS 25.11"], ["ubuntu-24.04", "Ubuntu 24.04"], ["windows-11", "Windows 11"]];
 const STARTERS = {

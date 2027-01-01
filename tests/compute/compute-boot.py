@@ -26,7 +26,7 @@ def ssh(cmd):
 addr = [None]
 
 def settings(**kw):
-    s = dict(id=ID, name="Dev box", os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+    s = dict(id=ID, name="Dev box", os=nix["os"], cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
              homeBytes=GIB, where="any", nested=False, networks=NETS)
     s.update(kw)
     return s
@@ -156,7 +156,7 @@ with subtest("stop wipes its key and sockets; disks only grow"):
     box.fail(f"test -e /run/commonty-compute/{ID}")
     order(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB)))
     refused(dict(do="resize", settings=settings(homeBytes=GIB, rootBytes=10 * GIB)))
-    refused(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB, os="debian")))
+    refused(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB, os="ubuntu" if nix["os"] == "debian" else "debian")))
     order(dict(do="start", id=ID))
     booted()
     internet.succeed(ssh("test \"$(lsblk -bndo SIZE /dev/vdb)\" = %d" % (2 * GIB)))

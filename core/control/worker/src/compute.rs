@@ -412,8 +412,10 @@ pub fn past_any_box(b: &Candidate, cap: Res) -> String {
 
 /// The library's images boxes build for computers now, and the OS word a
 /// box's order names (images.md, Migration: the fleet's NixOS is
-/// commonty/nixos); a member's own images follow once boxes build them
-pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos")];
+/// commonty/nixos), NixOS first: the library's fleet images for computers and
+/// no others (.github/tests/test_computer_images.py); a member's own images
+/// follow once boxes build them
+pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos"), ("commonty/ubuntu", "ubuntu"), ("commonty/debian", "debian"), ("commonty/fedora", "fedora")];
 
 pub fn image_os(id: &str) -> Option<&'static str> {
     IMAGES.iter().find(|(i, _)| *i == id).map(|(_, o)| *o)
@@ -615,6 +617,13 @@ impl Computers {
             Some((b, cap)) if !fits_one => past_any_box(b, cap),
             _ => why.to_string(),
         })
+    }
+
+    /// The OS words of the images some box that may run the member's
+    /// computers has ready: what the app offers for a new one
+    pub fn ready(boxes: &[Candidate]) -> Vec<&'static str> {
+        let on = |b: &Candidate, os: &str| b.capacity().is_some() && b.active && (b.ours || b.genuine) && b.kvm && b.images.iter().any(|i| i == os);
+        IMAGES.iter().map(|(_, os)| *os).filter(|os| boxes.iter().any(|b| on(b, os))).collect()
     }
 
     /// The largest computer the member could make now by their choice, on
@@ -1751,5 +1760,8 @@ pub(crate) mod tests {
         let by_id = Ask { image: Some("commonty/nixos".into()), os: String::new(), ..ask("0123456789abcdef", "dev") };
         assert!(by_id.check().is_ok());
         assert_eq!(by_id.os_word(), "nixos");
+        let ubuntu = Ask { image: Some("commonty/ubuntu".into()), os: String::new(), ..ask("0123456789abcdef", "dev") };
+        assert!(ubuntu.check().is_ok());
+        assert_eq!(ubuntu.os_word(), "ubuntu");
     }
 }

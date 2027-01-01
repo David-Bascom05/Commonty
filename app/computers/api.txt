@@ -37,6 +37,7 @@ crate::computers: pub fn login(username: &str) -> String
 crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String>
 crate::computers: pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String>
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
+crate::computers: pub fn offered(list: &Value) -> Value
 crate::computers: pub fn open_terminal(name: &str) -> Result<bool, String>
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
 crate::computers: pub fn room(list: &Value) -> Value

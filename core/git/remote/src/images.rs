@@ -891,11 +891,12 @@ mod tests {
             false
         )
         .is_err());
-        // what the picker offers: the fleet's NixOS first, then this
+        // what the picker offers: the fleet's NixOS first, then by name this
+        // and the fleet's other systems
         let p = library::picker(&usable(&c, "alice"), library::FLEET_NIXOS);
         assert_eq!(
             p.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-            vec!["commonty/nixos", "alice/dev"]
+            vec!["commonty/nixos", "alice/dev", "commonty/debian", "commonty/fedora", "commonty/ubuntu"]
         );
         // a base of another image takes that image's OS
         let d2 = save(
