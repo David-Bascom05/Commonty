@@ -252,7 +252,7 @@ fn photos_a_program_has_names_only_with_leave_and_never_numbers() {
     let album = "a".repeat(32);
     ask(&d, json!({ "do": "albumNew", "album": album, "name": "One" }));
     ask(&d, json!({ "do": "albumAdd", "album": album, "ids": [ids[1]] }));
-    let some = Grant { people: true, albums: Some(vec![album]), write: false };
+    let some = Grant { people: true, albums: Some(vec![album]), write: false, edit: false };
     assert_eq!(say(&some, names.clone()).unwrap(), json!([{ "id": ada, "name": "Ada", "count": 1 }]));
     assert_eq!(say(&some, hers.clone()).unwrap()["photos"].as_array().unwrap().len(), 1);
     // a person hidden, and the switch off

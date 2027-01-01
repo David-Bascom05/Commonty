@@ -654,7 +654,7 @@ mod tests {
         assert!(ask("a", &Grant::read_only(), Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]), people: false }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).unwrap()["changed"], 1);
-        let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
+        let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, person: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
         assert_eq!((listed(None), listed(Some("timeline")), listed(Some("archive"))), (4, 3, 1));
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex.clone(), on: false }).unwrap()["changed"], 1);
         ask("a", &all, Request::PhotosTrash { ids: hex[..2].to_vec() }).unwrap();

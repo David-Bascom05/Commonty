@@ -56,7 +56,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : view.startsWith("person/") ? all.filter((e) => SHOWN.timeline(e) && person(view.slice(7))?.photos.includes(e.id)) : (view === "timeline" ? all.filter((e) => SHOWN.timeline(e) && !under(e)) : all.filter(SHOWN[view])));
     return listed.get(view);
   };
-  const given = (e) => ({ id: e.id, sure: e.sure ?? 0, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
+  const given = (e) => ({ id: e.id, sure: e.sure ?? 0, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, left: e.trashed ? 12 : null });
   const summary = (view) => {
     const out = [];
     for (const e of list(view)) {

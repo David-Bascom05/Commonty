@@ -2244,7 +2244,7 @@ mod tests {
         }
         assert!(Grant { write: false, edit: false, albums: Some(vec![]), people: false }.check().is_err());
         assert_eq!(p(json!({ "do": "photos.people" })).unwrap().service(), Service::Photos);
-        assert!(p(json!({ "do": "photos.list", "person": album })).is_ok());
+        assert!(p(json!({ "do": "photos.list", "person": "ab".repeat(16) })).is_ok());
         assert!(p(json!({ "do": "photos.list", "person": "Ada" })).is_err());
         assert!(!Grant::all().people, "names are never given with the rest");
     }

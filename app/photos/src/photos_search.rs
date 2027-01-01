@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn an_unsure_date_is_not_found_by_the_day_it_is_kept_at() {
         // the month after it: "last month" is June 1974, and January 1974
-        let finds = |t: &str, q: &str, now: i64| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); Query::of(q, Now { day: now, south: false }).finds(&i, None, &[]) };
+        let finds = |t: &str, q: &str, now: i64| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); Query::of(q, Now { day: now, south: false }).finds(&i, None, &[], &[]) };
         let (feb, july) = (1_500, 1_650);
         assert!(finds("10 January 1974", "last month", feb) && finds("10 January 1974", "winter 1973", feb) && finds("10 June 1974", "last month", july));
         for q in ["last month", "winter 1973", "january 1974", "june 1974", "summer 1974", "winter 1974", "tuesday", "1 january", "summer", "winter"] { assert!(!finds("about 1974", q, feb), "{q}"); }
@@ -284,10 +284,22 @@ mod tests {
     fn people_are_found_by_name_with_a_place_and_together() {
         let (ada, both) = (["Ada Example".to_string()], ["Ada Example".to_string(), "Bo".to_string()]);
         let (i, j) = (item(1, T, serde_json::json!({})), item(2, T, serde_json::json!({})));
-        let finds = |q: &str, who: &[String]| Query::of(q).finds(&i, Some("Brighton"), &[], who);
+        let finds = |q: &str, who: &[String]| Query::of(q, NOW).finds(&i, Some("Brighton"), &[], who);
         assert!(finds("ada brighton", &ada) && finds("bo, ada", &both) && !finds("bo ada", &ada) && !finds("ada", &[]));
         let all = [(&i, None, &[][..], &ada[..]), (&j, None, &[], &both)];
-        assert_eq!(suggest("ad", &all), [("person", "Ada Example".to_string(), "Ada Example".to_string(), 2)]);
+        assert_eq!(suggest("ad", NOW, &all), [("person", "Ada Example".to_string(), "Ada Example".to_string(), 2)]);
+    }
+
+    // neither the names of People nor those an import brought
+    #[test]
+    fn a_program_not_given_names_finds_no_photo_by_them() {
+        let mut i = item(1, T, serde_json::json!({}));
+        i.set_facts(&commonty_photos_core::facts::Facts { people: vec!["Cleo Import".into()], ..Default::default() });
+        let (ada, finds) = (["Ada Example".to_string()], |q: &str, given| Query::of(q, NOW).names(given));
+        for q in ["ada", "cleo"] {
+            assert!(finds(q, true).finds(&i, Some("Brighton"), &[], &ada) && !finds(q, false).finds(&i, Some("Brighton"), &[], &ada), "{q}");
+        }
+        assert!(finds("brighton", false).finds(&i, Some("Brighton"), &[], &ada));
     }
 
     #[test]

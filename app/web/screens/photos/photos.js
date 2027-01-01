@@ -779,7 +779,7 @@ export const photos = {
           b.append(icon(e.media === 1 ? "play" : "photos", 22));
           if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
         };
-        if (e.left !== undefined) b.append(el("span", { className: "ph-left-days", text: e.left === 1 ? "1 day" : `${e.left} days` }));
+        if (Number.isInteger(e.left)) b.append(el("span", { className: "ph-left-days", text: e.left === 1 ? "1 day" : `${e.left} days` }));
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
         own.push(() => tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {

@@ -66,7 +66,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
         ask(json!({ "do": "open", "view": format!("search/{q}") }))["first"]["entries"].as_array().into_iter().flatten().map(|e| e["id"].as_str().unwrap().into()).collect()
     };
     let program = |req: Request, grant: &Grant| match d.photos_agent(req, "a", grant, None, &mut |_| Ok(false)) { Ok(Reply::Json(v)) => Ok(v), Ok(_) => panic!("no answer"), Err(e) => Err(e) };
-    let listed = |q: &str, grant: &Grant| program(Request::PhotosList { view: None, album: None, from: None, to: None, text: Some(q.into()), kind: None, limit: None, after: None }, grant).unwrap()["photos"].as_array().unwrap().len();
+    let listed = |q: &str, grant: &Grant| program(Request::PhotosList { view: None, album: None, from: None, to: None, text: Some(q.into()), kind: None, person: None, limit: None, after: None }, grant).unwrap()["photos"].as_array().unwrap().len();
 
     // hidden and in Trash before anything is read: never read
     ask(json!({ "do": "hide", "id": binned }));
