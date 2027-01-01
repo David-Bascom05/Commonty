@@ -594,6 +594,8 @@ ever open an account's files: now nobody can **unless the person chose them**.
   3. Inside an app, what that app lets a person keep back: a Hidden photo, a folder, a note. Hidden
      things are always out, until the person puts them in there, in that app. An album or a folder can
      be kept back as well.
+- **Passwords starts out** (David, 2027-01-01), with its switch beside the others for whoever wants
+  it in. It joins once it can say what is kept back, down to one login.
 - An app that is new to the account starts out, and the page shows it as not chosen yet.
 - The contact can **look and save copies**. They can't change, delete, send, sign in as the person,
   add a device, or see what other people shared with the person.
