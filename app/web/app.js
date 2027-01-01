@@ -461,7 +461,7 @@ function renderOffline() {
     finally { again.disabled = false; }
     renderOffline();
   };
-  b.replaceChildren(el("span", { text: "Offline. Showing what this device has; new mail arrives when you reconnect." }), again);
+  b.replaceChildren(el("span", { text: "Offline" }), again);
 }
 // The live change feed (docs/design/feed.md): the app synced what another
 // device or a box changed and names the services. A screen of one of them

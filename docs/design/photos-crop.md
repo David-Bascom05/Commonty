@@ -67,6 +67,11 @@ names of its own are refused, so nothing is fetched.
 
 The page asks for all its small pictures as one (`do: "filters"`, photos_filters.rs).
 
+One look goes on many photos from what can be done with selected ones (manylooks.js,
+`do: "filters"` with `many`): each is saved as a copy, a few at a time, its own edit kept
+under the look, and one Undo puts all those copies in Trash. The CLI takes several ids and
+makes an edit of each.
+
 **Programs**: `photos.looks { change? }`, and `look` and `match` in `photos.edit`, by the
 permission "Edit photos". A photo matched, or made a look of, is one the program reaches,
 never one in Hidden or Trash; the window takes no colours from Hidden either.
@@ -77,7 +82,5 @@ colours.
 
 **Open**
 
-- One look on many photos in one step to undo: the CLI takes several ids and makes an
-  edit of each; the app has no such step yet.
 - The comparison on 50 real photos.
 - Today's nine filters are still drawn for an edit that has one, and are not offered.

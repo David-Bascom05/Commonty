@@ -57,7 +57,7 @@ pub use commonty_accounts_limited::level::Level;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
-    /// import, add to and take out of albums, move to Trash
+    /// import, add to and take out of albums, favourite, hide, move to Trash
     pub write: bool,
     /// change how photos look (photos.edit). Not one a program is given with
     /// `write`: a choice kept before it was there is without it
@@ -476,6 +476,15 @@ pub enum Request {
         #[serde(default)]
         change: Option<LookChange>,
     },
+    /// out of Trash again: only what this program itself moved there since
+    /// the app was unlocked
+    #[serde(rename = "photos.restore")]
+    PhotosRestore { ids: Vec<String> },
+    #[serde(rename = "photos.favourite")]
+    PhotosFavourite { ids: Vec<String>, on: bool },
+    /// to Hidden, where no program reaches them (asked every time)
+    #[serde(rename = "photos.hide")]
+    PhotosHide { ids: Vec<String> },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -722,6 +731,7 @@ pub enum Risk {
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
     TrashPhotos { count: u64 },
+    HidePhotos { count: u64 },
     /// every photo the grant reaches
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
@@ -839,6 +849,7 @@ impl Risk {
             Risk::SendMail { to, subject, reaching: Some(who) } => {
                 format!("send mail to {to} (reaching {who}): \u{201c}{subject}\u{201d}")
             }
+            Risk::HidePhotos { count } => format!("hide {count} photo{}", if *count == 1 { "" } else { "s" }),
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::EditPhotos { count } => format!("edit {count} more photos"),
@@ -1045,7 +1056,8 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { .. } => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { .. }
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1070,7 +1082,7 @@ impl Request {
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. }
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1134,6 +1146,9 @@ impl Request {
             PhotosTrash { .. } => "photos.trash",
             PhotosEdit(_) => "photos.edit",
             PhotosLooks { .. } => "photos.looks",
+            PhotosRestore { .. } => "photos.restore",
+            PhotosFavourite { .. } => "photos.favourite",
+            PhotosHide { .. } => "photos.hide",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1198,6 +1213,7 @@ impl Request {
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
+            Request::PhotosHide { ids } => Some(Risk::HidePhotos { count: ids.len() as u64 }),
             Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
             Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
             // an alias's member, as the program said it: the app sends only
@@ -1499,7 +1515,7 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
-            PhotosTrash { ids } => photo_ids(ids),
+            PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosHide { ids } => photo_ids(ids),
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }
@@ -1857,6 +1873,12 @@ mod tests {
         assert!(p(json!({ "do": "photos.trash", "ids": vec![id.clone(); 1001] })).is_err());
         let trash = p(json!({ "do": "photos.trash", "ids": [id] })).unwrap();
         assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
+        assert_eq!(p(json!({ "do": "photos.hide", "ids": [id] })).unwrap().risk().unwrap().words(), "hide 1 photo");
+        for what in [json!({ "do": "photos.restore", "ids": [id] }), json!({ "do": "photos.favourite", "ids": [id], "on": false })] {
+            let r = p(what).unwrap();
+            assert!(r.writes() && r.risk().is_none(), "{}", r.name());
+        }
+        for what in ["photos.restore", "photos.hide", "photos.favourite"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);

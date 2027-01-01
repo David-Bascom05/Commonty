@@ -73,6 +73,7 @@ impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Window<'_, F> {
 /// programs ask it; `open`, its look put into Adjust's tools.
 pub(crate) fn window(device: &Device, action: &Value, shown: bool) -> Result<Value, String> {
     let b = Store(device);
+    if action["many"].is_array() { return many(device, action, shown); }
     let Some(id) = action["id"].as_str() else { return general(action, &b) };
     let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such photo")?;
     let p = library_of(device)?;
@@ -80,6 +81,37 @@ pub(crate) fn window(device: &Device, action: &Value, shown: bool) -> Result<Val
     let item = lib.get(&id, shown).cloned().ok_or("no such photo")?;
     let grant = Grant::all();
     of_photo(action, &b, (item.width, item.height), || lib.image(&b, Size::Screen, &id, shown), &Screen::of(&lib, Store(device), &grant, id))
+}
+
+// how many photos a look goes on in one request: each is drawn
+const MANY: usize = 50;
+
+// `look: { name, strength }` on each of `many`, in place of the look it has,
+// saved as a copy beside it. Refused whole when one of them may not be seen. A
+// word in `undo` takes all those copies back to Trash, with those of the word
+// `with` (photos_undo.rs)
+fn many(device: &Device, action: &Value, shown: bool) -> Result<Value, String> {
+    let (p, b) = (library_of(device)?, Store(device));
+    let ids = action["many"].as_array().into_iter().flatten().map(|i| i.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect::<Option<Vec<_>>>().ok_or("no such photo")?;
+    if ids.is_empty() || ids.len() > MANY { return Err(format!("from 1 to {MANY} photos at once")); }
+    p.read().check(&ids, shown)?;
+    let others = Screen::of(&p.read(), Store(device), &Grant::all(), ids[0]).look(action["look"]["name"].as_str().ok_or("say which look, by its name")?)?;
+    let (mut made, mut error) = (Vec::new(), None);
+    for i in ids {
+        let one = || -> Result<Option<[u8; 32]>, String> {
+            let Some(item) = p.read().get(&i, shown).filter(|i| i.media != 1).cloned() else { return Ok(None) };
+            let mut r = commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default();
+            r.filter = None;
+            r.set(LOOK, others.tool(LOOK).cloned());
+            let whole = json!({ "look": { "strength": action["look"]["strength"] } });
+            ask(&mut r, whole.as_object().ok_or("no look")?, &Looked::new((item.width, item.height), || Err("not looked at".into())))?;
+            let said = crate::photos_saved::copy(device, &i, &r, &[], shown)?;
+            Ok(said["id"].as_str().and_then(commonty_photos_core::fingerprint::parse))
+        };
+        match one() { Ok(id) => made.extend(id), Err(e) => { error = Some(e); break; } }
+    }
+    let undo = crate::photos_undo::did(device, crate::photos_many::What::Trash, &made, action["with"].as_str());
+    Ok(json!({ "changed": made.iter().map(hex::encode).collect::<Vec<_>>(), "error": error, "undo": undo }))
 }
 
 // the edit in hand
@@ -131,4 +163,37 @@ pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl F
         Ok(_) => { r.filter = None; json!({ "recipe": r }) }
         Err(e) => json!({ "refused": e.split_once(": ").map_or(e.as_str(), |(_, e)| e) }),
     })
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod tests {
+    use crate::photos::PhotosExt;
+    use crate::photos_undo::tests::device;
+    use serde_json::{json, Value};
+
+    // each is saved as a copy with its own edit kept under the look, and one
+    // word takes back the copies alone, asked for in parts or not
+    #[test]
+    fn a_look_goes_on_many_and_one_undo_takes_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = device(tmp.path(), 3);
+        let count = |view: &str| d.photos(&json!({ "do": "summary", "view": view })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+        let many = |ids: &[Value], look: Value, with: &Value| d.photos(&json!({ "do": "filters", "many": ids, "look": look, "with": with }));
+        let film = || json!({ "name": "Film", "strength": 80 });
+        let edited = d.photos(&json!({ "do": "copy", "id": ids[0], "recipe": { "turns": 1, "tools": { "exposure": { "v": 1, "amount": 1 } } } })).unwrap()["id"].clone();
+        let one = many(std::slice::from_ref(&edited), film(), &Value::Null).unwrap();
+        let two = many(&ids[1..], film(), &one["undo"]).unwrap();
+        assert!(two["undo"] == one["undo"] && one["error"].is_null() && two["changed"].as_array().unwrap().len() == 2, "{one} {two}");
+        let kept = d.photos(&json!({ "do": "edits", "id": one["changed"][0] })).unwrap()["edits"].clone();
+        assert!(kept["turns"] == 1 && kept["tools"]["exposure"]["amount"] == 1 && kept["tools"]["look"]["name"] == "Film" && kept["tools"]["look"]["strength"] == 80.0, "{kept}");
+        assert_eq!(count("timeline"), 7);
+        assert!(d.photos(&json!({ "do": "edits", "id": edited })).unwrap()["edits"]["tools"]["look"].is_null(), "what it was made of stays");
+        // nothing of it where one is hidden, there are too many, or there is no such look
+        d.photos(&json!({ "do": "hide", "id": ids[2], "on": true })).unwrap();
+        assert!(many(&ids, film(), &Value::Null).is_err() && many(&vec![ids[0].clone(); 51], film(), &Value::Null).is_err() && many(&[], film(), &Value::Null).is_err());
+        for bad in [json!({ "name": "None such" }), json!({ "name": "Film", "strength": 300 }), json!({})] { assert!(many(&ids[..1], bad.clone(), &Value::Null).map_or(true, |v| !v["error"].is_null()), "{bad}"); }
+        assert_eq!(count("timeline"), 6);
+        assert_eq!(d.photos(&json!({ "do": "undo", "of": one["undo"] })).unwrap()["changed"].as_array().unwrap().len(), 3);
+        assert!(count("timeline") == 3 && count("trash") == 3);
+    }
 }

@@ -22,6 +22,9 @@ commonty photos edit <id> --match <id>
 commonty photos looks make "My look" <id>
 commonty photos looks import preset.xmp
 commonty photos trash <id>
+commonty photos restore <id>
+commonty photos favourite <id> <id>
+commonty photos hide <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
@@ -29,6 +32,8 @@ commonty photos trash <id>
 - `export` numbers a name that is already there instead of replacing it.
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy that is in no album, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
-- `trash` asks you in the app first.
+- `trash` and `hide` ask you in the app first.
+- `restore` takes back only what this program moved to Trash since you unlocked the app.
+- `favourite --off` takes photos out of Favourites.
 
 `list` shows each photo's id, and `albums` shows each album's.
