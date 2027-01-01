@@ -191,6 +191,7 @@ crate::photos_glance: impl Glances :: pub fn asked(&self)
 crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
+crate::photos_glance: impl crate::photos_parts::Part for Glances
 crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
 crate::photos_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
@@ -244,7 +245,7 @@ crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub error: Optio
 crate::photos_many: impl What
 crate::photos_many: impl What :: pub fn of(what: &str, on: bool) -> Result<What, String>
 crate::photos_many: pub const MOST: usize
-crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
+crate::photos_many: pub fn many(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -256,6 +257,10 @@ crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
 crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
 crate::photos_on_tv: impl TvApp for TvPhotos
 crate::photos_on_tv: impl TvPhotos
+crate::photos_parts: impl OfParts
+crate::photos_parts: impl OfParts :: pub fn hidden_closed(&self)
+crate::photos_parts: impl OfParts :: pub fn locked(&self)
+crate::photos_parts: impl OfParts :: pub fn of<T: Part + Default>(&self) -> Arc<T>
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone
