@@ -2,10 +2,12 @@
 //! the record is commonty_photos_store::giving). Only the person's own choice
 //! puts one in, a hidden one never goes, and one taken out stays out.
 use crate::photos::{library_of, PhotosExt, Store};
-use crate::photos_albums::{is_family, named, parse, PhotosAlbumsExt};
+use crate::photos_albums::{family, is_family, named, parse, PhotosAlbumsExt};
 use crate::photos_talk::millis;
 use commonty_accounts_worker::content::Namespace;
+use commonty_app_core::org::Org;
 use commonty_app_device::device::Device;
+use commonty_app_org::org::OrgExt;
 use commonty_photos_store::giving::{self, Choice};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -61,6 +63,9 @@ fn once(d: &Device) {
     let chosen = match giving::choices(&Store(d)) { Ok(c) => c, Err(e) => return eprintln!("photos: {e}") };
     let mut families: BTreeSet<String> = chosen.iter().map(|c| c.album.clone()).collect();
     families.extend(d.shared_cache_get("albums").unwrap_or_default().as_array().into_iter().flatten().filter(|a| a["family"] == true).filter_map(|a| a["album"].as_str().map(String::from)));
+    // and one that was only ever opened by itself: in no list yet, but its view is kept
+    let orgs = d.org(&Org::List).unwrap_or_default();
+    families.extend(orgs.as_array().into_iter().flatten().filter_map(|o| Some(named(&family(o["id"].as_str()?).ok()?))).filter(|a| !kept(d, a).is_null()));
     for album in &families {
         if let Err(e) = hidden_out(d, album) { eprintln!("photos: a hidden photo is still in the family library: {e}"); }
     }
