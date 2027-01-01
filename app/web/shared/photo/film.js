@@ -18,7 +18,15 @@ export function filmBar(v, whole) {
   v.muted = quiet;
   const ours = new AbortController(), on = (t, name, f) => t.addEventListener(name, f, { signal: ours.signal });
   const put = (b, label, glyph, key) => { b.ariaLabel = label; b.title = key ? `${label} (${key})` : label; b.replaceChildren(icon(glyph, 20)); };
-  const plays = () => { if (v.paused) v.play().catch(() => { /* taken away meanwhile, or the window wants a press first: it stays stopped */ }); else v.pause(); };
+  // the end: a stream is left open there, so the video itself never says it
+  // has ended, only that it waits for more. Told as "filmend"; played again
+  // it is from the start
+  const over = () => v.ended || (Number.isFinite(v.duration) && v.duration > 0 && v.duration - v.currentTime < 0.3);
+  const plays = () => {
+    if (!v.paused) { v.pause(); return; }
+    if (over()) v.currentTime = 0;
+    v.play().catch(() => { /* taken away meanwhile, or the window wants a press first: it stays stopped */ });
+  };
   const play = iconButton("Pause", "pause", plays, { key: "Space" });
   const sound = iconButton("Mute", "sound", () => { quiet = v.muted = !v.muted; }, { key: "m" });
   const full = iconButton("Full screen", "full", () => (document.fullscreenElement ? document.exitFullscreen() : whole.requestFullscreen()).catch((e) => console.info("photos: full screen", e)));
@@ -36,7 +44,8 @@ export function filmBar(v, whole) {
   };
   for (const name of ["timeupdate", "durationchange", "seeked", "loadedmetadata"]) on(v, name, shows);
   const state = () => put(play, v.paused ? "Play" : "Pause", v.paused ? "play" : "pause", "Space");
-  for (const name of ["play", "pause", "ended"]) on(v, name, state);
+  for (const name of ["play", "pause"]) on(v, name, state);
+  for (const name of ["waiting", "ended"]) on(v, name, () => { if (v.seeking || v.loop || !over()) return; v.pause(); state(); v.dispatchEvent(new Event("filmend")); });
   on(v, "volumechange", () => put(sound, v.muted ? "Sound on" : "Mute", v.muted ? "mute" : "sound", "m"));
   on(document, "fullscreenchange", () => put(full, document.fullscreenElement ? "Leave full screen" : "Full screen", "full"));
   // the mouse pressed on the picture itself; a finger's tap brings the bars
