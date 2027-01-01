@@ -500,21 +500,22 @@ async function agentChanged() {
 }
 // Read, and add or edit with it; the whole library, or only the albums ticked
 function photoScope(albums) {
+  const box = (of, text) => el("label", {}, el("input", of), el("span", { text }));
   const choice = (name, options) => el("div", { className: "ask-choice", role: "radiogroup" },
-    ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
+    ...options.map(([value, label], i) => box({ type: "radio", name, value, checked: i === 0 }, label)));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
   // a permission of its own beside either (photos.md, photos.edit)
-  const edits = el("input", { type: "checkbox" });
+  const edits = box({ type: "checkbox" }, "Edit photos");
   const where = choice("photos-where", [["all", "Whole library"], ["albums", "These albums"]]);
   const list = el("div", { className: "ask-albums", hidden: true },
-    ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
+    ...albums.map((a) => box({ type: "checkbox", value: a.id }, `${a.name} (${a.count})`)));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, el("div", { className: "ask-choice" }, el("label", {}, edits, el("span", { text: "Edit photos" }))), where, list);
+  const node = el("div", { className: "ask-scope" }, how, el("div", { className: "ask-choice" }, edits), where, list);
   return {
     node,
     value() {
-      const write = how.querySelector("input:checked").value === "write", edit = edits.checked;
+      const write = how.querySelector("input:checked").value === "write", edit = edits.firstChild.checked;
       if (where.querySelector("input:checked").value === "all") return { write, edit };
       const picked = [...list.querySelectorAll("input:checked")].map((x) => x.value);
       if (!picked.length) { toast("Tick the albums it may use", "error"); return null; }

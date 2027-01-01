@@ -636,7 +636,7 @@ trait Steps {
     fn outcome_begun(&self, o: Outcome, again: bool) -> Result<(), String>;
     fn outcome(&self) -> Option<Outcome>;
     fn outcome_keep(&self, o: &Outcome, done: &HashSet<[u8; 16]>);
-    fn bring_known(&self, f: &Found, id: &[u8; 32], links: Links) -> Result<Known, String>;
+    fn bring_known(&self, f: &Found, id: &[u8; 32], links: Links, hid: &mut Vec<[u8; 32]>) -> Result<Known, String>;
 }
 
 impl Steps for Device {

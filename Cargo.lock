@@ -3292,6 +3292,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-people"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-pieces"
 version = "0.1.0"
 dependencies = [
@@ -3328,25 +3336,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-photos-people"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
- "commonty-fonts",
  "base64 0.22.1",
+ "commonty-fonts",
  "commonty-photos-core",
  "commonty-photos-remove",
  "commonty-photos-select",
- "commonty-photos-types",
  "commonty-photos-testing",
+ "commonty-photos-types",
  "fast_image_resize",
  "hex",
  "image",

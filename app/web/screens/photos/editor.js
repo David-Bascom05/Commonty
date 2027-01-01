@@ -8,7 +8,6 @@
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
-import { menu } from "../../kit/menu.js";
 import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, lookUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
@@ -455,12 +454,12 @@ export const photoEdit = {
     };
     // the albums a new copy goes into, asked where the photo is in one; none
     // when the question is closed
-    const where = (button) => new Promise((answered) => {
+    const where = (button) => new Promise((answered, failed) => {
       if (!albums.length || !sendable(recipe)) { answered([]); return; }
       const to = (label, list) => ({ label, onpick: () => answered(list.map((a) => a.id)) });
-      menu(button, [{ heading: "Save the copy" },
+      import("../../kit/menu.js").then(({ menu }) => menu(button, [{ heading: "Save the copy" },
         ...(albums.length > 1 ? [to("In all its albums", albums)] : []), ...albums.map((a) => to(`In ${a.name}`, [a])),
-        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) });
+        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) })).catch(failed);
     });
     // asked once at a time; closing the question is Keep editing
     let asking = null;

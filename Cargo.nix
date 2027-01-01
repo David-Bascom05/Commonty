@@ -1143,6 +1143,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-people" = rec {
+      packageId = "commonty-photos-people";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-people";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-pieces" = rec {
       packageId = "commonty-photos-pieces";
       build = internal.buildRustCrateWithFeatures {
@@ -1167,16 +1177,6 @@ rec {
       packageId = "commonty-photos-remove";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-photos-remove";
-      };
-
-      # Debug support which might change between releases.
-      # File a bug if you depend on any for non-debug work!
-      debug = internal.debugCrate { inherit packageId; };
-    };
-    "commonty-photos-people" = rec {
-      packageId = "commonty-photos-people";
-      build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-photos-people";
       };
 
       # Debug support which might change between releases.
@@ -12986,6 +12986,25 @@ rec {
         ];
 
       };
+      "commonty-photos-people" = rec {
+        crateName = "commonty-photos-people";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/people; };
+        libName = "commonty_photos_people";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-photos-pieces" = rec {
         crateName = "commonty-photos-pieces";
         version = "0.1.0";
@@ -13100,25 +13119,6 @@ rec {
         ];
 
       };
-      "commonty-photos-people" = rec {
-        crateName = "commonty-photos-people";
-        version = "0.1.0";
-        edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/people; };
-        libName = "commonty_photos_people";
-        dependencies = [
-          {
-            name = "serde";
-            packageId = "serde";
-            features = [ "derive" ];
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-          }
-        ];
-
-      };
       "commonty-photos-render" = rec {
         crateName = "commonty-photos-render";
         version = "0.1.0";
@@ -13131,12 +13131,12 @@ rec {
             packageId = "ab_glyph";
           }
           {
-            name = "commonty-fonts";
-            packageId = "commonty-fonts";
-          }
-          {
             name = "base64";
             packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-fonts";
+            packageId = "commonty-fonts";
           }
           {
             name = "commonty-photos-core";
@@ -13184,12 +13184,12 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-photos-testing";
-            packageId = "commonty-photos-testing";
-          }
-          {
             name = "base64";
             packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-photos-testing";
+            packageId = "commonty-photos-testing";
           }
           {
             name = "hex";

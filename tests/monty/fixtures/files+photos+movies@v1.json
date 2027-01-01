@@ -103,6 +103,16 @@
    "params": []
   },
   {
+   "id": "photos.archived",
+   "title": "Archive",
+   "description": "The photos you took out of the timeline and kept",
+   "say": [
+    "archived photos",
+    "archive"
+   ],
+   "params": []
+  },
+  {
    "id": "photos.map",
    "title": "Map",
    "description": "Your photos on a map, by where they were taken",
@@ -313,6 +323,24 @@
    ]
   },
   {
+   "id": "photos.make-video",
+   "title": "Make a video",
+   "description": "Make a short video of the best photos from one day to another; it is added to Photos",
+   "effect": "change",
+   "params": [
+    {
+     "name": "from",
+     "type": "text",
+     "max": 20
+    },
+    {
+     "name": "to",
+     "type": "text",
+     "max": 20
+    }
+   ]
+  },
+  {
    "id": "photos.album-add",
    "title": "Add to an album",
    "description": "Add the chosen photos to an album",
@@ -391,6 +419,19 @@
    "id": "photos.favourite",
    "title": "Favourite photos",
    "description": "Make the chosen photos favourites, or no longer",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.archive",
+   "title": "Archive photos",
+   "description": "Take the chosen photos out of the timeline, or put them back; they stay in their albums",
    "effect": "change",
    "params": [
     {

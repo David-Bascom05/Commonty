@@ -6,8 +6,6 @@
 import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
-import "../../kit/iconbutton.js";
-import { menuButton } from "../../kit/menu.js";
 import { invoke, fail, toast, when } from "../../app.js";
 
 // "You", "You and Ann", "You, Ann and 3 others"
@@ -79,7 +77,11 @@ export function talk({ album, on, changed = () => {} }) {
     }
     const items = l.mine ? [{ label: "Change", icon: "pen", onpick: () => { editing = l.id; draw(); } }, { label: "Delete", icon: "trash", danger: true, onpick: () => act("back", { id: l.id }) }]
       : [{ label: "Remove", icon: "trash", danger: true, onpick: () => act("out", { id: l.id, by: l.by }) }];
-    if (l.remove) head.append(menuButton(el("c-iconbutton", { icon: "more", size: "small", label: "More" }), items));
+    if (l.remove) {
+      const more = el("c-iconbutton", { icon: "more", size: "small", label: "More" });
+      head.append(more);
+      import("../../kit/menu.js").then(({ menuButton }) => menuButton(more, items), fail);
+    }
     return el("div", { className: "ph-talk-line", dataset: { id: l.id } }, head, el("p", { text: l.text }));
   }
   function draw() {

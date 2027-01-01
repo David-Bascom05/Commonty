@@ -151,7 +151,7 @@ export function remove(ed) {
       out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
         iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
     } else if (last) {
-      out.push(rule(), ...Array.from({ length: RESULTS }, (_, i) => el("button", { type: "button", className: "ph-act ph-result", text: String(i + 1), ariaLabel: `Result ${i + 1}`, title: `Result ${i + 1}`, ariaPressed: String(last.which === i), onclick: () => result(i) })));
+      out.push(rule(), ...Array.from({ length: RESULTS }, (_, i) => el("button", { type: "button", className: "ph-act ph-result", text: String(i + 1), ariaLabel: `Result ${i + 1}`, title: `Result ${i + 1}`, ariaPressed: String(last.which === i), onclick: () => result(i) }))); // a tool of the strip, as the others
     }
     else {
       if (ed.tool("background")) out.push(rule(), Object.assign(iconButton("Background", "blur", background), { ariaPressed: "true" }));

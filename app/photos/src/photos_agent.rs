@@ -601,7 +601,7 @@ mod tests {
             let req = serde_json::from_value::<Request>(json!({ "do": "photos.list", "text": text })).unwrap();
             match d.photos_agent(req, "a", grant, None, &mut |_| Ok(true)).unwrap() { Reply::Json(v) => v["photos"].as_array().unwrap().len(), _ => panic!() }
         };
-        let (all, some) = (Grant::all(), Grant { write: false, albums: Some(vec!["a".repeat(32)]) });
+        let (all, some) = (Grant::all(), Grant { write: false, edit: false, albums: Some(vec!["a".repeat(32)]) });
         // taken 2026-12-24
         for (text, n) in [("december 2026", 2), ("winter 2026", 2), ("summer", 0), ("surprise", 1), ("trip december", 1), ("1.jp", 1)] { assert_eq!(find(&all, text), n, "{text}"); }
         for (text, n) in [("december 2026", 1), ("trip", 1), ("surprise", 0)] { assert_eq!(find(&some, text), n, "{text}"); }

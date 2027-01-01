@@ -72,8 +72,8 @@ fn photos_a_programs_memories_are_of_the_albums_it_was_given_alone() {
     let album = "a".repeat(32);
     ask(&t.laptop, json!({ "do": "albumNew", "album": album, "name": "Ours" }));
     ask(&t.laptop, json!({ "do": "albumAdd", "album": album, "ids": old }));
-    let all = Grant { write: false, albums: None };
-    let one = Grant { write: false, albums: Some(vec![album]) };
+    let all = Grant { write: false, edit: false, albums: None };
+    let one = Grant { write: false, edit: false, albums: Some(vec![album]) };
     let program = |g: &Grant, more: Value| {
         let mut v = more; v["do"] = json!("photos.memories");
         let r: Request = serde_json::from_value(v).unwrap();

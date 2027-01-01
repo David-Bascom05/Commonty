@@ -5,7 +5,6 @@
 
 import { el } from "../../kit/dom.js";
 import { iconButton } from "../../shared/photo/parts.js";
-import { menu } from "../../kit/menu.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
 import { TABS } from "./tabs.js";
@@ -121,7 +120,8 @@ export function filters(ed, invoke) {
   }
 
   const change = async (what, more = {}) => { const a = await ask({ change: what, ...more }); await drawn(true); return a; };
-  const more = iconButton("More", "more", () => {
+  const more = iconButton("More", "more", async () => {
+    const { menu } = await import("../../kit/menu.js");
     const l = now(), own = mine(l?.name);
     menu(more, [
       { label: "Save as a look", icon: "plus", onpick: () => askName("Save as a look", "", "Save", async (name) => { await change({ make: { name } }, { recipe: ed.recipe }); toast(`${name} is in your looks`); }) },
