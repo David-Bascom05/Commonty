@@ -75,6 +75,8 @@ export const photoEdit = {
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
+      // the strip under it has another height: the photo is fitted to what is left
+      room: () => fit(),
       // its colours changed: the photo stays where it is looked at
       set(to) { recipe = { ...recipe, ...to }; draw(); },
       marking: () => part === "Markup" && !space && Boolean(src),

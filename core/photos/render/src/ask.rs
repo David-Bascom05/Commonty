@@ -2,13 +2,21 @@
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
 use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use commonty_photos_select::Mask;
 use image::RgbImage;
 use serde_json::{json, Map, Value};
 
-/// What a tool may look at to answer.
+/// What a tool may look at to answer: all of it only as far as the one who
+/// asks may see. What is not there, or not theirs, is refused alike.
 pub trait Seen {
     /// The photo as taken and upright, at the size of the screen's picture.
     fn picture(&self) -> Result<&RgbImage, String>;
+    /// A selection made in this photo before, by its name.
+    fn selected(&self, _id: &str) -> Result<Mask, String> { Err("no such selection".into()) }
+    /// A kept look, by its name: the tools it sets.
+    fn look(&self, _name: &str) -> Result<Recipe, String> { Err("no such look".into()) }
+    /// Another photo as it is shown, its edit drawn, at the screen's size.
+    fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -87,6 +95,11 @@ mod tests {
             asked(&mut r, json!({ "adjust": { *n: null } })).unwrap();
             assert!(r.is_empty(), "{n}");
         }
+    }
+
+    #[test]
+    fn what_is_not_given_is_refused() {
+        assert!(Nothing.selected("1").is_err() && Nothing.look("Mine").is_err() && Nothing.other("00").is_err());
     }
 
     #[test]

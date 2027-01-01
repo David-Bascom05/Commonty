@@ -166,13 +166,19 @@ fn edit_ok(grant: &Grant) -> Result<(), String> {
 fn edit_of(i: &Item) -> i64 { crate::photos::shown_as(i).unwrap_or(0) }
 
 // what a tool may look at: the screen's picture, read once it is asked for
-struct Screen<'a> { lib: &'a commonty_photos_store::Photos, b: Store<'a>, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
-impl Screen<'_> {
+pub(crate) struct Screen<'a> { lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
+impl<'a> Screen<'a> {
+    pub(crate) fn of(lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key) -> Self { Self { lib, b, grant, id, picture: std::cell::OnceCell::new() } }
     fn bytes(&self) -> Result<Vec<u8>, String> { self.lib.image(&self.b, Size::Screen, &self.id, false) }
 }
 impl commonty_photos_render::ask::Seen for Screen<'_> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
+    }
+    fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
+        let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
+        let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
+        commonty_photos_render::drawn(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)))
     }
 }
 
@@ -368,13 +374,15 @@ impl PhotosAgentExt for Device {
                 let i = id_of(&e.id)?;
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {
+                    // (the library as it stands, held by nobody: however long
+                    // a tool draws, nothing waits for it)
                     let lib = p.read();
                     let item = reached(&lib, grant, &i).ok_or("no such photo")?;
                     if item.media == 1 { return Err("a video has no edits here".into()); }
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = commonty_photos_store::marks::read(&b, &item)?;
                     let mut to = was.edits.clone().unwrap_or_default();
-                    let screen = Screen { lib: &lib, b: Store(self), id: i, picture: std::cell::OnceCell::new() };
+                    let screen = Screen::of(&lib, Store(self), grant, i);
                     let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
                     if e.preview {
                         let bytes = commonty_photos_render::edited_of(&screen.bytes()?, &to, (item.width, item.height))?;
