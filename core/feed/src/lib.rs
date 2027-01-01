@@ -130,6 +130,9 @@ pub fn topic_of(name: &str) -> Option<(&str, Topic)> {
     } else {
         match top {
             "index" => Topic::Files,
+            // what a device wrote, not who may write or what was folded
+            // (docs/design/records.md, Boxes)
+            "records" if inner.split('/').nth(2) == Some("l") => Topic::Files,
             "mail" | "mailbox" => Topic::Mail,
             "git" | "repos" => Topic::Git,
             "ci" => Topic::Ci,
@@ -210,6 +213,10 @@ mod tests {
     fn names_give_their_space_and_topic() {
         let o = "o/".to_string() + &"ab".repeat(32) + "/";
         assert_eq!(topic_of(&format!("{o}index/dev.1")), Some((o.as_str(), Topic::Files)));
+        assert_eq!(topic_of(&format!("{o}records/ab/l/cd/00-ef")), Some((o.as_str(), Topic::Files)));
+        for quiet in ["records/ab/p/cd", "records/ab/access/00", "records/ab/settled/00-ef", "records/ab/cp/0-none"] {
+            assert_eq!(topic_of(&format!("{o}{quiet}")), None);
+        }
         assert_eq!(topic_of(&format!("{o}mail/x")), Some((o.as_str(), Topic::Mail)));
         assert_eq!(topic_of(&format!("{o}repos/r/tip")), Some((o.as_str(), Topic::Git)));
         assert_eq!(topic_of(&format!("{o}people/in/a.x")), Some((o.as_str(), Topic::Notice)));

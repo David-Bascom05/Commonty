@@ -221,6 +221,15 @@ pub type Served = (std::net::SocketAddr, Box<dyn Send>);
 #[derive(Clone)]
 pub struct Device(Arc<Parts>);
 
+/// The device for what it keeps itself: it does not keep the device
+pub(crate) struct Faint(std::sync::Weak<Parts>);
+
+impl Faint {
+    pub(crate) fn device(&self) -> Option<Device> {
+        self.0.upgrade().map(Device)
+    }
+}
+
 impl std::ops::Deref for Device {
     type Target = Parts;
     fn deref(&self) -> &Parts {
@@ -307,6 +316,8 @@ pub struct Parts {
     sitting: std::sync::atomic::AtomicU64,
     // what the apps hold of it (sitting.rs)
     pub(crate) memory: crate::sitting::Memory,
+    // the person's records, open for the sitting (records.rs)
+    pub(crate) records: crate::records::Records,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
@@ -731,6 +742,7 @@ impl Device {
             seen_session: seen.clone(),
             sitting: Default::default(),
             memory: Default::default(),
+            records: Default::default(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             unlocking: Mutex::new(()),
@@ -1571,6 +1583,7 @@ impl Device {
         match &after {
             Ok(boxes) => {
                 crate::hooks::after_sync(self);
+                self.records_soon(std::time::Duration::ZERO);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
                 self.behind("tvs", |s| s.device().give_tvs());
@@ -1889,6 +1902,7 @@ impl Device {
         // the services' open indexes read their records again after a signal of the member's own space
         if own {
             crate::hooks::records_changed(self);
+            self.records_soon(std::time::Duration::ZERO);
         }
         // an album read again into Photos' cache; a shared library or
         // repository is read when its screen looks again
@@ -1907,6 +1921,15 @@ impl Device {
             }
         }
         true
+    }
+
+    pub(crate) fn faint(&self) -> Faint {
+        Faint(Arc::downgrade(&self.0))
+    }
+
+    /// Whether the account may save new content, as last checked
+    pub(crate) fn may_save_content(&self) -> bool {
+        self.content_ok.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     // its tests run on Unix alone
@@ -2086,6 +2109,7 @@ impl Device {
         self.notes_at_lock();
         self.views.forget();
         self.lost.forget(ended);
+        self.records.forget(ended);
         // where Photos' and Movies' files are, with their keys
         crate::plans::forget(&self.dir);
     }

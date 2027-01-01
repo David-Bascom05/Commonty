@@ -203,6 +203,13 @@ enum Step {
     Copy,
     /// the so manieth of them takes the box's place
     PutBack(usize),
+    /// this device hears that the first box was taken off the account: the
+    /// second is its first from now on
+    Hears(usize),
+    /// the first box answers nobody any more
+    Dies,
+    /// it is not there yet: nobody has heard of it, and then each in its time
+    Later,
 }
 
 /// `back`: whether the first box is put back from an older copy, and `poor`
@@ -233,12 +240,39 @@ fn steps(seed: u64, back: bool, poor: bool) -> (bool, Vec<Step>) {
     (both, out)
 }
 
+/// The first box is taken off the account, and may die before all have heard
+fn steps_taken_off(seed: u64, poor: bool) -> Vec<Step> {
+    let mut rng = Rng(seed ^ 0x7a6b);
+    let (_, mut out) = steps(seed, false, poor);
+    for who in 0..rng.below(5) {
+        out.insert(rng.below(out.len() as u64 + 1) as usize, Step::Hears(who as usize));
+    }
+    if rng.below(2) == 0 {
+        out.insert(rng.below(out.len() as u64 + 1) as usize, Step::Dies);
+    }
+    out
+}
+
+/// A new, empty box is added to the account and comes before the old one
+fn steps_added(seed: u64, poor: bool) -> Vec<Step> {
+    let mut rng = Rng(seed ^ 0x51c3);
+    let (_, mut out) = steps(seed, false, poor);
+    for who in 0..rng.below(5) {
+        out.insert(rng.below(out.len() as u64 + 1) as usize, Step::Hears(who as usize));
+    }
+    out.insert(0, Step::Later);
+    out
+}
+
 /// `both`: whether there is a second box, to which nothing happens
 fn run(both: bool, steps: &[Step]) -> Result<(), String> {
     let d = tempfile::TempDir::new().unwrap();
     let places: Vec<Once> = ["x", "y"].map(|n| Once(DirStore::create_local(&d.path().join(n)).unwrap())).into();
     let mut dbs: Vec<Db> = (0..2).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
     let (mut wrote, mut plays, mut copies) = (BTreeSet::new(), 0, 0);
+    let (mut heard, mut dead) = (BTreeSet::new(), false);
+    let later = steps.iter().any(|s| matches!(s, Step::Later));
+    let off = !later && steps.iter().any(|s| matches!(s, Step::Hears(_) | Step::Dies));
     let mut said = Vec::new();
     for (at, step) in steps.iter().enumerate() {
         match *step {
@@ -252,8 +286,12 @@ fn run(both: bool, steps: &[Step]) -> Result<(), String> {
                 plays += 1;
             }
             Step::Sync(who, calls) if who < dbs.len() => {
-                let first = Going(&places[0], AtomicI64::new(calls));
-                let boxes: Vec<&dyn PieceStore> = if both { vec![&first, &places[1]] } else { vec![&first] };
+                let first = Going(&places[0], AtomicI64::new(if dead { 0 } else { calls }));
+                let boxes: Vec<&dyn PieceStore> = match (both, heard.contains(&who) != later) {
+                    (true, true) => vec![&places[1]],
+                    (true, false) => vec![&first, &places[1]],
+                    _ => vec![&first],
+                };
                 if let Err(e) = dbs[who].syncer().unwrap().sync_at(&boxes, days(1)) {
                     said.push(format!("{at}: {e}"));
                 }
@@ -263,6 +301,9 @@ fn run(both: bool, steps: &[Step]) -> Result<(), String> {
                 let n = dbs.len();
                 dbs.push(open(&d.path().join(n.to_string()), 11 + n as u8));
             }
+            Step::Hears(who) => drop(heard.insert(who)),
+            Step::Dies => dead = true,
+            Step::Later => {}
             Step::Copy => {
                 copy_dir(&d.path().join("x"), &d.path().join(format!("copy-{copies}")));
                 copies += 1;
@@ -278,7 +319,11 @@ fn run(both: bool, steps: &[Step]) -> Result<(), String> {
         }
     }
     dbs.push(open(&d.path().join("new"), 40));
-    let boxes: Vec<&dyn PieceStore> = if both { vec![&places[0], &places[1]] } else { vec![&places[0]] };
+    let boxes: Vec<&dyn PieceStore> = match both {
+        true if off => vec![&places[1]],
+        true => vec![&places[0], &places[1]],
+        false => vec![&places[0]],
+    };
     for round in 0..5 {
         for (who, db) in dbs.iter_mut().enumerate() {
             if let Err(e) = db.syncer().unwrap().sync_at(&boxes, days(2)) {
@@ -303,8 +348,12 @@ fn kind(e: &str) -> String {
 
 /// Fails with the shortest history that goes wrong the same way
 fn history(seed: u64, back: bool, poor: bool) -> Result<(), String> {
+    let (both, steps) = steps(seed, back, poor);
+    shortest(both, steps)
+}
+
+fn shortest(both: bool, mut steps: Vec<Step>) -> Result<(), String> {
     let caught = |both, steps: &[Step]| catch_unwind(AssertUnwindSafe(|| run(both, steps))).unwrap_or_else(|e| Err(format!("panicked {:?}", e.downcast_ref::<String>())));
-    let (both, mut steps) = steps(seed, back, poor);
     let Err(mut why) = caught(both, &steps) else { return Ok(()) };
     let mut again = true;
     while std::mem::take(&mut again) {
@@ -347,6 +396,21 @@ fn a_box_put_back_at_any_moment() {
 #[test]
 fn calls_lost_at_any_moment() {
     search(40, |seed| history(seed, false, true));
+}
+
+/// The store's first box is taken off the account: each device hears of it in
+/// its own time and then goes by the next box, others still by the first, dead
+/// or not. Nothing is lost or counted twice, and a new device joins
+#[test]
+fn the_first_box_taken_off_the_account() {
+    search(60, |seed| shortest(true, steps_taken_off(seed, seed % 2 == 1)));
+}
+
+/// A box added to the account may come first in the fixed order, with nothing
+/// on it, and each device hears of it in its own time
+#[test]
+fn a_new_box_that_comes_first() {
+    search(60, |seed| shortest(true, steps_added(seed, seed % 2 == 1)));
 }
 
 #[test]

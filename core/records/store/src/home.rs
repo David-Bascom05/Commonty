@@ -29,7 +29,10 @@ use std::path::Path;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Clone)]
-pub struct Home(Arc<RwLock<Option<Db>>>);
+pub struct Home(Arc<RwLock<Option<Db>>>, Option<Arc<Edited>>);
+
+/// What is called after each change an app made, with the app's name
+pub type Edited = dyn Fn(&'static str) + Send + Sync;
 
 /// What a sync brought
 pub struct Brought {
@@ -67,7 +70,7 @@ fn owner(table: &str) -> &str {
 
 impl Home {
     fn of(db: Db) -> Home {
-        Home(Arc::new(RwLock::new(Some(db))))
+        Home(Arc::new(RwLock::new(Some(db))), None)
     }
 
     /// [`Db::open`], with the tables and indexes of every app
@@ -78,6 +81,11 @@ impl Home {
     /// [`Db::recover`], once a person asked for it: what it names is shown
     pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Home, Recovered), Error> {
         Db::recover(dir, keys, accepts, indexes).map(|(db, recovered)| (Home::of(db), recovered))
+    }
+
+    /// The same store, `edited` called for each change made through it
+    pub fn telling(self, edited: Arc<Edited>) -> Home {
+        Home(self.0, Some(edited))
     }
 
     fn reading(&self) -> RwLockReadGuard<'_, Option<Db>> {
@@ -163,6 +171,15 @@ impl App {
         }
     }
 
+    fn change<T>(&self, table: &Table, f: impl FnOnce(&mut Db) -> Result<T, Error>) -> Result<T, Error> {
+        self.own(table)?;
+        let out = self.home.with_mut(f)?;
+        if let Some(edited) = &self.home.1 {
+            edited(self.name);
+        }
+        Ok(out)
+    }
+
     /// Reads what is on this device, and waits for no box
     pub fn read<T>(&self, f: impl FnOnce(&Db) -> T) -> Result<T, Error> {
         self.home.with(f)
@@ -170,19 +187,16 @@ impl App {
 
     /// [`Db::edit`]: on the disk when it returns
     pub fn edit<T>(&self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
-        self.own(table)?;
-        self.home.with_mut(|db| db.edit(table, change))
+        self.change(table, |db| db.edit(table, change))
     }
 
     /// [`Db::edit_undo`]
     pub fn edit_undo<T>(&self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<(T, Undo), Error> {
-        self.own(table)?;
-        self.home.with_mut(|db| db.edit_undo(table, change))
+        self.change(table, |db| db.edit_undo(table, change))
     }
 
     /// [`Db::undo`]
     pub fn undo(&self, undo: &Undo) -> Result<Undo, Error> {
-        self.own(undo.table())?;
-        self.home.with_mut(|db| db.undo(undo))
+        self.change(undo.table(), |db| db.undo(undo))
     }
 }

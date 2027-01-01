@@ -48,6 +48,7 @@ pub mod played;
 pub mod presses;
 pub mod privnet;
 pub mod reads;
+pub mod records;
 pub mod recovery_test;
 pub mod saves;
 pub(crate) mod second;

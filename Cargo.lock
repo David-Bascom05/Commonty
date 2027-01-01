@@ -1770,6 +1770,7 @@ dependencies = [
  "commonty-feed",
  "commonty-held",
  "commonty-network",
+ "commonty-records-store",
  "commonty-shared-notify",
  "commonty-shared-take",
  "commonty-storage",

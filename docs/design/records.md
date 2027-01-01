@@ -198,32 +198,28 @@ them. A removal names the log, the last batch that counts and its hash.
   checkpoint settled under, a device that still has it adds a link with the
   checkpoint's hash and all who could write then (records-safety.md, G2).
 
-**When the first box is gone for good** (not built). The control plane names a
-new first box; the others then go on. It takes:
+**When the first box is gone for good**, the next one takes its place. The order
+is that of the account's boxes, which every device has from the account's own
+signed records: by the box's key, those taken off the account left out. So taking
+a box off is all a person does, and a box that is only away never causes it.
 
-- **One name at a time.** The control plane keeps, for each store, a number (the
-  *term*) and the first box of that term, and moves both in one compare-and-swap.
-  It is not trusted, so its word alone changes nothing: a listed device that may
-  change who may write signs a link "term `t`: the first box is `Y`", after the
-  last link it holds, and puts it on `Y`. A person starts this; a box that is
-  only away never causes it.
-- **The higher term wins.** Links are named by term as well as number. From the
-  number where a term begins, its links count and any of a lower term do not, so
-  a device that had not heard and added to the old first box cannot split the
-  list. It reads the move at its next sync and does its change again.
-- **What was only on the lost box is gone.** Before the move, `Y` is given every
-  link any remaining box holds. A log admitted only by a lost link joins again,
-  as a restored copy does, and loses nothing. A *removal* only there must be made
-  again, so the screen that moves the first box shows who may write and asks.
-- **Older apps** meet a kind of link they do not know and stop writing.
-- **Tests first:** the control plane giving two devices two different names; the
-  old first box coming back; a removal on it racing the move.
+- *Devices hear of it at different times*, so for a while two boxes are first,
+  each for some. That is the case of a first box put back from an older copy,
+  which the store has to stand anyway: the list of the box that is first now
+  stands, and what only the other has is said again after it, by whoever reads
+  both. Every box has the whole list but for what was added since the last sync.
+- *What was only on the lost box is gone.* A log admitted only there joins again
+  and loses nothing. A removal only there is made again by the same rule that
+  made it: whoever is off the account is closed by the next device that syncs; one
+  a person pressed is noted on the device until it is on the list.
+- *A new box may come first*, with nothing on it: it is given the list.
+- *Tests*: `the_first_box_taken_off_the_account` and `a_new_box_that_comes_first`
+  (`store/tests/boxes.rs`), random histories of two to five devices in which each
+  hears in its own time, calls are lost, and the old box dies or goes on.
 
-Names need nothing now. The links of today, `access/<number>`, are those of term
-0; a later term's go under `access/<term>-<number>`. The move is a link of a new
-kind that must be understood, put at the next number of every box that still has
-the old list, so an app that knows no terms stops writing there and says so
-(`a_link_of_an_unknown_kind_is_a_no`) and never goes on beside the others.
+An earlier design had the control plane name the first box, with a number for
+each move in the links' names. It is not needed: the account's records say the
+same, are signed by the person's devices, and no server has a word in it.
 
 ### Checkpoints and clean-up
 
@@ -364,6 +360,71 @@ never sees stamps, logs, keys or files. `position(after, before)` gives a place
 in an ordered list. A table declared with a higher version takes it over:
 older apps show it read-only.
 
+### The way in
+
+**One store for each person, and one for each shared space.** Not one for each
+app. Why:
+
+- *Who may write is one question for a person's devices.* A store has one list
+  of writers. With a store for each app, a removed device would have to be
+  removed from a dozen lists, and until the last was done it would count in some.
+- *A sync costs the same with one app or twelve.* A store with nothing new costs
+  up to 20 requests. Twelve stores would make that 240, from a phone.
+- *Clean-up needs every writing device to agree.* In one store any device's sync
+  does it for all apps; an app that is opened once a year on a phone would hold
+  up its own store for everyone.
+- *A shared space has other writers and another key*, so it can't be in a
+  person's store.
+
+What speaks against it, and why it is not enough: an app reads and writes only
+its own tables, but the code of one app could damage another's through a bug. So
+the handle an app gets refuses a table that is not named after it
+(`an_app_writes_its_own_tables_alone`). And one journal that does not open stops
+all apps at once: they show their copy, and one recovery brings all back.
+
+**What a box learns.** With one store: how many devices the person writes with
+and when each sent something, in padded sizes. Not which app it was, nor how many
+apps there are: the tables' names are inside. With a store for each app it would
+see which of twelve scrambled names is busy at night, and could tell mail from
+photos by rhythm and size. With a store for each shared space it learns that the
+space exists and which device keys write in it. That is more than shared files
+tell, where the order of writes is asked of the users service and a box never
+sees who wrote. So nothing moves to a shared store that has to hide its writers
+from the box (photos.md says what that means for shared albums).
+
+**The device opens it, an app borrows it** (`commonty_records_store::home`).
+`Home` is the store as the device holds it; `device.records("photos")` is all an app
+gets (`app/device/src/records.rs`). An app says it keeps records, and what it wants
+found quickly, in `Service::records`. It asks for no sync: the device makes one
+behind the window after each change, each sync of the files and each signal that
+another device wrote, one at a time, over all the account's boxes in the same order.
+
+| An app can | How | What holds |
+| --- | --- | --- |
+| open | it does not: each app names its tables and indexes before the store opens | the first list shows from the copy on the device while the store loads |
+| read | `app.read(\|db\| …)`: list, get, find, filter, search | never waits for a box or a sync |
+| write | `app.edit(&TABLE, \|e\| …)` | on the disk when it returns; whole or not at all |
+| take back | `app.edit_undo(…)`, then `app.undo(&undo)` | puts back only what nobody wrote over since, and can itself be undone |
+| hear | `Service::synced`, as for its files | an app reads again only what is its own |
+| ask before it frees | `Device::heard_all`, and `records_heard` again right before | yes only if all that every device sent was read here (records-safety.md, G5) |
+
+A lock closes it: what was read goes from memory and every handle still out
+answers "locked". The folder lies in the account's own folder on the device and
+goes with that when the device leaves the account.
+
+**What a screen must show**, in one place for all apps, for the store is one
+(`Device::records_shown`, `records_recover`, `records_dismiss`):
+
+| What | From | What the person can do |
+| --- | --- | --- |
+| Changes that were not made again by themselves, under their app's name | `Care::unsent` | take one over, or let them go |
+| A store that does not open | `Home::whole` | recover it; what could not be read is named |
+| Something a box lost or holds back, or an app too old | `Care::withheld` | open the other devices, or update |
+| How much is on this device alone | `Care::not_on_boxes` | wait before giving the device away |
+| No box that keeps records | `Error::NoBox` | update a box |
+
+`.github/tests/test_records_apps.py` holds the device to the first two.
+
 **A shared space** is a store of its own, under the space's keys and name.
 A sync cuts the log of a member or device no longer listed, at what the
 syncing device has of it; rotating the key (storage.md, Keys) keeps what comes
@@ -412,8 +473,9 @@ at its end.
 the same field was changed meanwhile, waits in `Db::unsent()`. An app shows that
 list on a screen, lets the person choose, and calls `Db::dismiss_unsent()`; when
 `Db::open` fails on the journal it offers `Db::recover` and shows what it names.
-No app stands on Records without all three: `.github/tests/test_records_apps.py`
-fails a crate that depends on the store and lacks one of the calls. It sees that
+Nothing opens a store without all three: `.github/tests/test_records_apps.py`
+fails a crate that opens one and lacks one of the calls; for the person's store that
+is the device. It sees that
 the calls are made, not what the screen shows; the app's own tests show that.
 
 **What clean-up may delete on a box.** Batches go only once two listed devices
@@ -426,7 +488,8 @@ leaving, joining and staying away.
 
 **Apps that merge whole files today** (`commonty_storage::merged::update`,
 PR #483: Movies and Photos) move here, and their calls to it go: a record is
-never kept both ways. The import reads every version with that merge, and the
+never kept both ways. Photos moves without an import (photos.md, On Records); what
+follows is for the others. The import reads every version with that merge, and the
 old file is still written until all of a person's devices have updated. An
 app's own tie rule (Movies: restored beats moved to Trash) has to be kept by
 how it types the field, and is checked when that app moves.
@@ -521,6 +584,11 @@ read copy is kept on the device with what changed since laid after it, so
 opening 100,000 records and showing a first list takes about 9 ms while the
 store loads behind it; a copy that does not match the journal is passed over.
 A device writes before it has reached any box, and joins at its first sync.
+
+Also built: the way in for apps (`store/src/home.rs`, `app/device/src/records.rs`),
+tested with two devices and a box that is away, old or slow
+(`app/device/tests/records.rs`). Not built: the screen that shows `records_shown`,
+which comes with the first app, and a shared space's store.
 
 Also built: the 180-day set-aside and the return from it
 (`store/src/rejoin.rs`), tested through a real box.

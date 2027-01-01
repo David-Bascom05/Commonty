@@ -7339,6 +7339,10 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-records-store";
+            packageId = "commonty-records-store";
+          }
+          {
             name = "commonty-shared-notify";
             packageId = "commonty-shared-notify";
           }
