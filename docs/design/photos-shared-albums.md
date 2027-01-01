@@ -187,8 +187,10 @@ and app/photos/src/photos_copies.rs.
   the editor's menu names the shared ones the photo is in, where the person may
   add, as they were last read: "In Lake, with family". Where one does not take the
   copy, the copy is in the library all the same and the person is told why.
-- **A copy opened again** that is in an album, a shared one too, stays as it is: an
-  edit of it is one more copy, and Save asks where that one goes.
+- **A copy opened again in the editor** that is in an album, a shared one too, stays
+  as it is: an edit of it is one more copy, and Save asks where that one goes. A
+  program (`photos.edit`) changes a copy that is in shared albums alone itself; the
+  picture those albums have stays as it was drawn.
 - **Only in my library** holds for good. Each copy's short mark is kept as a family
   library's are (`photos/given/`, under a name no library has), so that it goes
   into none by itself, also once its original is deleted and it is a file of its
