@@ -55,6 +55,8 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; },
     trash: (e) => { const was = e.trashed; e.trashed ??= 1; return !was; }, restore: (e) => { const was = e.trashed; e.trashed = null; return Boolean(was); } };
   const changed = (dev.changed = (r) => { listed = new Map(); return r; });
+  const undos = new Map();
+  let words = 0;
   const answers = {
     session: () => ({ token: "t" }),
     open: (a) => { const s = summary(a.view); return { token: "t", summary: s, first: s.length ? { month: s[0].month, entries: month(a.view, s[0].month) } : null, suggest: [] }; },
@@ -83,7 +85,13 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     shot: () => ({ exposure: 0.008, aperture: 6.3, iso: 400, focal: 35, lens: "NIKKOR Z 24-70mm" }),
     deep: (a) => ({ width: byId.get(a.id).w, height: byId.get(a.id).h }),
     download: () => ({ saved: true, count: 1 }), downloadState: () => ({ running: false, total: 2, done: 2, saved: 2, failed: [] }),
-    many: (a) => { const did = a.ids.filter((i) => DO[a.what](byId.get(i), a.on ?? true)); return changed({ changed: did, error: null }); },
+    many: (a) => {
+      const did = a.ids.filter((i) => DO[a.what](byId.get(i), a.on ?? true)), BACK = { trash: ["restore"], restore: ["trash"] }[a.what] ?? [a.what, !(a.on ?? true)];
+      const word = a.with ?? (did.length ? `w${++words}` : null);
+      if (word) undos.set(word, { back: BACK, ids: [...(undos.get(word)?.ids ?? []), ...did] });
+      return changed({ changed: did, error: null, undo: word });
+    },
+    undo: (a) => { const { back: [what, on = true], ids } = undos.get(a.of); undos.delete(a.of); return changed({ changed: ids.filter((i) => DO[what](byId.get(i), on)), error: null, undo: null }); },
     places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
@@ -94,7 +102,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     const a = args.action;
     dev.asked.push(a);
     if (slow) await new Promise((r) => setTimeout(r, slow));
-    if (dev.fail === a.do) throw new Error("The device did not answer");
+    if (dev.fail === a.do || (a.do === "many" && dev.fail === a.what)) throw new Error("The device did not answer");
     return answers[a.do] ? answers[a.do](a) : { ok: true };
   } } };
 

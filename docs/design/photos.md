@@ -442,10 +442,12 @@ with 20,000 made-up photos.
 - Keys: Delete, `f` for favourite, `e` for edit. A key held down is one press.
 - A favourite is a heart: an outline, filled when on, white on its tile.
 - Built.
-- Threat: Undo of Hide as a way round Hidden's check. Hidden must be open for
-  whatever shows or changes a hidden photo. Undo alone may do without, for a
-  minute, for the photos just hidden or put in Trash, and only what takes that
-  change back; a lock ends it (`photos_undo.rs`, a test for each).
+- Undo is a request of its own. A change answers with a word, and that word,
+  within a minute and once, takes back that change of those photos
+  (`photos_undo.rs`). Unhiding asked for plainly needs Hidden open, as before.
+- Threats, each with a test: Undo of Hide as a way round Hidden's check (only
+  the word does it, for what was just hidden; a wrong one, a second use, a
+  minute gone and a lock all end it).
 
 **Many photos**
 

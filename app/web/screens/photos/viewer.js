@@ -13,6 +13,7 @@ import { exposure, lens, measure, place } from "./facts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
+import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
@@ -118,31 +119,20 @@ export const photo = {
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: line.now.id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
-    // Out of this view, and on to the next: said, with the way back
-    const AWAY = {
-      trash: { said: "Moved to Trash", undo: { do: "restore" } },
-      restore: { said: "Restored", undo: { do: "trash" } },
-      hide: { said: "Hidden", undo: { do: "hide", on: false } },
-      unhide: { said: "No longer hidden", undo: { do: "hide", on: true } },
-    };
+    // Out of this view, and on to the next: said, with the way back (many.js)
     let going = false; // one at a time: the next press is for the next photo
-    const away = async (what) => {
+    const away = async (what, on = true) => {
       if (going) return;
       going = true;
-      const e = line.now, { said, undo } = AWAY[what];
-      try { await invoke("photos", { action: { do: what === "unhide" ? "hide" : what, id: e.id, ...(what === "hide" ? { on: true } : what === "unhide" ? { on: false } : {}) } }); }
-      catch (err) { fail(err); return; }
-      finally { going = false; }
+      const e = line.now;
+      let put = () => {};
+      const did = await many(what, [e.id], { on, undone: () => { forgetMonths(); if (left) again(); else { put(); show(); } } });
+      going = false;
+      if (!did.length) return;
       forgetMonths();
-      const put = line.take(e);
-      toast(said, "", async () => {
-        try { await invoke("photos", { action: { ...undo, id: e.id } }); } catch (err) { fail(err); return; }
-        forgetMonths();
-        // shown again where it was, or back in the grid one went to since
-        if (left) again(); else { put(); show(); }
-      });
-      if (left) { again(); return; }
-      if (line.now) show(); else back({ view, at: photos.lastScroll });
+      put = line.take(e);
+      // gone back to the grid meanwhile, which has it still
+      if (left) again(); else if (line.now) show(); else back({ view, at: photos.lastScroll });
     };
     const press = presses(async (e, on) => {
       await invoke("photos", { action: { do: "favourite", id: e.id, on } });
@@ -188,7 +178,7 @@ export const photo = {
         act("Edit", "pen", edit, { key: "e" }),
         ...(hidden || trashed ? [] : [keeper]),
         act("Download", "download", (e) => save(e.currentTarget)),
-        act(hidden ? "Unhide" : "Hide", "lock", () => away(hidden ? "unhide" : "hide")),
+        act(hidden ? "Unhide" : "Hide", "lock", () => away("hide", !hidden)),
         trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
       ],
       // what is in Trash has nowhere further to go by a key
