@@ -2,7 +2,7 @@
    Spotify-like" (David, 2026-12-20): ground #0A1626, panels #13263D, muted
    #9AA8B8, amber #E0A21B for play and the current song. Dark always. */
 .mu-page { --mu-ground: #0A1626; --mu-panel: #13263D; --mu-muted: #9AA8B8; --mu-amber: #E0A21B; --mu-line: #2A3D54; --mu-ink: #fff; --mu-dark: #0F1F33; --mu-lift: rgba(255, 255, 255, .08); --mu-pop: #1B3350; --mu-soft: #C9D7E6;
-  position: relative; display: flex; flex-direction: column; height: calc(100vh - var(--header)); min-height: 520px; background: var(--mu-ground); color: var(--mu-ink); }
+  position: relative; display: flex; flex-direction: column; height: calc(100vh - var(--header)); min-height: 360px; background: var(--mu-ground); color: var(--mu-ink); }
 .mu-page small { color: var(--mu-muted); }
 .mu-body { flex: 1; display: flex; gap: 8px; padding: 8px; min-height: 0; }
 .mu-side { flex: 0 0 300px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
@@ -41,6 +41,9 @@
 .mu-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mu-art b { align-self: end; padding: 6px; font-size: 11px; font-weight: 800; }
 .mu-art.round { border-radius: 50%; }
+.mu-art.four { grid-template: 1fr 1fr / 1fr 1fr; }
+.mu-art.four > .mu-art { grid-area: auto; width: 100%; height: 100%; min-width: 0; min-height: 0; aspect-ratio: auto; margin: 0; border-radius: 0; box-shadow: none; }
+.mu-art.four > .mu-art b { padding: 6px; font-size: var(--t-sm); }
 .mu-art.round b { align-self: center; justify-self: center; padding: 0; }
 
 .mu-main { flex: 1; min-width: 0; border-radius: 10px; overflow-y: auto; background: var(--mu-panel); padding-bottom: 24px; }
@@ -66,7 +69,7 @@
 .mu-shelf { padding: 16px 20px 0; }
 .mu-shelfhead { display: flex; align-items: center; padding: 0 12px; }
 .mu-shelfhead h2 { flex: 1; min-width: 0; }
-.mu-shelfhead h2, .mu-h2 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
+.mu-shelfhead h2, .mu-h2, .mu-part { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
 .mu-link { border: 0; background: none; color: var(--mu-muted); font: 700 13px var(--sans); cursor: pointer; }
 .mu-link:hover { text-decoration: underline; color: var(--mu-ink); }
 /* a whole number of cards shares the width, so a row ends where the page does; they grow with the window */
@@ -112,9 +115,11 @@
 .mu-hero h1 { margin: 0; font-size: clamp(32px, 5vw, 64px); font-weight: 900; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .mu-hero .by { font-size: var(--t-sm); color: var(--mu-soft); }
 .mu-hero .by b { color: var(--mu-ink); }
-.mu-actions { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
+.mu-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: var(--mu-dark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 var(--t) var(--sans); }
 .mu-play.wide { width: auto; padding: 0 22px; }
+.mu-play .i-pause, .mu-play.playing .i-play { display: none; }
+.mu-play.playing .i-pause { display: inline-block; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
 .mu-play:disabled { opacity: .5; cursor: default; }
 .mu-table { width: calc(100% - 24px); margin: 0 12px; border-collapse: collapse; font-size: var(--t); }
@@ -154,12 +159,12 @@
 .mu-seek:hover::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 6px; background: #fff; }
 .mu-seek:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: 4px; }
 .mu-right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--mu-muted); font-size: 13px; }
-.mu-bar c-iconbutton { position: relative; }
+.mu-bar c-iconbutton, .mu-actions c-iconbutton { position: relative; }
 .mu-bar c-iconbutton.small button { width: 36px; height: 36px; color: var(--mu-soft); }
 .mu-bar c-iconbutton button:hover:not(:disabled) { background: none; color: var(--mu-ink); }
 /* on: amber, with a dot under it */
-.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
-.mu-bar c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
+.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled), .mu-actions c-iconbutton button[aria-pressed="true"], .mu-actions c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
+.mu-bar c-iconbutton:has([aria-pressed="true"])::after, .mu-actions c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
 .mu-castto { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mu-amber); font-weight: 600; }
 .mu-loud { display: flex; align-items: center; gap: 4px; }
 .mu-loud c-slider { width: 96px; --accent: var(--mu-ink); --edge: var(--mu-line); }
@@ -172,6 +177,7 @@
 .mu-folder .mu-item { flex: 1; min-width: 0; padding: 8px; }
 .mu-folder .icon { color: var(--mu-muted); }
 .mu-item.in { margin-left: 20px; }
+.mu-begin i { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 4px; background: var(--mu-lift); }
 .mu-table .mu-more { margin: -8px -8px -8px 8px; vertical-align: middle; }
 @media (hover: hover) { .mu-table .mu-more { opacity: 0; } .mu-table tr:hover .mu-more, .mu-table tr:focus-within .mu-more { opacity: 1; } }
 .mu-panel-over { position: absolute; z-index: 3; right: 8px; bottom: 84px; width: 340px; max-height: 60%; overflow-y: auto; padding: 16px; border-radius: 10px; background: var(--mu-pop); box-shadow: 0 8px 32px rgba(0, 0, 0, .5); display: grid; gap: 4px; align-content: start; }
@@ -185,6 +191,13 @@
 .mu-qrow .mu-q, .mu-qrow .mu-q:hover { flex: 1; min-width: 0; background: none; }
 .mu-qrow:hover, .mu-qrow:focus-within, .mu-qrow.held { background: var(--mu-lift); }
 .mu-qmove { cursor: grab; touch-action: none; }
+.mu-table tr.held { background: var(--mu-lift); }
+.mu-table tr.held .mu-qmove { cursor: grabbing; }
+.mu-table .mu-qmove { margin: -8px -8px -8px 0; vertical-align: middle; }
+.mu-table .mu-more + .mu-qmove { margin-left: 8px; }
+@media (hover: hover) { .mu-table tr:not(:hover):not(:focus-within):not(.held) .mu-qmove { opacity: 0; } }
+.mu-part { margin: 0; padding: 24px 32px 8px; }
+.mu-when { padding: 16px 32px 0; }
 .mu-qrow.held, .mu-qrow.held .mu-qmove { cursor: grabbing; }
 @media (hover: hover) { .mu-qrow:not(:hover):not(:focus-within):not(.held) > c-iconbutton { opacity: 0; } }
 .mu-q .mu-art { width: 40px; height: 40px; }
@@ -344,3 +357,22 @@ button.mu-hubcover { cursor: pointer; }
 /* the kit's round buttons, on Music's dark */
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
+
+/* the watched folders on Music's settings page (shared/take/watched.js) */
+.mu-watched { display: grid; gap: var(--s3); padding: 6px 16px 16px; }
+.mu-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.mu-watched-line .link-back, .mu-watched-tools .link-back { margin: 0; }
+.mu-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mu-watched-status { margin: 0; color: var(--ink-4); }
+.mu-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }
+.mu-fade { padding: 12px 16px; }
+.mu-fade small { color: var(--ink-3); }
+.mu-bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 32px; padding: 16px; }
+/* its settings: other music apps (settings.js) */
+.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:is(c-sections > *) { margin-bottom: var(--s4); }
+.link-back:hover { text-decoration: underline; }
+.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
+.sub-box { display: grid; gap: var(--s4); }

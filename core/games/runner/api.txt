@@ -2,16 +2,21 @@
 crate: pub mod confined
 crate: pub mod console
 crate: pub mod control
+crate: pub mod exchange
 crate: pub mod files
 crate: pub mod game
 crate: pub mod ids
 crate: pub mod mods
+crate: pub mod packs
 crate: pub mod players
+crate: pub mod query
 crate: pub mod rcon
 crate: pub mod serve
 crate: pub mod shipped
+crate: pub mod webrcon
 crate: pub mod world
 crate::confined: impl Folder
+crate::confined: impl Folder :: pub fn copy_to(&self, rel: &str, to: &Folder, at: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File>
 crate::confined: impl Folder :: pub fn exists(&self, rel: &str) -> bool
 crate::confined: impl Folder :: pub fn files_under(&self, rel: &str) -> std::io::Result<Vec<(String, u64)>>
@@ -21,11 +26,15 @@ crate::confined: impl Folder :: pub fn mkdirs(&self, rel: &str) -> std::io::Resu
 crate::confined: impl Folder :: pub fn open(path: &Path) -> std::io::Result<Folder>
 crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool) -> std::io::Result<cap_std::fs::File>
 crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>>
+crate::confined: impl Folder :: pub fn read_small(&self, rel: &str, most: u64) -> std::io::Result<Vec<u8>>
 crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn settle(&self, rel: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn settled(&self, rel: &str) -> std::io::Result<[u8; 32]>
 crate::confined: impl Folder :: pub fn size(&self, rel: &str) -> std::io::Result<u64>
 crate::confined: impl Folder :: pub fn space(&self) -> std::io::Result<(u64, u64)>
 crate::confined: impl Folder :: pub fn sub(&self, rel: &str) -> std::io::Result<Folder>
+crate::confined: impl Folder :: pub fn sync(&self) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn top(&self) -> std::io::Result<Vec<String>>
 crate::confined: impl Folder :: pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()>
 crate::confined: pub struct Folder
@@ -41,7 +50,7 @@ crate::console: pub const LOG_MAX: u64
 crate::control: #[derive(Debug, Deserialize)] pub enum Request
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: AutoStop { enabled: bool, after_secs: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupRead { save: u64, offset: u64 }
-crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupWrite { offset: u64, bytes_b64: String, end: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupWrite { offset: u64, bytes_b64: String, end: bool, sha256: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Backups
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Ban { name: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Command { line: String }
@@ -51,9 +60,11 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModId { id: St
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModInstall { name: String, bytes_b64: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModOrder { names: Vec<String> }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { name: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSums
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
-crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool, over: bool, instead: Vec<String> }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: MoveIn { save: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Restore { save: u64 }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Rollback { save: u64 }
@@ -67,10 +78,10 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Stop
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Whitelist { names: Vec<String> }
 crate::control: impl Control
 crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result<String, String>
-crate::control: impl Control :: pub fn handle(&self, req: Request) -> Result<Value, String>
+crate::control: impl Control :: pub fn handle(self: &Arc<Self>, req: Request) -> Result<Value, String>
 crate::control: impl Control :: pub fn idle_look(&self) -> bool
 crate::control: impl Control :: pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control>
-crate::control: impl Control :: pub fn players(&self) -> Option<Vec<String>>
+crate::control: impl Control :: pub fn players(&self) -> Option<Online>
 crate::control: impl Control :: pub fn run(self: &Arc<Self>, save_every: Duration)
 crate::control: impl Control :: pub fn save(&self) -> Result<Value, String>
 crate::control: pub const PIECE: u64
@@ -80,6 +91,25 @@ crate::control: pub struct Control :: pub auto: Mutex<AutoStop>
 crate::control: pub struct Control :: pub saves: Folder
 crate::control: pub struct Control :: pub server: Arc<Server>
 crate::control: pub struct Control :: pub want: Mutex<bool>
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub mods: Vec<String>
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub moved: Vec<(String, String)>
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub new: Vec<String>
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub save: u64
+crate::exchange: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Open :: pub whole: bool
+crate::exchange: pub fn begin(server: &Folder, p: Plan) -> std::io::Result<Open>
+crate::exchange: pub fn half_undone(server: &Folder) -> std::io::Result<bool>
+crate::exchange: pub fn open(server: &Folder) -> std::io::Result<Option<Open>>
+crate::exchange: pub fn settle(server: &Folder) -> std::io::Result<()>
+crate::exchange: pub fn undo(server: &Folder) -> std::io::Result<bool>
+crate::exchange: pub fn whole(server: &Folder, o: &mut Open) -> std::io::Result<()>
+crate::exchange: pub struct Plan<'a>
+crate::exchange: pub struct Plan<'a> :: pub beside: &'a[(String, String)]
+crate::exchange: pub struct Plan<'a> :: pub files: &'a[String]
+crate::exchange: pub struct Plan<'a> :: pub folders: &'a[String]
+crate::exchange: pub struct Plan<'a> :: pub list: Option<&'a str>
+crate::exchange: pub struct Plan<'a> :: pub of_mods: &'a[String]
+crate::exchange: pub struct Plan<'a> :: pub save: u64
 crate::files: pub fn ini(text: &str, find: &[(String, String)]) -> String
 crate::files: pub fn inside(name: &str) -> Option<String>
 crate::files: pub fn json(text: &str, find: &[(String, String)]) -> std::io::Result<String>
@@ -100,6 +130,7 @@ crate::game: impl Server :: pub fn environment(&self) -> Env
 crate::game: impl Server :: pub fn exited(&self) -> Option<String>
 crate::game: impl Server :: pub fn failed_try(&self, why: &str) -> bool
 crate::game: impl Server :: pub fn install(&self) -> Result<(), String>
+crate::game: impl Server :: pub fn launch(&self) -> Result<Arc<Mutex<bool>>, String>
 crate::game: impl Server :: pub fn mark(&self, s: Status)
 crate::game: impl Server :: pub fn new(spec: Spec, layout: Layout) -> std::io::Result<Server>
 crate::game: impl Server :: pub fn send(&self, line: &str) -> Result<(), String>
@@ -110,6 +141,8 @@ crate::game: impl Server :: pub fn stop(&self)
 crate::game: impl Server :: pub fn stopping(&self) -> bool
 crate::game: impl Server :: pub fn try_anew(&self)
 crate::game: impl Server :: pub fn up(&self) -> bool
+crate::game: impl Server :: pub fn wait_ready(&self, ready: &Mutex<bool>, timeout: Duration) -> Result<(), String>
+crate::game: impl Server :: pub fn web_command(&self, line: &str) -> Option<Result<String, String>>
 crate::game: pub const TRIES_MAX: u32
 crate::game: pub struct Running
 crate::game: pub struct Server
@@ -148,17 +181,36 @@ crate::mods: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<Stri
 crate::mods: pub fn heavy(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Put>
 crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
+crate::mods: pub fn install_instead<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, (replace, over): (bool, bool), instead: &[String]) -> std::io::Result<Put>
+crate::mods: pub fn install_over<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
 crate::mods: pub fn on(server: &Folder, m: &Mods) -> Vec<String>
 crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()>
 crate::mods: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
+crate::mods: pub fn sums(server: &Folder, m: &Mods) -> std::io::Result<std::collections::BTreeMap<String, String>>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
+crate::mods: pub fn undo(server: &Folder) -> std::io::Result<bool>
+crate::packs: impl Pack
+crate::packs: pub const RECORD: &str
+crate::packs: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
+crate::packs: pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool, over: bool) -> std::io::Result<Put>
+crate::packs: pub fn list(server: &Folder) -> std::io::Result<Vec<Installed>>
+crate::packs: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
+crate::packs: pub fn readable(server: &Folder) -> bool
+crate::packs: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
+crate::packs: pub fn switch(server: &Folder, name: &str, on: bool) -> std::io::Result<()>
+crate::packs: pub fn tell(server: &Folder) -> Vec<String>
 crate::players: pub fn fill(template: &str, name: Option<&str>, text: Option<&str>) -> Option<String>
 crate::players: pub fn is_name(s: &str) -> bool
 crate::players: pub fn listening(port: u16) -> bool
 crate::players: pub fn parse(game: &Game, answer: &str) -> Option<Vec<String>>
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online :: pub names: Vec<String>
+crate::query: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Online :: pub on: u32
+crate::query: pub fn ask(port: u16) -> Option<Online>
+crate::query: pub fn ports(game: &Game, env: &Env) -> Vec<u16>
 crate::rcon: #[derive(Debug)] pub enum Error
 crate::rcon: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
 crate::rcon: #[derive(Debug)] pub enum Error :: Protocol(&'static str)
@@ -181,7 +233,8 @@ crate::serve: pub struct Runner
 crate::shipped: pub fn begin(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn end(server: &Folder) -> std::io::Result<()>
 crate::shipped: pub fn own(server: &Folder) -> std::io::Result<Vec<(String, u64)>>
-crate::shipped: pub fn play(server: &Folder) -> std::io::Result<()>
+crate::webrcon: pub fn command(addr: SocketAddr, password: &str, line: &str, wait: Duration) -> Result<String, String>
+crate::webrcon: pub fn named<'a>(startup: &str, env: &'a commonty_games_core::settings::Env) -> Option<(u16, &'a str)>
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64
@@ -194,6 +247,7 @@ crate::world: pub fn backups(game: &Game, saves: &Folder) -> std::io::Result<Vec
 crate::world: pub fn can_restore(game: &Game, env: &Env, saves: &Folder, n: u64) -> std::io::Result<()>
 crate::world: pub fn fits(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<()>
 crate::world: pub fn handed_out(game: &Game, saves: &Folder) -> std::io::Result<Vec<Backup>>
+crate::world: pub fn keep_present(game: &Game, server: &Folder, saves: &Folder, n: u64, next: u64) -> std::io::Result<Option<u64>>
 crate::world: pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>>
 crate::world: pub fn make_room(game: &Game, server: &Folder, saves: &Folder, also: Option<u64>) -> std::io::Result<Option<(u64, usize)>>
 crate::world: pub fn mark_played(game: &Game, env: &Env, server: &Folder) -> std::io::Result<()>
@@ -201,7 +255,9 @@ crate::world: pub fn once(game: &Game, saves: &Folder, n: u64) -> std::io::Resul
 crate::world: pub fn played(game: &Game, env: &Env, server: &Folder) -> std::io::Result<Option<(&'static str, String)>>
 crate::world: pub fn prune(game: &Game, saves: &Folder, also: Option<u64>) -> std::io::Result<()>
 crate::world: pub fn put<R: Read + Seek>(game: &Game, saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
+crate::world: pub fn put_in(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64, anew: bool) -> std::io::Result<Restored>
 crate::world: pub fn restore(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<Restored>
+crate::world: pub fn restore_whole(game: &Game, env: &Env, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>
 crate::world: pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<(u64, usize)>
 crate::world: pub struct Restored
 crate::world: pub struct Restored :: pub aside: Vec<String>

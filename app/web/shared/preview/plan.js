@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { adopt } from "../../kit/style.js";
 import "../../kit/iconbutton.js";
 import { hand } from "./hand.js";
@@ -22,7 +23,7 @@ adopt("preview-plan", `
 @media (max-width: 640px) {
   .pv-plan .pv-pic { height: min(62vh, 460px); }
 }
-.pv.change .pv-plan .pv-pic { height: 100%; min-height: 0; }
+:is(.pv.change, .pv.fill) .pv-plan .pv-pic { height: 100%; min-height: 0; }
 `);
 
 const long = (v) => (v >= 100 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, "");
@@ -160,7 +161,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     return list.childElementCount > 0;
   }
   const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} ${f.unit}`.trim());
-  const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
+  const looks = watchSizes(() => { if (at && fitted) fit(); else if (at) stir(); });
 
   return {
     asks: true,

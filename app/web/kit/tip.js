@@ -4,10 +4,12 @@
 // screen readers are not told twice.
 // A plain `title` is shown by it too, in place of the system's own tooltip:
 // that one is a window over the page, and a click that lands on it is lost.
+// `data-keys`: the keys that do the same, shown beside it as key caps.
 // Where the title only repeats the words beside it, it shows when they are cut
 "use strict";
 
 import { el } from "./dom.js";
+import { caps } from "./keys.js";
 import { host, place } from "./layer.js";
 import { adopt } from "./style.js";
 
@@ -15,6 +17,7 @@ adopt("tip", `
 .c-tip { position: fixed; z-index: 90; left: 0; top: 0; max-width: 260px; padding: 6px 10px; border-radius: var(--r-sm); background: var(--navy-deep); color: #fff; white-space: pre-line; overflow-wrap: anywhere;
   font: 500 var(--t-xs)/1.35 var(--sans); box-shadow: var(--shadow-pop); pointer-events: none; }
 .c-dark ~ .c-tip, .c-tip.c-dark { background: var(--paper); }
+.c-tip .c-keys { margin-left: 8px; vertical-align: 1px; } .c-tip .c-keys kbd { border-color: rgba(255, 255, 255, .3); background: transparent; color: inherit; }
 @media (forced-colors: active) { .c-tip { border: 1px solid CanvasText; } }
 `);
 
@@ -66,7 +69,9 @@ function show(t) {
   const said = t.isConnected && t.ariaExpanded !== "true" ? words(t) : "";
   if (!said) return;
   tip ??= el("div", { className: "c-tip", ariaHidden: "true" });
-  tip.textContent = said;
+  const keys = t.dataset.keys;
+  tip.textContent = keys && said.endsWith(` (${keys})`) ? said.slice(0, -keys.length - 3) : said;
+  if (keys) tip.append(caps(keys));
   tip.classList.toggle("c-dark", Boolean(t.closest(".c-dark")));
   host(t).append(tip);
   place(tip, t, { side: "top", align: "center", gap: 6 });

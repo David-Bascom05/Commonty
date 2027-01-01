@@ -1,6 +1,6 @@
 //! Who is on: the game's list command's answer read for names, player names
 //! checked before they go into a command, and whether the game's port is up.
-use commonty_games_core::catalogue::Game;
+use commonty_games_core::catalogue::{sayable, Game};
 
 /// A name safe to put in a game's command: letters, digits, space, `_.-`,
 /// up to 32, no leading or trailing space. Nothing that ends a line or a
@@ -22,7 +22,7 @@ pub fn fill(template: &str, name: Option<&str>, text: Option<&str>) -> Option<St
     }
     if out.contains("{text}") {
         let t = text.filter(|t| !t.is_empty() && t.len() <= 200 && !t.chars().any(char::is_control))?;
-        out = out.replace("{text}", t);
+        out = out.replace("{text}", &sayable(template, t));
     }
     Some(out)
 }

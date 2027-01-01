@@ -284,7 +284,8 @@ page shows the banner on every screen of the app while one does not answer.
 - Member mail: the recipient's account from this device's own checked users
   log, and its mail key as one of its devices signed it (checked against
   that log; never older than one seen before, kept in
-  `mail-keys-seen.json`); the mail Worker's `lookup` only routes, and a send
+  `mail-keys-seen.json`, and the keys themselves in `mail-keys-whole.json`,
+  on this device only); the mail Worker's `lookup` only routes, and a send
   stops if it routes a username elsewhere or holds another key. To an alias,
   whose owner only the mail service knows, the person confirms the username
   it reaches before anything is sealed. Sealed here (`seal_for_member`),
@@ -401,13 +402,16 @@ answer checked against fleet.json's `controlKey`):
   as this account's. The Worker gives the box's key and the admins' published
   keys; the app checks those against the names log itself, signs the
   ownership record, seals it to exactly those keys, and makes a key for the
-  box, kept on this device only (sealed to the device key, `ownership.rs`).
+  box, kept with the account's others (`box_keys.rs`,
+  docs/design/box-keys.md): every device of the account has it.
   Refused while no admin has published a key.
-- `joined`: the boxes this device added, each with its lifecycle, when it
+- `joined`: the account's boxes, whichever device added them, each with its lifecycle, when it
   last reported and its release (`box-status`, asked with the box's own key).
-- `change { key, change }`: pause, resume or retire one of them.
-- Admins: `publishKey` makes this device's key for box records and publishes
-  it; `adminBoxes` lists the fleet's joined boxes, whose each is read from the
+- `change { key, change }`: pause, resume or retire one of them. A retired one
+  leaves the list on every device.
+- Admins: `publishKey` has the account's key for box records published, at
+  once or, when only this device has it yet, after the sync that takes it to a
+  box; after a removal a new one is published by itself; `adminBoxes` lists the fleet's joined boxes, whose each is read from the
   record sealed to this admin and judged against the names log, and re-seals
   records to the current admins on the way, only to keys the names log backs
   and only when the Worker's list is exactly those; `removeBox { key }` takes
@@ -482,8 +486,8 @@ Someone with grants only is sent their own grants and nothing of anyone
 else.
 
 Settings, Organisations: families, then the other organisations, each with
-its own New; an organisation's page has People, Teams, Storage and a
-leaver's things; a person's page has their role, grants and removal; Add a
+its own New; an organisation's page has People, Teams and Storage; a
+person's page has their role, grants and removal; Add a
 person (or a grant) and New team are pages of their own. Not done: naming
 a single thing (a repository, folder or album) for a grant, as services do
 not yet name the things organisations own (a grant's thing shows a short
@@ -543,6 +547,12 @@ its look is chosen.
   ms to 107-223 ms on CI. Before this, a walk asked the real
   git.commonty.org for the talk of the walk's repositories, again on every
   redraw, and the updater asked for real releases.
+- The other UI tests (`--frame-test`, `--door-test`, `--agent-test`,
+  `--tv-test`) open Home on the real commands, and Home asks for every game's
+  cover ahead: those are the walk's made-up ones in all of them. What would
+  still ask another host through `commonty_app_device::outside::may_ask`
+  (covers, whether a service answers) is refused before its name is looked
+  up, and turns the test red with the address in its output.
 - `WALK_SKIP=Mail,Photo,Video,Files` leaves steps out of a local walk (the
   local walk has no GStreamer, so Photos stops the page). The test agent
   must be on PATH: `cargo build -p commonty-git -p commonty-git-testing --bins`.
