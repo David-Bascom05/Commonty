@@ -2229,6 +2229,9 @@ fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
     };
     let mut put = |boxes: &[BoxStore], name: &str, commit: bool| -> Result<(), String> {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), boxes)?;
+        // as the app opens it: with home-loss protection on, stored first and
+        // protected after
+        c.set_store_first();
         c.put(name, name.as_bytes(), 1)?;
         if commit { c.commit()?; }
         Ok(())
