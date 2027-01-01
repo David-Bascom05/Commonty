@@ -1194,6 +1194,7 @@ crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -
 crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)
 crate::testing: pub fn until_whole(d: &Device)
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
+crate::testing: pub fn with_room(list: serde_json::Value) -> serde_json::Value
 crate::testing: pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>)
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World

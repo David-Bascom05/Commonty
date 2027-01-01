@@ -453,6 +453,14 @@ pub fn that_knows(dir: &Path, how: Known) -> Device {
     d
 }
 
+/// What `here`'s list says, unless the disk is too full for anything to come:
+/// a test would wait for it in vain, so it ends here and says so
+pub fn with_room(list: serde_json::Value) -> serde_json::Value {
+    let waits = &list["waits"];
+    assert!(waits["why"] != "room", "the disk is nearly full: {} bytes are to come and {} may, as some of every disk is left free. Make room on this machine", waits["need"], waits["free"]);
+    list
+}
+
 /// Waits until a sync has the client and the box is asked. The box alone does
 /// not tell: a sync that ended has its keep records looked at behind it, which
 /// asks the box too, with nobody kept from the client
