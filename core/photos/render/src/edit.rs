@@ -1,5 +1,6 @@
 //! A photo as edited (photos.md, Editing): its recipe applied the way the
-//! editor shows it, for an export. The editor's own order: flipped, then
+//! editor shows it, for an export. The tools first, on the photo as taken
+//! (stages.rs). Then the editor's own order: flipped, then
 //! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
 //! then cropped; the four adjustments as CSS filters in their order
 //! (brightness, contrast, saturate, sepia for warmth), then a filter's
@@ -7,7 +8,12 @@
 //! then the rest of the markup drawn
 //! in fractions of what that leaves, its line width a fraction of its width.
 use commonty_photos_core::recipe::{Look, Mark, Point, Recipe};
+use commonty_photos_pieces::{Bare, Kept};
+use crate::stages::{self, Photo};
 use image::{imageops, Rgb, RgbImage};
+
+/// Something in the photo is hidden in a way only a newer version can draw.
+pub const NEWER: &str = "this photo hides something in a way that needs a newer version of Commonty";
 
 // a stroke's piece: from, to, in pixels
 type Segment = ((f32, f32), (f32, f32));
@@ -28,8 +34,16 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
 /// device does not draw
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
-    let img = drawn(original, recipe)?;
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { edited_with(original, recipe, None, &Bare) }
+
+/// The same of a smaller picture of the photo, whose original is `whole`.
+pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { edited_with(picture, recipe, Some(whole), &Bare) }
+
+/// The same with what is `kept` on this device: the person's own stickers,
+/// fonts that do not come with the app. Without them a photo that has such a
+/// sticker is an error, never a picture that lacks it.
+pub fn edited_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<Vec<u8>, String> {
+    let img = drawn_with(original, recipe, whole, kept)?;
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, 92)
         .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
@@ -37,10 +51,17 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The same, its pixels.
-pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String> {
+/// The same, its pixels: the one way an edit is drawn, for a file, the deep
+/// zoom and a collage alike. `whole`: the original's size, where `original` is
+/// a smaller picture of it.
+pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String> { drawn_with(original, recipe, whole, &Bare) }
+
+/// The same with what is `kept` on this device (`edited_with`).
+pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
     recipe.check()?;
+    if recipe.uncovers() { return Err(NEWER.into()); }
     let mut img = source(original)?;
+    if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
     if recipe.flip {
         imageops::flip_horizontal_in_place(&mut img);
     }
@@ -57,12 +78,13 @@ pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String
     }
     adjust(&mut img, recipe);
     let w = img.width() as f32;
+    crate::put::cover(&mut img, recipe);
     // the photo is blurred, never the marks on it: under them all
     for m in &recipe.markup {
-        if let Mark::Blur { rect, size } = m { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+        if let Mark::Blur { rect, size } = m.plain() { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
     }
     for m in &recipe.markup {
-        draw(&mut img, m, w)?;
+        match m { Mark::Put(p) => crate::put::draw(&mut img, p, kept)?, m => draw(&mut img, m, w)? }
     }
     Ok(img)
 }
@@ -229,7 +251,8 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
             };
             ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w)
         }
-        Mark::Blur { .. } => return Ok(()), // done, under them all
+        Mark::Blur { .. } | Mark::Put(_) => return Ok(()), // done, under them all
+        Mark::Newer { near, .. } => return near.as_ref().map_or(Ok(()), |m| draw(img, m, w)),
         Mark::Text { at: p, text, color, size, .. } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color), alpha),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);

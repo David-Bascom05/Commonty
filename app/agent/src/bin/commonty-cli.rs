@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{PhotosCollage, PhotosEdit, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -804,6 +804,31 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, where it has the same name
+const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
+
+// what `photos edit` puts on a photo, as photos.edit has it
+fn marks(named: &Named) -> Result<Option<Value>, String> {
+    let numbers = |v: &str, n: usize| -> Result<Vec<f64>, String> {
+        let all: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).filter(|x: &f64| x.is_finite()).collect();
+        if all.len() == n && v.split(',').count() == n { Ok(all) } else { Err(format!("{v} is not {n} numbers with commas between")) }
+    };
+    let mut all = Vec::new();
+    if let Some(v) = named.get("cover") { let n = numbers(v, 4)?; all.push(json!({ "kind": "cover", "rect": { "x": n[0], "y": n[1], "w": n[2], "h": n[3] } })); }
+    let at = named.get("at").map(|v| numbers(v, 2)).transpose()?.unwrap_or(vec![0.5, 0.5]);
+    let at = json!({ "x": at[0], "y": at[1] });
+    if let Some(of) = named.get("sticker") { all.push(json!({ "kind": "sticker", "of": of, "at": at })); }
+    if let Some(t) = named.get("text") { all.push(json!({ "kind": "words", "text": t, "at": at, "font": "inter", "weight": 800, "color": "#FFFFFF", "shadow": { "color": "#00000099", "y": 0.03, "soft": 0.12 } })); }
+    if let Some(f) = named.get("marks") {
+        let v: Value = serde_json::from_slice(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?).map_err(|e| format!("{f}: {e}"))?;
+        // (in place of all there are: said alone)
+        if v.is_object() && all.is_empty() { return Ok(Some(v)); }
+        all.extend(v.as_array().ok_or("a list of marks")?.iter().cloned());
+    }
+    Ok((!all.is_empty()).then(|| all.into()))
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -921,6 +946,64 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "fonts" => {
+            let v = Client::connect(Service::Photos)?.call(&Request::FontsList)?;
+            for f in v["fonts"].as_array().into_iter().flatten() {
+                say!("{:<36}  {:<12}  {}", f["id"].as_str().unwrap_or(""), f["kind"].as_str().unwrap_or(""), safe(f["name"].as_str().unwrap_or("")));
+            }
+            Ok(())
+        }
+        "collages" => {
+            let of = plain.first().cloned();
+            let req = Request::PhotosCollages { of: of.clone(), kind: None, page: None };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            if of.is_some() { say!("{}", serde_json::to_string_pretty(&v["collage"]).map_err(|e| e.to_string())?); return Ok(()) }
+            let text = |v: &Value| safe(v.as_str().unwrap_or(""));
+            for k in ["templates", "sizes"] {
+                if !named.contains_key(k) { continue; }
+                for t in v[k].as_array().into_iter().flatten() { say!("{:<20}  {}", text(&t["id"]), text(&t["name"])); }
+                return Ok(());
+            }
+            for c in v["collages"].as_array().into_iter().flatten() {
+                say!("{}  {:>4}  {}", text(&c["id"]), c["photos"].as_u64().unwrap_or(0), text(&c["title"]));
+            }
+            Ok(())
+        }
+        "collage" => {
+            let save = named.get("save").map(std::path::Path::new);
+            let kind = save.map(|f| match f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"),
+                _ => Err("a collage is saved as .jpg, .png or .pdf"),
+            }).transpose()?;
+            // (said before one is made, not after)
+            if let Some(f) = save.filter(|f| f.exists() && !named.contains_key("force")) { return Err(format!("{} is already there: add --force to replace it", f.display())); }
+            let set = named.get("set").map(|f| -> Result<Value, String> {
+                let text = if f == "-" { let mut t = String::new(); std::io::stdin().read_to_string(&mut t).map_err(|e| e.to_string())?; t } else { std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))? };
+                serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))
+            }).transpose()?;
+            let get = |k: &str| named.get(k).cloned();
+            let ask = PhotosCollage { of: get("of"), ids: plain.clone(), template: get("template"), size: get("size"), title: get("title"), set };
+            let only_saved = ask.of.is_some() && save.is_some() && ask == PhotosCollage { of: ask.of.clone(), ..PhotosCollage::default() };
+            let mut c = Client::connect(Service::Photos)?;
+            let id = if only_saved { ask.of.clone().unwrap_or_default() } else {
+                let req = Request::PhotosCollage(ask);
+                req.check()?;
+                c.call(&req)?["id"].as_str().unwrap_or("").to_string()
+            };
+            say!("{id}");
+            let (Some(dest), Some(kind)) = (save, kind) else { return Ok(()) };
+            let req = Request::PhotosCollages { of: Some(id), kind: Some(kind.into()), page: None };
+            req.check()?;
+            let v = c.call(&req)?;
+            take_to(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))
+        }
+        "stickers" => {
+            let v = Client::connect(Service::Photos)?.call(&Request::PhotosStickers)?;
+            for s in v["sets"].as_array().into_iter().flatten() { say!("set:{}", safe(s["name"].as_str().unwrap_or(""))); }
+            for s in v["own"].as_array().into_iter().flatten() { say!("{}", safe(s["of"].as_str().or(s["id"].as_str()).unwrap_or(""))); }
+            Ok(())
+        }
         "album-add" | "album-remove" => {
             let album = plain.first().ok_or("which album?")?.clone();
             let ids = plain[1..].to_vec();
@@ -929,11 +1012,48 @@ fn photos(args: &[String]) -> Result<(), String> {
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
         }
+        "edit" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut tools = serde_json::Map::new();
+            for (option, tool) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+            }
+            if let Some(m) = marks(&named)? { tools.insert("marks".into(), m); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            let size = v["size"].as_u64().unwrap_or(0);
+            if dest == "-" {
+                let mut out = Bytes::new();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "restore" | "favourite" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),

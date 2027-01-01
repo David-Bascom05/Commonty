@@ -5,14 +5,20 @@
 //! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
 use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageReader, RgbImage};
+use image::{DynamicImage, ImageReader};
 use std::io::Cursor;
 
+pub mod ask;
 mod deep;
 mod edit;
+pub mod light;
+pub mod put;
+pub mod stages;
 mod text;
 pub use deep::Deep;
-pub use edit::edited;
+pub use edit::{drawn, drawn_with, edited, edited_of, edited_with, source};
+pub use image::RgbImage;
+pub use stages::Photo;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)

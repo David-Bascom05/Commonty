@@ -6,6 +6,7 @@ crate: pub mod library
 crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod stickers
 crate: pub mod tv
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
@@ -212,6 +213,7 @@ crate::library: pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upl
 crate::library: pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String>
 crate::library: pub fn screen_name(id: &[u8; 32]) -> String
 crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
+crate::library: pub mod collages
 crate::library: pub struct Locals
 crate::library: pub struct Look
 crate::library: pub struct Made<'a>
@@ -235,6 +237,26 @@ crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::
 crate::library: pub use here::Kept
+crate::library::collages: impl Photos
+crate::library::collages: impl Photos :: pub fn collage_entry(&self, id: &str) -> Option<&Item>
+crate::library::collages: impl Photos :: pub fn collage_hidden(&self, b: &dyn Blobs, c: &Collage) -> Result<bool, String>
+crate::library::collages: impl Photos :: pub fn hide_collages(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
+crate::library::collages: impl Photos :: pub fn show_collage(&mut self, b: &dyn Blobs, p: Picture, now: i64) -> Result<[u8; 32], String>
+crate::library::collages: pub const DOCS: &str
+crate::library::collages: pub fn all(b: &dyn Blobs) -> Result<Vec<(String, String)>, String>
+crate::library::collages: pub fn new_id() -> Result<String, String>
+crate::library::collages: pub fn of(i: &Item) -> Option<&str>
+crate::library::collages: pub fn picture(b: &dyn Blobs, kept: &str) -> Result<Vec<u8>, String>
+crate::library::collages: pub fn read(b: &dyn Blobs, id: &str) -> Result<Collage, String>
+crate::library::collages: pub fn remove(b: &dyn Blobs, id: &str) -> Result<(), String>
+crate::library::collages: pub fn save(b: &dyn Blobs, id: &str, was: Option<&Collage>, mine: &Collage) -> Result<Collage, String>
+crate::library::collages: pub struct Picture
+crate::library::collages: pub struct Picture :: pub hidden: bool
+crate::library::collages: pub struct Picture :: pub id: String
+crate::library::collages: pub struct Picture :: pub made: i64
+crate::library::collages: pub struct Picture :: pub ready: Ready
+crate::library::collages::leaving: impl Checked
+crate::library::collages::leaving: impl Photos
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Photo([u8; 32])
@@ -302,10 +324,32 @@ crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
 crate::shared: impl Shared :: pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String>
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
+crate::shared: impl Shared :: pub fn show_collage(&self, b: &dyn Blobs, picture: collages::Picture, now: i64) -> Result<[u8; 32], String>
 crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub stickers: Vec<Own>
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub styles: Vec<Style>
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub id: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub tall: f32
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub id: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub name: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub words: Words
+crate::stickers: impl commonty_photos_pieces::Kept for On<'_>
+crate::stickers: impl commonty_photos_pieces::Shelf for On<'_>
+crate::stickers: pub const MOST: usize
+crate::stickers: pub fn forget(b: &dyn Blobs, id: &str) -> Result<Kept, String>
+crate::stickers: pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String>
+crate::stickers: pub fn keep_style(b: &dyn Blobs, name: &str, words: &Words) -> Result<Kept, String>
+crate::stickers: pub fn picture(b: &dyn Blobs, of: &str) -> Option<Vec<u8>>
+crate::stickers: pub fn read(b: &dyn Blobs) -> Kept
+crate::stickers: pub struct On<'a>
+crate::stickers: pub struct On<'a> :: pub b: &'a dyn Blobs
+crate::stickers: pub struct On<'a> :: pub shelf: &'a dyn commonty_photos_pieces::Shelf
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)
