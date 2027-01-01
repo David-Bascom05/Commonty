@@ -178,12 +178,18 @@ pub fn apps(d: &Device) -> Vec<&'static str> {
 
 /// One app asked. An app that is off, or has nothing to find, is an error
 pub fn find(d: &Device, a: Asked) -> Result<Found, String> {
+    let finder = hooks::services().into_iter().find(|(n, _)| *n == a.app).ok_or("no such app")?.1.finder().ok_or("nothing is found in this app")?;
+    find_with(d, a, finder)
+}
+
+/// The same with a `Finder` of the app's own making: one that reaches only
+/// what a program was given
+pub fn find_with(d: &Device, a: Asked, finder: &dyn Finder) -> Result<Found, String> {
     let sitting = d.this_sitting().ok_or("locked")?;
+    let name = a.app.as_str();
     if a.words.chars().count() > LONGEST || a.chips.len() > CHIPS || a.chips.iter().any(|c| c.kind.len() + c.value.len() > 4 * LONGEST) || a.by.len() > LONGEST {
         return Err("that search is too long".into());
     }
-    let (name, service) = hooks::services().into_iter().find(|(n, _)| *n == a.app).ok_or("no such app")?;
-    let finder = service.finder().ok_or("nothing is found in this app")?;
     if !d.app_on(name) {
         return Err("this app is turned off".into());
     }
@@ -211,6 +217,23 @@ pub fn find(d: &Device, a: Asked) -> Result<Found, String> {
         f.hits.truncate(ask.most);
     }
     found
+}
+
+/// The same for a program (docs/design/cli.md), which was allowed the app its
+/// request names. `finder`: one that keeps to what it was given there. How the
+/// window opens a result is left out: no page is a program's
+pub fn for_program(d: &Device, req: commonty_agent::proto::Request, finder: Option<&dyn Finder>) -> Result<serde_json::Value, String> {
+    let commonty_agent::proto::Request::Find { app, words, chips, limit } = req else { return Err("not a search".into()) };
+    let asked = Asked {
+        app: app.name().to_lowercase(), words, most: limit.map(|l| l as usize), by: "programs".into(),
+        chips: chips.into_iter().map(|c| Chip { kind: c.kind, value: c.value, n: None }).collect(), ..Asked::default()
+    };
+    let found = match finder { Some(f) => find_with(d, asked, f), None => find(d, asked) }?;
+    if found.ended {
+        return Err("locked".into());
+    }
+    let hits: Vec<_> = found.hits.iter().map(|h| serde_json::json!({ "id": h.id, "title": h.title, "under": h.under, "at": h.at, "how": h.how, "line": h.line })).collect();
+    Ok(serde_json::json!({ "hits": hits, "n": found.n, "more": found.more, "chips": found.chips, "left": found.left }))
 }
 
 /// The chips that leave fewer than the `total` found and more than none:

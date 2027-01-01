@@ -472,6 +472,7 @@ impl agent_kept::Keep for AppKeep<'_> {
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
                 Ok(persons_files(c)
@@ -596,6 +597,7 @@ fn tell_browsers(on: bool) {
 
 fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::MailList { unread, sent, spam, label, text, limit } => {
             let filter = MailFilter { unread, sent, spam, label, text, ..Default::default() };
             // a program asks once: new mail is taken in first, if it can be

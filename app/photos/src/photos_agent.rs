@@ -238,6 +238,10 @@ impl PhotosAgentExt for Device {
                 let page: Vec<Value> = all.iter().skip(start).take(limit).map(|i| view(i, &albums)).collect();
                 Ok(Reply::Json(json!({ "photos": page, "more": all.len() > start + limit })))
             }
+            Request::Find { .. } => {
+                let only = crate::photos_find::Photos { albums: grant.albums.clone() };
+                commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
+            }
             Request::PhotosGet { id, what } => {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before

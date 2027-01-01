@@ -1244,4 +1244,21 @@ fn photos_hidden_and_trash_are_never_found() {
     assert_eq!((n("album", "Summer"), n("year", "2020")), (Some(2), Some(1)), "{:?}", f.chips);
     assert_eq!(found("lake", vec![chip("album", "Summer"), chip("year", "2020")]).hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), [ids[0]]);
     assert_eq!(found("summer", vec![]).n, Some(2));
+    // a program given one album finds its photos alone, and hears of no other
+    ask(serde_json::json!({ "do": "albumNew", "album": "b".repeat(32), "name": "Lake house" }));
+    ask(serde_json::json!({ "do": "albumAdd", "album": "b".repeat(32), "ids": [ids[1], ids[2]] }));
+    let program = |albums: Option<Vec<String>>, words: &str| {
+        let req = commonty_agent::proto::Request::Find { app: commonty_agent::proto::Service::Photos, words: words.into(), chips: vec![], limit: Some(50) };
+        match d.photos_agent(req, "p", &commonty_agent::proto::Grant { write: false, albums }, None, &mut |_| Ok(false)).unwrap() {
+            commonty_agent::server::Reply::Json(v) => v,
+            _ => panic!("an answer is JSON"),
+        }
+    };
+    let given = || Some(vec!["a".repeat(32)]);
+    assert_eq!(program(None, "lake")["n"], 3);
+    let some = program(given(), "lake");
+    assert_eq!(some["n"], 2, "{some}");
+    assert!(!some.to_string().contains("Lake house") && !some.to_string().contains(ids[2]) && some["hits"][0].get("open").is_none(), "{some}");
+    assert_eq!(program(given(), "house")["n"], 0, "nor by an album it was not given");
+    assert_eq!(program(Some(vec!["c".repeat(32)]), "lake")["n"], 0);
 }
