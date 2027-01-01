@@ -1,4 +1,4 @@
-//! Small facts of a photo that came after the entry's first form (photos.md,
+//! Small facts of a photo that came after the entry's first form (photos-import.md,
 //! Facts): who is on it, archived, and which photo it goes with. They are read
 //! and written here alone, `Item::facts` and `Item::set_facts`, so that where
 //! they are kept can change without anyone else knowing; each is a field of
@@ -91,8 +91,11 @@ mod tests {
         i.set_facts(&f);
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
+        // what it does not know stays, with facts set and with none
+        i.other.insert("dates".into(), json!({ "date": 5 }));
+        i.set_facts(&i.facts());
         i.set_facts(&Facts::default());
-        assert_eq!(i.other.len(), 1);
+        assert_eq!((&i.other["dates"], &i.other["later"], i.other.len()), (&json!({ "date": 5 }), &json!([1]), 2));
         // of a kind, or a shape, not known here: on its own
         for w in [json!({ "of": hex::encode([2; 32]), "as": "later" }), json!(7), json!({ "of": "x", "as": "motion" })] {
             i.other.insert("with".into(), w);
