@@ -47,8 +47,10 @@ fn made(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<V
     Ok(out)
 }
 
-/// The same, its pixels.
-pub(crate) fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String> {
+/// The same, its pixels: the one way an edit is drawn, for a file, the deep
+/// zoom and a collage alike. `whole`: the original's size, where `original` is
+/// a smaller picture of it.
+pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String> {
     recipe.check()?;
     if recipe.uncovers() { return Err(NEWER.into()); }
     let mut img = source(original)?;
