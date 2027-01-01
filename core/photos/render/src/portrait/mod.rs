@@ -3,6 +3,7 @@
 //! sheet of its own (sheet.rs), its places from what was found and kept with
 //! the edit: nothing is looked for here, so the photo looks the same on every
 //! device.
+pub(crate) mod ask;
 mod eyes;
 mod heal;
 mod places;

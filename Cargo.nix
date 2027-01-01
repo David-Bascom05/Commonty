@@ -8891,6 +8891,10 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8913,6 +8917,10 @@ rec {
           {
             name = "commonty-photos-import";
             packageId = "commonty-photos-import";
+          }
+          {
+            name = "commonty-photos-portrait";
+            packageId = "commonty-photos-portrait";
           }
           {
             name = "commonty-photos-render";
@@ -8982,6 +8990,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-photos-testing";
+            packageId = "commonty-photos-testing";
           }
           {
             name = "image";

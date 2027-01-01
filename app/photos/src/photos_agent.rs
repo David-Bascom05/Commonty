@@ -175,6 +175,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
+    fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Ok(crate::photos_portrait::people(self.b.0, &self.id, false)?.people.clone()) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
@@ -364,6 +365,14 @@ impl PhotosAgentExt for Device {
                     lib.change(&b, k, now, |l| l.trash(k, now))?;
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
+            }
+            Request::PhotosFaces { id } => {
+                let i = id_of(&id)?;
+                let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).map(|_| ()).ok_or("no such photo") };
+                may()?;
+                let here = crate::photos_portrait::people(self, &i, false)?;
+                may()?;
+                Ok(Reply::Json(crate::photos_portrait::faces(&here)))
             }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;

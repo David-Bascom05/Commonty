@@ -445,6 +445,9 @@ pub enum Request {
     /// one photo's edit changed by the tools named in it
     #[serde(rename = "photos.edit")]
     PhotosEdit(PhotosEdit),
+    /// the people in one photo, by place and never by name
+    #[serde(rename = "photos.faces")]
+    PhotosFaces { id: String },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -1014,7 +1017,7 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosFaces { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1032,7 +1035,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosFaces { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1102,6 +1105,7 @@ impl Request {
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
             PhotosEdit(_) => "photos.edit",
+            PhotosFaces { .. } => "photos.faces",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1468,6 +1472,7 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
+            PhotosFaces { id } => photo_ids(std::slice::from_ref(id)),
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }

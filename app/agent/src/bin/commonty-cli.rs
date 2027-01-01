@@ -808,6 +808,46 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 // belongs to, where it has the same name
 const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
 
+fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(Into::into).ok_or_else(|| format!("not a number: {v}")) }
+
+// what of `photos edit` is a person's: photos.edit's "portrait"
+fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
+    let mut one = serde_json::Map::new();
+    for group in ["skin", "plump", "eyes", "teeth"] {
+        let Some(all) = named.get(group) else { continue };
+        let mut sliders = serde_json::Map::new();
+        for s in all.split(',') {
+            let (name, v) = s.split_once('=').ok_or_else(|| format!("--{group} takes name=value"))?;
+            let v = number(v)?;
+            match name.trim().split_once('.') {
+                // (the other side is at 0 unless it is named too)
+                Some((name, side)) => sliders.entry(name).or_insert_with(|| json!({}))[side] = v,
+                None => { sliders.insert(name.trim().into(), v); }
+            }
+        }
+        one.insert(group.into(), sliders.into());
+    }
+    if let Some(v) = named.get("smooth") { one.entry("skin").or_insert_with(|| json!({}))["smooth"] = number(v)?; }
+    if let Some(v) = named.get("auto") { one.insert("auto".into(), number(v)?); }
+    let numbers = |v: &str| v.split(',').map(number).collect::<Result<Vec<_>, _>>();
+    let line = |v: &str| { let n = numbers(v)?; if n.len() < 3 || n.len() % 2 == 0 { return Err("a brush line is r,x,y,...".to_string()); } Ok(json!([{ "r": n[0], "at": n[1..].chunks(2).collect::<Vec<_>>() }])) };
+    if let Some(v) = named.get("spots") {
+        let n = numbers(v)?;
+        if n.len() % 3 != 0 { return Err("--spots takes x,y,r for each".into()); }
+        one.insert("spots".into(), n.chunks(3).collect::<Vec<_>>().into());
+    }
+    if let Some(v) = named.get("conceal") { one.insert("conceal".into(), line(v)?); }
+    let who = named.get("person");
+    if who.is_some() && one.is_empty() { return Err("say what to do with this person".into()); }
+    let mut all = Vec::new();
+    if !one.is_empty() {
+        one.insert("person".into(), match who.map(String::as_str) { None | Some("all") => "all".into(), Some(n) => n.parse::<u32>().map_err(|_| "--person takes a number, or all")?.into() });
+        all.push(serde_json::Value::Object(one));
+    }
+    if let Some(v) = named.get("hold") { all.push(json!({ "hold": line(v)? })); }
+    Ok((!all.is_empty()).then(|| all.into()))
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -941,6 +981,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
             }
+            if let Some(p) = portrait(&named)? { tools.insert("portrait".into(), p); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
             let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
@@ -956,6 +997,12 @@ fn photos(args: &[String]) -> Result<(), String> {
                 return out.flush().map_err(|e| e.to_string());
             }
             take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
+        "faces" => {
+            let req = Request::PhotosFaces { id: plain.first().ok_or("which photo?")?.clone() };
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
+            Ok(())
         }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };

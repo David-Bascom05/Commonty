@@ -36,6 +36,7 @@ crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
+crate::ask: pub trait Seen :: fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::deep: impl Deep
@@ -66,6 +67,7 @@ crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
 crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
 crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob

@@ -17,6 +17,8 @@ pub trait Seen {
     fn look(&self, _name: &str) -> Result<Recipe, String> { Err("no such look".into()) }
     /// Another photo as it is shown, its edit drawn, at the screen's size.
     fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
+    /// The people in the photo as taken, by place, from the left, and never by name
+    fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Err("finding people is not ready on this device".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -29,6 +31,7 @@ pub struct Ask {
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
     Ask { name: "adjust", apply: adjust },
+    Ask { name: "portrait", apply: crate::portrait::ask::portrait },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it

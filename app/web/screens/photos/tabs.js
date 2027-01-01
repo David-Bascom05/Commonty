@@ -12,9 +12,12 @@
 // The four without `open` are editor.js's own.
 "use strict";
 
+import { portrait } from "./portrait.js";
+
 export const TABS = [
   { name: "Crop", icon: "crop" },
   { name: "Adjust", icon: "adjust" },
   { name: "Filters", icon: "filters" },
+  { name: "Portrait", icon: "person", open: portrait },
   { name: "Markup", icon: "pen" },
 ];

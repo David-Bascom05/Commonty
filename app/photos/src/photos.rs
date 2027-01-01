@@ -501,7 +501,7 @@ fn view(v: &Value) -> Result<View, String> {
         _ => return Err("no such view".into()),
     })
 }
-fn id(v: &Value) -> Result<[u8; 32], String> {
+pub(crate) fn id(v: &Value) -> Result<[u8; 32], String> {
     commonty_photos_core::fingerprint::parse(v["id"].as_str().ok_or("say which photo")?).ok_or_else(|| "not a photo's id".into())
 }
 // `tile`: whether the grid has a picture for it (none for a video, HEIC or
@@ -667,6 +667,7 @@ impl PhotosExt for Device {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
             if let Some(o) = open(&s) { o.deep.clear(); o.looks.clear(); }
+            crate::photos_portrait::leave(self, None);
         }
         Ok(json!({ "ok": true }))
     }
@@ -976,6 +977,7 @@ impl PhotosExt for Device {
                 || p.read().check(&[i], self.hidden_open()).is_ok())?;
             return Ok(json!({ "n": n }));
         }
+        if let Some(r) = crate::photos_portrait::window(self, what, action, shown) { return r; }
         if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
             // the editor's, a record of its own: the library is not held for it
             use commonty_photos_store::colours::{self, Change};
@@ -1025,7 +1027,7 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let (o, edit) = (opened(self)?, action["edit"].as_i64());
             o.deep.leave(&edit.map_or(i, |e| with_edits_id(&i, e)));
-            if edit.is_none() { o.looks.leave(&i); }
+            if edit.is_none() { o.looks.leave(&i); crate::photos_portrait::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
         if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
