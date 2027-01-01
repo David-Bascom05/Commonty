@@ -3115,8 +3115,11 @@ dependencies = [
  "commonty-storage-media",
  "hex",
  "proptest",
+ "quick-xml",
  "serde",
  "serde_json",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]
