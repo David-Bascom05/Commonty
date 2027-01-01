@@ -143,6 +143,21 @@ const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
 const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
+// A press in the menu or a question closes it. Chromium answers a click only after that frame took it,
+// and never when the frame was gone first: the page is filled by then, and the click would wait for
+// good. So a frame that goes ends the click in it too, unless Playwright says within a second what was
+// wrong with it. What the press did, each test asks of the page and the app
+const pressesThatClose = (p) => {
+  const body = p.locator("body"), locators = Object.getPrototypeOf(body), { click } = locators;
+  assert.equal(body._frame, p.mainFrame(), "a locator knows its frame");
+  locators.click = async function (...how) {
+    const page = this.page();
+    let went;
+    const gone = new Promise((r) => { went = (f) => { if (f === this._frame) setTimeout(r, 1000); }; });
+    page.on("framedetached", went);
+    try { await Promise.race([click.apply(this, how), gone]); } finally { page.off("framedetached", went); }
+  };
+};
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
@@ -1971,6 +1986,7 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
+  pressesThatClose(ctx.pages()[0]);
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   // each of the extension's own parts once: what a change to it breaks first
   const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",

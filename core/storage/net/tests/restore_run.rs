@@ -263,8 +263,32 @@ impl World {
         }
     }
 
+    // What a test changes on a disk behind its box's back, the box's list of
+    // names has once its walk comes by: some steps of it at each listing
+    fn noticed(&self) {
+        let space = format!("{}/", owner_prefix(&self.keys.owner()).trim_end_matches('/'));
+        for d in &self.disks {
+            let there = d.list(&space).unwrap();
+            let listed = || {
+                let mut all: Vec<String> = Vec::new();
+                loop {
+                    let page = d.list_page(&space, all.last().map_or("", |n| n), 1024)?;
+                    if page.is_empty() {
+                        return std::io::Result::Ok(all);
+                    }
+                    all.extend(page);
+                }
+            };
+            let from = std::time::Instant::now();
+            while !listed().is_ok_and(|l| l == there) {
+                assert!(from.elapsed() < Duration::from_secs(20), "a box does not list what is on its disk");
+            }
+        }
+    }
+
     // the command as the workflow runs it: (whether it passed, its output)
     fn run(&self, key: &str) -> (bool, String) {
+        self.noticed();
         let fleet = self.dir.path().join("fleet.json");
         let text = json!({ "storageUrl": self.storage.url, "storageWorkerKey": hex(&public(WORKER)), "usersUrl": self.users.0,
             "usersOwner": hex(&public(FLEET)), "adminKeys": [release_key().public_key().to_openssh().unwrap()] });
