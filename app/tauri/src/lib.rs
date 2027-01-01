@@ -8,6 +8,8 @@ mod background;
 #[cfg(desktop)]
 pub mod clipboard;
 mod commands;
+#[cfg(target_os = "android")]
+mod fill;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
@@ -536,6 +538,7 @@ pub fn run() {
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
+                fill::start(app.handle().clone());
                 walk::start_android();
                 android::keystore_test();
                 android::background_test();

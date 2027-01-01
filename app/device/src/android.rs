@@ -460,3 +460,41 @@ pub fn background_test() {
         }
     });
 }
+
+type Fills = Box<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
+static FILLS: std::sync::OnceLock<Fills> = std::sync::OnceLock::new();
+
+// Fill.serve(String): String, called by the phone's autofill (Fill.kt) on a
+// thread of its own; an error is an answer, and nothing goes through as a panic
+extern "system" fn fill_serve<'a>(mut env: JNIEnv<'a>, _: JObject<'a>, ask: JString<'a>) -> jni::sys::jstring {
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let ask: String = env.get_string(&ask).map_err(|e| e.to_string())?.into();
+        let ask = serde_json::from_str(&ask).map_err(|_| "an odd question from the phone")?;
+        FILLS.get().ok_or("not started")?(ask)
+    }))
+    .unwrap_or_else(|_| Err("it did not happen".into()))
+    .unwrap_or_else(|e| serde_json::json!({ "error": e }));
+    let answer = zeroize::Zeroizing::new(answer.to_string());
+    env.new_string(answer.as_str()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// The phone's autofill answered by `f` from now on (passwords.md, Filling on a phone)
+pub fn answer_fills(f: Fills) -> Result<(), String> {
+    let _ = FILLS.set(f);
+    with_phone(|env, _, context| {
+        let loader = env.call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("org.commonty.app.Fill")?;
+        let class = JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?);
+        let method = jni::NativeMethod { name: "serve".into(), sig: "(Ljava/lang/String;)Ljava/lang/String;".into(), fn_ptr: fill_serve as *mut std::ffi::c_void };
+        env.register_native_methods(&class, &[method])
+    })
+}
+
+/// The person checked over the app they fill a login in
+pub fn confirm_fill(reason: &str) -> Result<(), String> { call("confirmFill", reason).map(|_| ()) }
+
+/// Whether this phone can fill with another app (`can`), and does with this one (`on`)
+pub fn fills() -> Result<Value, String> { call("fills", "") }
+
+/// The phone's own setting for it, opened
+pub fn fill_settings() -> Result<(), String> { call("fillSettings", "").map(|_| ()) }

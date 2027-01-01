@@ -20,5 +20,7 @@
                 <action android:name="org.commonty.testdistributor.FORWARD" />
             </intent-filter>
         </receiver>
+        <!-- a sign-in to be filled, opened by the test through adb -->
+        <activity android:name=".Form" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

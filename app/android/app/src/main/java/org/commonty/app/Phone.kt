@@ -274,6 +274,31 @@ object Phone {
     fun confirmPresence(context: Context, reason: String): String =
         Presence.confirm(context, reason).fold({ ok() }, { failure(it.message ?: "not confirmed") })
 
+    // The person, checked where a login is filled in another app (FillActivity)
+    @JvmStatic
+    fun confirmFill(context: Context, reason: String): String {
+        val over = FillActivity.now ?: return failure("no window to ask in")
+        return Presence.confirm(context, reason, over).fold({ ok() }, { failure(it.message ?: "not confirmed") })
+    }
+
+    // Whether Commonty is the one the phone fills with, and the phone's
+    // setting for it: the person's own choice there, never the app's
+    @JvmStatic
+    fun fills(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val m = context.getSystemService(android.view.autofill.AutofillManager::class.java)
+        return JSONObject().put("can", m?.isAutofillSupported == true).put("on", m?.hasEnabledAutofillServices() == true).toString()
+    }
+
+    @JvmStatic
+    fun fillSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(
+            Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        ok()
+    } catch (e: Exception) {
+        failure("this phone has no setting for it")
+    }
+
     // The push distributor asked for an address (Push.kt), and the address it gave
     @JvmStatic
     fun pushRegister(context: Context, vapid: String): String {

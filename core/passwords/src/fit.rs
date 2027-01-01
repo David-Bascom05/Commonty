@@ -11,7 +11,13 @@ pub struct Site {
     pub https: bool,
     pub host: String,
     pub port: u16,
+    /// not a site but an app on a phone, `host` its name (`org.example.app`):
+    /// only a login that names it fits, as `androidapp://org.example.app`,
+    /// which is how the Bitwarden apps write one
+    pub app: bool,
 }
+
+const APP: &str = "androidapp://";
 
 /// How a login fits: saved for this very site, or for another host of it
 /// (one is inside the other), which the person is shown and presses again
@@ -37,7 +43,7 @@ fn host_port(s: &str, https: bool) -> Option<Site> {
         None => (s, if https { 443 } else { 80 }),
     };
     let host = host.to_ascii_lowercase();
-    host_ok(&host).then_some(Site { https, host, port })
+    host_ok(&host).then_some(Site { https, host, port, app: false })
 }
 
 impl Site {
@@ -49,6 +55,13 @@ impl Site {
         } else {
             host_port(s.strip_prefix("http://")?, false)
         }
+    }
+
+    /// An app on a phone, by the name the system knows it by: capitals count,
+    /// as two names that differ in them are two apps
+    pub fn app(name: &str) -> Option<Site> {
+        let ok = name.len() <= 223 && name.contains('.') && name.split('.').all(|p| p.starts_with(|c: char| c.is_ascii_alphabetic()) && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        ok.then(|| Site { https: true, host: name.into(), port: 0, app: true })
     }
 
     /// A website as saved in a login: an address, or a bare host, which is
@@ -90,11 +103,14 @@ impl Site {
     /// itself. A name in the house is anybody's who has the network
     pub fn shut(&self) -> bool {
         let here = self.host == "localhost" || self.host.ends_with(".localhost") || self.host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
-        self.https || here
+        !self.app && (self.https || here)
     }
 
     /// As a browser writes it, and as [`Site::origin`] reads it
     pub fn address(&self) -> String {
+        if self.app {
+            return format!("{APP}{}", self.host);
+        }
         let port = if self.port == if self.https { 443 } else { 80 } { String::new() } else { format!(":{}", self.port) };
         format!("http{}://{}{port}", if self.https { "s" } else { "" }, self.host)
     }
@@ -122,6 +138,9 @@ impl Site {
 
     /// Whether a login saved for `self` fits `page`
     pub fn fits(&self, page: &Site) -> Option<Fit> {
+        if self.app || page.app {
+            return (self == page).then_some(Fit::Here);
+        }
         if !self.same_way(page) {
             return None;
         }
@@ -148,7 +167,11 @@ pub fn item(r: &Value, page: &Site) -> Option<Fit> {
     }
     let mut near = None;
     for u in r["login"]["uris"].as_array().into_iter().flatten().filter(|u| u["match"].as_i64() != Some(NEVER)) {
-        match u["uri"].as_str().and_then(Site::saved).and_then(|s| s.fits(page)) {
+        let saved = u["uri"].as_str().and_then(|s| match page.app {
+            true => s.trim().strip_prefix(APP).and_then(Site::app),
+            false => Site::saved(s),
+        });
+        match saved.and_then(|s| s.fits(page)) {
             Some(Fit::Here) => return Some(Fit::Here),
             Some(n) => near = near.or(Some(n)),
             None => {}
@@ -351,6 +374,33 @@ mod tests {
         r["id"] = id.into();
         r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         r
+    }
+
+    #[test]
+    fn an_apps_login_fits_that_app_and_nothing_else() {
+        let of = |uri: &str| {
+            let mut r = made("a", "ana", "one", json!({}));
+            r["login"]["uris"] = json!([{ "uri": uri, "match": null }]);
+            r
+        };
+        let app = |s: &str| Site::app(s).unwrap();
+        let bank = app("org.bank.example");
+        assert_eq!(item(&of("androidapp://org.bank.example"), &bank), Some(Fit::Here));
+        assert_eq!(values(&of("androidapp://org.bank.example"), &bank, false, false).unwrap()["password"], "one");
+        for other in ["org.bank.example.evil", "evil.org.bank.example", "org.Bank.example", "bank.example"] {
+            assert_eq!(item(&of("androidapp://org.bank.example"), &app(other)), None, "{other}");
+            assert!(values(&of("androidapp://org.bank.example"), &app(other), true, true).is_err(), "{other}");
+        }
+        // a website is no app, and an app no website, whatever their names
+        assert_eq!(item(&of("https://org.bank.example"), &bank), None);
+        assert_eq!(item(&of("org.bank.example"), &bank), None);
+        assert_eq!(item(&of("androidapp://org.bank.example"), &Site::origin("https://org.bank.example").unwrap()), None);
+        assert!(Site::origin("androidapp://org.bank.example").is_none(), "no browser is one");
+        assert!(!bank.shut() && !bank.open() && bank.address() == "androidapp://org.bank.example");
+        assert!(!crate::passkey::may_ask(&app("evil.bank.example"), "bank.example"));
+        for bad in ["bank", "", "a..b", "a.b/c", "a.1b", "a.b c", "a.b@c"] {
+            assert!(Site::app(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

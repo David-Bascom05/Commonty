@@ -148,6 +148,7 @@ crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
 crate::doortest: pub fn start()
 crate::explain: pub fn answer(text: &str) -> Value
+crate::fill: pub fn start(app: AppHandle)
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)

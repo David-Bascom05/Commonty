@@ -25,6 +25,9 @@ pub struct Asked<'a> {
 /// Whether `site` may ask for passkeys of `rp`: itself or a name it is under,
 /// of two parts at least, over https. This computer's own `localhost` too
 pub fn may_ask(site: &Site, rp: &str) -> bool {
+    if site.app {
+        return false;
+    }
     if site.host == "localhost" {
         return rp == "localhost";
     }

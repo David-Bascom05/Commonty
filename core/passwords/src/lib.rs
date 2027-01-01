@@ -13,6 +13,7 @@ pub mod emergency;
 pub mod codes;
 pub mod details;
 pub mod fit;
+pub mod form;
 pub mod made;
 pub mod rush;
 pub mod hub;

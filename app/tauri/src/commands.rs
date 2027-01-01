@@ -1136,6 +1136,17 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
         let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
         return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
     }
+    // filling in other apps: the phone's setting says whether, and only the person changes it
+    #[cfg(target_os = "android")]
+    match action["do"].as_str() {
+        Some("status") => {
+            let mut v = device.passwords(&action)?;
+            v["fills"] = commonty_app_device::android::fills().unwrap_or_default();
+            return Ok(v);
+        }
+        Some("fillSettings") => return commonty_app_device::android::fill_settings().map(|()| serde_json::Value::Null),
+        _ => {}
+    }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
         return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));

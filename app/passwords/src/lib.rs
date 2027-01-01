@@ -5,6 +5,7 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod icons;
 pub mod passwords;
+pub mod phone;
 
 /// What this crate adds to the device
 pub mod prelude {
