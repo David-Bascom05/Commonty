@@ -1187,6 +1187,34 @@ stable, and changes are noted here.
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
 
+### Gaps, in the order they are built
+
+Asked for by David, 2026-12-26. None of this is built.
+
+1. The network stops when Commonty is locked or closed: it runs on the
+   transport, whose key is the device's own, and a lock closes both
+   (`Device::stop_sitting`). On Android the app locks after at most 30
+   minutes off screen (`OFF_SCREEN_MOST`), and the network with it. It should
+   stay up, as other private networks do, on a key that opens nothing but the
+   network.
+2. On Windows and macOS only the app itself is on the network
+   (`system_offered`). Other programs reach it through forwards from
+   127.0.0.1, which carry TCP alone, so a game that uses UDP cannot be joined
+   there. First the forwards take UDP; then every program is on the network,
+   Windows before macOS.
+3. Devices of the home that cannot run Commonty (a printer, a NAS, a camera,
+   a TV) are not on the network. The owner of a box should be able to scan
+   the home network it stands in, by pressing a button, and allow single
+   devices, for the owner's own devices only. Everything else a box carries
+   stays unable to reach the home network (Isolation and abuse). A NAS is one
+   such device, with nothing installed on it.
+4. Internet through home, a box one owns as the way out for a device's
+   traffic, has no design yet.
+5. The guide has no page on the network.
+
+Later: a package or container that puts a NAS on the network itself, with
+no box in between.
+
 Open in VS Code (not built): VS Code's Remote-SSH needs an ssh-agent socket
 that outlives a command. Either the ProxyCommand also serves one for its
 connection's life (a fixed path per computer in the user's runtime folder,
