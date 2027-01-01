@@ -1,0 +1,71 @@
+//! A photo's brighter part (Ultra HDR) goes through an edit with it.
+use commonty_photos_core::recipe::{Mark, Point, Recipe, Rect};
+use commonty_photos_render::edited;
+use commonty_photos_types::{gain, open, Light};
+
+// a grey wall, a lamp four times as bright as white in the left upper quarter
+const LAMP: &[u8] = include_bytes!("../../types/tests/files/ultra.jpg");
+
+fn bright(file: &[u8]) -> Light { gain(file).expect("an HDR part").lit(&open(file).unwrap().light()) }
+fn at(l: &Light, x: f32, y: f32) -> f32 { l.pixels[((y * l.height as f32) as u32 * l.width + (x * l.width as f32) as u32) as usize * 3 + 1] }
+fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.1 * b.max(0.2) }
+
+#[test]
+fn it_is_turned_and_cropped_as_the_photo_is() {
+    let l = bright(&edited(LAMP, &Recipe::default()).unwrap());
+    assert!(near(at(&l, 0.2, 0.2), 4.0) && near(at(&l, 0.8, 0.2), 0.2));
+    let l = bright(&edited(LAMP, &Recipe { turns: 1, ..Default::default() }).unwrap());
+    assert_eq!((l.width, l.height), (64, 96));
+    assert!(near(at(&l, 0.8, 0.2), 4.0) && near(at(&l, 0.2, 0.2), 0.2));
+    let l = bright(&edited(LAMP, &Recipe { flip: true, ..Default::default() }).unwrap());
+    assert!(near(at(&l, 0.8, 0.2), 4.0) && near(at(&l, 0.2, 0.2), 0.2));
+    // the lamp is the right half of what is left
+    let l = bright(&edited(LAMP, &Recipe { crop: Some(Rect { x: 0.25, y: 0.0, w: 0.5, h: 0.4 }), ..Default::default() }).unwrap());
+    assert!(near(at(&l, 0.2, 0.5), 4.0) && near(at(&l, 0.8, 0.5), 0.2), "{} {}", at(&l, 0.2, 0.5), at(&l, 0.8, 0.5));
+    // cropped away: nothing is brighter than white
+    assert!(gain(&edited(LAMP, &Recipe { crop: Some(Rect { x: 0.6, y: 0.0, w: 0.4, h: 0.3 }), ..Default::default() }).unwrap()).is_none());
+}
+
+#[test]
+fn a_tool_keeps_it() {
+    let darker: Recipe = serde_json::from_value(serde_json::json!({ "tools": { "exposure": { "v": 1, "amount": -1.0 } } })).unwrap();
+    let l = bright(&edited(LAMP, &darker).unwrap());
+    // half the light, and as many times the white beside it as before
+    assert!(near(at(&l, 0.2, 0.2), 2.0) && near(at(&l, 0.8, 0.2), 0.1), "{} {}", at(&l, 0.2, 0.2), at(&l, 0.8, 0.2));
+}
+
+// cut in the middle of one of its places, it still lies on what it makes bright
+#[test]
+fn a_cut_between_its_places_moves_nothing() {
+    let wall = commonty_photos_types::Light { width: 800, height: 600, pixels: vec![0.5; 800 * 600 * 3] };
+    let jpeg = commonty_photos_types::write(&wall, commonty_photos_types::Space::Srgb, commonty_photos_types::Format::Jpeg(95)).unwrap();
+    // eight of the photo's pixels a place, the right half brighter
+    let stops = (0..100 * 75).map(|i| [if i % 100 >= 50 { 2.0 } else { 0.0 }; 3]).collect();
+    let file = gain(LAMP).unwrap().with(100, 75, stops).beside(&jpeg).unwrap();
+    let edge = |l: &Light| (0..l.width).find(|x| l.pixels[((l.height / 2 * l.width + x) * 3) as usize] > 1.0).unwrap();
+    let before = edge(&bright(&file));
+    for left in [100, 101, 102, 103, 104, 105, 106, 107] {
+        let crop = Some(Rect { x: left as f32 / 800.0, y: 0.0, w: 0.75, h: 1.0 });
+        let after = edge(&bright(&edited(&file, &Recipe { crop, ..Default::default() }).unwrap()));
+        assert!((after + left).abs_diff(before) <= 1, "cut at {left}: {} and {before}", after + left);
+    }
+}
+
+// Threat: what is hidden in the photo is seen in the small picture beside it
+#[test]
+fn what_is_hidden_is_hidden_in_it_too() {
+    // the lamp's edge runs through the middle of both
+    let part = Rect { x: 0.3, y: 0.1, w: 0.4, h: 0.3 };
+    let blurred = gain(&edited(LAMP, &Recipe { markup: vec![Mark::Blur { rect: part, size: 0.2 }], ..Default::default() }).unwrap()).unwrap();
+    let row = |g: &commonty_photos_types::Gain, x: f32| g.stops[(g.height / 4 * g.width + (x * g.width as f32) as u32) as usize][0];
+    let before = gain(LAMP).unwrap();
+    assert!(row(&before, 0.45) - row(&before, 0.55) > 1.5, "an edge is there");
+    assert!((row(&blurred, 0.45) - row(&blurred, 0.55)).abs() < 0.5, "{} {}", row(&blurred, 0.45), row(&blurred, 0.55));
+    // and round it all is as it was
+    assert!((row(&blurred, 0.1) - row(&before, 0.1)).abs() < 0.1);
+
+    let pen = Mark::Pen { points: vec![Point { x: 0.3, y: 0.25 }, Point { x: 0.7, y: 0.25 }], color: "#000000".into(), width: 0.2, highlighter: false, opacity: None };
+    let covered = gain(&edited(LAMP, &Recipe { markup: vec![pen], ..Default::default() }).unwrap()).unwrap();
+    for x in [0.35, 0.45, 0.55, 0.65] { assert!(row(&covered, x).abs() < 0.05, "a pen's black shines at {x}: {}", row(&covered, x)); }
+    assert!((row(&covered, 0.1) - row(&before, 0.1)).abs() < 0.1);
+}

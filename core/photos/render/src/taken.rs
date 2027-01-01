@@ -16,7 +16,7 @@ pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String> {
     if side.is_none() && photo.is_screens() { return Ok(Photo::of(&screens(&photo)?, whole)); }
     let Light { width, height, pixels } = match side { Some(side) => photo.fitted(side), None => photo.light() };
     drop(photo);
-    Ok(Photo::taken(Picture { width, height, px: pixels.as_chunks::<3>().0.to_vec() }, whole))
+    Ok(Photo::taken(Picture { width, height, px: pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() }, whole))
 }
 
 /// Upright and as a screen shows it, of a file that is so once it is opened

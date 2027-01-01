@@ -10,6 +10,7 @@ use image::DynamicImage;
 pub mod ask;
 mod deep;
 mod edit;
+mod hdr;
 pub mod light;
 pub mod stages;
 mod taken;

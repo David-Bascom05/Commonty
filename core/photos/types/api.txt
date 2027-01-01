@@ -5,11 +5,25 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub pixels: Vec<f3
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub width: u32
 crate: pub const LUMINANCE: [f32; 3]
 crate: pub const MOST_PIXELS: u64
+crate: pub use gain::
 crate: pub use open::
 crate: pub use profile::
 crate: pub use write::
 crate::avif: impl Colours
 crate::avif: impl Planes
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub height: u32
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub room: (f32, f32)
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub stops: Vec<[f32; 3]>
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub width: u32
+crate::gain: impl Gain
+crate::gain: impl Gain :: pub fn beside(&self, jpeg: &[u8]) -> Result<Vec<u8>, String>
+crate::gain: impl Gain :: pub fn between(&self, plain: &Light, bright: &Light, space: Space) -> Gain
+crate::gain: impl Gain :: pub fn lit(&self, light: &Light) -> Light
+crate::gain: impl Gain :: pub fn with(&self, width: u32, height: u32, stops: Vec<[f32; 3]>) -> Gain
+crate::gain: impl How
+crate::gain: impl<'a> Part<'a>
+crate::gain: pub fn gain(file: &[u8]) -> Option<Gain>
 crate::heif: impl Heif<'_>
 crate::heif: impl Heif<'_> :: pub fn part(&self, id: u32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)>
 crate::heif: impl Heif<'_> :: pub fn turned(&self, id: u32) -> u16

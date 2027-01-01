@@ -33,8 +33,8 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 }
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
-/// device does not draw
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { made(original, recipe, None) }
+/// device does not draw. A photo's brighter part (Ultra HDR) goes with it.
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { Ok(crate::hdr::kept(original, recipe, made(original, recipe, None)?)) }
 
 /// The same of a smaller picture of the photo, whose original is `whole`.
 pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { made(picture, recipe, Some(whole)) }
@@ -59,6 +59,14 @@ pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Res
         None => crate::taken(original, None)?.draw(recipe)?,
         Some(whole) => Photo::of(&source(original)?, whole).draw(recipe)?,
     };
+    img = framed(img, recipe);
+    adjust(&mut img, recipe);
+    marked(&mut img, recipe)?;
+    Ok(img)
+}
+
+/// Flipped, turned, straightened and cropped as the edit says.
+pub(crate) fn framed(mut img: RgbImage, recipe: &Recipe) -> RgbImage {
     if recipe.flip {
         imageops::flip_horizontal_in_place(&mut img);
     }
@@ -73,16 +81,18 @@ pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Res
         let (x, y, w, h) = Recipe { turns: 0, ..recipe.clone() }.frame(img.width(), img.height());
         img = imageops::crop_imm(&img, x, y, w, h).to_image();
     }
-    adjust(&mut img, recipe);
+    img
+}
+
+/// What is blurred in it, and its marks, on a picture that is `framed`.
+pub(crate) fn marked(img: &mut RgbImage, recipe: &Recipe) -> Result<(), String> {
     let w = img.width() as f32;
     // the photo is blurred, never the marks on it: under them all
     for m in &recipe.markup {
-        if let Mark::Blur { rect, size } = m { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+        if let Mark::Blur { rect, size } = m { blur(img, (rect.x, rect.y, rect.w, rect.h), size * w); }
     }
-    for m in &recipe.markup {
-        draw(&mut img, m, w)?;
-    }
-    Ok(img)
+    for m in &recipe.markup { draw(img, m, w)?; }
+    Ok(())
 }
 
 // turned by `deg` clockwise about the middle and drawn larger just enough
