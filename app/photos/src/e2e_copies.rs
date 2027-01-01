@@ -191,3 +191,59 @@ fn an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+// From the editor's Save to what the other member gets: asked where, saved
+// there, drawn by the one way there is; and "Only in my library" is that, also
+// once the copy's original is gone and it is a file of its own
+#[test]
+fn from_save_to_what_the_other_member_gets() {
+    let (w, ann, ravi) = Family::new();
+    let id = adds(&ann, 50);
+    let edits = |id: &str| ann.photos(&json!({ "do": "edits", "id": id })).unwrap();
+    assert_eq!(edits(&id)["albums"], json!([]), "in no album nothing is asked");
+    ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [id] })).unwrap();
+    ann.photos(&json!({ "do": "sharedRefresh" })).unwrap();
+    assert_eq!(edits(&id)["albums"], json!([{ "id": w.album, "name": "Lake, with family", "shared": true }]));
+
+    let recipe = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0 } });
+    let saves = |of: &str, albums: Value| {
+        let said = ann.photos(&json!({ "do": "copy", "id": of, "recipe": recipe, "albums": albums })).unwrap();
+        assert!(said["unfiled"].is_null(), "{said}");
+        said["id"].as_str().unwrap().to_string()
+    };
+    // in the library alone: nobody hears of it
+    let before = entries(&ravi, &w.album);
+    let quiet = saves(&id, json!([]));
+    assert_eq!(entries(&ravi, &w.album), before);
+
+    // in the album: beside the original, as it was drawn
+    let copy = saves(&id, json!([w.album]));
+    let there = entries(&ravi, &w.album);
+    let new: Vec<&String> = there.iter().filter(|e| !before.contains(e)).collect();
+    assert_eq!((there.len(), new.len()), (before.len() + 1, 1), "nothing is replaced");
+    let (_, got) = ravi.shared_original(&w.album, new[0]).unwrap();
+    assert_eq!(image::load_from_memory(&got).unwrap().to_rgb8().dimensions(), (320, 480));
+    assert!(!red(&got), "what the crop took away is there");
+    assert!(red(&ravi.shared_original(&w.album, &id).unwrap().1), "the original is as it was");
+    assert_eq!(edits(&copy)["albums"][0]["id"], json!(w.album), "a copy's picture there counts as the copy");
+
+    // one that is not theirs to write to: the copy is in the library, and why
+    // it is not in the album is said
+    let said = ann.photos(&json!({ "do": "copy", "id": id, "recipe": recipe, "albums": ["cd".repeat(64)] })).unwrap();
+    assert!(said["id"].is_string() && said["unfiled"].is_string(), "{said}");
+
+    // the quiet one's original goes for good; the copy is a file of its own
+    // then, and still goes into no family library by itself
+    for i in [&copy, said["id"].as_str().unwrap()] { ann.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
+    ann.photos(&json!({ "do": "trash", "id": id })).unwrap();
+    ann.photos(&json!({ "do": "emptyTrash" })).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !edits(&quiet)["of"].is_null() {
+        assert!(std::time::Instant::now() < until, "it is still a copy of what is gone");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let family = ann.photos(&json!({ "do": "sharedFamily", "org": w.family })).unwrap()["album"].as_str().unwrap().to_string();
+    assert_eq!(ann.photos(&json!({ "do": "sharedGivingWould", "album": family, "since": 1_700_000_400 })).unwrap(), json!({ "count": 0, "edited": 1 }));
+    // (and the member still has the picture of the copy that is gone)
+    assert_eq!(ravi.shared_original(&w.album, new[0]).unwrap().1, got);
+}
