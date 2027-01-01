@@ -136,7 +136,7 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   await p.until("document.querySelectorAll('.ph-tile').length > 8", "the timeline");
   await p.run(`[...document.querySelectorAll("c-button")].find((x) => x.textContent === "Select").querySelector("button").click()`);
   await p.run(`[...document.querySelectorAll(".ph-tile")].slice(0, 1).forEach((t) => t.click())`);
-  const button = `[...document.querySelectorAll(".ph-pick-bar c-button")].find((x) => x.textContent === "Compare").querySelector("button")`;
+  const button = `[...document.querySelectorAll(".ph-many-acts button")].find((x) => x.ariaLabel === "Compare")`;
   hold(await p.run(`${button}.disabled`), "one photo alone is not compared");
   await p.run(`[...document.querySelectorAll(".ph-tile")].slice(1, 5).forEach((t) => t.click())`);
   await shot(p, "picked");
