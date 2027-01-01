@@ -538,6 +538,8 @@ pub fn run() {
         });
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_web_content_process_terminate(webprocess::ended);
     builder
         .setup(move |app| {
             titlebar::buttons();

@@ -8,6 +8,7 @@ real iPhone can show is not tested here: the Secure Enclave, backup while the
 phone is locked, battery use."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -37,6 +38,7 @@ def newest(listed):
 
 class Phone:
     def __init__(self, pictures):
+        self.began, self.looked = time.time(), False
         runtime, phone = newest(json.loads(simctl("list", "runtimes", "--json", capture_output=True).stdout))
         self.pictures = Path(pictures)
         self.pictures.mkdir(parents=True, exist_ok=True)
@@ -51,6 +53,34 @@ class Phone:
     def picture(self, name):
         simctl("io", self.id, "screenshot", "--type=png", self.pictures / f"{name}.png", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def look_at_page(self):
+        """Once: what the page's own process is doing, into the pictures'
+        folder. A simulator's processes are this Mac's own, so its tools see them"""
+        if self.looked:
+            return
+        self.looked = True
+        into = self.pictures / "page"
+        into.mkdir(exist_ok=True)
+        ps = subprocess.run(["ps", "-axo", "pid=,rss=,%cpu=,etime=,comm="], capture_output=True, text=True, timeout=30).stdout
+        web = [l for l in ps.splitlines() if "com.apple.WebKit." in l or l.endswith("/commonty-app")]
+        (into / "processes.txt").write_text("\n".join(web) + "\n")
+        for l in web:
+            pid, name = l.split()[0], Path(l.split(None, 4)[4]).name
+            for tool in (["sample", pid, "3"], ["vmmap", "-summary", pid]):
+                done = subprocess.run(tool, capture_output=True, text=True, errors="replace", timeout=120)
+                (into / f"{name}-{pid}-{tool[0]}.txt").write_text(done.stdout + done.stderr)
+        done = subprocess.run(["xcrun", "simctl", "spawn", self.id, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
+                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process == "ReportCrash" OR process == "runningboardd"'],
+                              capture_output=True, text=True, errors="replace", timeout=180)
+        (into / "log.txt").write_text(done.stdout[-8_000_000:] + done.stderr)
+
+    def crashes(self):
+        """The crash reports made since the simulator was: a page's process that ended leaves one"""
+        for r in (Path.home() / "Library/Logs/DiagnosticReports").glob("*.ips"):
+            if r.stat().st_mtime > self.began:
+                shutil.copy(r, self.pictures)
+                print(f"a crash report: {r.name}", flush=True)
+
     def run(self, *args, most, each=lambda line: None, env=None):
         """The app started with these arguments until it ends: what it wrote.
         A picture it asks for (walk.rs, `shot`) is taken while it waits"""
@@ -64,6 +94,8 @@ class Phone:
             for line in p.stdout:
                 said.append(line.rstrip("\n"))
                 print(line, end="", flush=True)
+                if "the page stopped answering" in line or "web process terminated" in line:
+                    self.look_at_page()
                 each(line)
 
         reader = threading.Thread(target=read, daemon=True)
@@ -79,7 +111,7 @@ class Phone:
             subprocess.run(["xcrun", "simctl", "terminate", self.id, APP_ID], check=False, timeout=60)
             p.kill()
             raise SystemExit(f"{' '.join(args)}: not ended after {most} s")
-        reader.join(10)
+        reader.join(600)  # it may be looking at the page
         return said
 
 
@@ -99,6 +131,7 @@ def main(app, pictures):
         if not any(l.startswith("walk: ") and held(l) for l in said):
             raise SystemExit("the walk did not pass")
     finally:
+        phone.crashes()
         phone.gone()
 
 
