@@ -140,3 +140,6 @@ pub fn reading_model() -> [PathBuf; 3] {
         pinned("COMMONTY_TEST_TEXT_LETTERS", "pp-ocrv6-small-rec.yml", LETTERS_URL, LETTERS_SHA),
     ]
 }
+/// The two networks by themselves: both take a picture of any size
+pub fn text_finder() -> PathBuf { pinned("COMMONTY_TEST_TEXT_FINDS", "pp-ocrv6-small-det.onnx", FINDS_URL, FINDS_SHA) }
+pub fn text_reader() -> PathBuf { pinned("COMMONTY_TEST_TEXT_READS", "pp-ocrv6-small-rec.onnx", READS_URL, READS_SHA) }

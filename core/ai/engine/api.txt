@@ -177,8 +177,9 @@ crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub shape:
 crate::graph: pub fn count(shape: &[usize]) -> Option<usize>
 crate::net: impl Drop for Net
 crate::net: impl Net
-crate::net: impl Net :: pub fn open(file: &Graph, input: [usize; 4], threads: u32) -> Result<Net, String>
-crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Vec<Out>, String>
+crate::net: impl Net :: pub fn open(file: Graph, input: [usize; 4], threads: u32, stop: Arc<AtomicBool>) -> Result<Net, String>
+crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Option<Vec<Out>>, String>
+crate::net: impl Net :: pub fn shape(&mut self, input: [usize; 4]) -> Result<(), String>
 crate::net: impl Node
 crate::net: impl Plan
 crate::net: impl<'a> Reading<'a>
