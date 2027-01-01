@@ -31,7 +31,8 @@ export function card(n) {
 
 // One visit to an album. What was new when it was opened, or came while it was
 // on the screen, stays marked until the person leaves; on their devices it is
-// looked at from now. `draw` is called when there is more of it
+// looked at from now. `draw` is called when there is more of it; the album's
+// page and its photos' are one visit, each with a `draw` of its own
 export function visit(album, draw) {
   const now = { first: false, photos: new Set(), comments: new Set() };
   let over = false, asking = null;
@@ -43,10 +44,11 @@ export function visit(album, draw) {
     now.first ||= n.first;
     for (const id of n.photos) now.photos.add(id);
     for (const on of n.comments) now.comments.add(on);
-    draw();
+    one.draw();
     await ask("sharedLooked", album, { marks: n.marks });
   }
   const read = () => (asking ??= look().catch(fail).finally(() => { asking = null; }));
   document.addEventListener("visibilitychange", read);
-  return { now, read, leave: () => { over = true; document.removeEventListener("visibilitychange", read); } };
+  const one = { now, read, draw, leave: () => { over = true; document.removeEventListener("visibilitychange", read); } };
+  return one;
 }

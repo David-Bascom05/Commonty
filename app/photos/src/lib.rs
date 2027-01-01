@@ -47,6 +47,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 mod photos_looked;
+mod photos_shared_view;
 pub mod photos_named;
 mod photos_news;
 pub mod photos_search;

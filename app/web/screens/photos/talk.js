@@ -44,6 +44,7 @@ export function talk({ album, on, changed = () => {} }) {
   };
   const act = (what, more) => ask("sharedTalkDo", album, on, { act: what, ...more }).then((r) => { took(r); return true; }, (e) => { fail(e); draw(); return false; });
   const press = () => {
+    if (!now.say) return;
     const yes = !now.liked;
     heart.pressed = yes;
     act("like", { yes });
@@ -97,5 +98,5 @@ export function talk({ album, on, changed = () => {} }) {
   const read = () => ask("sharedTalk", album, on).then(took, fail);
   draw();
   read();
-  return { root, read };
+  return { root, read, press };
 }
