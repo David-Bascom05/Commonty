@@ -112,7 +112,7 @@ impl Service for Photos {
     fn contact_app(&self, device: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
         photos_contact::answers(device)
     }
-    fn contact_copy<'a>(&self, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+    fn contact_copy(&self, kept: Box<dyn std::io::Read>) -> Result<Box<dyn std::io::Read>, String> {
         commonty_photos_store::copied::read_kept(kept)
     }
     fn tv_folders(&self) -> &'static [&'static str] {

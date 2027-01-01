@@ -245,7 +245,7 @@ impl Opened {
     }
 
     /// Its picture of a screen's size, else the thing itself
-    pub fn shown(&self, app: &str, e: &Entry, most: u64) -> Result<Option<Vec<u8>>, String> {
+    pub fn shown(self: &Arc<Self>, app: &str, e: &Entry, most: u64) -> Result<Option<Vec<u8>>, String> {
         if let Some(f) = Self::file(e, SCREEN) {
             return self.read(f, most).map(Some);
         }
@@ -256,10 +256,10 @@ impl Opened {
     }
 
     /// The file itself, as the person knows it; None: it is a record
-    fn whole<'a>(&'a self, app: &str, e: &'a Entry) -> Result<Option<Box<dyn std::io::Read + 'a>>, String> {
+    fn whole(self: &Arc<Self>, app: &str, e: &Entry) -> Result<Option<Box<dyn std::io::Read>>, String> {
         let Some(f) = Self::file(e, WHOLE) else { return Ok(None) };
         let size = shared::length(f).map_err(|e| e.to_string())?;
-        commonty_app_device::hooks::contact_copy(app, Box::new(Reads { o: self, f, at: 0, size, part: Default::default() })).map(Some)
+        commonty_app_device::hooks::contact_copy(app, Box::new(Reads { o: self.clone(), f: f.clone(), at: 0, size, part: Default::default() })).map(Some)
     }
 
     pub fn file<'a>(e: &'a Entry, role: &str) -> Option<&'a SharedFile> {
@@ -277,14 +277,14 @@ impl Opened {
 const TOO_LARGE: &str = "It is too large to show. Save a copy.";
 
 // a file read from the boxes as it goes
-struct Reads<'a> {
-    o: &'a Opened,
-    f: &'a SharedFile,
+struct Reads {
+    o: Arc<Opened>,
+    f: SharedFile,
     at: u64,
     size: u64,
     part: std::io::Cursor<Vec<u8>>,
 }
-impl std::io::Read for Reads<'_> {
+impl std::io::Read for Reads {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         const PART: u64 = 4 << 20;
         let n = std::io::Read::read(&mut self.part, buf)?;
@@ -292,7 +292,7 @@ impl std::io::Read for Reads<'_> {
             return Ok(n);
         }
         let len = PART.min(self.size - self.at);
-        let bytes = self.o.reader.range(self.f, self.at, len).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let bytes = self.o.reader.range(&self.f, self.at, len).map_err(|e| std::io::Error::other(e.to_string()))?;
         if bytes.len() as u64 != len {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
@@ -304,7 +304,7 @@ impl std::io::Read for Reads<'_> {
 
 /// A copy of one thing among this account's own files, in a folder of the
 /// person's name. What it is called there
-pub(crate) fn save(s: &Sitting, folder: &str, o: &Opened, app: &str, thing: &str) -> Result<String, String> {
+pub(crate) fn save(s: &Sitting, folder: &str, o: &Arc<Opened>, app: &str, thing: &str) -> Result<String, String> {
     let e = o.find(thing)?;
     let facts = Facts::read(&e.facts);
     let d = s.device();
