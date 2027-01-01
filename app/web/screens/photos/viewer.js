@@ -18,7 +18,7 @@ import { share, shares } from "./share.js";
 import { brief, day, full } from "./said.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
-import { closes, opens, tileAt } from "./grow.js";
+import { closes, opens, pressedAt } from "./grow.js";
 import { along } from "./along.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
@@ -115,7 +115,7 @@ export const photo = {
   render(p) {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
-    const tile = tileAt(p.id); // the grid is on the page still
+    const tile = pressedAt(p.id);
     window.__photoShown = -1;
     window.__videoStarted = -1;
     // where the time went, ms from the tap, for the walk's PhotoOpen note
