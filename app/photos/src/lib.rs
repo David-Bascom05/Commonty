@@ -181,7 +181,7 @@ impl Service for Photos {
         device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); photos_giving::round(s.device()); });
     }
     fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
-        Some(&photos_find::Photos)
+        Some(&photos_find::ALL)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

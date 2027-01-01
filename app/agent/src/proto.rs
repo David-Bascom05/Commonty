@@ -239,6 +239,18 @@ impl Part {
     }
 }
 
+/// What a search is narrowed by, as the app's answer offers it: a place, an
+/// album, whom a mail is from
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindChip {
+    pub kind: String,
+    pub value: String,
+}
+
+/// The services with something to find, for a program
+pub const FOUND_IN: [Service; 3] = [Service::Files, Service::Mail, Service::Photos];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
 pub enum Request {
@@ -448,6 +460,17 @@ pub enum Request {
     },
     #[serde(rename = "mail.read")]
     MailRead { id: String },
+    /// the one search (search.md), one app asked: what it finds for the words
+    /// and chips, the best first
+    #[serde(rename = "find")]
+    Find {
+        app: Service,
+        words: String,
+        #[serde(default)]
+        chips: Vec<FindChip>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     /// the photos the grant reaches, newest first: by view, album, dates
     /// (seconds), words in their details, photo or video; `after` pages
     #[serde(rename = "photos.list")]
@@ -1178,6 +1201,7 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
+            Find { app, .. } => *app,
             PhotosList { .. } | PhotosGet { .. } | PhotosText { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
@@ -1197,7 +1221,7 @@ impl Request {
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitWorkflows { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
-            | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
+            | Find { .. } | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosText { .. } | PhotosSelect(_) | PhotosFaces { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
@@ -1259,6 +1283,7 @@ impl Request {
             MailList { .. } => "mail.list",
             MailRead { .. } => "mail.read",
             MailSend { .. } => "mail.send",
+            Find { .. } => "find",
             PhotosList { .. } => "photos.list",
             PhotosGet { .. } => "photos.get",
             PhotosText { .. } => "photos.text",
@@ -1603,6 +1628,22 @@ impl Request {
                 }
                 if limit.is_some_and(|l| l == 0 || l > 10_000) {
                     return Err("a limit of 1 to 10,000".into());
+                }
+                Ok(())
+            }
+            Find { app, words, chips, limit } => {
+                if !FOUND_IN.contains(app) {
+                    return Err(format!("nothing is found in {}", app.name()));
+                }
+                if words.trim().is_empty() && chips.is_empty() {
+                    return Err("say what to look for".into());
+                }
+                text(words, 200)?;
+                if chips.len() > 16 || chips.iter().any(|c| !plain(&c.kind, 16) || !plain(&c.value, 200)) {
+                    return Err("at most 16 chips, each a kind and a value of one short line".into());
+                }
+                if limit.is_some_and(|l| l == 0 || l > 200) {
+                    return Err("a limit of 1 to 200".into());
                 }
                 Ok(())
             }
@@ -2151,6 +2192,19 @@ mod tests {
         let before: Grant = serde_json::from_value(json!({ "write": true, "albums": null })).unwrap();
         assert!(!before.edit && before.words() == "read and add, the whole library", "one kept from before may not edit");
         assert_eq!(Grant { write: false, edit: true, albums: None }.words(), "read and edit, the whole library");
+        // a search needs the permission of the app it looks in
+        for (app, service) in [("files", Service::Files), ("mail", Service::Mail), ("photos", Service::Photos)] {
+            let r = p(json!({ "do": "find", "app": app, "words": "dog", "chips": [{ "kind": "year", "value": "2024" }], "limit": 5 })).unwrap();
+            assert!(r.service() == service && !r.writes() && r.risk().is_none());
+        }
+        for bad in [json!({ "app": "passwords", "words": "bank" }), json!({ "app": "git", "words": "x" }), json!({ "app": "photos", "words": " " }), json!({ "app": "photos", "words": "x".repeat(201) }),
+            json!({ "app": "photos", "words": "x", "limit": 0 }), json!({ "app": "photos", "words": "x", "limit": 201 }), json!({ "app": "photos", "words": "x", "chips": vec![json!({ "kind": "a", "value": "b" }); 17] }),
+            json!({ "app": "photos", "words": "x", "chips": [{ "kind": "a\n", "value": "b" }] }), json!({ "app": "photos", "words": "x", "hidden": true })] {
+            let mut r = bad.clone();
+            r["do"] = json!("find");
+            assert!(p(r).is_err(), "{bad}");
+        }
+        assert!(Grant { write: false, albums: Some(vec![]) }.check().is_err());
     }
 
     #[test]

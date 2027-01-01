@@ -46,6 +46,7 @@ const fn opt(name: &'static str, value: &'static str, about: &'static str) -> Op
 }
 const NOTHING: &str = "Nothing.";
 const REPO_LINE: &str = "The repository in one line: `owner/name`, `public` or `private`, its description, then its topics in brackets.";
+const FOUND: &str = "One result a line, the best first: its app, its id, its date (UTC), its title, and what stands under it. An app that has more says so on standard error.";
 const JSON: &str = "The app's answer, as JSON.";
 
 pub const COMMANDS: &[Command] = &[
@@ -289,6 +290,15 @@ pub const COMMANDS: &[Command] = &[
         ],
         does: Does::Changes, prints: JSON,
     },
+    // the one search
+    Command {
+        group: "find", verb: "", usage: "<words>... [--in files,mail,photos] [--limit <n>]", note: "", about: "Looks through your apps for these words, each app within what it allows this program. An app that is off, or that you said no to, is left out and named on standard error.",
+        opts: &[
+            opt("in", "files,mail,photos", "The apps to look in, separated by commas. All three, unless you say."),
+            opt("limit", "<n>", "At most this many of each app, up to 200. 20, unless you say."),
+        ],
+        does: Does::Reads, prints: FOUND,
+    },
     // files
     Command {
         group: "files", verb: "list", usage: "[<folder>]", note: "", about: "Lists your files, or only those whose name starts with `<folder>`. End it with a slash to name one folder and no other.", opts: &[], does: Does::Reads,
@@ -340,6 +350,11 @@ pub const COMMANDS: &[Command] = &[
             opt("limit", "<n>", "At most this many. 100, unless you say."),
         ],
         does: Does::Reads, prints: "One a line: its id, when it was taken, `photo` or `video`, and its name. `(more: narrow it, or raise --limit)` on standard error when there are more.",
+    },
+    Command {
+        group: "photos", verb: "find", usage: "<words>... [--limit <n>]", note: "", about: "Looks for photos by these words, as `commonty find --in photos` does.",
+        opts: &[opt("limit", "<n>", "At most this many of each app, up to 200. 20, unless you say.")],
+        does: Does::Reads, prints: FOUND,
     },
     Command {
         group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --screen | --grid] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
@@ -576,6 +591,6 @@ pub fn usage() -> String {
     format!(
         "{}\ncommonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)\n{}\n  dates are YYYY-MM-DD",
         help(&["git"]),
-        help(&["files", "mail", "photos", "computer"])
+        help(&["find", "files", "mail", "photos", "computer"])
     )
 }

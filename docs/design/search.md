@@ -75,6 +75,10 @@ the index of pictures are not.
 - A chip has a kind, a value and, where the app knows it, how many results it leaves.
   Photos: place, album, year and kind. Files: kind and folder. Mail: the sender, and with a
   file. A chip of another app's kind finds nothing.
+- For programs: `find { app, words, chips, limit }` (`find::for_program`, cli.md), one
+  app at a time, each with the permission for that app. `commonty find "dog" --in photos,files`
+  asks them one after the other. A program that was given some albums searches
+  those alone. Passwords is never searched for a program.
 - An app that panics at a search is left out with an error, and the others answer.
 
 `find::held_to` is the set of checks for every app's finder, run in the app's own tests:
@@ -85,6 +89,7 @@ hidden, and ending when a newer one is asked.
 |---|---|---|
 | A hidden or deleted photo is found, or counted | Photos' timeline decides, as on its pages | `photos_hidden_and_trash_are_never_found` (`app/photos`) |
 | A search tells a box what is looked for | a message that is not here is not fetched for it | `the_one_search_finds_mail_here_and_asks_no_box` (`app/mail`) |
+| A program finds more than it was given | the finder itself keeps to the program's albums | `photos_hidden_and_trash_are_never_found` (`app/photos`), `photos_requests_are_checked` (`app/agent`) |
 | An app's own files show among the person's | the list of the person's files decides | `files_are_found_by_name_then_by_what_they_say_and_narrowed` (`app/files`) |
 | An app that is off is searched | it is refused before it is asked | `an_app_that_is_off_is_not_searched` (`app/device`) |
 | One bad or slow app stops the search | each is asked by itself, a panic is caught | `an_app_that_panics_is_left_out_and_a_slow_one_ends_at_a_newer_key_and_at_the_lock` |

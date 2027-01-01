@@ -648,6 +648,8 @@ crate::find: impl Until :: pub fn ended(&self) -> bool
 crate::find: pub const MOST: usize
 crate::find: pub fn apps(d: &Device) -> Vec<&'static str>
 crate::find: pub fn find(d: &Device, a: Asked) -> Result<Found, String>
+crate::find: pub fn find_with(d: &Device, a: Asked, finder: &dyn Finder) -> Result<Found, String>
+crate::find: pub fn for_program(d: &Device, req: commonty_agent::proto::Request, finder: Option<&dyn Finder>) -> Result<serde_json::Value, String>
 crate::find: pub fn narrowing(total: usize, all: impl Iterator<Item = (&'static str, String)>, kinds: &[&'static str], most: usize, chosen: &[Chip]) -> Vec<Chip>
 crate::find: pub struct Ask
 crate::find: pub struct Ask :: pub chips: Vec<Chip>
