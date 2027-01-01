@@ -5,7 +5,7 @@
 mod e2e;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
-mod no_wait;
+mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod trash;
 pub mod movies;

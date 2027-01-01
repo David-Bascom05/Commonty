@@ -44,10 +44,21 @@ impl Blobs for Device {
         c.clock = c.clock.map(|t| t + 1);
         merged::update(&mut c, n, join, change)
     }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        let mut c = self.client();
+        c.clock = c.clock.map(|t| t + 1);
+        merged::change_on(&mut c, n, join, seen.and_then(merged::of_stamp), before, mine).map(|(id, now)| (Some(merged::stamp(id)), now))
+    }
+    fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        let mut c = self.client();
+        c.clock = c.clock.map(|t| t + 1);
+        merged::update_here(&mut c, n, join, change)
+    }
 }
 
 struct World {
-    _dir: TempDir,
+    dir: TempDir,
+    store: Arc<MemStore>,
     devices: Vec<(Device, Movies)>,
     title: String,
     video: String,
@@ -62,6 +73,7 @@ fn world() -> World {
     let mut devices = Vec::new();
     for (i, mut c) in [first, second].into_iter().enumerate() {
         c.clock = Some(1_000_000);
+        c.keep_prefixes = vec!["movies/t/".into(), "movies/v/".into()];
         c.attach(1, "r", "h", "b", store.clone());
         c.sync().unwrap();
         let m = Movies::open(&dir.path().join(format!("m{i}")), [1; 32], [2; 32], "me").unwrap();
@@ -73,12 +85,26 @@ fn world() -> World {
     let title = m.title_for(b, a.kind, &a.title, a.year, 100).unwrap();
     let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b"film".to_vec()))) };
     let video = m.add_file(b, &open, a, &title, 100).unwrap();
-    let mut w = World { _dir: dir, devices, title, video };
+    let mut w = World { dir, store, devices, title, video };
     w.sync();
     w
 }
 
 impl World {
+    // the library of the second device as a version kept it that knew nothing
+    // of fields it does not know, opened by this one; with no record on it but
+    // in that library
+    fn kept_by_an_older_version(&mut self) {
+        let dir = self.dir.path().join("m1");
+        let disk = commonty_storage_media::cache::Disk::new(&dir, [1; 32]).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_slice(&disk.get("movies/state").unwrap()).unwrap();
+        for new in ["again", "whole"] { kept.as_object_mut().unwrap().remove(new); }
+        for kind in ["titles", "videos"] {
+            for r in kept["lib"][kind].as_object_mut().unwrap().values_mut() { r.as_object_mut().unwrap().remove("later"); }
+        }
+        disk.put("movies/state", &serde_json::to_vec(&kept).unwrap()).unwrap();
+        self.devices[1].1 = Movies::open(&dir, [1; 32], [2; 32], "me").unwrap();
+    }
     fn sync(&mut self) {
         for _ in 0..2 {
             for (b, _) in &self.devices {
@@ -127,24 +153,85 @@ fn a_rename_and_a_trash_made_apart_are_both_kept() {
 }
 
 // a device whose copy of the record is old changes it: what it did not touch
-// is not put back
+// is not put back, whether the newer one is on this device by then or is only
+// on the box, which is not waited for
 #[test]
-fn a_change_reads_the_record_fresh_first() {
+fn a_change_undoes_nothing_of_a_newer_record() {
+    for here in [true, false] {
+        let mut w = world();
+        w.look(1);
+        let (t, v) = (w.title.clone(), w.video.clone());
+        let (b, m) = &mut w.devices[0];
+        m.trash(b, &t, 200).unwrap();
+        w.sync();
+        let (b, m) = &mut w.devices[1];
+        if here { b.get(&format!("movies/t/{t}")).unwrap(); }
+        m.change_title(b, &t, |x| x.unmatched = true).unwrap();
+        assert!(m.library().titles[&t].unmatched);
+        if here { assert_eq!(m.library().titles[&t].trashed, Some(200), "not undone"); }
+        let shown = &w.look(1).titles[&t];
+        assert_eq!((shown.unmatched, shown.trashed), (true, Some(200)), "not undone, here: {here}");
+        w.sync();
+        w.look(0);
+        let (b, m) = &mut w.devices[0];
+        m.restore(b, &t).unwrap();
+        w.sync();
+        let lib = w.look(1);
+        assert!(lib.titles[&t].unmatched && lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none(), "here: {here}");
+    }
+}
+
+// The first change after an update, beside a box that gives nothing: made on
+// the version the older library was read from, so nothing of it is undone, and
+// nobody is told that the library was not read
+#[test]
+fn a_change_before_an_older_library_is_read_once_more_stands() {
+    use std::sync::atomic::Ordering::SeqCst;
     let mut w = world();
-    w.look(1);
     let (t, v) = (w.title.clone(), w.video.clone());
     let (b, m) = &mut w.devices[0];
-    m.trash(b, &t, 200).unwrap();
+    let second = m.title_for(b, Kind::Film, "Zulu", Some(1964), 100).unwrap();
     w.sync();
+    w.devices[1].0.client().keep_prefixes.clear();
+    w.look(1);
+    w.kept_by_an_older_version();
+    w.store.offline.store(true, SeqCst);
     let (b, m) = &mut w.devices[1];
-    m.change_title(b, &t, |x| x.unmatched = true).unwrap();
-    assert_eq!(m.library().titles[&t].trashed, Some(200), "not undone");
+    m.refresh(b, &commonty_movies_store::Mine(b)).unwrap();
+    assert_eq!(m.unread(), 0, "it is all there");
+    for name in [format!("movies/t/{t}"), format!("movies/t/{second}"), format!("movies/v/{v}")] { assert!(!merged::here(&b.client(), &name), "{name}"); }
+    m.trash(b, &t, 200).unwrap();
+    m.change_title(b, &second, |x| x.name = "Alamo".into()).unwrap();
+    w.store.offline.store(false, SeqCst);
     w.sync();
-    let (b, m) = &mut w.devices[0];
-    m.restore(b, &t).unwrap();
+    w.look(1);
     w.sync();
-    let lib = w.look(1);
-    assert!(lib.titles[&t].unmatched && lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none());
+    for d in 0..2 {
+        let lib = w.look(d);
+        assert_eq!((lib.titles[&t].trashed, lib.videos[&v].trashed, lib.titles[&second].name.as_str()), (Some(200), Some(200), "Alamo"), "{d}");
+    }
+}
+
+// What an older library left out of a record is there once that was read once
+// more, and a change made then keeps it
+#[test]
+fn what_an_older_library_left_out_is_read() {
+    let mut w = world();
+    let name = format!("movies/t/{}", w.title);
+    let t = w.title.clone();
+    let b = &w.devices[0].0;
+    let mut r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+    r["later"] = 7.into();
+    b.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+    w.sync();
+    w.look(1);
+    w.kept_by_an_older_version();
+    assert!(!w.devices[1].1.library().titles[&t].other.contains_key("later"));
+    assert_eq!(w.look(1).titles[&t].other["later"], 7);
+    let (b, m) = &mut w.devices[1];
+    m.trash(b, &t, 200).unwrap();
+    let r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+    assert_eq!((r["later"].as_i64(), r["trashed"].as_i64()), (Some(7), Some(200)));
 }
 
 #[test]
@@ -226,4 +313,65 @@ fn one_bad_entry_does_not_stop_the_rest() {
     w.sync();
     w.look(1);
     assert_eq!(w.devices[1].1.unread(), 0);
+}
+
+// Another device deleted one of a title's videos for good: the others go to
+// Trash and come back with it, and that one is no longer in the library
+#[test]
+fn a_video_deleted_elsewhere_stops_no_other() {
+    for nth in 0..3 {
+        for to_trash in [true, false] {
+            let mut w = world();
+            let t = w.title.clone();
+            let mut ids = vec![w.video.clone()];
+            for n in [1u8, 2] {
+                let (b, m) = &mut w.devices[0];
+                let parsed = parse("Charade (1963).mp4");
+                let a = Adding { name: format!("{n}.mp4"), size: 8, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![], unread: vec![] };
+                let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(vec![n; 8]))) };
+                ids.push(m.add_file(b, &open, a, &t, 100).unwrap());
+            }
+            ids.sort();
+            w.sync();
+            w.look(1);
+            let (b, m) = &mut w.devices[1];
+            if !to_trash { m.trash(b, &t, 200).unwrap(); }
+            w.sync();
+            w.devices[0].0.delete(&format!("movies/v/{}", ids.remove(nth))).unwrap();
+            w.sync();
+            let (b, m) = &mut w.devices[1];
+            if to_trash { m.trash(b, &t, 200).unwrap(); } else { m.restore(b, &t).unwrap(); }
+            for look in [false, true] {
+                if look { w.sync(); w.look(1); }
+                let (lib, want) = (w.devices[1].1.library(), to_trash.then_some(200));
+                let shown: Vec<_> = lib.videos.values().map(|v| (v.id.clone(), v.trashed)).collect();
+                assert_eq!(shown, ids.iter().map(|i| (i.clone(), want)).collect::<Vec<_>>(), "{nth}, looked again: {look}");
+                assert_eq!(lib.titles[&t].trashed, want);
+            }
+        }
+    }
+}
+
+// A later version writes a field this one does not know: a change made here
+// keeps it
+#[test]
+fn a_field_of_a_later_version_is_kept_by_a_change() {
+    let mut w = world();
+    let (t, names) = (w.title.clone(), [format!("movies/t/{}", w.title), format!("movies/v/{}", w.video)]);
+    let read = |b: &Device, name: &str| -> serde_json::Value { serde_json::from_slice(&b.get(name).unwrap()).unwrap() };
+    for name in &names {
+        let b = &w.devices[0].0;
+        let mut r = read(b, name);
+        r["later"] = serde_json::json!({ "set": [1, 2] });
+        b.put(name, &serde_json::to_vec(&r).unwrap()).unwrap();
+    }
+    w.sync();
+    w.look(1);
+    let (b, m) = &mut w.devices[1];
+    m.change_title(b, &t, |x| x.name = "Another".into()).unwrap();
+    m.trash(b, &t, 200).unwrap();
+    for name in &names {
+        let r = read(&w.devices[1].0, name);
+        assert_eq!((r["later"]["set"][1].as_i64(), r["trashed"].as_i64()), (Some(2), Some(200)), "{name}");
+    }
 }

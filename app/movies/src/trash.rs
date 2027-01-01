@@ -8,7 +8,7 @@ fn a_removed_film_is_listed_and_comes_back() {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let d = that_knows(tmp.path(), KNOWN[0]);
-    d.movies_import_picked(vec![crate::no_wait::film(tmp.path())], false).unwrap();
+    d.movies_import_picked(vec![crate::e2e_no_wait::film(tmp.path())], false).unwrap();
     d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
     let films = || d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().clone();
     let trash = || d.movies(&json!({ "do": "trashed" })).unwrap()["titles"].as_array().unwrap().clone();
