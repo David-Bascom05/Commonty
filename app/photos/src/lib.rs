@@ -37,6 +37,7 @@ pub mod photos_phone;
 pub mod photos_compare;
 pub mod photos_crop;
 pub mod photos_dates;
+pub mod towns;
 pub mod photos_draft;
 pub mod photos_filing;
 pub mod photos_locked;

@@ -3,6 +3,7 @@
 //! its undo. The page, programs and Monty ask the same three things. What a
 //! correction is, is in photos-core's dates.rs.
 use crate::photos::Store;
+use crate::towns::Towns;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_photos_core::dates::{self, Change, Date, Dates};
@@ -73,8 +74,22 @@ pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String> {
 /// A date for the page: seconds, the clock's offset, and how sure it is.
 pub fn shown(d: &Date) -> Value { json!({ "taken": d.taken, "offset": d.offset, "sure": d.sure as u8, "words": dates::words(d) }) }
 
-fn near(p: &Option<Place>) -> Value {
-    p.as_ref().map_or(Value::Null, |p| json!({ "lat": p.lat, "lon": p.lon, "near": crate::map::near(p.lat, p.lon) }))
+fn near(towns: &Towns, p: &Option<Place>) -> Value {
+    p.as_ref().map_or(Value::Null, |p| json!({ "lat": p.lat, "lon": p.lon, "near": named(towns, p.lat, p.lon) }))
+}
+
+/// What a place is called: the town it is in or beside, however small, else
+/// the nearest large one.
+pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str> { towns.nearest(lat, lon).map(|t| &*t.name).or_else(|| crate::map::near(lat, lon)) }
+
+/// The towns that begin with what was typed, for choosing one.
+pub fn towns(device: &Device, typed: &str) -> Value {
+    const MOST: usize = 6;
+    let all = crate::towns::towns(device);
+    all.find(typed, MOST).into_iter().map(|t| {
+        let of: Vec<&str> = [&*t.region, &*t.country].into_iter().filter(|x| !x.is_empty()).collect();
+        json!({ "name": t.name, "of": of.join(", "), "lat": t.place.lat, "lon": t.place.lon })
+    }).collect()
 }
 
 fn now() -> i64 { commonty_app_device::device::now() as i64 }
@@ -91,7 +106,7 @@ fn picked<'a>(lib: &'a Photos, ids: &[[u8; 32]], open: bool) -> Result<Vec<&'a I
 /// What the change would make of these photos, nothing changed: how many
 /// change, how many stay as they are, how many say something else than their
 /// files, and the first and the last of them all.
-pub fn plan(lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String> {
+pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String> {
     let items = picked(lib, ids, open)?;
     let changes = changes(asked, &items)?;
     let now = now();
@@ -102,10 +117,12 @@ pub fn plan(lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result
         if dates::date(&to) == dates::date(i) && to.place == i.place && to.dates().right == i.dates().right { same += 1; }
         rows.push((*i, to));
     }
+    let towns = crate::towns::towns(device);
     let row = |(i, to): &(&Item, Item)| json!({ "id": hex::encode(i.id), "name": i.name, "tile": lib.has_tile(&i.id),
-        "was": shown(&dates::date(i)), "to": shown(&dates::date(to)), "wasPlace": near(&i.place), "toPlace": near(&to.place) });
+        "was": shown(&dates::date(i)), "to": shown(&dates::date(to)), "wasPlace": near(&towns, &i.place), "toPlace": near(&towns, &to.place) });
     let corrected = items.iter().filter(|i| i.dates().date.is_some_and(|s| s.to.is_some())).count();
-    Ok(json!({ "count": rows.len() - same, "same": same, "corrected": corrected, "first": rows.first().map(row), "last": rows.last().map(row) }))
+    let placed = items.iter().filter(|i| i.place.is_some()).count();
+    Ok(json!({ "count": rows.len() - same, "same": same, "corrected": corrected, "placed": placed, "first": rows.first().map(row), "last": rows.last().map(row) }))
 }
 
 /// The change made. `undo` takes all of it back in one step. Where storage
@@ -243,6 +260,21 @@ mod tests {
         assert!(d.photos(&json!({ "do": "datesUndo", "undo": one["undo"] })).is_err(), "undone once");
         assert_eq!(ask(json!({ "do": "datesUndo", "undo": shifted["undo"] })), json!({ "back": 2, "kept": 1 }));
         assert_eq!([taken(0), taken(2)], [T + 60, T + 180]);
+
+        // a place by its town's name, taken away, and back
+        let towns = ask(json!({ "do": "towns", "text": "obertraun" }));
+        assert_eq!((towns[0]["name"].as_str(), towns[0]["of"].as_str()), (Some("Obertraun"), Some("Upper Austria, Austria")));
+        let there = json!({ "place": { "lat": towns[0]["lat"], "lon": towns[0]["lon"] } });
+        assert_eq!(ask(json!({ "do": "datesPlan", "ids": ids, "change": there }))["last"]["toPlace"]["near"], "Obertraun");
+        ask(json!({ "do": "datesSet", "ids": ids, "change": there }));
+        assert_eq!(ask(json!({ "do": "details", "id": ids[0] }))["near"], "Obertraun");
+        assert_eq!(ask(json!({ "do": "places" })).as_array().unwrap().len(), 3);
+        let found = ask(json!({ "do": "open", "view": "search/obertraun" }));
+        assert_eq!(found["summary"].as_array().unwrap_or_else(|| panic!("{found}")).iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>(), 3, "found by its small town");
+        let away = ask(json!({ "do": "datesSet", "ids": ids, "change": { "place": null } }));
+        assert_eq!(ask(json!({ "do": "places" })), json!([]));
+        ask(json!({ "do": "datesUndo", "undo": away["undo"] }));
+        assert_eq!(ask(json!({ "do": "places" })).as_array().unwrap().len(), 3);
 
         // refused whole: nothing of it is done
         assert!(d.photos(&json!({ "do": "datesSet", "ids": ids, "change": { "date": "2150" } })).is_err());

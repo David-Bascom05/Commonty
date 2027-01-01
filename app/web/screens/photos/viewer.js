@@ -247,9 +247,16 @@ export const photo = {
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
       const taken = row("Taken", full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }));
-      if (!p.readOnly) taken?.append(el("c-button", { label: "Change", size: "small", variant: "quiet", onclick: () => import("./dates.js").then((m) => m.correctDates([e.id], { done: () => { if (root.isConnected && line.now === e) details(e); } }), fail) }));
+      // when and where, corrected (dates.js, places.js)
+      const where = row("Place", place(d) || (p.readOnly ? "" : "Not known"));
+      const again = { done: () => { if (root.isConnected && line.now === e) details(e); } };
+      const mend = (to, label, onclick) => to?.append(el("c-button", { label: "Change", size: "small", variant: "quiet", title: label, onclick }));
+      if (!p.readOnly) {
+        mend(taken, "Change the date", () => import("./dates.js").then((m) => m.correctDates([e.id], again), fail));
+        mend(where, "Change the place", () => import("./places.js").then((m) => m.correctPlaces([e.id], again), fail));
+      }
       const camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
+      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), where, d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
       // read from the original, so only once the details are looked at
       looked?.disconnect();
       looked = null;

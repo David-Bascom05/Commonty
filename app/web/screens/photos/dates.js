@@ -28,8 +28,8 @@ adopt("ph-dates", `
 .c-popup-foot .ph-dates-file { margin-right: auto; }
 `);
 
-const ask = (what, ids, change) => invoke("photos", { action: { do: what, ids, change } });
-const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
+export const ask = (what, ids, change) => invoke("photos", { action: { do: what, ids, change } });
+export const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 
 // what a place's clocks showed at a moment, in minutes from UTC
 function offsetAt(name, secs) {
@@ -47,6 +47,22 @@ async function changed(done) {
   forgetMonths();
   photos.changed?.(["photos"]);
   done?.();
+}
+
+// The change made, said with Undo for all of it in one step. `words`: what is
+// said before how many; `close`: once it is made
+export async function correct(ids, change, words, { done = null, close }) {
+  const r = await ask("datesSet", ids, change);
+  close();
+  await changed(done);
+  if (r.failed) { fail(r.failed); if (!r.done) return; }
+  toast(r.done ? `${words} ${counted(r.done)}` : "Nothing to change", "", r.undo ? async () => {
+    try {
+      const u = await invoke("photos", { action: { do: "datesUndo", undo: r.undo } });
+      await changed(done);
+      if (u.kept) toast(`${counted(u.kept)} corrected since stay as they are`);
+    } catch (e) { fail(e); }
+  } : null);
 }
 
 export async function correctDates(ids, { done = null } = {}) {
@@ -111,17 +127,7 @@ export async function correctDates(ids, { done = null } = {}) {
     go.disabled = true;
     if (file) file.disabled = true;
     try {
-      const r = await ask("datesSet", ids, c);
-      p.close();
-      await changed(done);
-      if (r.failed) { fail(r.failed); if (!r.done) return; }
-      toast(r.done ? `Date changed on ${counted(r.done)}` : "Nothing to change", "", r.undo ? async () => {
-        try {
-          const u = await invoke("photos", { action: { do: "datesUndo", undo: r.undo } });
-          await changed(done);
-          if (u.kept) toast(`${counted(u.kept)} corrected since stay as they are`);
-        } catch (e) { fail(e); }
-      } : null);
+      await correct(ids, c, "Date changed on", { done, close: () => p.close() });
     } catch (e) { if (file) file.disabled = false; if (way === "zone") fail(e); else field.error = e; go.disabled = !plan?.count; }
   }
   tabs.addEventListener("change", (e) => { if (way !== "zone") typed[way] = field.value; way = e.detail; draw(); });

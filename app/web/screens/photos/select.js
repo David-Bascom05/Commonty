@@ -16,7 +16,7 @@ import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
 import { actsFor, fits, said } from "./acts.js";
-import "./added.js";
+import "./partacts.js";
 
 adopt("photos-select", `
 /* as high as the head it stands in for: the grid stays where it is */
