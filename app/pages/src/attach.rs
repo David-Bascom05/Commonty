@@ -138,7 +138,7 @@ pub(crate) fn is_picture(path: &str) -> bool { shown(path).is_some_and(|(mime, _
 /// The endings a choice of files is for, by what the "/" menu asks (`only`)
 pub fn endings(only: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match only {
-        "image" => ("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tif", "tiff", "svg"]),
+        "image" => ("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "jxl", "bmp", "tif", "tiff", "svg"]),
         "video" => ("Videos", &["mp4", "m4v", "mov", "webm", "mkv", "avi"]),
         "audio" => ("Sounds", &["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"]),
         "pdf" => ("PDF", &["pdf"]),

@@ -18,13 +18,18 @@ pub const SQUARE: u32 = 64;
 pub struct Deep {
     // the original, then each half the one before
     levels: Vec<RgbImage>,
+    // the file, where it holds more than those pixels: an edit is drawn on all of it
+    wide: Option<Vec<u8>>,
     // the original through an edit's tools, for the eyedropper: the last edit's
     looked: Mutex<Option<(Recipe, Arc<RgbImage>)>>,
 }
 
 impl Deep {
     /// Decoded, or why this device cannot (a file it does not draw).
-    pub fn open(original: &[u8]) -> Result<Deep, String> { Ok(Self::of(crate::edit::source(original)?)) }
+    pub fn open(original: &[u8]) -> Result<Deep, String> {
+        let (img, more) = crate::taken::seen(original)?;
+        Ok(Deep { wide: more.then(|| original.to_vec()), ..Self::of(img) })
+    }
 
     /// The same with its edits drawn, so that zoomed in it is the photo seen
     /// fitted.
@@ -36,7 +41,7 @@ impl Deep {
             let half = halved(&levels[levels.len() - 1]);
             levels.push(half);
         }
-        Deep { levels, looked: Mutex::default() }
+        Deep { levels, wide: None, looked: Mutex::default() }
     }
 
     /// The upright original's size.
@@ -72,7 +77,10 @@ impl Deep {
         let mut last = self.looked.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((r, img)) = last.as_ref() { if r.tools == look.tools { return Ok(Some(img.clone())); } }
         *last = None;
-        let img = Arc::new(Photo::of(&self.levels[0], self.size()).draw(look)?);
+        let img = Arc::new(match &self.wide {
+            Some(original) => crate::taken(original, None)?,
+            None => Photo::of(&self.levels[0], self.size()),
+        }.draw(look)?);
         *last = Some((look.clone(), img.clone()));
         Ok(Some(img))
     }

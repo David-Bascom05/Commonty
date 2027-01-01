@@ -1,0 +1,60 @@
+# commonty-photos-types: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Light
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub height: u32
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub pixels: Vec<f32>
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub width: u32
+crate: pub const LUMINANCE: [f32; 3]
+crate: pub const MOST_PIXELS: u64
+crate: pub use open::
+crate: pub use profile::
+crate: pub use write::
+crate::avif: impl Colours
+crate::avif: impl Planes
+crate::heif: impl Heif<'_>
+crate::heif: impl Heif<'_> :: pub fn part(&self, id: u32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)>
+crate::heif: impl Heif<'_> :: pub fn turned(&self, id: u32) -> u16
+crate::heif: impl Heif<'_> :: pub fn weakened(&self, id: u32) -> bool
+crate::heif: impl<'a> Cut<'a>
+crate::heif: impl<'a> Heif<'a>
+crate::heif: impl<'a> Heif<'a> :: pub fn aux(&self, id: u32, of: &[u8]) -> Option<u32>
+crate::heif: impl<'a> Heif<'a> :: pub fn data(&self, id: u32) -> Option<Vec<u8>>
+crate::heif: impl<'a> Heif<'a> :: pub fn kind(&self, id: u32) -> Four
+crate::heif: impl<'a> Heif<'a> :: pub fn made_of(&self, id: u32) -> &[u32]
+crate::heif: impl<'a> Heif<'a> :: pub fn said(&self, id: u32) -> &[Said<'a>]
+crate::heif: impl<'a> Heif<'a> :: pub fn size(&self, id: u32) -> Option<(u32, u32)>
+crate::jxl: impl Xyb
+crate::open: impl Photo
+crate::open: impl Photo :: pub fn fitted(&self, side: u32) -> Light
+crate::open: impl Photo :: pub fn is_screens(&self) -> bool
+crate::open: impl Photo :: pub fn light(&self) -> Light
+crate::open: impl Photo :: pub fn part(&self, x: u32, y: u32, width: u32, height: u32) -> Light
+crate::open: impl Photo :: pub fn said(&self) -> Said
+crate::open: impl Photo :: pub fn size(&self) -> (u32, u32)
+crate::open: impl Photo :: pub fn space(&self) -> Space
+crate::open: impl Photo :: pub fn srgb(&self) -> Vec<u8>
+crate::open: impl Photo :: pub fn turned(mut self, orientation: u16) -> Photo
+crate::open: pub fn open(file: &[u8]) -> Result<Photo, String>
+crate::open: pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String>
+crate::open: pub struct Photo
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said :: Nothing
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said :: Profile
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said :: Unreadable
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Space
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Space :: AdobeRgb
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Space :: DisplayP3
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Space :: Rec2020
+crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Space :: Srgb
+crate::profile: impl Reading
+crate::profile: impl Space
+crate::profile: impl Space :: pub const ALL: [Space; 4]
+crate::profile: impl Space :: pub fn icc(self) -> Result<Vec<u8>, String>
+crate::tiff: impl Numbers
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Avif(u8)
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Jpeg(u8)
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Png
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Png16
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Tiff
+crate::write: impl Coder
+crate::write: pub fn write(light: &Light, space: Space, format: Format) -> Result<Vec<u8>, String>

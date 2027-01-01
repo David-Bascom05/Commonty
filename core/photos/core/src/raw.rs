@@ -41,6 +41,30 @@ pub fn form(b: &[u8]) -> Option<Form> {
     }
 }
 
+/// Whether a file that begins as a TIFF is a picture and no camera's raw
+/// file, which are TIFFs too: by its first directory, where a raw file names
+/// its sensor's packing or a small preview, and a TIFF the picture itself.
+/// Of one whose directory is past the bytes given (programs write it last,
+/// cameras first), those bytes are enough where there are `ENOUGH`.
+pub fn plain_tiff(b: &[u8]) -> bool {
+    const ENOUGH: usize = 4096;
+    let t = match b.get(..4) {
+        // the newer kind, for files past 4 GB, which no camera writes
+        Some(b"II+\0" | b"MM\0+") => return true,
+        Some(b"II*\0") if b.get(8..10) != Some(b"CR") => R { b, le: true, base: 0 },
+        Some(b"MM\0*") => R { b, le: false, base: 0 },
+        _ => return false,
+    };
+    let Some(first) = t.u32(4) else { return false };
+    if first as usize >= b.len() { return b.len() >= ENOUGH; }
+    let (entries, _) = t.ifd(first as usize);
+    let get = |tag: u16| entries.iter().find(|e| e.0 == tag).map(|e| e.3);
+    // its colours (inks and CIELab too, not a sensor's), its packing by the
+    // TIFF's own names, whole and not a preview, and no DNG
+    matches!(get(0x0106), Some(0..=3 | 5 | 6 | 8)) && matches!(get(0x0103), None | Some(1..=5 | 7 | 8 | 32773 | 32946 | 50000 | 50001))
+        && get(0x00fe).is_none_or(|k| k & 1 == 0) && get(0xc612).is_none() && get(0x0100).is_some()
+}
+
 /// Where a raw file's JPEG previews are, largest first, from its first
 /// bytes (`HEAD` of them, or all) and its whole length. Each is inside the
 /// file; whether it is a JPEG this device draws is known once read
