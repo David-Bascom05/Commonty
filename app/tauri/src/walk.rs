@@ -3186,6 +3186,10 @@ fn desktop() -> Vec<Step> {
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         // a phone's own card: its switches, folders and what is up already; and the computer's again after it
         s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
+        // Memories off takes its parts' lines away, and on brings them back as they were
+        s("PhotoOwnSettings", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.menu('Photos settings'), 400)", "=document.querySelector('c-settings[data-app=photos] .page-title')?.textContent === 'Photos settings' && document.querySelectorAll('.ph-switches .part').length === 5"),
+        s("PhotoSwitches", "document.querySelector('.ph-switches [data-key=\"trips\"] button').click(); setTimeout(() => document.querySelector('.ph-switches [data-key=\"memories\"] button').click(), 300)", "=(window.__note = [...document.querySelectorAll('.ph-switches [data-key]')].map((l) => l.dataset.key).join()) && !document.querySelector('.ph-switches .part') && document.querySelector('.ph-switches [data-key=\"memories\"] button').ariaChecked === 'false' && document.querySelector('.ph-switches [data-key=\"looks\"]')"),
+        s("PhotoSwitchesBack", "document.querySelector('.ph-switches [data-key=\"memories\"] button').click()", "=document.querySelectorAll('.ph-switches .part').length === 5 && document.querySelector('.ph-switches [data-key=\"trips\"] button').ariaChecked === 'false'"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('c-settings[data-app=files] c-toggle') && document.querySelector('c-settings[data-app=files] c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('c-settings .to button', 'Files')", ".fs-list .fs-row"),
@@ -6463,6 +6467,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             }
             Ok(b.clone())
         }
+        // every line there will be, whether it is built or not
+        "switches" | "switch" => {
+            let mut off = SWITCHED_OFF.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(key) = action["key"].as_str() { off.retain(|k| k != key); if action["on"] == false { off.push(key.into()); } }
+            Ok(json!(commonty_photos_store::switches::SWITCHES.iter().map(|s| json!({ "key": s.key, "name": s.name, "of": s.of, "on": !off.iter().any(|k| k == s.key) })).collect::<Vec<_>>()))
+        }
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "albums" => {
@@ -6557,6 +6567,7 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
 }
 // the phone's backup as the page is given it, null for a computer
 static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
+static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded

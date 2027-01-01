@@ -479,6 +479,7 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
+  settings: "photosSettings",
   ...searched,
   render(p) {
     if (inOrg()) {
