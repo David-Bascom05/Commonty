@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn a_large_shared_library_travels_as_chunks(){
         use crate::recovery::MetadataChunk;
-        let store=MemStore::retaining(1<<32);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
+        let store=MemStore::modelled(1<<32);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
         store.trust_shared(owner,names.public()).unwrap();
         let ns="s/record/files/thing/";let key=FileDeviceKey::from_secret([35;32]);
         let mut deps=Vec::new();
