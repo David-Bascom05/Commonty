@@ -303,7 +303,7 @@ fn counts(d: &Device, album: &str) -> Result<Value, String> {
 
 /// An album in which `members` each like 250 photos and, together, wrote
 /// `comments`: for the speed test alone
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn fill(d: &Device, album: &str, photos: &[String], members: usize, comments: usize) {
     change(d, &record(album), |k: &mut Known| {
         k.say = true;
