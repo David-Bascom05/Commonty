@@ -28,12 +28,7 @@ pub(crate) fn marks(l: &Looked) -> BTreeSet<String> {
 /// record that is there and does not come or read is an error, so that what
 /// was seen is not called new
 pub fn read(b: &dyn Blobs, album: &str) -> Result<Option<BTreeSet<String>>, String> {
-    let name = name(album);
-    match b.get(&name) {
-        Ok(x) => serde_json::from_slice(&x).map(|l| Some(marks(&l))).map_err(|e| format!("what was looked at does not read: {e}")),
-        Err(_) if !b.list(&name)?.iter().any(|f| f.0 == name) => Ok(None),
-        Err(e) => Err(e),
-    }
+    crate::giving::now(b, &name(album), join)?.map(|x| serde_json::from_slice(&x).map(|l| marks(&l)).map_err(|e| format!("what was looked at does not read: {e}"))).transpose()
 }
 
 /// The person saw these too. `there`: all that the album has now. What is

@@ -28,6 +28,9 @@ pub struct Choice {
     pub at: i64,
 }
 
+/// The copies the person saved of their edited photos, marked as a library's
+/// photos are, under a name no library has
+pub const COPIES: &str = "copies";
 const GIVING: &str = "photos/giving/";
 // the marks are in this many files, so that 100,000 photos fit
 const PARTS: u8 = 16;
@@ -39,16 +42,19 @@ fn parsed(b: &[u8]) -> Result<Choice, String> { serde_json::from_slice(b).map_er
 
 /// Every library the person chose something for
 pub fn choices(b: &dyn Blobs) -> Result<Vec<Choice>, String> {
-    b.list(GIVING)?.iter().map(|(n, _)| parsed(&b.get(n)?)).collect()
+    // (what two devices chose at once lies beside the first until it is joined)
+    let names: BTreeSet<String> = b.list(GIVING)?.into_iter().filter_map(|(n, _)| Some(format!("{GIVING}{}", n.strip_prefix(GIVING)?.get(..32)?))).collect();
+    names.iter().filter_map(|n| now(b, n, later).transpose()).map(|x| parsed(&x?)).collect()
 }
 
 pub fn choice(b: &dyn Blobs, album: &str) -> Result<Option<Choice>, String> {
-    let name = format!("{GIVING}{}", short(album));
-    match b.get(&name) {
-        Ok(x) => parsed(&x).map(Some),
-        Err(_) if !b.list(&name)?.iter().any(|f| f.0 == name) => Ok(None),
-        Err(e) => Err(e),
-    }
+    now(b, &format!("{GIVING}{}", short(album)), later)?.map(|x| parsed(&x)).transpose()
+}
+
+// a record as all devices have it: what two wrote at once is joined first
+pub(crate) fn now(b: &dyn Blobs, name: &str, join: commonty_storage::merged::Join) -> Result<Option<Vec<u8>>, String> {
+    if b.list(name)?.is_empty() { return Ok(None); }
+    b.update(name, join, &mut |_| Ok(None))
 }
 
 /// The person chose; `c.at` is now
@@ -72,12 +78,11 @@ fn later(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
 
 /// The marks of what was ever in this library of the person's
 pub fn given(b: &dyn Blobs, album: &str) -> Result<BTreeSet<String>, String> {
-    let there: BTreeSet<String> = b.list(&format!("photos/given/{}/", short(album)))?.into_iter().map(|f| f.0).collect();
+    if b.list(&format!("photos/given/{}/", short(album)))?.is_empty() { return Ok(BTreeSet::new()); }
     let mut all = BTreeSet::new();
     for n in 0..PARTS {
-        let name = part_name(album, n);
-        if !there.contains(&name) { continue; }
-        all.extend(marks(&serde_json::from_slice(&b.get(&name)?).map_err(|e| format!("what went into the family library does not read: {e}"))?));
+        let Some(x) = now(b, &part_name(album, n), both)? else { continue };
+        all.extend(marks(&serde_json::from_slice(&x).map_err(|e| format!("what went into the family library does not read: {e}"))?));
     }
     Ok(all)
 }

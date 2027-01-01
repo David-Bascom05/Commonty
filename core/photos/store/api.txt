@@ -100,6 +100,7 @@ crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub at: i64
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub on: bool
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub since: Option<i64>
+crate::giving: pub const COPIES: &str
 crate::giving: pub fn choice(b: &dyn Blobs, album: &str) -> Result<Option<Choice>, String>
 crate::giving: pub fn choices(b: &dyn Blobs) -> Result<Vec<Choice>, String>
 crate::giving: pub fn choose(b: &dyn Blobs, mut c: Choice) -> Result<(), String>

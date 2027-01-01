@@ -96,31 +96,20 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
     Ok(())
 }
 
-// The copies the person saved of their edited photos, marked as a library's
-// photos are, under a name no library has
-const COPIES: &str = "copies";
-
 /// A copy was saved: it goes into no library by itself, also once it is a file
-/// of its own and no edit shows that it was one. Saved it is: where this fails
-/// its edit keeps it out, and it is marked below
+/// of its own and nothing shows that it was one. Where this fails it is marked
+/// before it becomes one (copies.rs, `write_out`)
 pub(crate) fn stays(d: &Device, copy: &Key) {
-    if let Err(e) = giving::gave(&Store(d), COPIES, &[*copy]) { eprintln!("photos: a copy is marked later: {e}"); }
+    if let Err(e) = giving::gave(&Store(d), giving::COPIES, &[*copy]) { eprintln!("photos: a copy is marked later: {e}"); }
 }
 
-/// Those of them that may go in by themselves at all; an edited one not marked
-/// yet is marked
+// Those of them that may go in by themselves at all: no edited photo, and no
+// copy of one, whether it still shows or is marked. Only asked, nothing is written
 fn by_itself(d: &Device, ids: Vec<Key>) -> Result<Vec<Key>, String> {
-    let copies = giving::given(&Store(d), COPIES)?;
-    let (mut goes, mut edited) = (Vec::new(), Vec::new());
-    {
-        let lib = library_of(d)?;
-        let l = lib.read();
-        for i in ids.into_iter().filter(|i| !copies.contains(&giving::marked(i))) {
-            match l.get(&i, false) { Some(x) if x.edits.is_none() => goes.push(i), Some(_) => edited.push(i), None => {} }
-        }
-    }
-    if !edited.is_empty() { giving::gave(&Store(d), COPIES, &edited)?; }
-    Ok(goes)
+    let copies = giving::given(&Store(d), giving::COPIES)?;
+    let lib = library_of(d)?;
+    let l = lib.read();
+    Ok(ids.into_iter().filter(|i| !copies.contains(&giving::marked(i)) && l.get(i, false).is_some_and(|x| x.edits.is_none() && commonty_photos_core::copies::original_of(x).is_none())).collect())
 }
 
 /// The person takes these out of a family library: none goes in by itself again

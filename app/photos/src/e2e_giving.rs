@@ -83,3 +83,68 @@ fn only_what_a_person_chose_goes_into_the_family_library_and_what_comes_out_stay
     assert_eq!(there(&ann), [old]);
     assert_ne!(ravis, last);
 }
+
+// A copy for the library alone: the app ended before it was marked, nobody
+// asked about a family library, and its original is deleted for good. And asking
+// what would go in decides nothing about a photo that is no copy
+#[test]
+fn a_copy_that_was_never_marked_goes_into_no_family_library_and_asking_marks_nothing() {
+    use crate::photos::{library_of, Store};
+    use commonty_photos_store::{copies, giving};
+    let (w, ann, _ravi) = Family::new();
+    let key = |id: &str| commonty_photos_core::fingerprint::parse(id).unwrap();
+    let album = ann.photos(&json!({ "do": "sharedFamily", "org": w.family })).unwrap()["album"].as_str().unwrap().to_string();
+    let would = || ann.photos(&json!({ "do": "sharedGivingWould", "album": album, "since": 1_740_000_000 })).unwrap();
+    let marked = || giving::given(&Store(&ann), giving::COPIES).unwrap();
+    let id = ann.photos_add(vec![("a.jpg".into(), jpeg(70), 1_750_000_000)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let turned = json!({ "turns": 1 });
+
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": turned })).unwrap();
+    assert_eq!(would(), json!({ "count": 0, "edited": 1 }));
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": null })).unwrap();
+    assert_eq!((would(), marked().len()), (json!({ "count": 1, "edited": 0 }), 0), "its edit taken back, it is a photo as any");
+
+    let (p, b) = (library_of(&ann).unwrap(), Store(&ann));
+    let pictures = p.read().copied(&b, &key(&id), true).unwrap();
+    let copy = p.write().copy(&b, &key(&id), &serde_json::from_value(turned).unwrap(), pictures, 5).unwrap();
+    assert!(marked().is_empty());
+    ann.photos(&json!({ "do": "trash", "id": id })).unwrap();
+    ann.photos(&json!({ "do": "emptyTrash" })).unwrap();
+    let start = Instant::now();
+    while !ann.photos(&json!({ "do": "edits", "id": hex::encode(copy) })).unwrap()["of"].is_null() {
+        copies::write_out_all(&p, &b, 9);
+        assert!(start.elapsed() < Duration::from_secs(30), "not written out");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(would()["count"], 0, "it was a copy, for the library alone");
+    assert!(marked().contains(&giving::marked(&copy)));
+}
+
+// what two devices mark or choose before either hears of the other: both read
+// all of it once they have synced, with nothing more written by a person
+#[test]
+fn what_two_devices_mark_and_choose_at_once_is_read_as_both() {
+    use crate::photos::Store;
+    use commonty_photos_store::{giving, looked};
+    let (w, ann, _ravi) = Family::new();
+    let tablet = w.tablet();
+    for d in [&ann, &tablet] { d.sync_now().unwrap().unwrap(); }
+    let first = |id: &[u8; 32]| giving::marked(id).as_bytes()[0];
+    let one = [1u8; 32];
+    let two = (2..=255u8).map(|n| [n; 32]).find(|x| first(x) == first(&one)).unwrap();
+    let seen = |m: &str| std::collections::BTreeSet::from([m.to_string()]);
+    for (d, id, on, at, mark) in [(&ann, one, true, 1, "aaaaaaaaaaaa"), (&tablet, two, false, 2, "bbbbbbbbbbbb")] {
+        let b = Store(d);
+        giving::gave(&b, giving::COPIES, &[id]).unwrap();
+        giving::choose(&b, giving::Choice { album: "x".into(), on, since: Some(5), at, ..Default::default() }).unwrap();
+        looked::add(&b, "x", &seen(mark), &seen(mark)).unwrap();
+    }
+    for _ in 0..2 { for d in [&ann, &tablet] { d.sync_now().unwrap().unwrap(); } }
+    for d in [&ann, &tablet] {
+        let b = Store(d);
+        assert_eq!(giving::given(&b, giving::COPIES).unwrap(), [giving::marked(&one), giving::marked(&two)].into());
+        assert_eq!(giving::choices(&b).unwrap().iter().map(|c| c.on).collect::<Vec<_>>(), [false], "one choice, the later");
+        assert!(!giving::choice(&b, "x").unwrap().unwrap().on);
+        assert_eq!(looked::read(&b, "x").unwrap().unwrap().len(), 2);
+    }
+}
