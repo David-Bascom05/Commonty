@@ -14,9 +14,9 @@ const BONE: [[usize; 7]; 2] = [[113, 225, 224, 223, 222, 221, 189], [342, 445, 4
 const LOWER: [[usize; 9]; 2] = [[33, 7, 163, 144, 145, 153, 154, 155, 133], [263, 249, 390, 373, 374, 380, 381, 382, 362]];
 
 /// A screen's colour as shading, melanin and blood.
-fn ink(c: [u8; 3]) -> [f32; 3] { apart(crate::light::Picture::of(&image::RgbImage::from_pixel(1, 1, image::Rgb(c))).px[0]) }
+pub fn ink(c: [u8; 3]) -> [f32; 3] { apart(crate::light::Picture::of(&image::RgbImage::from_pixel(1, 1, image::Rgb(c))).px[0]) }
 // the colour set, or the slider's first
-fn chosen(group: &str, name: &str, h: &How) -> [f32; 3] { ink(h.colour.or_else(|| slider(group, name)?.colours.first().and_then(|c| colour(c))).unwrap_or_default()) }
+pub fn chosen(group: &str, name: &str, h: &How) -> [f32; 3] { ink(h.colour.or_else(|| slider(group, name)?.colours.first().and_then(|c| colour(c))).unwrap_or_default()) }
 
 // a smooth line through places, so many of them
 fn curve(p: &[(f32, f32)], n: usize) -> Vec<(f32, f32)> {
@@ -31,14 +31,14 @@ fn curve(p: &[(f32, f32)], n: usize) -> Vec<(f32, f32)> {
 }
 fn between(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) { (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) }
 // always the same numbers, 0 to 1, for the same place of the same thing
-fn chance(n: u32, k: u32) -> f32 { let mut h = n.wrapping_mul(0x9e37_79b1) ^ k.wrapping_mul(0x85eb_ca6b); h ^= h >> 15; h = h.wrapping_mul(0xc2b2_ae35); h ^= h >> 13; (h & 0xffff) as f32 / 65535.0 }
+pub fn chance(n: u32, k: u32) -> f32 { let mut h = n.wrapping_mul(0x9e37_79b1) ^ k.wrapping_mul(0x85eb_ca6b); h ^= h >> 15; h = h.wrapping_mul(0xc2b2_ae35); h ^= h >> 13; (h & 0xffff) as f32 / 65535.0 }
 
 // The pigment `to` where `on` says. `soft` is what its colour is measured on,
 // `mid` how bright the part is that it covers. One darker than the skin
 // darkens it as much as it colours it; a lighter one only by its `body`, or it
 // is chalk.
-struct Pigment { to: [f32; 3], mid: f32, body: f32 }
-fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment) {
+pub struct Pigment { pub to: [f32; 3], pub mid: f32, pub body: f32 }
+pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment) {
     let up = bright(p.to) - p.mid;
     let up = if up > 0.0 { up * p.body } else { up };
     for i in 0..on.v.len() {

@@ -16,7 +16,7 @@ commonty photos album-remove <album> <id>
 commonty photos edit <id> --exposure 0.5
 commonty photos faces <id>
 commonty photos edit <id> --person 1 --smooth 30 --eyes under=40
-commonty photos edit <id> --person 1 --makeup lips=40/#a8323e/matt,blush=20
+commonty photos edit <id> --person 1 --makeup lips=40/#a8323e/matt,blush=20 --hair strays=60,colour=50/#8a4a2a/tips
 commonty photos trash <id>
 ```
 

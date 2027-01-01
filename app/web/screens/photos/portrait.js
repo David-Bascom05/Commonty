@@ -15,12 +15,13 @@ import { auto, autoOf, changed, dress, dressOf, faceOf, nearest, put, thinned, v
 // the sliders in the groups they are shown in; one the device has and this
 // list does not is shown under its own name, at the end of its group
 const GROUPS = [
-  ["Skin", "skin", { smooth: "Smooth", blemishes: "Blemishes", even: "Even", light: "Light", warmth: "Warmth", match: "Match body", detail: "Texture", shine: "Shine", glow: "Glow" }],
+  ["Skin", "skin", { smooth: "Smooth", blemishes: "Blemishes", even: "Even", light: "Light", warmth: "Warmth", match: "Match body", detail: "Texture", shine: "Shine", glow: "Glow", hairs: "Body hair" }],
   ["Lines", "skin", { forehead: "Forehead", frown: "Frown", crow: "Eye corners", folds: "Smile lines", lips: "Lips", neck: "Neck" }],
   ["Fuller", "plump", { cheeks: "Cheeks", forehead: "Forehead", trough: "Under eyes", socket: "Eye sockets", chin: "Chin", nose: "Beside nose", mouth: "Mouth corners" }],
   ["Eyes", "eyes", { under: "Under eyes", whites: "Whites", iris: "Iris", light: "Catchlight", lens: "Lenses", red: "Red eye" }],
   ["Teeth", "teeth", { white: "Whiten", stains: "Stains" }],
   ["Brows", "brows", { fill: "Fill" }],
+  ["Hair", "hair", { colour: "Colour", strays: "Stray hairs", silky: "Silky", gloss: "Gloss", grease: "Less oily", roots: "Roots", fill: "Fill", beard: "Beard" }],
   ["Lipstick", "makeup", { lips: "Lips", lipline: "Outline" }],
   ["Lids", "makeup", { shadow: "Shadow", liner: "Liner", lashes: "Lashes", crease: "Crease", aegyo: "Lower lid", glitter: "Glitter" }],
   ["Makeup", "makeup", { foundation: "Foundation", blush: "Blush", contour: "Contour", highlight: "Highlight", nose: "Nose", freckles: "Freckles", mark: "Beauty spot", dimples: "Dimples", mend: "Mend", clear: "Remove" }],

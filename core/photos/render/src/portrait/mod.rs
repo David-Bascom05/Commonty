@@ -5,6 +5,7 @@
 //! device.
 pub(crate) mod ask;
 mod eyes;
+mod hair;
 mod heal;
 mod makeup;
 mod places;
@@ -25,7 +26,7 @@ pub(crate) fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
     let Some(tool) = see.recipe.tool("portrait") else { return Ok(()) };
     let set = Portrait::of(tool)?;
     let keep = held(&set.hold, p.width as f32, p.height as f32);
-    for one in &set.people { tone(p, one, &keep); face(p, one, &keep); }
+    for one in &set.people { tone(p, one, &keep); hair(p, one, &keep); face(p, one, &keep); }
     Ok(())
 }
 
@@ -92,6 +93,37 @@ fn conceal(s: &mut Sheet, skin: &Skin, lines: &[Stroke], size: (u32, u32), e: f3
     }
 }
 
+// the head's hair, and the hairs on the rest of the body
+fn hair(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+    let size = (p.width, p.height);
+    let Some(f) = &one.found.face else { return };
+    let Some(head) = Head::of(f, size) else { return };
+    if let Some(grid) = hair::grid(&head, f, size).filter(|_| one.any("hair")) {
+        let mut s = Sheet::of(p, grid);
+        let at = Places::of(&head, grid);
+        let (beard, fill) = (one.at("hair", "beard") > 0.0, one.at("hair", "fill") > 0.0);
+        let skin = (beard || fill).then(|| Skin::of(&s, &at, &one.found, size)).flatten();
+        if let Some(hair) = hair::Hair::of(&s, &at, f, size) { hair::draw(&mut s, &at, &hair, skin.as_ref().map(|k| k.tone.map(|t| t.0)), one); }
+        if let Some(skin) = skin.filter(|_| beard) { hair::beard(&mut s, &at, &skin, one); }
+        s.onto(p, keep, None);
+    }
+    if let Some(grid) = hair::fine(&head, size, body(one, size)).filter(|_| one.at("skin", "hairs") > 0.0) {
+        let mut s = Sheet::of(p, grid);
+        let at = Places::of(&head, grid);
+        let Some(skin) = Skin::of(&s, &at, &one.found, size) else { return };
+        hair::on_limbs(&mut s, &at, &skin, one.at("skin", "hairs"));
+        s.onto(p, keep, None);
+    }
+}
+
+// the part of the photo all that is seen of a person is in
+fn body(one: &One, size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
+    one.found.body.iter().map(|b| &b.round).chain(one.found.face.iter().map(|f| &f.round)).fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(l, g), a| {
+        let (x, y, r) = (a.mid.x * size.0 as f32, a.mid.y * size.1 as f32, a.half * size.0 as f32 * if a.turn == 0.0 { 1.0 } else { std::f32::consts::SQRT_2 });
+        ((l.0.min(x - r), l.1.min(y - r)), (g.0.max(x + r), g.1.max(y + r)))
+    })
+}
+
 // a shade over all of the skin, the body's too
 fn tone(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
     let painted = one.at("makeup", "foundation") > 0.0;
@@ -99,10 +131,7 @@ fn tone(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
     let size = (p.width, p.height);
     let Some(f) = &one.found.face else { return };
     let Some(head) = Head::of(f, size) else { return };
-    let (lo, hi) = one.found.body.iter().map(|b| &b.round).chain([&f.round]).fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(l, g), a| {
-        let (x, y, r) = (a.mid.x * size.0 as f32, a.mid.y * size.1 as f32, a.half * size.0 as f32 * if a.turn == 0.0 { 1.0 } else { std::f32::consts::SQRT_2 });
-        ((l.0.min(x - r), l.1.min(y - r)), (g.0.max(x + r), g.1.max(y + r)))
-    });
+    let (lo, hi) = body(one, size);
     let Some(grid) = Grid::over(size, lo, hi, head.eyes / COARSE) else { return };
     let mut s = Sheet::of(p, grid);
     let Some(skin) = Skin::of(&s, &Places::of(&head, grid), &one.found, size) else { return };

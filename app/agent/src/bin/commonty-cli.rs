@@ -813,7 +813,7 @@ fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>(
 // what of `photos edit` is a person's: photos.edit's "portrait"
 fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
     let mut one = serde_json::Map::new();
-    for group in ["skin", "plump", "eyes", "teeth", "brows", "makeup"] {
+    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup"] {
         let Some(all) = named.get(group) else { continue };
         let mut sliders = serde_json::Map::new();
         for s in all.split(',') {

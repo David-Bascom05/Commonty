@@ -176,13 +176,19 @@ copied from a photo.
   One darker than the skin darkens it fully, a lighter one in part, so that blush
   is seen on dark skin and is not chalk there. Lashes and brow hairs are drawn one
   by one, always the same for the same photo.
+- **Hair** (`core/photos/render/src/portrait/hair.rs`): where it is comes from the
+  model, its edge from its own colour. Strays go where they end near the head: one
+  that touches a line going on behind it stays, as that line does. A parting is
+  filled only between hair on two sides. The hairs on the neck, arms and legs go,
+  not a mole, and nothing on the face: brows, lashes and lines are there.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: hair, with the hairs on arms and legs; whole looks, a person's own and one
+Not yet: hair coloured by a brush; its volume, crown, line and frame, which come
+with the shape; whole looks, a person's own and one
 taken from a photo; the points of a face moved by hand; brows, lips and eyes bent,
 which come with the shape; shape; video.
 
@@ -202,6 +208,24 @@ On made-up faces of the ten tones of the Monk scale
 
 By the spec's own rule taking makeup off is **not done**: it does less on dark
 skin. `makeup.mend` has no measure yet.
+
+## Hair, per skin tone
+
+How much of a flaw goes, in percent, on made-up people
+(`core/photos/render/tests/portrait_hair.rs`); each flaw beside its twin without it.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Stray hairs, dark | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 |
+| Stray hairs, fair | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 |
+| Grown-out roots | 62 | 62 | 62 | 62 | 62 | 62 | 62 | 61 | 61 | 61 |
+| A wide parting in dark hair | 67 | 67 | 67 | 67 | 67 | 68 | 69 | – | – | – |
+| Hairs on the neck | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 67 | 66 |
+
+A parting in dark hair on the three darkest tones was not measured: the skin there
+is nearly as dark as the hair. A hair colour is within 3 degrees of the hue named, on
+dark and on fair hair. Close curls and coils are not among the made-up people yet, so
+nothing is known of them.
 
 ## Finding, in the app
 
