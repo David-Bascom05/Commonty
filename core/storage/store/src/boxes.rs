@@ -1343,7 +1343,7 @@ struct MemoryRetention {
     // per owner: each epoch's assignment as first admitted, and what protected
     // certificates held together (retention.rs, admit_certificate)
     assignments: BTreeMap<[u8; 32], Assigned>,
-    anchors: BTreeMap<[u8; 32], Vec<crate::recovery_certificate::Binding>>,
+    anchors: BTreeMap<[u8; 32], crate::recovery_certificate::Anchors>,
     // the newest account chain seen, never rolled back (retention.rs,
     // observe_account)
     accounts: BTreeMap<[u8; 32], crate::account::Account>,
@@ -1715,11 +1715,11 @@ impl PieceStore for MemStore {
         let mut anchors = None;
         if !namespace.starts_with("s/") {
             let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
-            if retention.anchors.get(&account.owner).is_some_and(|old| old.iter().any(|a| !envelope.bootstrap_anchors.iter().any(|n| n.same_box(a)))) {
+            if retention.anchors.get(&account.owner).is_some_and(|old| !envelope.anchors().follows(old)) {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "bootstrap anchors cannot be dropped"));
             }
             retention.observe_account(&account, true)?;
-            anchors = Some((account.owner, envelope.bootstrap_anchors));
+            anchors = Some((account.owner, envelope.anchors()));
         }
         let mut blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         for (name, digest) in dependencies {

@@ -31,7 +31,7 @@ fn fifty_thousand_bundles_verify_chunk_by_chunk_in_bounded_memory() {
     requirements.sort_by_key(|r|r.bundle);
     let mut chunks:BTreeMap<String,Vec<u8>>=BTreeMap::new();
     let root=Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),device.as_ref(),true,vec![],vec![],1,requirements.clone(),
-        &BTreeMap::new(),&[],&[],vec![],&mut |name,bytes|{chunks.insert(name.to_string(),bytes.to_vec());Ok(())}).unwrap();
+        &BTreeMap::new(),&commonty_storage::recovery_certificate::Anchors::default(),&[],vec![],&mut |name,bytes|{chunks.insert(name.to_string(),bytes.to_vec());Ok(())}).unwrap();
     let (envelope,_)=Envelope::parse(&root).unwrap();
     assert!(envelope.requirements.is_empty() && envelope.requirement_list.as_ref().unwrap().chunks.len()>16);
     assert!(root.len()<256<<10,"signed root stays small: {}",root.len());

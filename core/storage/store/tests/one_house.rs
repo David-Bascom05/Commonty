@@ -211,3 +211,103 @@ fn earlier_saves_come_under_the_protection_a_few_at_a_time() {
     let took = admissions(&all);
     assert!(took <= usual * 4, "{took} admissions for two saves, {usual} for one: the earlier saves were gone through again");
 }
+// a box that never comes back, each of the three in turn, and a new one in
+// its place: saves are committed again, and when two more homes come the
+// account is protected, its old files included
+#[test]
+fn a_box_gone_for_good_stops_neither_commits_nor_protection() {
+    for gone in 0..3 {
+        let t = TempDir::new().unwrap();
+        let mut all = boxes(t.path(), &ONE);
+        let (mut c, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut c, &all);
+        c.put("before", b"before").unwrap();
+        assert_eq!(wrong(&c.sync().unwrap()), None);
+        all[gone].store.switch(false);
+        all.push(house::one(t.path(), 3, "here"));
+        attach(&mut c, &all);
+        c.put("after", b"after").unwrap();
+        let r = c.sync().unwrap();
+        assert_eq!(wrong(&r), None);
+        let left: Vec<_> = all.iter().enumerate().filter(|(i, _)| *i != gone).map(|(_, b)| b).collect();
+        let names = back(&left, &key, &t.path().join("out"));
+        assert!(names.contains("after"), "box {gone} gone: {names:?}");
+        all.push(house::one(t.path(), 4, "there"));
+        all.push(house::one(t.path(), 5, "yonder"));
+        attach(&mut c, &all);
+        c.put("last", b"last").unwrap();
+        for _ in 0..3 {
+            let r = c.sync().unwrap();
+            eprintln!("box {gone} gone, homes come: {:?}", r);
+        }
+        let s = c.commit_recovery().unwrap();
+        assert!(s.established && s.current_protected, "box {gone} gone: {s:?}");
+    }
+}
+
+
+// over the years every box is replaced, one at a time: saves are committed
+// all along, and the account can still become protected
+#[test]
+fn every_box_replaced_over_the_years_leaves_saves_committed() {
+    let t = TempDir::new().unwrap();
+    let mut all = boxes(t.path(), &ONE);
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    c.clock = Some(1_800_000_000);
+    for gone in 0..4 {
+        attach(&mut c, &all);
+        c.put(&format!("with {gone}"), b"here").unwrap();
+        assert_eq!(wrong(&c.sync().unwrap()), None, "before box {gone} goes");
+        all[gone].store.switch(false);
+        all.push(house::one(t.path(), 3 + gone, "here"));
+        attach(&mut c, &all);
+        for day in 0..3 {
+            c.clock = Some(c.clock.unwrap() + DAY);
+            c.put(&format!("without {gone}, day {day}"), b"here").unwrap();
+            assert_eq!(wrong(&c.sync().unwrap()), None, "box {gone} gone, day {day}");
+            // what the boxes do among themselves: the lost pieces made again
+            c.repair(true).unwrap();
+        }
+    }
+    all.push(house::one(t.path(), 7, "there"));
+    all.push(house::one(t.path(), 8, "yonder"));
+    attach(&mut c, &all);
+    c.clock = Some(c.clock.unwrap() + DAY);
+    c.put("last", b"last").unwrap();
+    for _ in 0..3 { c.sync().unwrap(); }
+    let s = c.commit_recovery().unwrap();
+    assert!(s.established && s.current_protected, "{s:?}");
+}
+
+// every box full: what is there is read and can be deleted, a save waits on
+// the device and is not lost, and goes once there is room
+#[test]
+fn full_boxes_keep_what_they_have_and_a_save_waits_for_room() {
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &ONE);
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut c, &all);
+    c.put("there", &vec![1; 30_000]).unwrap();
+    c.put("unwanted", &vec![2; 30_000]).unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    let held: Vec<u64> = all.iter().map(|b| b.bytes()).collect();
+    let full: Vec<_> = (0..3).map(|i| house::keeping(t.path(), i, "here", u64::MAX / 2)).collect();
+    attach(&mut c, &full);
+    c.put("later", &vec![3; 30_000]).unwrap();
+    c.delete("unwanted").unwrap();
+    for _ in 0..2 {
+        let r = c.sync();
+        eprintln!("full: {r:?}; {} waiting; {:?}", c.waiting_uploads(), c.status().warnings);
+    }
+    assert!(c.waiting_uploads() > 0 || c.unsent(), "nobody may think it is sent");
+    assert_eq!(c.get("there").unwrap(), vec![1; 30_000]);
+    drop(c);
+    let mut c = Client::open(&t.path().join("laptop")).unwrap();
+    assert_eq!(c.get("later").unwrap(), vec![3; 30_000], "kept over a restart");
+    let room = boxes(t.path(), &ONE);
+    for (b, before) in room.iter().zip(held) { assert!(b.bytes() >= before, "what was held stays held"); }
+    attach(&mut c, &room);
+    for _ in 0..2 { assert_eq!(wrong(&c.sync().unwrap()), None); }
+    assert_eq!(c.waiting_uploads(), 0);
+    assert!(c.get("unwanted").is_err());
+}

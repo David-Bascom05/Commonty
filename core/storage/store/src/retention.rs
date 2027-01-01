@@ -411,13 +411,13 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
         let path=format!("{DIRECTORY}/bootstrap-anchors/{}",hex::encode(account.owner));
         match read_bounded(checked(root,&path)?) {
             Ok(bytes)=>{
-                let old:Vec<crate::recovery_certificate::Binding>=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                if old.iter().any(|anchor|!envelope.bootstrap_anchors.iter().any(|a|a.same_box(anchor))){return Err(io::Error::new(io::ErrorKind::PermissionDenied,"bootstrap anchors cannot be dropped"));}
+                let old:crate::recovery_certificate::Anchors=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                if !envelope.anchors().follows(&old){return Err(io::Error::new(io::ErrorKind::PermissionDenied,"bootstrap anchors cannot be dropped"));}
             },Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
         }
         predecessors=envelope.predecessors.iter().map(|p|format!("{prefix}{p}")).collect::<Vec<_>>();
         observe_account(root, &account, true)?;
-        atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
+        atomic_write(root,&path,&serde_json::to_vec(&envelope.anchors()).map_err(io::Error::other)?,store.faults.as_deref())?;
         sync_parents(root,root.join(path).parent().unwrap())?;
     }
     let digest=blake3::hash(bytes).to_hex().to_string();

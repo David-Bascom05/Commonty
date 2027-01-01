@@ -7,7 +7,7 @@ fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"chunks").unwrap();
     client.cat.device_name="large metadata".repeat(100_000);
     let mut chunks=BTreeMap::new();
-    let root=Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),false,vec![],vec![],1,vec![],&BTreeMap::new(),&[],&[],vec![],&mut |name,bytes|{chunks.insert(name.to_string(),bytes.to_vec());Ok(())}).unwrap();
+    let root=Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),false,vec![],vec![],1,vec![],&BTreeMap::new(),&commonty_storage::recovery_certificate::Anchors::default(),&[],vec![],&mut |name,bytes|{chunks.insert(name.to_string(),bytes.to_vec());Ok(())}).unwrap();
     assert!(root.len()<64<<10);
     let (envelope,_)=Envelope::parse(&root).unwrap();assert_eq!(envelope.schema,2);assert!(chunks.len()>4);
     assert!(chunks.values().all(|bytes|bytes.len()<=recovery::METADATA_CHUNK+40));

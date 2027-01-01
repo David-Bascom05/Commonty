@@ -81,16 +81,27 @@ The client and authorities persist protection latches. Capacity preflights reque
 real namespace grants; the authority rechecks actual charged bytes and all grants
 atomically at write admission. Retained versions and recovery metadata count.
 
-Best-effort admission requires a fresh receipt for the exact commit from every
-original pinned bootstrap authority. These anchors persist outside mutable
-placement catalogs and accompany signed recovery envelopes. Losing contact with
-an anchor leaves a save pending; absence of a remote protection flag is never
-proof that bootstrap is still allowed. Before protected admission, every anchor
-permanently latches and signs a namespace-bound policy witness. Subsequent
-protected envelopes or their final certificates carry those witnesses, so losing an original anchor home
-does not require weakening the policy or contacting that lost home forever.
-This prevents a stale original creator from starting best effort again through
-new holders after another device established protection.
+Best-effort admission requires a fresh receipt for the exact commit from most of
+the pinned bootstrap authorities: three boxes as soon as the account has three,
+one until then. They persist outside mutable placement catalogs and accompany
+signed recovery envelopes. With most of them out of reach a save stays pending;
+absence of a remote protection flag is never proof that bootstrap is still
+allowed. Before protected admission, most of them permanently latch, each
+holding the commit that protects, and sign a namespace-bound policy witness.
+Any two majorities share a box, so a stale creator cannot start best effort
+again through new holders after another device established protection.
+Protected envelopes or their final certificates carry the witnesses, so losing
+an original anchor home does not weaken the policy or need that home again.
+
+The set changes while the account is at best effort: to three when there are
+three boxes, and for a box that has not answered a device for a day, so a box
+lost for good stops neither saves nor the later protection. Each set has a
+number. Until a save stood under a new set, every commit also needs most of
+each set it may replace, whose members refuse a commit that does not name
+theirs; a box never takes an older set, or another of the same number. Two
+devices that change it at once therefore cannot both win, and the next commit
+replaces both sets. Of an account with one or two boxes the one witness can be
+lost for good: then saves go up and read back, without a certificate.
 
 The transition first prepares placement certificates for every retained
 obligation and the current save. A preparation has `upgrade: true` and cannot
@@ -100,7 +111,7 @@ Every unexpired obligation must either have its own home-safe placement
 certificate or be covered by a prepared envelope containing its exact original
 signed bytes and identical encoded dependency groups. A signed claim that newer
 plaintext is equivalent is insufficient. Coverage also preserves the original
-bootstrap anchor identities. A missing historical listing therefore blocks the
+bootstrap anchors, or a later set of them. A missing historical listing therefore blocks the
 transition rather than discarding the custodian's obligation.
 
 Only after this complete inventory check does an anchor permanently latch and
@@ -243,7 +254,8 @@ They run when an authorized unlocked device synchronizes, with overdue warnings
 after twice the interval. They are not wall-clock retention authorization.
 A daily check reads at most 256 MB and the next goes on from there by name, so
 what is saved meanwhile is met in its turn and no device reads a large library
-each day. A plaintext sample draws from the newest save and up to 32 older ones
+each day. A piece no box has any more is no fault while the others still make
+the whole: boxes make it again. A plaintext sample draws from the newest save and up to 32 older ones
 in turn.
 
 A box reads what is new to a commit. What one of the commits before it pins was
@@ -258,7 +270,7 @@ when one of those boxes has not answered for a day, or has moved.
 Bootstrap permission is positively witnessed, rather than inferred from absent
 remote latches. A new namespace pins its first durable authority before admitting
 best-effort data. Every best-effort certificate needs an exact-commit receipt from
-each immutable bootstrap anchor. Upgrading first latches those anchors and records
+most of its bootstrap anchors. Upgrading first latches most of those and records
 their signed permanent namespace-latch witnesses in recovery metadata. Later
 protected commits reuse the witnesses, so losing an original anchor does not
 prevent protected operation. A partitioned stale creator cannot obtain a new
@@ -274,7 +286,7 @@ fleet pipeline is not an alternative admission path for member data.
 Protection upgrades use two certificate stages over the same immutable metadata
 commitment. An `upgrade` certificate proves current encoded-piece and metadata
 placement, but is never a protected acknowledgement. Before signing a permanent
-latch witness, each bootstrap authority checks its own durable inventory: every
+latch witness, each of those bootstrap authorities checks its own durable inventory: every
 unexpired commitment must have protected placement evidence, or its exact original
 signed envelope must be embedded in a candidate with every original encoded-piece
 group protected. The client-provided listing is not authoritative. This prevents
