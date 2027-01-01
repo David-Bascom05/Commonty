@@ -48,3 +48,22 @@ What is built of "Similar photos and comparing: the spec" ([photos.md](photos.md
   group between them, the kept ones come back once a device has read both, and until then none
   of them leaves Trash for good.
 - Open: the row of faces, which needs the parts of a face.
+
+## Finding series and copies
+
+`core/photos/core/src/similar.rs`. The rules are there and tested; nothing in the app asks them yet.
+
+- A **look** is kept of each photo, made from its tile: 144 greys, 16 tints, how sharp it is.
+- **Series**: at most 10 seconds from one shot to the next and two minutes in all, one camera, and
+  alike when one is moved over the other as a hand moves. Less alike, the series is not sure.
+- **Copies**: entries over one stored original are. Others are first paired by their looks, and the
+  pairs looked at closer, in every part of eight pixels at the size of the smaller. Two that say
+  when and with what they were taken, and not at once, are never copies.
+- **Best**: what the person put on top, then a favourite, an edited one, then the better faces
+  (once something finds them) and the sharper picture.
+- What the person said, taken out, put in or on top, is kept in `facts.rs` (`Stands`).
+
+**Measured** on 17 openly licensed pictures: saved again or smaller, a part differs by at most 8.7
+of 255, mostly under 4.5; with something the size of an eye changed, by 4.7 or more. So under 4.5
+is a copy, over 9 is none, and between the two is for the person to look at. 100,000 made-up
+photos are paired in 6 to 8 seconds in a test build, and sorted into series in 1.3.

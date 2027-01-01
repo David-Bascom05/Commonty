@@ -21,5 +21,6 @@ pub mod over;
 pub mod pack;
 pub mod raw;
 pub mod recipe;
+pub mod similar;
 pub mod takeout;
 pub mod tools;

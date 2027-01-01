@@ -22,6 +22,18 @@ pub enum As {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct With { pub of: [u8; 32], pub part: As }
 
+/// What the person said of a photo's place among the shots of its moment
+/// (similar.rs); nothing where the app is to see for itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stands {
+    /// taken out: in no series
+    pub apart: bool,
+    /// put in the series this one is in
+    pub beside: Option<[u8; 32]>,
+    /// put on top of its series, and when: the last one is
+    pub top: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     /// the names of those on it
@@ -84,6 +96,16 @@ impl Item {
 
     /// The one alone, nothing copied: every view asks it of every photo
     pub fn archived(&self) -> bool { self.other.get("archived") == Some(&Value::Bool(true)) }
+
+    pub fn stands(&self) -> Stands {
+        let Some(s) = self.other.get("series") else { return Stands::default() };
+        Stands { apart: s["apart"] == true, beside: s["beside"].as_str().and_then(fingerprint::parse).filter(|i| *i != self.id), top: s["top"].as_i64() }
+    }
+
+    pub fn set_stands(&mut self, s: &Stands) {
+        if *s == Stands::default() { self.other.remove("series"); return; }
+        self.other.insert("series".into(), json!({ "apart": s.apart, "beside": s.beside.map(hex::encode), "top": s.top }));
+    }
 
     pub fn facts(&self) -> Facts {
         Facts {
