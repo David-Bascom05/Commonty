@@ -105,6 +105,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
 
   // a part of it saved
   await press("Save as");
+  await p.until(`Boolean(${button("Film without sound")})`, "its menu" + at);
   await press("Film without sound");
   await settles("window.__dev.saved === 'quiet'", "its film alone is saved");
 
