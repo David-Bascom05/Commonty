@@ -31,7 +31,7 @@ When it is done, **Last import** says what came in, which parts are missing or d
 2. Beside **Exported library**, click **Choose zips** and pick all of them, or **Choose folder** and pick the folder they are in or were unpacked to.
 3. Click **Import from Commonty**.
 
-The photos come back with their dates, places, captions, favourites, people and edits, in the same albums. Importing it again adds nothing twice, and what you changed since stays.
+The photos come back with their dates, places, captions, favourites, people and edits, in the same albums. Photos others shared with you come in as your own copies. Importing it again adds nothing twice, and what you changed since stays.
 
 The page counts as it goes and lists what could not be brought in. You can use the app while it runs.
 
