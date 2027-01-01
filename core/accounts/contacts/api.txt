@@ -1,0 +1,184 @@
+# commonty-accounts-contacts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod deal
+crate: pub mod decide
+crate: pub mod facts
+crate: pub mod keep
+crate: pub mod parts
+crate: pub mod space
+crate: pub mod split
+crate: pub type Key = [u8; 32]
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal :: pub door: Vec<u8>
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal :: pub order: Order
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal :: pub sealed: Vec<u8>
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal :: pub share: Share
+crate::deal: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Deal :: pub signature: [u8; 64]
+crate::deal: impl Deal
+crate::deal: impl Deal :: pub fn encode(&self) -> Vec<u8>
+crate::deal: impl Deal :: pub fn read(r: &mut Reader) -> Result<Deal, String>
+crate::deal: pub fn entries(owner: &Key, root: &SharedFile, read: &mut dyn FnMut(&SharedFile) -> Result<Vec<u8>, String>) -> Result<Vec<Entry>, String>
+crate::deal: pub fn open(of: &Of, given: &Given, may: &dyn Fn(&Key) -> bool) -> Result<SharedFile, String>
+crate::deal: pub struct Given<'a>
+crate::deal: pub struct Given<'a> :: pub boxes: &'a[Deal]
+crate::deal: pub struct Given<'a> :: pub seal: &'a crypto_box::SecretKey
+crate::deal: pub struct Given<'a> :: pub worker: (u64, Key)
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Answer
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Answer :: In
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Answer :: Out
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: AccountOff
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: AppOff
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: CantAnswer
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Elsewhere
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: KeptBack
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: NotOwn
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Together
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: TooLarge
+crate::decide: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Unread
+crate::decide: #[derive(Clone, Debug)] pub struct Admitted
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Switches
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Switches :: pub account: bool
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Switches :: pub apps: BTreeSet<String>
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Thing
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Thing :: pub facts: Vec<u8>
+crate::decide: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Thing :: pub files: Vec<(String, String)>
+crate::decide: impl Admitted
+crate::decide: impl Admitted :: pub fn facts(&self) -> &[u8]
+crate::decide: impl Admitted :: pub fn files(&self) -> &[(String, SharedFile)]
+crate::decide: impl Admitted :: pub fn name(&self) -> &str
+crate::decide: pub const MOST_FACTS: usize
+crate::decide: pub const MOST_FILES: usize
+crate::decide: pub const MOST_NAME: usize
+crate::decide: pub fn app_out(on: &Switches, app: &dyn App) -> Option<Why>
+crate::decide: pub fn decide(on: &Switches, owner: &Key, app: &dyn App, files: &mut dyn Files) -> Result<Decided, String>
+crate::decide: pub struct Decided
+crate::decide: pub struct Decided :: pub inside: BTreeMap<String, Admitted>
+crate::decide: pub struct Decided :: pub out: BTreeMap<String, Why>
+crate::decide: pub trait App
+crate::decide: pub trait App :: fn answers(&self) -> bool
+crate::decide: pub trait App :: fn folders(&self) -> Vec<String>
+crate::decide: pub trait App :: fn name(&self) -> &str
+crate::decide: pub trait App :: fn says(&self, thing: &str) -> Result<Answer, String>
+crate::decide: pub trait App :: fn thing(&self, thing: &str) -> Result<Thing, String>
+crate::decide: pub trait App :: fn things(&self) -> Result<Vec<String>, String>
+crate::decide: pub trait Files
+crate::decide: pub trait Files :: fn shared(&mut self, path: &str) -> Result<SharedFile, String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub at: Option<i64>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub kind: String
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub more: BTreeMap<String, String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub size: Option<u64>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub title: String
+crate::facts: impl Facts
+crate::facts: impl Facts :: pub fn encode(&self) -> Vec<u8>
+crate::facts: impl Facts :: pub fn file_name(&self) -> String
+crate::facts: impl Facts :: pub fn read(bytes: &[u8]) -> Facts
+crate::facts: pub const SCREEN: &str
+crate::facts: pub const WHOLE: &str
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took :: Newer(u64)
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took :: Yes
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Has
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Has :: pub naming: u64
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Has :: pub number: u64
+crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Has :: pub order: Option<Key>
+crate::keep: #[derive(Clone, Debug)] pub struct Standing
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub account: Key
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub fleet: Key
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub naming: u64
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub seal: Key
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub stopped: Option<u64>
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub storage: Key
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub ways: BTreeSet<Key>
+crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now
+crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now :: Done { inside: usize, boxes_left: usize }
+crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now :: Kept { inside: usize }
+crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now :: Left { inside: usize, boxes_gone: usize }
+crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now :: Waiting(String)
+crate::keep: impl Record
+crate::keep: impl Space<'_>
+crate::keep: impl Space<'_> :: pub fn keep(&self, own: &mut dyn Own) -> Result<Now, String>
+crate::keep: impl Space<'_> :: pub fn out(&self, own: &mut dyn Own) -> Result<Now, String>
+crate::keep: pub const FOLDER: &str
+crate::keep: pub fn kept_back(on: &Switches, storage: &Key, app: &dyn App, files: &mut dyn Files) -> Result<BTreeMap<String, Why>, String>
+crate::keep: pub struct Space<'a>
+crate::keep: pub struct Space<'a> :: pub app: &'a dyn App
+crate::keep: pub struct Space<'a> :: pub boxes: &'a[&'a dyn ToBox]
+crate::keep: pub struct Space<'a> :: pub device: &'a dyn Signs
+crate::keep: pub struct Space<'a> :: pub on: &'a Switches
+crate::keep: pub struct Space<'a> :: pub standing: &'a Standing
+crate::keep: pub struct Space<'a> :: pub worker: &'a dyn Worker
+crate::keep: pub trait Own: Files
+crate::keep: pub trait Own: Files :: fn get(&mut self, name: &str) -> Result<Option<Vec<u8>>, String>
+crate::keep: pub trait Own: Files :: fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::keep: pub trait Own: Files :: fn remove(&mut self, name: &str) -> Result<(), String>
+crate::keep: pub trait Signs
+crate::keep: pub trait Signs :: fn public(&self) -> Key
+crate::keep: pub trait Signs :: fn sign(&self, message: &[u8]) -> [u8; 64]
+crate::keep: pub trait ToBox
+crate::keep: pub trait ToBox :: fn deal(&self, d: &Deal, lists: &[Vec<u8>]) -> Result<(), String>
+crate::keep: pub trait ToBox :: fn has(&self, app: &str) -> Result<Option<Has>, String>
+crate::keep: pub trait ToBox :: fn key(&self) -> Key
+crate::keep: pub trait ToBox :: fn out(&self, app: &str, naming: u64, number: u64) -> Result<(), String>
+crate::keep: pub trait Worker
+crate::keep: pub trait Worker :: fn part(&self, app: &str, naming: u64, number: u64, part: Option<&Key>) -> Result<Took, String>
+crate::parts: pub fn make(contact: &Key, boxes: u16) -> Result<Made, String>
+crate::parts: pub fn open(contact: &SecretKey, sealed: &[u8], worker: &Key, boxes: u16, check: &[u8], shares: &[Share]) -> Result<Zeroizing<Key>, String>
+crate::parts: pub struct Made
+crate::parts: pub struct Made :: pub check: Vec<u8>
+crate::parts: pub struct Made :: pub key: Zeroizing<Key>
+crate::parts: pub struct Made :: pub sealed: Vec<u8>
+crate::parts: pub struct Made :: pub shares: Vec<Share>
+crate::parts: pub struct Made :: pub worker: Zeroizing<Key>
+crate::space: #[derive(Clone, Debug)] pub struct Entry
+crate::space: #[derive(Clone, Debug)] pub struct Entry :: pub facts: Vec<u8>
+crate::space: #[derive(Clone, Debug)] pub struct Entry :: pub files: Vec<(String, SharedFile)>
+crate::space: #[derive(Clone, Debug)] pub struct Entry :: pub name: String
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Of
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Of :: pub account: Key
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Of :: pub app: String
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Of :: pub fleet: Key
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Of :: pub naming: u64
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub boxes: u16
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub by: Key
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub check: Vec<u8>
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub door: Key
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub key: u64
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub lists: Vec<Key>
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub number: u64
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub of: Of
+crate::space: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub sealed: Key
+crate::space: impl Order
+crate::space: impl Order :: pub fn bytes(&self) -> Vec<u8>
+crate::space: impl Order :: pub fn read(bytes: &[u8]) -> Result<Order, String>
+crate::space: impl Order :: pub fn signed(&self, signature: &[u8; 64]) -> bool
+crate::space: pub const MOST_PAGES: usize
+crate::space: pub const PAGE: usize
+crate::space: pub fn arrange(before: &[Vec<String>], now: &BTreeMap<String, Admitted>) -> Vec<Vec<String>>
+crate::space: pub fn door(key: &Key, of: &Of, number: u64, root: &SharedFile) -> Result<Vec<u8>, String>
+crate::space: pub fn hash(bytes: &[u8]) -> Key
+crate::space: pub fn is_list(list: &[u8]) -> bool
+crate::space: pub fn list<'a>(files: impl Iterator<Item = &'a SharedFile>) -> Vec<u8>
+crate::space: pub fn list_hash(list: &[u8]) -> Key
+crate::space: pub fn lists(list: &[u8], bundle: &Key) -> bool
+crate::space: pub fn mark(t: &Admitted) -> Key
+crate::space: pub fn needs_new_key(before: &BTreeMap<String, Key>, now: &BTreeMap<String, Key>) -> bool
+crate::space: pub fn open_door(key: &Key, of: &Of, number: u64, door: &[u8]) -> Result<SharedFile, String>
+crate::space: pub fn page(things: &[&Admitted]) -> Result<Vec<u8>, String>
+crate::space: pub fn read_page(bytes: &[u8]) -> Result<Vec<Entry>, String>
+crate::space: pub fn read_root(bytes: &[u8]) -> Result<Vec<SharedFile>, String>
+crate::space: pub fn root(pages: &[SharedFile]) -> Result<Vec<u8>, String>
+crate::split: #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)] pub struct Share
+crate::split: #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)] pub struct Share :: pub at: u16
+crate::split: #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)] pub struct Share :: pub secret: Key
+crate::split: impl std::fmt::Debug for Share
+crate::split: pub const MOST_BOXES: u16
+crate::split: pub fn cut(boxes: u16) -> Result<Cut, String>
+crate::split: pub fn enough_took(boxes: u16) -> u16
+crate::split: pub fn join(boxes: u16, check: &[u8], shares: &[Share]) -> Result<Zeroizing<Key>, String>
+crate::split: pub fn majority(boxes: u16) -> u16
+crate::split: pub struct Cut
+crate::split: pub struct Cut :: pub check: Vec<u8>
+crate::split: pub struct Cut :: pub shares: Vec<Share>
+crate::split: pub struct Cut :: pub whole: Zeroizing<Key>

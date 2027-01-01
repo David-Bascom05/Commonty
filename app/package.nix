@@ -129,6 +129,7 @@ let
       "commonty-app-projects"
       "-p"
       "commonty-app-people"
+      "commonty-app-recovery"
       "-p"
       "commonty-app-ai"
       "-p"

@@ -210,7 +210,8 @@ pub enum Door {
 }
 
 impl Pair {
-    fn between(&self, item: &Item) -> bool {
+    /// whether `item` is from the one to the other of these two
+    pub fn between(&self, item: &Item) -> bool {
         item.to == self.me && item.from == self.them
     }
     // the pass for them that belongs to this ask or link
@@ -466,8 +467,8 @@ impl Record {
                 State::Friend => None,
                 _ => self.over(pair, item.id, theirs, now),
             },
-            // servers.rs takes those; they change nothing between the two
-            Say::Servers(_) | Say::Join(_) | Say::Face(_) => None,
+            // the app takes those; they change nothing between the two
+            Say::Servers(_) | Say::Join(_) | Say::Face(_) | Say::Contact(_) => None,
             Say::Withdrawn | Say::Ended if old && !same => None,
             // It is over from their side: what they sent before no longer
             // counts, whatever order it comes in. A yes here and a withdrawal

@@ -17,6 +17,8 @@ commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
 commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-accounts-core = { path = "../../accounts/core" }
+# what a recovery contact may one day open (src/contacts.rs)
+commonty-accounts-contacts = { path = "../../accounts/contacts" }
 commonty-accounts = { path = "../../accounts/client" }
 # guests' passes at the relay (src/relay_gate.rs)
 commonty-accounts-guests = { path = "../../accounts/guests" }
@@ -52,6 +54,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+# a person's and their contact's devices at the users Worker (tests/contacts.rs)
+commonty-accounts = { path = "../../accounts/client" }
 commonty-records = { path = "../../records/core" }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"

@@ -396,6 +396,27 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
                 copies
             });
+            // recovery contacts (contacts.rs): one share for the whole box,
+            // which every disk reads by, and its own count of the wait
+            if let (Some(first), Some((_, dcfg, r, _))) = (disk_servers.first().cloned(), repairers.iter().find(|r| r.0 == 0)) {
+                if let Some(log) = &r.users {
+                    match commonty_storage_net::contacts::Contacts::load(dcfg.state(), log.clone(), dcfg.time_policy(), Box::new(commonty_storage_net::closed::Roughtime)) {
+                        Ok(c) => {
+                            let c = Arc::new(c);
+                            for s in &disk_servers {
+                                let _ = s.contacts.set(c.clone());
+                            }
+                            std::thread::spawn(move || loop {
+                                if let Err(e) = c.pass(&|o| first.serves(o)) {
+                                    eprintln!("contacts: {e}");
+                                }
+                                std::thread::sleep(Duration::from_secs(300));
+                            });
+                        }
+                        Err(e) => eprintln!("contacts: nothing is kept for a contact on this box: {e}"),
+                    }
+                }
+            }
             // members' inboxes for what other people send them (people.rs), on
             // the first disk; an ask's stamp is checked with the users Worker
             // while one waits, once a minute at most

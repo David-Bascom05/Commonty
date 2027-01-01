@@ -281,6 +281,15 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<bool, String> {
                         }
                     },
                     Say::Face(_) => false,
+                    // kept before it is taken out of the inbox
+                    Say::Contact(_) if n.door == By::Pass && from_friend(sitting, &me, &item)? => {
+                        if let Err(e) = commonty_app_device::hooks::contact_letter(device, &item.from, &text) {
+                            eprintln!("people: what a friend sent waits: {e}");
+                            continue;
+                        }
+                        false
+                    }
+                    Say::Contact(_) => false,
                     _ => take(sitting, &me, &n, &item)?,
                 };
                 if shows {
@@ -308,11 +317,21 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<bool, String> {
 
 // what a friend says from somebody who is not known as one yet
 fn early(sitting: &Sitting, me: &Key, item: &Item) -> Result<bool, String> {
-    if !matches!(item.say, Say::Servers(_) | Say::Join(_) | Say::Face(_)) {
+    if !matches!(item.say, Say::Servers(_) | Say::Join(_) | Say::Face(_) | Say::Contact(_)) {
         return Ok(false);
     }
     let r = crate::reading(sitting)?;
     Ok(r.all.settings.is_some() && r.all.of(&item.from).early(r.pair(*me, item.from), item, Door::Pass, now()))
+}
+
+// whether it is a friend's, and not from before this friendship
+fn from_friend(sitting: &Sitting, me: &Key, item: &Item) -> Result<bool, String> {
+    let r = crate::reading(sitting)?;
+    if r.all.settings.is_none() {
+        return Ok(false);
+    }
+    let record = r.all.of(&item.from);
+    Ok(record.state_at(now()) == commonty_people::list::State::Friend && item.at > record.floor && r.pair(*me, item.from).between(item))
 }
 
 // one item, by the rules. Whether something changed

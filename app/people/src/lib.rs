@@ -517,6 +517,29 @@ pub(crate) fn is_ask(o: &Out) -> bool {
 
 struct People;
 
+fn friends(device: &Device) -> Result<Vec<Key>, String> {
+    let all = reading(&device.this_sitting().ok_or("locked")?)?.all;
+    Ok(all.people.iter().filter(|(_, r)| r.state_at(now()) == State::Friend).filter_map(|(k, _)| person(k).ok()).collect())
+}
+
+// put last in the line of what this device sends; the same again, while it
+// still waits there, is not sent twice
+fn write_friend(device: &Device, to: &Key, text: &str) -> Result<(), String> {
+    let (sitting, me) = (device.this_sitting().ok_or("locked")?, device.account_key()?);
+    let say = Say::Contact(*blake3::hash(text.as_bytes()).as_bytes());
+    changing(&sitting, |r| {
+        if r.mine.out.iter().any(|o| o.send.item.to == *to && o.send.item.say == say) {
+            return Ok(());
+        }
+        let record = r.all.of(to);
+        let send = record.tell(r.pair(me, *to), say, now().max(record.floor + 1)).ok_or("That person is no friend yet.")?;
+        r.mine.out.push(Out { send, link: None, stamp: None, text: Some(text.into()), sealed: None, unknown_since: None });
+        Ok(())
+    })?;
+    device.people_post();
+    Ok(())
+}
+
 impl Service for People {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
@@ -529,6 +552,12 @@ impl Service for People {
     // this one's, so only a look at the inbox finds it
     fn records_changed(&self, device: &Device) {
         self.after_sync(device);
+    }
+    fn friends(&self, device: &Device) -> Option<Result<Vec<Key>, String>> {
+        Some(friends(device))
+    }
+    fn write_friend(&self, device: &Device, to: &Key, text: &str) -> Option<Result<(), String>> {
+        Some(write_friend(device, to, text))
     }
 }
 

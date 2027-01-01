@@ -129,7 +129,7 @@ pub fn check_stripe(s: &Stripe) -> Result<(), Error> {
 
 // a chunk whose sizes can be believed: no larger than any chunk is made,
 // sealed no larger than that chunk can seal to, and inside its bundle
-fn check_chunk(c: &SharedChunk) -> Result<(), Error> {
+pub fn check_chunk(c: &SharedChunk) -> Result<(), Error> {
     check_stripe(&c.stripe)?;
     let bad = Err(Error::Tampered("a shared chunk that cannot be"));
     if c.len > MAX_CHUNK as u64 {

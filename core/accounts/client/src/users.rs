@@ -141,7 +141,7 @@ pub struct Users {
 // a 200 that is not JSON
 const GARBLED: &str = "the users service answered something else";
 
-fn answer(r: crate::transport::Answer) -> Result<Value, String> {
+pub(crate) fn answer(r: crate::transport::Answer) -> Result<Value, String> {
     let text = String::from_utf8_lossy(&r.body).into_owned();
     if r.status != 200 {
         let why = serde_json::from_str::<Value>(&text)
@@ -219,7 +219,7 @@ impl Users {
     }
 
     // one request, waited for no longer than this thread's budget allows
-    fn send(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+    pub(crate) fn send(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
         if !crate::budget::bounded() {
             return self.t.call(method, path, body);
         }

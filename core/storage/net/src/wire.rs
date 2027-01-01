@@ -77,6 +77,10 @@ pub enum Op {
     // the key stamps are made under this month. Never through the Cloudflare
     // relay: whose inbox was written to is not Cloudflare's to see
     People = 30,
+    // a recovery contact's space (contacts.rs): `a` what is asked. Never
+    // through the Cloudflare relay: who someone's contact is, is not
+    // Cloudflare's to see
+    Contact = 31,
 }
 
 impl Op {
@@ -112,6 +116,7 @@ impl Op {
             28 => Op::Home,
             29 => Op::Place,
             30 => Op::People,
+            31 => Op::Contact,
             _ => return None,
         })
     }

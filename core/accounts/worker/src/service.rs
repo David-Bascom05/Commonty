@@ -75,6 +75,8 @@ pub struct State {
     pub policies: Vec<policy::Policy>,
     // accounts closed by their owners (closing.rs)
     pub closing: Vec<crate::closing::Closing>,
+    // recovery contacts (recovery_contacts.rs)
+    pub contacts: Vec<crate::recovery_contacts::Contact>,
     // First ban's accepted global log position, used to prove that repair
     // content was admitted before export-only status began.
     pub policy_positions: BTreeMap<Key, u64>,
@@ -91,6 +93,7 @@ impl State {
         State {
             policies: Vec::new(),
             closing: Vec::new(),
+            contacts: Vec::new(),
             policy_positions: BTreeMap::new(),
             names: new_names(owner),
             signin: new_sign_in(),
@@ -177,6 +180,7 @@ impl State {
                 policy::apply(&mut self.policies, e, admin).map_err(|r| Failure::Access(format!("policy: {r:?}")))
             }
             Act::Closing(e) => self.apply_closing(e, by, u64::MAX),
+            Act::Contact(e) => self.apply_contact(e, by),
             Act::Declare(d) => self.declare(d),
             Act::Names(e) => {
                 if !matches!(e.action, Action::Heartbeat) && !self.access(&e.signer, Purpose::ContentWrite, e.at) && log::is_member(&self.names, &e.signer) {
@@ -195,7 +199,7 @@ impl State {
                 Ok(())
             }
             Act::SignIn(st) => {
-                signin::apply(&mut self.signin, &self.names, st).map_err(Failure::SignIn)
+                self.signed_in(st, |signin, names| signin::apply(signin, names, st))
             }
         }
     }
@@ -254,12 +258,112 @@ impl State {
         let next = crate::closing::advance(crate::closing::current(&self.closing, &e.account), e, &root, index)
             .map_err(|r| Failure::Access(format!("closing: {r:?}")))?;
         crate::closing::set(&mut self.closing, next);
+        // a close is the person's own act: no contact goes on asking past it
+        if e.change == Change::Close {
+            self.stop_contact(&e.account, e.at);
+        }
         if e.change == Change::Expire {
             if !removed {
                 self.names.removed.push(e.account);
             }
             signin::drop_ways(&mut self.signin, &e.account);
+            self.contacts.retain(|c| c.account != e.account);
         }
+        Ok(())
+    }
+
+    // A sign-in step, and what it means for a recovery contact: a new
+    // recovery key stops an ask, and a device that is gone, or asked to go,
+    // takes a naming of this week with it: the recovery key's removal takes
+    // a week itself, in which the naming would come to count
+    fn signed_in(&mut self, st: &signin::Step, apply: impl FnOnce(&mut SignIn, &Names) -> Result<(), SignInRefused>) -> Result<(), Failure> {
+        let root = |s: &SignIn| signin::find(s, &st.account).map(|i| s.accounts[i].root);
+        let before = root(&self.signin);
+        apply(&mut self.signin, &self.names).map_err(Failure::SignIn)?;
+        if before.is_some() && root(&self.signin) != before {
+            self.stop_contact(&st.account, st.at);
+        }
+        let c = crate::recovery_contacts::current(&self.contacts, &st.account);
+        if let Some(d) = c.named {
+            let stays = signin::find(&self.signin, &st.account).is_some_and(|i| {
+                let w = &self.signin.accounts[i];
+                signin::speaks(w, &d.by) && signin::pending_of(&w.pending, &d.by).is_none()
+            });
+            if !stays {
+                let next = crate::recovery_contacts::way_gone(c, &d.by, st.at);
+                crate::recovery_contacts::set(&mut self.contacts, next);
+            }
+        }
+        Ok(())
+    }
+
+    fn stop_contact(&mut self, account: &Key, at: u64) {
+        let c = crate::recovery_contacts::current(&self.contacts, account);
+        if c.named.is_some() {
+            crate::recovery_contacts::set(&mut self.contacts, crate::recovery_contacts::stop(c, at));
+        }
+    }
+
+    // An account's recovery contact, as the log has it
+    pub fn contact(&self, account: &Key) -> crate::recovery_contacts::Contact {
+        crate::recovery_contacts::current(&self.contacts, account)
+    }
+
+    // Whether `proof` shows, for `message`, a device of the very account the
+    // naming `d` of `account` means, and that account is a member's that may
+    // act: not removed, banned or closed, and no device of it being removed.
+    // Asked by the Worker at each step and part, and by each box at each
+    // share and read: who left gets nothing. The contact's account
+    pub fn is_contact(&self, account: &Key, d: &crate::recovery_contacts::Named, proof: &crate::recovery_contacts::Proof, message: &[u8], now: u64) -> Result<Key, Failure> {
+        let not = |why: &str| Err(Failure::Access(format!("contact: {why}")));
+        if proof.account == *account || crate::recovery_contacts::who(&self.fleet, account, &proof.account, &proof.salt) != d.who {
+            return not("NotContact");
+        }
+        if !self.access(&proof.account, Purpose::ContentWrite, now) {
+            return not("NotMember");
+        }
+        let Some(i) = signin::find(&self.signin, &proof.account) else { return not("NotMember") };
+        if !signin::speaks(&self.signin.accounts[i], &proof.by) {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        signin::may_in(&self.signin, &proof.account, &[], &proof.by, signin::Power::Grant).map_err(Failure::SignIn)?;
+        if !crate::wire::ed_ok(&proof.by, &crate::recovery_contacts::proof_bytes(&self.fleet, account, &proof.account, message), &proof.signature) {
+            return Err(Failure::BadSignature);
+        }
+        Ok(proof.account)
+    }
+
+    // A step of a recovery contact (recovery_contacts.rs): the person's by a
+    // way of theirs or the recovery key, naming and opening only by one
+    // that may grant; the contact's by the contact's key. Nothing for an
+    // account that is removed, banned or closed, but for what stops a contact
+    fn apply_contact(&mut self, e: &crate::recovery_contacts::Entry, by: &Key) -> Result<(), Failure> {
+        use crate::recovery_contacts::Change;
+        if e.by != *by {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        if !log::is_member(&self.names, &e.account) {
+            return Err(Failure::Refused(Refused::NoAccount));
+        }
+        let i = signin::find(&self.signin, &e.account).ok_or(Failure::SignIn(SignInRefused::NotRegistered))?;
+        if !e.change.stops() && !self.access(&e.account, Purpose::ContentWrite, e.at) {
+            return Err(Failure::Access("contact: the account is banned or closed".into()));
+        }
+        if !e.change.by_contact() {
+            if !signin::speaks(&self.signin.accounts[i], by) {
+                return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+            }
+            signin::may_in(&self.signin, &e.account, &[], by, contact_power(&e.change)).map_err(Failure::SignIn)?;
+        }
+        // a contact's key is no key anything else uses
+        if let Change::Name { key, .. } | Change::Accept { key, .. } = e.change {
+            let others = self.contacts.iter().filter_map(|c| c.named).any(|d| d.key == key || d.contact() == Some(key));
+            if others || key == self.fleet || signin::taken(&self.signin, &key) || signin::named(&self.names, &key) {
+                return Err(Failure::Refused(log::Refused::KeyInUse));
+            }
+        }
+        let next = crate::recovery_contacts::advance(self.contact(&e.account), e).map_err(|r| Failure::Access(format!("contact: {r:?}")))?;
+        crate::recovery_contacts::set(&mut self.contacts, next);
         Ok(())
     }
 
@@ -276,8 +380,9 @@ impl State {
                 Ok(())
             }
             Act::Closing(e) => self.apply_closing(e, by, index),
+            Act::Contact(_) => self.apply(act, by),
             Act::SignIn(st) => {
-                signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
+                self.signed_in(st, |signin, names| signin::apply_at(signin, names, st, index))
             }
             Act::Declare(_) => self.apply(act, by),
             Act::Names(e) => {
@@ -300,6 +405,17 @@ impl State {
     // the member holding a name: none once removed (logins, mail, lookups)
     pub fn member_named(&self, name: &str) -> Option<Key> {
         self.account_named(name).filter(|k| log::is_member(&self.names, k))
+    }
+}
+
+// What a step of a recovery contact asks of the way that signs it: naming and
+// opening what any grant does; stopping one, what every way of the account
+// may always do. The contact's own steps are no way's.
+pub fn contact_power(c: &crate::recovery_contacts::Change) -> signin::Power {
+    use crate::recovery_contacts::Change;
+    match c {
+        Change::Name { .. } | Change::Open => signin::Power::Grant,
+        _ => signin::Power::Contest,
     }
 }
 
@@ -608,6 +724,10 @@ struct Batch {
     password: Option<String>,
     #[serde(default)]
     password_cid: Option<String>,
+    // who the recovery contact is whose step the batch holds: shown to the
+    // Worker and kept in no record
+    #[serde(default)]
+    contact: Option<crate::recovery_contacts::Proof>,
 }
 
 pub struct Service {
@@ -658,6 +778,8 @@ pub struct Service {
     // and the rotation an ask completes): only once the app and the boxes
     // that read the log know those steps (ROOT_ASK = "open" in wrangler.toml)
     root_ask: bool,
+    contacts_open: bool,
+    contact_parts: crate::contact_parts::Parts,
     // removals put on hold from email (held.rs), by when they were held
     pub(crate) held: BTreeMap<u64, crate::held::Held>,
     pub(crate) next_held: u64,
@@ -744,6 +866,8 @@ impl Service {
             mail: None,
             tmdb: None,
             root_ask: false,
+            contacts_open: false,
+            contact_parts: Default::default(),
             held: BTreeMap::new(),
             next_held: 0,
             prev_emails: BTreeMap::new(),
@@ -782,6 +906,35 @@ impl Service {
         self.head
     }
 
+    // Every address of an account's that hears of what ends or opens it: the
+    // current one, those left this week, the sign-up one
+    fn told_at(&self, on_file: &BTreeMap<Key, String>, account: &Key, at: u64) -> Vec<String> {
+        let mut tos: Vec<String> = Vec::new();
+        let left = self.prev_emails.get(account).into_iter().flatten().filter(|p| at < p.until).map(|p| &p.address);
+        for to in on_file.get(account).into_iter().chain(left).chain(self.signup_email.get(account)) {
+            if !tos.iter().any(|x| same_address(x, to)) {
+                tos.push(to.clone());
+            }
+        }
+        tos
+    }
+
+    // Until when the notice `e` of a recovery contact stands: a naming's week,
+    // an ask's wait, an opening. None: what it tells of is over
+    pub(crate) fn contact_notice(&self, e: &Event) -> Option<u64> {
+        use crate::recovery_contacts::Phase;
+        let mut account = [0u8; 32];
+        hex::decode_to_slice(e.account.as_deref()?, &mut account).ok()?;
+        let d = self.state.contact(&account).named?;
+        let told = self.records.get(e.index as usize)?.at;
+        match (e.event.as_str(), d.phase) {
+            ("contact-named", _) => (d.since == told).then(|| d.counts_from()),
+            ("contact-asked", Phase::Asked { since, .. }) => (since == told).then(|| since.saturating_add(d.wait())),
+            ("contact-open", Phase::Opened { since, .. }) => (since == told).then_some(since),
+            _ => None,
+        }
+    }
+
     // "Is this you?" notices of asks no longer waiting are not sent
     fn drop_stale_notices(&mut self, w: &mut Writes) {
         let stale: Vec<u64> = self
@@ -798,6 +951,7 @@ impl Service {
                     .is_some_and(|p| p.by == by && p.since == r.since)
             })
             .map(|e| e.n)
+            .chain(self.outbox.values().filter(|e| e.event.starts_with("contact-") && self.contact_notice(e).is_none()).map(|e| e.n))
             .collect();
         for n in stale {
             self.outbox.remove(&n);
@@ -983,6 +1137,9 @@ impl Service {
                 continue;
             }
             if s.mls.restore_one(&k, &v)? {
+                continue;
+            }
+            if s.contact_parts.restore_one(&k, &v).ok_or(Failure::Corrupt(u64::MAX))? {
                 continue;
             }
             if k.starts_with(crate::orgs::STORED)
@@ -1191,6 +1348,11 @@ impl Service {
                     return Err(Failure::Access("NotOpen".into()));
                 }
             }
+            // readers that do not know a recovery contact refuse the log with
+            // one. Closed again later, it still takes what stops a contact
+            if matches!(&p.act, Act::Contact(e) if !e.change.stops()) && !self.contacts_open {
+                return Err(Failure::Access("NotOpen".into()));
+            }
             // an expiry is the Worker's own (expire_due), never sent
             if matches!(&p.act, Act::Closing(e) if e.change == crate::closing::Change::Expire) {
                 return Err(Failure::Malformed(Malformed::Action));
@@ -1211,6 +1373,7 @@ impl Service {
             let account = match &p.act {
                 Act::Policy(e) => e.signer,
                 Act::Closing(e) => e.account,
+                Act::Contact(e) => e.account,
                 Act::Names(e) => e.signer,
                 Act::SignIn(st) => st.account,
                 Act::Declare(d) => d.signer,
@@ -1218,6 +1381,7 @@ impl Service {
             let power = match &p.act {
                 Act::Policy(_) => Some(signin::Power::Grant),
                 Act::Closing(_) => Some(signin::Power::Grant),
+                Act::Contact(e) => (!e.change.by_contact()).then(|| contact_power(&e.change)),
                 Act::Names(e) => Some(signin::entry_power(&e.action)),
                 Act::SignIn(st) => Some(signin::step_power(&state.signin, st)),
                 Act::Declare(_) => None,
@@ -1263,6 +1427,16 @@ impl Service {
                 }
             }
             state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
+            // a contact's step only from a device of the account the naming
+            // means, and only while that account is a member's
+            if let Act::Contact(e) = &p.act {
+                if e.change.by_contact() {
+                    let proof = b.contact.as_ref().ok_or_else(|| Failure::Access("contact: NoProof".into()))?;
+                    let d = state.contact(&e.account).named.ok_or_else(|| Failure::Access("contact: NotNamed".into()))?;
+                    let who = state.is_contact(&e.account, &d, proof, &signed_bytes(&self.owner, &p.act, &p.by), at)?;
+                    self.permits(&state, &who, &proof.by, signin::Power::Grant)?;
+                }
+            }
             // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;
@@ -1404,25 +1578,39 @@ impl Service {
                 Act::Closing(e) => {
                     if e.change == crate::closing::Change::Close {
                         let name = state.username(&e.account);
-                        let mut tos: Vec<String> = on_file.get(&e.account).cloned().into_iter().collect();
-                        for pv in self.prev_emails.get(&e.account).map(|v| v.as_slice()).unwrap_or(&[]) {
-                            if at < pv.until {
-                                tos.push(pv.address.clone());
-                            }
-                        }
-                        tos.extend(self.signup_email.get(&e.account).cloned());
-                        let mut seen: Vec<String> = Vec::new();
-                        for to in tos {
-                            if seen.iter().any(|x| same_address(x, &to)) {
-                                continue;
-                            }
-                            seen.push(to.clone());
+                        for to in self.told_at(&on_file, &e.account, at) {
                             evs.push(ev(r.index, "account-closed", to, name.clone(), e.account));
                         }
                         if let Some(to) = on_file.get(&e.account).or_else(|| self.signup_email.get(&e.account)) {
                             let mut remind = ev(r.index, "account-closing", to.clone(), name.clone(), e.account);
                             remind.next_at = at.saturating_add(crate::closing::CLOSE_SECONDS).saturating_sub(crate::closing::REMIND_BEFORE);
                             evs.push(remind);
+                        }
+                    }
+                }
+                // a naming, an ask and an opening are told to every address
+                // that hears of a closing; an ask again half way and three
+                // days before its wait is over (mailside.rs says until when)
+                Act::Contact(e) => {
+                    use crate::recovery_contacts::{Change, DAY};
+                    let event = match e.change {
+                        Change::Name { .. } => "contact-named",
+                        Change::Ask => "contact-asked",
+                        Change::Open | Change::Take => "contact-open",
+                        _ => continue,
+                    };
+                    let name = state.username(&e.account);
+                    let mut times = vec![at];
+                    if let (Change::Ask, Some(d)) = (e.change, state.contact(&e.account).named) {
+                        times.extend([at.saturating_add(d.wait() / 2), at.saturating_add(d.wait()).saturating_sub(3 * DAY)]);
+                    }
+                    for to in self.told_at(&on_file, &e.account, at) {
+                        for t in &times {
+                            let mut v = ev(r.index, event, to.clone(), name.clone(), e.account);
+                            // who it is, where they have shown it: never at the naming
+                            v.by = b.contact.as_ref().filter(|_| e.change.by_contact()).and_then(|p| state.username(&p.account));
+                            v.next_at = *t;
+                            evs.push(v);
                         }
                     }
                 }
@@ -1717,6 +1905,7 @@ impl Service {
         if acts.iter().any(|a| match a {
             Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..) | Action::Close),
             Act::SignIn(_) | Act::Policy(_) | Act::Closing(_) | Act::Declare(_) => true,
+            Act::Contact(_) => false,
         }) {
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
@@ -1737,6 +1926,7 @@ impl Service {
         }
         self.held_prune(now, &mut w);
         self.drop_stale_notices(&mut w);
+        self.contact_parts.prune(&self.state, &mut w);
         Ok(Reply {
             status: 200,
             body: json!({ "entries": made }).to_string(),
@@ -2034,6 +2224,7 @@ impl Service {
             self.head = head;
             self.records.push(r);
             self.forget_account(&account, &ways, username, index, at, &mut w);
+            self.contact_parts.prune(&self.state, &mut w);
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
         }
@@ -2391,6 +2582,10 @@ impl Service {
         Ok(reply)
     }
 
+    pub fn set_contacts(&mut self, open: bool) {
+        self.contacts_open = open;
+    }
+
     pub fn set_root_ask(&mut self, open: bool) {
         self.root_ask = open;
     }
@@ -2506,6 +2701,8 @@ impl Service {
                 "count": self.len(),
                 // how many kinds of shared things this service takes
                 "kinds": commonty_accounts_core::access::SERVICES,
+                // whether it takes the steps of a recovery contact
+                "contacts": self.contacts_open,
                 "head": hex::encode(self.head),
             })),
             "log" if method == "GET" => {
@@ -2538,6 +2735,8 @@ impl Service {
             "email" if post => got(self.email(body, now)),
             "invites" if post => got(self.invites(body, now)),
             "tmdb" if post => got(self.tmdb(body, now)),
+            "contacts/part" if post => got(self.contact_parts.put(&self.state, body, now)),
+            "contacts/part/take" if post => got(self.contact_parts.take(&self.state, body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),

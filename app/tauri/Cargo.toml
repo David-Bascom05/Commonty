@@ -49,6 +49,7 @@ commonty-pdf = { path = "../../core/pdf" }
 commonty-words = { path = "../../core/words" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-people = { path = "../people" }
+commonty-app-recovery = { path = "../recovery" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }

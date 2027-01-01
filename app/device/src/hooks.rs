@@ -118,6 +118,31 @@ pub trait Service: Sync + Send {
     /// A sync pass ended, or the member's own space changed (a feed signal):
     /// what the service holds open reads its records again (Passwords)
     fn records_changed(&self, _device: &Device) {}
+    /// What this app answers of its things for a recovery contact
+    /// (docs/design/recovery-contacts.md): for each whether it is kept back.
+    /// None: it can't say, so none of it can go in and its switch can't be
+    /// turned on. Cheap: the page asks it too. What it has is looked at
+    /// when `things` is first asked, with no client held, and is the same for
+    /// every question after it
+    fn contact_app(&self, _device: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
+        None
+    }
+    /// What `app` keeps back, or has, changed: whoever keeps the contact's
+    /// space looks again
+    fn contact_things_changed(&self, _device: &Device, _app: &str) {}
+    /// This person's friends, from the app that has them
+    fn friends(&self, _device: &Device) -> Option<Result<Vec<[u8; 32]>, String>> {
+        None
+    }
+    /// Words between the two apps of friends, sealed to the friend `to`
+    fn write_friend(&self, _device: &Device, _to: &[u8; 32], _text: &str) -> Option<Result<(), String>> {
+        None
+    }
+    /// Such words of a friend's, for the app that knows them: kept when this
+    /// returns well, else they come again
+    fn contact_letter(&self, _device: &Device, _from: &[u8; 32], _text: &[u8]) -> Option<Result<(), String>> {
+        None
+    }
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
     /// The account's boxes as this device has them, after a sync and after
@@ -456,6 +481,32 @@ pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), S
 
 pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String> {
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("no app {name}")), |(_, s)| s.kept_files(device, id))
+}
+
+/// What `app` answers of its things for a recovery contact; none: it can't
+pub fn contact_app(device: &Device, app: &str) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
+    services().into_iter().find(|(n, _)| *n == app)?.1.contact_app(device)
+}
+
+/// Said by an app once a thing of it is hidden or kept back, or no longer
+pub fn contact_things_changed(device: &Device, app: &str) {
+    services().into_iter().for_each(|(_, s)| s.contact_things_changed(device, app));
+}
+
+/// Who this person's friends are
+pub fn friends(device: &Device) -> Result<Vec<[u8; 32]>, String> {
+    services().into_iter().find_map(|(_, s)| s.friends(device)).unwrap_or_else(|| Err("no app here knows your friends".into()))
+}
+
+/// `text` sent to the friend `to`, sealed to them, behind the caller
+pub fn write_friend(device: &Device, to: &[u8; 32], text: &str) -> Result<(), String> {
+    services().into_iter().find_map(|(_, s)| s.write_friend(device, to, text)).unwrap_or_else(|| Err("no app here knows your friends".into()))
+}
+
+/// A friend's words given to whom they are for; nobody here: an error, so
+/// they wait
+pub fn contact_letter(device: &Device, from: &[u8; 32], text: &[u8]) -> Result<(), String> {
+    services().into_iter().find_map(|(_, s)| s.contact_letter(device, from, text)).unwrap_or_else(|| Err("no app here takes it".into()))
 }
 
 /// The texts of `service`'s things, on the thread that asks, which is behind

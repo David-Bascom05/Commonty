@@ -14,6 +14,7 @@ commonty-app-authn = { path = "../authn" }
 commonty-agent = { path = "../agent" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-contacts = { path = "../../core/accounts/contacts" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
 # the S3 address on this computer (buckets.rs)
 commonty-buckets = { path = "../../core/buckets" }
