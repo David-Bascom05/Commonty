@@ -311,6 +311,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPicture { origin: String, id: String, wide: u32, high: u32, dots: String, keep: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsUsed { password: String, copy: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumKeepBack { album: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbums
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosExport { album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, all: bool}
