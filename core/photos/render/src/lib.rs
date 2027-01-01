@@ -24,6 +24,7 @@ mod text;
 pub mod warp;
 pub use deep::Deep;
 pub use edit::{drawn, edited, edited_of, source};
+pub use filters::looks_sheet;
 pub use image::RgbImage;
 pub use looked::Looked;
 pub use stages::Photo;
