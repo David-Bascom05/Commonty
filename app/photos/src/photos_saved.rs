@@ -31,6 +31,12 @@ pub(crate) fn copy(device: &Device, of: &[u8; 32], recipe: &Recipe, albums: &[St
     Ok(said)
 }
 
+/// After photos were deleted for good, by another device too
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    if a.now == crate::photos_after::Now::Gone { alone(a.device); }
+    Ok(())
+}
+
 /// Copies whose original is gone for good become files of their own, behind
 /// the window: after Trash was emptied.
 pub(crate) fn alone(device: &Device) {
