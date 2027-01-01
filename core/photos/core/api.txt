@@ -1,5 +1,7 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod exif
+crate: pub mod frame
+crate: pub mod guides
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -34,6 +36,57 @@ crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub crop: Option<Rect>
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub flip: bool
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub perspective: Perspective
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub straighten: f64
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub turns: u8
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub horizontal: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub lens: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub skew: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub vertical: f64
+crate::frame: #[derive(Clone, Debug)] pub struct Frame
+crate::frame: impl Default for Perspective
+crate::frame: impl Frame
+crate::frame: impl Frame :: pub fn from_source(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn matrix(&self) -> [[f64; 3]; 3]
+crate::frame: impl Frame :: pub fn new(w: f64, h: f64, g: &Geometry) -> Frame
+crate::frame: impl Frame :: pub fn scale(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn stretch(&self) -> f64
+crate::frame: impl Frame :: pub fn to_source(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn turned(&self) -> (f64, f64)
+crate::frame: impl Perspective
+crate::frame: impl Perspective :: pub fn check(&self) -> Result<(), String>
+crate::frame: impl Perspective :: pub fn is_none(&self) -> bool
+crate::frame: impl Perspective :: pub fn mirrored(self) -> Self
+crate::frame: impl Perspective :: pub fn turned(self) -> Self
+crate::frame: pub const LENS: f64
+crate::frame: pub const LENSES: (f64, f64)
+crate::frame: pub const MOST_SKEW: f64
+crate::frame: pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometry) -> Vec<Mark>
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub perspective: Perspective
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub straighten: f64
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Apart
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Count
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Place
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Short
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stretch
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Level
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Upright
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub from: (f64, f64)
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub kind: Kind
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub to: (f64, f64)
+crate::guides: impl std::fmt::Display for Refused
+crate::guides: pub const MOST: usize
+crate::guides: pub const MOST_STRETCH: f64
+crate::guides: pub fn follow(guides: &[Guide], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Result<Found, Refused>
+crate::guides: pub fn kind(from: (f64, f64), to: (f64, f64), (w, h): (f64, f64), turns: u8) -> Kind
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
