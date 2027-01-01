@@ -281,7 +281,7 @@ mod tests {
             let to = |s: &str, i: usize| (0..=i.min(s.len())).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0);
             s.insert_str(to(&s, at), &with);
             if let Ok(p) = preset(s.as_bytes()) { crate::looks::check(&p.look.tool()).unwrap(); }
-            if let Ok(p) = preset(s[..to(&s, cut)].as_bytes()) { crate::looks::check(&p.look.tool()).unwrap(); }
+            if let Ok(p) = preset(&s.as_bytes()[..to(&s, cut)]) { crate::looks::check(&p.look.tool()).unwrap(); }
         }
     }
 }

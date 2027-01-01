@@ -41,8 +41,9 @@ pub struct See<'a> {
     /// one of the picture's pixels in the original's: a width said in those
     /// (sharpening, grain) is divided by it
     pub scale: f32,
-    /// the whole photo as taken, `MEASURED` on its longer side: what is
-    /// measured of the photo is measured on this, whatever size is drawn
+    /// the whole photo as it comes to this stage, `MEASURED` on its longer
+    /// side: what is measured of the photo is measured on this, whatever size
+    /// is drawn
     pub small: &'a Picture,
 }
 pub const MEASURED: u32 = 512;
@@ -50,6 +51,22 @@ pub const MEASURED: u32 = 512;
 impl See<'_> {
     /// How far a tool's slider is, 0 where it is not set.
     pub fn amount(&self, tool: &str) -> f32 { self.recipe.tool(tool).map_or(0.0, |t| t.amount()) }
+}
+
+// one after another, what is measured on as well: a stage sees what those
+// before it made
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture) -> Result<(), String> {
+    let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
+    let mut small = std::borrow::Cow::Borrowed(small);
+    for (i, s) in stages.iter().enumerate() {
+        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small })?;
+        if i + 1 < stages.len() {
+            let mut next = small.as_ref().clone();
+            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small })?;
+            small = std::borrow::Cow::Owned(next);
+        }
+    }
+    Ok(())
 }
 
 /// Whether anything of an edit is drawn by a stage.
@@ -78,9 +95,7 @@ impl Photo {
     /// Through every stage, and not yet cut to what a screen shows.
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {
         let mut p = self.taken.clone();
-        let scale = self.whole.0.max(self.whole.1) as f32 / p.width.max(p.height).max(1) as f32;
-        let see = See { recipe, whole: self.whole, scale, small: &self.small };
-        for s in STAGES.iter().filter(|s| runs(s, recipe)) { (s.draw)(&mut p, &see)?; }
+        through(&STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &self.small)?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
@@ -102,9 +117,8 @@ fn look(p: &mut Picture, see: &See) -> Result<(), String> {
     let mut own = Recipe { tools: Look::of(t)?.at_strength(), markup: Vec::new(), ..see.recipe.clone() };
     // where the photo's places go stays the edit's: a vignette in it asks
     for n in PLACED { own.set(n, see.recipe.tool(n).cloned()); }
-    let see = See { recipe: &own, ..*see };
-    for s in STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)) { (s.draw)(p, &see)?; }
-    Ok(())
+    let stages: Vec<_> = STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)).collect();
+    through(&stages, p, &own, see.whole, see.small)
 }
 
 // Adjust's, in one pass (adjust/mod.rs)
@@ -164,6 +178,17 @@ mod tests {
         a.set("vignette", Some(Tool::new(1, json!({ "amount": -60 }))));
         b.set("look", Some(look(100.0, [("vignette".to_string(), Tool::new(1, json!({ "amount": -60 })))].into())));
         assert_eq!(photo.light(&a).unwrap().px, photo.light(&b).unwrap().px);
+    }
+
+    #[test]
+    fn a_stage_measures_what_the_one_before_it_made() {
+        // the second sets every pixel to the brightest of what it may measure
+        let twice = Stage { tools: &[], draw: |p, _| { p.each(|c| c.map(|v| v * 2.0)); Ok(()) } };
+        let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
+        let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
+        let small = p.clone();
+        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small).unwrap();
+        assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
     }
 
     // nothing is cut off between two stages: what one makes too bright the
