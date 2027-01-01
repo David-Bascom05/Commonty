@@ -115,12 +115,13 @@ fn chosen<'a>(lib: &'a Photos, ask: &Ask) -> Result<Vec<&'a Item>, String> {
 }
 fn year(taken: i64, offset: i16) -> i64 { index::civil(taken.saturating_add(i64::from(offset) * 60).div_euclid(86_400)).0 }
 
-/// What an export would hold: how many photos, and their size.
+/// What an export would hold: how many photos, and their size. Of the hidden
+/// ones nothing is said, not how many there are: that is behind the PIN.
 pub fn look(device: &Device, ask: &Ask) -> Result<Value, String> {
     device.photos_unlocked()?;
     let p = library_of(device)?;
     let lib = p.read();
-    let all = chosen(&lib, ask)?;
+    let all = chosen(&lib, &Ask { hidden: false, ..ask.clone() })?;
     let years: BTreeSet<i64> = lib.timeline().iter().map(|i| year(i.taken, i.offset_minutes)).collect();
     Ok(json!({ "photos": all.len(), "bytes": all.iter().map(|i| i.bytes).sum::<u64>(), "people": lib.timeline().iter().any(|i| i.people().next().is_some()), "years": years.into_iter().rev().collect::<Vec<_>>(),
         "albums": lib.albums_shown(false).into_iter().map(|(id, name, _)| json!({ "id": id, "name": name })).collect::<Vec<_>>() }))

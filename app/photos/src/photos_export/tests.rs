@@ -153,6 +153,8 @@ fn photos_an_export_holds_no_trash_and_no_hidden_ones_unasked() {
     change(&d, 2, |l| l.hide(&[2; 32], true));
     // a moving half is where its photo is
     change(&d, 9, |l| l.set_facts(&[9; 32], &Facts { with: Some(With { of: [2; 32], part: As::Motion }), ..Facts::default() }));
+    // nor is it said how many are hidden
+    assert_eq!(look(&d, &Ask { hidden: true, ..ask(to.path()) }).unwrap()["photos"], 2);
     begin(&d, ask(to.path()), &None).unwrap();
     // and one put in Trash since it began is left out
     change(&d, 4, |l| l.trash(&[4; 32], T));
