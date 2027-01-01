@@ -1,5 +1,5 @@
 # commonty-app-photos: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[cfg(any(target_os = "ios", test))] pub mod photos_iphone
+crate: #[cfg(any(target_os = "ios", all(test, unix)))] pub mod photos_iphone
 crate: impl Service for Map
 crate: impl Service for Photos
 crate: pub fn register()
