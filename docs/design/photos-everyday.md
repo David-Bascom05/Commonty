@@ -50,6 +50,10 @@ with 20,000 made-up photos.
 - Threats, each with a test: a hidden photo named among others while Hidden is
   locked (refused whole, and nothing changed); a list made long to hold the
   library (1,000); a program restoring or hiding what it may not see.
+- What another part of Photos can do with selected photos it adds itself, from
+  its own file, with `addAct` in `acts.js`: a title, an icon, the views it is
+  for, the fewest and the most photos, and what it does. It is under More; one
+  that asks for it has a button of its own on a computer.
 - Built, but for a day's ring (it comes with the days) and Share.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
