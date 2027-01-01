@@ -13,9 +13,10 @@ import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, lookUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
-import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
+import { left, toSource, css, carried, keptMarks, placeIn, turnedPerspective, mirroredPerspective, seenEdit } from "./frame.js";
 import { whole, turnedCrop, mirrored, kept } from "./crop.js";
 import { cropper } from "./cropper.js";
+import { corrector } from "./perspective.js";
 import { filters, lookOf } from "./filters.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
@@ -130,6 +131,11 @@ export const photoEdit = {
         held = box;
         draw();
       },
+      // another edit in hand, its marks moved with the photo from `from`'s
+      moved(to, from) { recipe = { ...to, markup: carried(from.markup, src, from, to) }; paint(); },
+      // the device's answer: this edit, a step of its own
+      take(r) { recipe = { ...plain(), ...r }; paint(); controls(); ed.done(); },
+      tools: () => controls(),
       // and the frame brought to fill the room, smoothly
       settle() {
         const a = ed.hold(), l = left(src, recipe);
@@ -147,6 +153,7 @@ export const photoEdit = {
         going = requestAnimationFrame(step);
       },
     });
+    const persp = corrector(ed, invoke); // first: it hears the hand before the crop's frame does
     const cut = cropper(ed);
     frame.append(cut.cut);
     const marks = markup(ed);
@@ -154,7 +161,7 @@ export const photoEdit = {
     const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
     let taken = null;
-    const drawn = looked((tools, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: { tools }, ...laid } }).then((l) => lookUrl(p.id, l.n)),
+    const drawn = looked((seen, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...laid } }).then((l) => lookUrl(p.id, l.n)),
       (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
     // the strip's own place, so it never covers the photo as it is fitted
@@ -182,7 +189,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(comparingNow ? null : recipe.tools, comparingNow ? null : ed.over);
+      drawn.want(comparingNow ? null : seenEdit(recipe), comparingNow ? null : ed.over);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
@@ -195,6 +202,7 @@ export const photoEdit = {
       const { turns, flip, straighten, crop, trim } = recipe;
       compare.hidden = part === "Crop" || same(recipe, { ...plain(), turns, flip, straighten, crop, trim });
       marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
+      persp.draw();
       picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
       closer(b, k);
       const [w, h] = [stage.clientWidth, stage.clientHeight];
@@ -244,15 +252,15 @@ export const photoEdit = {
     };
     // turned by the dial and not a step yet: it is one now
     let turning = null;
-    const stepped = () => { turning?.(); cut.let(); own[part]?.let?.(); };
-    const quarter = (way) => { stepped(); cut.forget(); turnTo({ turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
+    const stepped = () => { turning?.(); cut.let(); persp.let(); own[part]?.let?.(); };
+    const quarter = (way) => { stepped(); cut.forget(); turnTo({ ...turnedPerspective(recipe, way), turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
       const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.1, value: String(recipe.straighten), label: "Straighten, in degrees",
         onchange: () => { stepped(); const straighten = Math.min(45, Math.max(-45, Math.round((Number(number.value) || 0) * 10) / 10)); turnTo({ straighten, crop: kept(src, recipe, { ...recipe, straighten }) }); ed.done(); } });
       const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Straighten", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
-      const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
+      const show = () => { const said = String(Math.round(recipe.straighten * 10) / 10); dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = said; dial.ariaValueText = `${said}°`; number.value = said; };
       const set = (v, from) => {
         const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 10) / 10)) };
         to.crop = kept(src, from, to);
@@ -287,10 +295,12 @@ export const photoEdit = {
       if (part === "Crop") {
         // the dial stays where it is while it is in hand
         if (stage.classList.contains("turning")) return;
+        if (persp.open) { if (strip.firstChild !== persp.tools) strip.replaceChildren(persp.tools); persp.show(); fit(); return; }
         strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
-          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), el("i", { className: "ph-ed-line" }), cut.tools);
+          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ ...mirroredPerspective(recipe), flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), act("Straighten by itself", "level", () => persp.auto("straighten")), persp.button, el("i", { className: "ph-ed-line" }), cut.tools);
         cut.show();
-      } else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
+        persp.show();
+      } else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
       else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
       else strip.replaceChildren(marks.tools);
       fit();
@@ -372,6 +382,8 @@ export const photoEdit = {
         return true;
       }
       save.disabled = true;
+      // (and lines on their way to the device)
+      if (persp.rest()) { await persp.rest(); if (over) return false; }
       const sent = recipe;
       // the photo that was opened stays as it was: what was made of it is a
       // copy, and a copy that is in no album is changed itself. (A photo whose edits are its own is
@@ -492,6 +504,7 @@ export const photoEdit = {
     };
     const parts = el("c-tabs", { className: "ph-ed-parts", tabs: TABS.map(({ name, icon }) => ({ key: name, label: name, icon })), active: part, onchange: (e) => {
       stepped();
+      persp.close();
       part = e.detail;
       marks.let();
       // the whole frame in sight
@@ -501,7 +514,7 @@ export const photoEdit = {
     } });
 
     const keys = (e) => {
-      if (asking) return;
+      if (asking || document.querySelector(".c-veil")) return;
       if (e.key === " " && !e.target.closest?.("button, input, textarea")) { space = e.type === "keydown"; stage.classList.toggle("moving", space); e.preventDefault(); return; }
       if (e.type === "keyup" || e.target.closest?.("textarea, input:not([type=range])")) return;
       const k = e.key.toLowerCase();

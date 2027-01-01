@@ -21,7 +21,7 @@ export function newest(ask, show, fail) {
   return { want(what) { next = [what]; if (!busy) go(); }, leave() { over = true; } };
 }
 
-// `ask(tools, laid)` gives the address of the picture with them; `show(img)` has the
+// `ask(edit, laid)` gives the address of the picture with its tools; `show(img)` has the
 // next one, or null: as it was taken
 export function looked(ask, show, fail) {
   let now = "", wanted = null, busy = false, over = false;
@@ -31,8 +31,8 @@ export function looked(ask, show, fail) {
       const key = wanted;
       wanted = null;
       try {
-        const { tools, over: laid } = JSON.parse(key);
-        const img = el("img", { alt: "", draggable: false, src: await ask(tools, laid) });
+        const { edit, over: laid } = JSON.parse(key);
+        const img = el("img", { alt: "", draggable: false, src: await ask(edit, laid) });
         await img.decode();
         // one that came late is shown while the hand still moves, unless all is off
         if (!over && now !== "") show(img);
@@ -41,10 +41,10 @@ export function looked(ask, show, fail) {
     busy = false;
   }
   return {
-    // the edit's tools now: nothing is asked where they are the same. `laid`:
-    // what the device lays over it, { lost: true } or { mask: n }
-    want(tools, laid = null) {
-      const key = laid || Object.keys(tools ?? {}).length ? JSON.stringify({ tools: tools ?? {}, over: laid }) : "";
+    // what of the edit is drawn now: nothing is asked where it is the same.
+    // `laid`: what the device lays over it, { lost: true } or { mask: n }
+    want(edit, laid = null) {
+      const key = laid || Object.keys(edit ?? {}).length ? JSON.stringify({ edit: edit ?? {}, over: laid }) : "";
       if (key === now) return;
       now = key;
       if (!key) { wanted = null; show(null); return; }

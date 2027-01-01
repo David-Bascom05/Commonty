@@ -64,6 +64,13 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
     Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
     Spec { name: "masks", version: 1, check: |t| crate::masks::masks(t).map(|_| ()) },
+    // Filters': some of Adjust's in one, at a strength (looks.rs)
+    Spec { name: crate::looks::LOOK, version: 1, check: crate::looks::check },
+    // what lies over it all (over.rs)
+    Spec { name: crate::over::VIGNETTE, version: 1, check: crate::over::check_vignette },
+    Spec { name: crate::over::GRAIN, version: 1, check: crate::over::check_grain },
+    // Crop's: where pixels go (frame.rs)
+    Spec { name: crate::frame::TOOL, version: 1, check: crate::frame::check },
 ];
 
 pub fn spec(name: &str) -> Option<&'static Spec> { TOOLS.iter().find(|s| s.name == name) }

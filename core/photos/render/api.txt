@@ -14,8 +14,11 @@ crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod adjust
 crate: pub mod ask
 crate: pub mod light
+crate: pub mod lines
 crate: pub mod masks
+crate: pub mod matching
 crate: pub mod stages
+crate: pub mod warp
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -26,7 +29,9 @@ crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
 crate: pub use edit::
+crate: pub use filters::looks_sheet
 crate: pub use image::RgbImage
+crate: pub use looked::Looked
 crate: pub use stages::Photo
 crate: pub use text::
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set
@@ -124,10 +129,12 @@ crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> R
 crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn edit(&self, _id: &str) -> Result<Recipe, String>
-crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
+crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
+crate::ask: pub trait Seen :: fn look(&self, name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
+crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
@@ -143,6 +150,9 @@ crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, 
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::filters: pub const LOOKS_ACROSS: u32
+crate::filters: pub const LOOKS_MOST: usize
+crate::filters: pub fn looks_sheet(picture: &RgbImage, whole: (u32, u32), recipe: &Recipe, looks: &[Option<Look>], side: u32) -> Result<Vec<u8>, String>
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>
@@ -158,6 +168,13 @@ crate::light: impl Screen
 crate::light: impl Screen :: pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut[[u8; 3]])
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::lines: pub fn corrected(img: &RgbImage, flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
+crate::lines: pub fn lines(img: &RgbImage) -> Vec<Seen>
+crate::lines: pub fn straightened(img: &RgbImage, flip: bool, turns: u8) -> Option<f64>
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F>
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F> :: pub fn new(size: (u32, u32), screen: F) -> Self
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
+crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
 crate::masks: #[derive(Default)] pub struct Memo(Mutex<Vec<(Picture, Arc<Kept>)>>, Mutex<Vec<(Shape, Arc<Vec<u16>>)>>)
 crate::masks: impl Memo
 crate::masks: impl<'a> Cover<'a>
@@ -166,6 +183,8 @@ crate::masks: impl<'a> Cover<'a> :: pub fn of(m: &Mask, taken: &'a Picture) -> R
 crate::masks: pub fn draw(p: &mut Picture, see: &See) -> Result<(), String>
 crate::masks: pub fn shown(img: &mut image::RgbImage, taken: &Picture, m: &Mask) -> Result<(), String>
 crate::masks: pub struct Cover<'a>
+crate::matching: pub const NAME: &str
+crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn auto(&self, much: f32) -> [(&'static str, f32); 9]
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
@@ -176,6 +195,7 @@ crate::stages: impl Photo :: pub fn taken(taken: Picture, whole: (u32, u32)) -> 
 crate::stages: impl See<'_>
 crate::stages: impl See<'_> :: pub fn amount(&self, tool: &str) -> f32
 crate::stages: pub const MEASURED: u32
+crate::stages: pub const PLACED: &[&str]
 crate::stages: pub const STAGES: &[Stage]
 crate::stages: pub fn any(r: &Recipe) -> bool
 crate::stages: pub struct Photo
@@ -196,3 +216,4 @@ crate::text: pub struct Layer :: pub height: u32
 crate::text: pub struct Layer :: pub left: i64
 crate::text: pub struct Layer :: pub top: i64
 crate::text: pub struct Layer :: pub width: u32
+crate::warp: pub fn placed(mut img: RgbImage, r: &Recipe) -> RgbImage

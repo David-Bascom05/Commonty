@@ -17,7 +17,7 @@ export const shape = (c, size) => (c.w * size.w) / (c.h * size.h);
 // turned a quarter with the photo, clockwise or (`way` -1) back, and mirrored
 export const turnedCrop = (c, way) => c && (way > 0 ? { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w } : { x: c.y, y: 1 - c.x - c.w, w: c.h, h: c.w });
 export const mirrored = (c) => c && { ...c, x: 1 - c.x - c.w };
-// straightened: the same size, its middle on what it was on
+// straightened or corrected: the same size, its middle on what it was on
 export function kept(src, from, to) {
   if (!from.crop) return null;
   const c = from.crop, p = fromSource(toSource({ x: 0.5, y: 0.5 }, src, from), src, { ...to, crop: null });

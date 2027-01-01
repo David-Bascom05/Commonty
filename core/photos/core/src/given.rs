@@ -8,6 +8,7 @@ use crate::recipe::Recipe;
 pub const GIVEN: &[&str] = &[
     "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation",
     "clarity", "dehaze", "sharpen", "noise", "curves", "mixer",
+    crate::looks::LOOK, crate::over::VIGNETTE, crate::over::GRAIN,
 ];
 
 impl Recipe {

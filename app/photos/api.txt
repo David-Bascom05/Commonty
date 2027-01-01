@@ -8,14 +8,18 @@ crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_crop
 crate: pub mod photos_draft
 crate: pub mod photos_filing
+crate: pub mod photos_filters
 crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
+crate: pub mod photos_like
 crate: pub mod photos_locked
 crate: pub mod photos_look
+crate: pub mod photos_many
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
@@ -118,6 +122,7 @@ crate::photos_agent: #[derive(Default)] pub struct Originals
 crate::photos_agent: impl Default for Counts
 crate::photos_agent: impl Drop for Counts
 crate::photos_agent: impl OfSitting for Counts
+crate::photos_agent: impl OfSitting for Trashed
 crate::photos_agent: impl Originals
 crate::photos_agent: impl Originals :: pub fn allowed(&self, program: &str)
 crate::photos_agent: impl Originals :: pub fn take(&self, program: &str, every: u64, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<(), String>
@@ -168,6 +173,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_crop: pub fn crop(action: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -181,6 +187,14 @@ crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device
 crate::photos_filing: pub trait PhotosFilingExt
 crate::photos_filing: pub trait PhotosFilingExt :: fn photos_file_in(&self)
+crate::photos_filters: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Window<'_, F>
+crate::photos_filters: pub fn delete(b: &dyn Blobs, look: &str) -> Result<Value, String>
+crate::photos_filters: pub fn general(action: &Value, b: &dyn Blobs) -> Result<Value, String>
+crate::photos_filters: pub fn import(b: &dyn Blobs, name: Option<&str>, file: &[u8]) -> Result<Value, String>
+crate::photos_filters: pub fn list(b: &dyn Blobs) -> Value
+crate::photos_filters: pub fn make(b: &dyn Blobs, name: &str, of: &Recipe) -> Result<Value, String>
+crate::photos_filters: pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl Fn() -> Result<Vec<u8>, String>, others: &dyn Seen) -> Result<Value, String>
+crate::photos_filters: pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -247,6 +261,18 @@ crate::photos_look: impl Looks :: pub fn clear(&self)
 crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, over: Over, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
 crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
 crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Hide(bool)
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Restore
+crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Trash
+crate::photos_many: #[derive(Debug, Default)] pub struct Did
+crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub changed: Vec<Id>
+crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub error: Option<String>
+crate::photos_many: impl What
+crate::photos_many: impl What :: pub fn of(what: &str, on: bool) -> Result<What, String>
+crate::photos_many: pub const MOST: usize
+crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -302,6 +328,7 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_undo: impl OfSitting for Lately
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

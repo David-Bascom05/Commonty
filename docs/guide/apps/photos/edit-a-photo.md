@@ -1,6 +1,6 @@
 ---
 title: Edit a photo
-description: Crop, turn, straighten, adjust the light and colour, add a filter, and draw on a photo.
+description: Crop, turn, straighten, adjust the light and colour, give it a look, and draw on a photo.
 ---
 
 Your edit is saved as a copy. The photo you opened stays as it was.
@@ -13,6 +13,8 @@ Your edit is saved as a copy. The photo you opened stays as it was.
 2. Under **Crop**, drag a corner or a side of the frame. Drag the photo to move it under the frame, or scroll to zoom it.
    - Pick a shape, such as **Square** or **16:9**, to keep the frame to it. **Turn the frame on its side** swaps wide and tall.
    - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Straighten** or type the degrees.
+   - **Straighten by itself** levels the photo by the lines in it.
+   - For a building that leans, click **Perspective**. Use the two sliders, or **Correct by itself**. Or draw on the photo along what should be upright or level, up to two lines of each. Drag a line's end to move it, and click a line to change upright to level.
    - The numbers beside the shapes are the size in pixels.
 3. Under **Adjust**, pick **Light**, **Colour** or **Detail**, then a tool, and move its slider. Double-click a slider to put it back.
    - **Auto** sets the sliders for you. **How much** makes it weaker. You can change any of them after.
@@ -20,6 +22,10 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - **Masks** under **Advanced** change a part of the photo. Click **Add a mask**, pick **Brush**, **Line**, **Round**, **Range of light** or **Range of colour**, and set its **Place**: the photo is red where the mask is. Then give it sliders of its own. **Turn inside out** takes everything but that part.
    - Hold the **Hold to compare** symbol beside the photo to see it as it was taken.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
+   - **Match a photo** gives this photo the light and colours of another one. Pick the other photo.
+   - To keep what you made, click **More**, then **Save as a look**. It is among the small pictures on all your devices. **More** also renames and deletes a look of yours. Photos that have it stay as they are.
+   - **More**, then **Bring in a Lightroom preset**, reads an .xmp file. You are told what in it Photos has nothing for. It won't look the same to the last shade.
+   - **Vignette** makes the corners darker or lighter, and **Grain** adds grain as film has. Press one again to get back to **Strength**.
 5. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.
    - **Eraser** cuts lines you drew and takes shapes, text and blurs away whole.
