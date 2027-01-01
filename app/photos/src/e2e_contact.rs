@@ -16,7 +16,7 @@ use std::io::Read;
 struct Own<'a>(&'a Device);
 impl Files for Own<'_> {
     fn shared(&mut self, path: &str) -> Result<SharedFile, String> {
-        self.0.with_client(|c| c.shared_file(path).map_err(|e| e.to_string()))
+        self.0.with_client_mut(|c| c.shared_file(path).map_err(|e| e.to_string()))
     }
 }
 
