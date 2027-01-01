@@ -104,6 +104,8 @@ fn sign_up(app: &AppHandle) -> Result<(), String> {
     }
     println!("signin: asks for the person");
     until(&w, "Home", "says('Files') && says('Photos') && says('Mail')")?;
+    // down to the home bar, the keyboard gone: the phone's two bars are 96 high
+    until(&w, "the page over the whole screen", "screen.height - innerHeight < 110")?;
     shot("signin-6-home");
     println!("signin: signed up and on Home");
 

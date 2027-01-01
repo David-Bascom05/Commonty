@@ -10,6 +10,8 @@ enum Phone {
     private static var locked = false
     private static var metered = true
     private static var resting: UIBackgroundTaskIdentifier = .invalid
+    // iOS says the time off the screen is over
+    private static var spent = false
     private static var cover: UIView?
     private static let network = NWPathMonitor()
 
@@ -35,7 +37,7 @@ enum Phone {
     static var state: Data {
         lock.lock()
         defer { lock.unlock() }
-        let said: [String: Bool] = ["front": front, "locked": locked, "metered": metered, "granted": front || resting != .invalid]
+        let said: [String: Bool] = ["front": front, "locked": locked, "metered": metered, "granted": front || (resting != .invalid && !spent)]
         return (try? JSONSerialization.data(withJSONObject: said)) ?? Data()
     }
 
@@ -91,8 +93,11 @@ enum Phone {
             window.addSubview(sheet)
             cover = sheet
         }
-        let task = UIApplication.shared.beginBackgroundTask(withName: "lock") { end() }
-        keep { front = false; resting = task }
+        // the time over, it is not given back here: iOS would stop the app as it
+        // is, its keys in memory. Rust locks and then gives it back (`rest`);
+        // an app that does not is ended by iOS, and its keys with it
+        let task = UIApplication.shared.beginBackgroundTask(withName: "lock") { keep { spent = true } }
+        keep { front = false; resting = task; spent = false }
     }
 
     private static func back() {
@@ -104,7 +109,7 @@ enum Phone {
 
     private static func end() {
         var task = UIBackgroundTaskIdentifier.invalid
-        keep { task = resting; resting = .invalid }
+        keep { task = resting; resting = .invalid; spent = false }
         if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
     }
 }

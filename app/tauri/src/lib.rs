@@ -709,7 +709,9 @@ pub fn run() {
                         device.in_front.store(front, std::sync::atomic::Ordering::SeqCst);
                         if device.is_unlocked() {
                             if let Some(why) = off.check_within(OFF_SCREEN_MOST_IPHONE, front, commonty_app_device::ios::phone_locked(), device::now()) {
+                                let began = std::time::Instant::now();
                                 leaving::lock(&handle, why);
+                                eprintln!("lock: {why:?}, done in {} ms", began.elapsed().as_millis());
                             }
                         } else {
                             off = Default::default();
