@@ -25,28 +25,6 @@ on (0: none), `preview` gives the picture and saves nothing. It has a permission
 "Edit photos", beside "Read" and "Read and add". Each thousand edits of a program is asked
 about. Tools draw on the library as it stood: however long one takes, nothing waits for it.
 
-## Adjust: what each tool holds
-
-| Tool | Kept as |
-|---|---|
-| `exposure` | `{ "v": 1, "amount": n }`, in stops, -5 to 5 |
-| `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation`, `clarity`, `dehaze` | the same, -100 to 100 |
-| `curves` | `{ "v": 1, "light": [[x, y], ...], "red": ..., "green": ..., "blue": ... }`: 2 to 16 points each from 0 to 1, left to right, 0.005 apart or more; one left out is straight |
-| `mixer` | `{ "v": 1, "red": [hue, saturation, lightness], ... }`, each -100 to 100; red, orange, yellow, green, aqua, blue, purple, magenta |
-
-`sharpen` and `noise` are not drawn yet and come under those names, 0 to 100.
-
-Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
-draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
-highlights, shadows and clarity by a place's surroundings; contrast, whites, blacks and the
-curves; the mixer, vibrance and saturation in OKLab.
-
-- **Surroundings** are measured on the whole photo at 512 pixels. Each place takes the mean of
-  the nine windows that hold it, the calm ones counting most, so beside an edge only its own
-  side counts (the idea of Yin, Gong and Qiu's side window filter, 2019).
-- **Dehaze** takes one amount for the whole photo. One for each place made light edges up to 27
-  levels high round what is near.
-
 ## Saving an edit
 
 Save makes a copy: an entry of its own with the recipe and the photo it was made of. A copy in
@@ -63,11 +41,3 @@ it) and `another`, one more copy of a copy. It answers the copy's `id` and its `
 Built: the copy, its write-out, the picture to share, the save menu for the library and its own
 albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
 timeline, many photos at once.
-
-
-
-## What an edited photo's file carries
-
-A download, an export and what a program is given keep the date, the place, the camera and the
-caption (`exif::with_details`). What others are given keeps the date alone, so that a shared
-photo never tells where it was taken.
