@@ -291,6 +291,20 @@ parts.one = async () => {
   await p.key("z");
   await at(2, "what takes it away goes on to the next");
   hold(await p.run("window.__dev.all[1].hidden"), "and it is done");
+  // one that stands for several: another of them in its place, and all of
+  // them gone at once, with one Undo
+  await p.run("import('./screens/photos/one.js').then((m) => m.onShown((o) => { window.__it = o ?? window.__it; })).then(() => 0)");
+  await p.run("window.__it.swap(window.__dev.all[9])");
+  await at(9, "another photo in its place");
+  await p.key("ArrowRight");
+  await at(3, "and the next is the one that was next before");
+  await p.key("ArrowLeft");
+  await at(9, "and back to it");
+  await p.run("window.__it.away('hide', true, [window.__dev.all[2].id, window.__dev.all[9].id]).then(() => 0)");
+  await at(3, "all of them gone, the next is shown");
+  hold(await p.run("window.__dev.all[2].hidden && window.__dev.all[9].hidden"), "and all are hidden");
+  await p.run("[...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Undo').at(-1).click()"); // the one before has its own still
+  await p.settles("!window.__dev.all[2].hidden && !window.__dev.all[9].hidden", "one Undo for them");
   await p.key("Escape");
   await p.settles("window.__told.at(-1) === null", "told when the viewer is left");
   await p.close();
