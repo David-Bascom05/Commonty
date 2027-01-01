@@ -11,6 +11,7 @@ use std::io::Cursor;
 pub mod ask;
 mod deep;
 mod edit;
+pub mod gif;
 pub mod light;
 pub mod stages;
 mod text;

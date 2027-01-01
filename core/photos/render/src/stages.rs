@@ -22,6 +22,8 @@ pub const STAGES: &[Stage] = &[
     Stage { tools: &["exposure"], draw: exposure },
     // 3 looks: Filters
     // 4 what lies over it all: vignette, grain
+    // (a Live Photo's film as it plays: nothing of the picture)
+    Stage { tools: &["motion"], draw: |_, _| Ok(()) },
 ];
 
 /// What a stage may look at beside the picture it draws on.

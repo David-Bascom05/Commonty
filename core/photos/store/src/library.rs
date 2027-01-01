@@ -1542,7 +1542,7 @@ impl Photos {
     pub fn film_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
         let item = self.get(id, open).ok_or("no such photo")?;
         if item.media == 1 { return self.video_range(b, id, open, start, len); }
-        if item.edits.is_some() { return Err("its film would show what the edits leave out".into()); }
+        if !commonty_photos_core::motion::shows(item.edits.as_ref()) { return Err("its film would show what the edits leave out".into()); }
         if let Some(film) = self.lib.parts(id).first() { return self.video_range(b, film, open, start, len); }
         let (at, n) = item.inside().ok_or("it has no film")?;
         let name = head_name(id);

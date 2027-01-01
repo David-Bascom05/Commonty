@@ -9,6 +9,7 @@ pub mod index;
 pub mod kept;
 pub mod library;
 pub mod live;
+pub mod motion;
 pub mod live_out;
 pub mod mp4;
 pub mod pack;

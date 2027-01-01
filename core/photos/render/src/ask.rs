@@ -29,6 +29,7 @@ pub struct Ask {
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
     Ask { name: "adjust", apply: adjust },
+    Ask { name: "motion", apply: |r, v, _| commonty_photos_core::motion::ask(r, v) },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it

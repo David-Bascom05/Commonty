@@ -12,6 +12,7 @@ crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, Str
 crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod ask
+crate: pub mod gif
 crate: pub mod light
 crate: pub mod stages
 crate: pub struct Renditions
@@ -52,6 +53,8 @@ crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, 
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::gif: pub const MOST: usize
+crate::gif: pub fn of(pictures: &[Vec<u8>], ms: u32) -> Result<Vec<u8>, String>
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>

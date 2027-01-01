@@ -8,6 +8,7 @@ crate: pub mod kept
 crate: pub mod library
 crate: pub mod live
 crate: pub mod live_out
+crate: pub mod motion
 crate: pub mod mp4
 crate: pub mod pack
 crate: pub mod raw
@@ -334,6 +335,16 @@ crate::live::samples: pub fn film(mark: &str, quicktime: bool) -> Vec<u8>
 crate::live::samples: pub fn picture(mark: &str) -> Vec<u8>
 crate::live_out: pub fn silent(film: &[u8]) -> Option<Vec<u8>>
 crate::live_out: pub fn still(file: &[u8]) -> Option<Vec<u8>>
+crate::motion: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Motion
+crate::motion: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Motion :: pub bounce: bool
+crate::motion: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Motion :: pub loops: bool
+crate::motion: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Motion :: pub silent: bool
+crate::motion: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Motion :: pub trim: Option<(u32, u32)>
+crate::motion: pub const NAME: &str
+crate::motion: pub fn ask(r: &mut Recipe, asked: &Value) -> Result<Value, String>
+crate::motion: pub fn check(t: &Tool) -> Result<(), String>
+crate::motion: pub fn read(r: Option<&Recipe>) -> Motion
+crate::motion: pub fn shows(r: Option<&Recipe>) -> bool
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>

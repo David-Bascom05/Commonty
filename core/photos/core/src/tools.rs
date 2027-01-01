@@ -47,6 +47,8 @@ pub struct Spec {
 /// they are drawn in is photos-render's `STAGES`.
 pub const TOOLS: &[Spec] = &[
     // in stops
+    // how a Live Photo's film plays; of the picture it changes nothing
+    Spec { name: crate::motion::NAME, version: 1, check: crate::motion::check },
     Spec { name: "exposure", version: 1, check: |t| slider(t, 5.0) },
 ];
 

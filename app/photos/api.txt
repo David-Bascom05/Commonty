@@ -244,8 +244,13 @@ crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out
 crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Film
 crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Quiet
 crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Still
+crate::photos_live: pub fn film_of(i: Option<&Item>) -> Value
+crate::photos_live: pub fn gif(i: &Item, action: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos_live: pub fn gif_name(name: &str) -> String
+crate::photos_live: pub fn has_film(lib: &Photos, i: &Item) -> bool
 crate::photos_live: pub fn made(s: &Source, file: Vec<u8>) -> Result<Vec<u8>, String>
 crate::photos_live: pub fn of(what: &str) -> Option<Out>
+crate::photos_live: pub fn set(lib: &mut Photos, b: &dyn Blobs, id: &[u8; 32], now: i64, asked: &Value) -> Result<Value, String>
 crate::photos_live: pub fn source(lib: &Photos, i: &Item, out: Out, open: bool) -> Result<Option<Source>, String>
 crate::photos_live: pub struct Source
 crate::photos_live: pub struct Source :: pub at: String
