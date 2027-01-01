@@ -90,7 +90,6 @@ crate::drawn: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub str
 crate::drawn: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Drawn :: pub at: i64
 crate::drawn: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Drawn :: pub copy: String
 crate::drawn: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Drawn :: pub item: Item
-crate::drawn: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Drawn :: pub more: Map<String, Value>
 crate::drawn: pub fn all(b: &dyn Blobs, album: &str) -> Result<Vec<Drawn>, String>
 crate::drawn: pub fn bare(jpeg: &[u8]) -> Result<Vec<u8>, String>
 crate::drawn: pub fn keep(b: &dyn Blobs, fp_key: &Id, album: &str, copy: &Item, picture: &[u8], now: i64) -> Result<(Item, Vec<u8>), String>
@@ -99,7 +98,6 @@ crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub album: String
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub albums: Vec<String>
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub at: i64
-crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub more: Map<String, Value>
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub on: bool
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub since: Option<i64>
 crate::giving: pub fn choice(b: &dyn Blobs, album: &str) -> Result<Option<Choice>, String>

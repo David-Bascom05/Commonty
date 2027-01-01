@@ -16,7 +16,6 @@
 //! (`Act`) and shows what counts (`Talk`), and knows no file of it, so that
 //! Records (docs/design/records.md) can hold it instead.
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Key = [u8; 32];
@@ -42,9 +41,6 @@ pub struct Like {
     // taken back: kept, so that a device that has not heard does not bring it back
     #[serde(default = "truly", skip_serializing_if = "yes")]
     pub on: bool,
-    // what a newer app keeps here
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -61,8 +57,6 @@ pub struct Note {
     // taken back: its words are gone, and it does not come back
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 /// All one member says in an album
@@ -72,8 +66,6 @@ pub struct Said {
     pub likes: BTreeMap<String, Like>,
     #[serde(default)]
     pub notes: BTreeMap<String, Note>,
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 /// The comments a member took out of the album: `<account>/<id>`, and when
@@ -81,8 +73,6 @@ pub struct Said {
 pub struct Off {
     #[serde(default)]
     pub off: BTreeMap<String, i64>,
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 /// One thing the person did, kept on the device until the album has it
@@ -102,10 +92,6 @@ fn later<T: Serialize>(a: &T, at: i64, b: &T, bt: i64) -> bool {
     bt > at || (bt == at && text(b) > text(a))
 }
 
-fn join_more(a: &mut Map<String, Value>, b: &Map<String, Value>) {
-    for (k, v) in b { if !a.contains_key(k) { a.insert(k.clone(), v.clone()); } }
-}
-
 impl Said {
     /// With all that `other`, another copy of the same member's file, has:
     /// the later of each, and what was taken back stays so
@@ -123,13 +109,12 @@ impl Said {
                 _ => { self.notes.insert(id.clone(), b.clone()); }
             }
         }
-        join_more(&mut self.more, &other.more);
     }
 
     fn does(&mut self, act: &Act) {
         match act {
             Act::Like { on, yes, at } => {
-                let like = Like { at: *at, on: *yes, more: self.likes.get(on).map(|l| l.more.clone()).unwrap_or_default() };
+                let like = Like { at: *at, on: *yes };
                 if self.likes.get(on).is_none_or(|l| later(l, l.at, &like, *at)) { self.likes.insert(on.clone(), like); }
             }
             // sent a second time, as when the answer to the first was lost: the
@@ -152,7 +137,6 @@ impl Said {
 impl Off {
     pub fn join(&mut self, other: &Off) {
         for (k, at) in &other.off { self.off.entry(k.clone()).or_insert(*at); }
-        join_more(&mut self.more, &other.more);
     }
     fn does(&mut self, act: &Act) {
         if let Act::Out { by, id, at } = act { self.off.entry(format!("{by}/{id}")).or_insert(*at); }

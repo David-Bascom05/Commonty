@@ -136,7 +136,7 @@ fn chosen(d: &Device, album: &str, action: &Value) -> Result<Choice, String> {
     let since = action["since"].as_i64();
     let there = { let lib = library_of(d)?; let l = lib.read(); albums.iter().all(|a| l.library().albums.contains_key(a)) };
     if !there || (since.is_none() && albums.is_empty()) || (since.is_some() && !albums.is_empty()) { return Err("say which photos".into()); }
-    Ok(Choice { album: album.to_string(), on: true, since, albums, at: millis(), more: Default::default() })
+    Ok(Choice { album: album.to_string(), on: true, since, albums, at: millis() })
 }
 
 /// The window's requests (giving.js)
