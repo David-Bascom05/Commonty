@@ -8,7 +8,6 @@
 //! that folder (tests/photos/preview/world.py makes it), once.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
-use commonty_app_core::message;
 use commonty_app_device::device::Device;
 use commonty_photos_store::library::{Given, Upload};
 use commonty_photos_store::Added;
@@ -114,11 +113,11 @@ pub fn fill(app: tauri::AppHandle) {
     let Some(home) = std::env::var_os("COMMONTY_PREVIEW_HOME").map(PathBuf::from) else { return };
     std::thread::spawn(move || {
         let world = home.join("world");
-        let list: Vec<Value> = std::fs::read(world.join("world.json")).map_err(message).and_then(|b| serde_json::from_slice(&b).map_err(message)).unwrap_or_else(|e| { eprintln!("{FLAG}: no made-up photos in {}: {e}", world.display()); Vec::new() });
+        let list: Vec<Value> = std::fs::read(world.join("world.json")).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(|e| e.to_string())).unwrap_or_else(|e| { eprintln!("{FLAG}: no made-up photos in {}: {e}", world.display()); Vec::new() });
         let (device, at) = (app.state::<Device>(), home.join("filled"));
         let from: usize = std::fs::read_to_string(&at).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         for (n, some) in list.chunks(AT_ONCE).enumerate().skip(from / AT_ONCE) {
-            while !device.is_unlocked() { std::thread::sleep(std::time::Duration::from_secs(1)); }
+            while device.this_sitting().is_none() { std::thread::sleep(std::time::Duration::from_secs(1)); }
             if let Err(e) = put(&device, &world, some) { eprintln!("{FLAG}: {e}"); std::thread::sleep(std::time::Duration::from_secs(1)); continue; }
             let done = (n + 1) * AT_ONCE;
             let _ = std::fs::write(&at, done.min(list.len()).to_string());

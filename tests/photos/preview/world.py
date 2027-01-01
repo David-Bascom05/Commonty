@@ -6,8 +6,8 @@ photos in <folder>/world, with world.json saying what each is.
 
 The openly licensed photos in photos.tsv are fetched and checked by their
 hash; the rest is made here: shots taken in a row, screenshots, an edited copy
-of some. Dates, places and captions are made up, but for what a photo of
-Wikimedia Commons says itself. Needs Pillow; after it nothing needs a network."""
+of some. Dates, places and captions are made up, but for the dates of NASA's.
+Needs Pillow; after it nothing needs a network."""
 import concurrent.futures as cf
 import hashlib
 import io
@@ -24,9 +24,8 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(HERE, "../../../core/fonts/files/Heebo.ttf")
+FONT = os.environ.get("PREVIEW_FONT") or os.path.join(HERE, "../../../core/fonts/files/Heebo.ttf")
 WHERE = {
-    "commons": lambda k: "https://upload.wikimedia.org/wikipedia/commons/" + k,
     "coco": lambda k: "http://images.cocodataset.org/val2017/" + k,
     "nasa": lambda k: "https://images-assets.nasa.gov/image/{0}/{0}~medium.jpg".format(urllib.parse.quote(k)),
 }
@@ -169,9 +168,8 @@ def main():
     if most:
         r.shuffle(lines)
         lines = lines[:most]
-    # Commons is asked slowly, as it wishes
-    with cf.ThreadPoolExecutor(2) as slow, cf.ThreadPoolExecutor(12) as fast:
-        files = [x.result() for x in [(slow if l[0] == "commons" else fast).submit(fetched, l, cache) for l in lines]]
+    with cf.ThreadPoolExecutor(12) as ex:
+        files = list(ex.map(lambda l: fetched(l, cache), lines))
     jobs, n = [], 0
     utc = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
     for line, file in zip(lines, files):
@@ -196,7 +194,7 @@ def main():
         if r.random() < 0.02:
             item["edit"] = r.choice(EDITS)
         camera = r.choice(CAMERAS)
-        for i in range(1 + (r.choice([1, 2, 3, 4]) if r.random() < 0.14 else 0)):
+        for i in range(1 + (r.choice([1, 2, 3, 4]) if r.random() < 0.4 else 0)):
             t = when + timedelta(seconds=i * 2)
             own = item if i == 0 else {"albums": item["albums"]}
             jobs.append((f"{t:%Y%m%d_%H%M%S}_{h[:6]}{i or ''}.jpg", world, file, exif(t, place, camera), None if i == 0 else n * 10 + i, {**own, "taken": int(t.timestamp())}))

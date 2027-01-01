@@ -2,11 +2,11 @@
 """Makes photos.tsv, the openly licensed photos of the preview's world: run by
 hand when the list is to change, never by the preview itself (world.py).
 
-  list.py commons|coco|nasa <cache folder> <most> [<coco's instances_val2017.json>]
+  list.py coco|nasa <cache folder> <most> [<coco's instances_val2017.json>]
 
 Each line: source, where its bytes are, the first 32 digits of their SHA-256,
 licence, who made it, when it was taken, latitude, longitude, who is on it.
-Only CC0, CC BY, CC BY-SA and the public domain are taken."""
+Only CC BY, CC BY-SA and the public domain are taken."""
 import concurrent.futures as cf
 import hashlib
 import html
@@ -20,10 +20,6 @@ import urllib.parse
 import urllib.request
 
 AGENT = {"User-Agent": "photo-preview-script/1.0"}
-OPEN = re.compile(r"^(cc0|public domain|pd|cc by(-sa)? \d)", re.I)
-# where in the alphabet the quality images are looked at, for a mix of them
-BEGIN = ["Aba", "Amst", "Bar", "Ber", "Brid", "Cas", "Cat", "Dog", "Dub", "Flo", "Gar", "Ice", "Kyo", "Lak", "Lis", "Mar", "Mou", "Nor", "Par", "Por", "Pra", "Rom", "Sco", "Sun", "Ven", "Vie", "Wie", "Zür"]
-
 
 def get(url, tries=6):
     for n in range(tries):
@@ -38,56 +34,6 @@ def get(url, tries=6):
 
 def plain(s, most=60):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", s or "")).split())[:most]
-
-
-def commons(most):
-    """Quality images, by name, with the date and place their files say"""
-    ask, seen = [], set()
-    for begin in BEGIN:
-        n = most // len(BEGIN) + 1
-        q = {"action": "query", "format": "json", "generator": "categorymembers", "gcmtitle": "Category:Quality images", "gcmtype": "file", "gcmsort": "sortkey", "gcmstartsortkeyprefix": begin, "gcmlimit": 50, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size",
-             "iiurlwidth": 1280}
-        ask.append((q, n))
-
-    def one(a):
-        q, n = a
-        out, more = [], {}
-        while len(out) < n:
-            for turn in range(6):
-                try:
-                    r = json.loads(get("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({**q, **more})))
-                except Exception as e:
-                    r = {"error": str(e)}
-                # it asks us to come back when it is busy
-                if "error" not in r:
-                    break
-                time.sleep(4 * (turn + 1))
-            if "error" in r:
-                print("commons:", q["gcmstartsortkeyprefix"], r["error"], file=sys.stderr)
-                break
-            for p in (r.get("query", {}).get("pages", {}) or {}).values():
-                i = (p.get("imageinfo") or [{}])[0]
-                m = {k: v.get("value", "") for k, v in (i.get("extmetadata") or {}).items()}
-                lic = plain(str(m.get("LicenseShortName", "")))
-                when = re.match(r"(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)", plain(str(m.get("DateTimeOriginal", ""))))
-                if i.get("mime") != "image/jpeg" or not OPEN.match(lic) or not when or i.get("width", 0) < 1280 or max(i["width"], i["height"]) > 3.2 * min(i["width"], i["height"]):
-                    continue
-                out.append(("commons", i["thumburl"].split("?")[0].replace("https://upload.wikimedia.org/wikipedia/commons/", ""), lic, plain(m.get("Artist")), when.group(0)[:16].replace(" ", "T"),
-                            str(m.get("GPSLatitude", ""))[:9], str(m.get("GPSLongitude", ""))[:9], ""))
-            more = r.get("continue")
-            if not more:
-                break
-        return out[:n]
-
-    with cf.ThreadPoolExecutor(1) as ex:
-        for part in ex.map(one, ask):
-            for x in part:
-                if x[1] not in seen:
-                    seen.add(x[1])
-                    yield x
-                    most -= 1
-                    if not most:
-                        return
 
 
 def coco(most, listed):
@@ -115,14 +61,14 @@ def nasa(most):
                 break
 
 
-WHERE = {"commons": lambda k: "https://upload.wikimedia.org/wikipedia/commons/" + k, "coco": lambda k: "http://images.cocodataset.org/val2017/" + k,
+WHERE = {"coco": lambda k: "http://images.cocodataset.org/val2017/" + k,
          "nasa": lambda k: "https://images-assets.nasa.gov/image/{0}/{0}~medium.jpg".format(urllib.parse.quote(k))}
 
 
 def main():
     source, cache, most = sys.argv[1], sys.argv[2], int(sys.argv[3])
     os.makedirs(cache, exist_ok=True)
-    found = {"commons": commons, "nasa": nasa}[source](most) if source != "coco" else coco(most, sys.argv[4])
+    found = nasa(most) if source == "nasa" else coco(most, sys.argv[4])
 
     def one(x):
         try:
@@ -136,7 +82,7 @@ def main():
         except Exception as e:
             print(f"{x[1]}: {e}", file=sys.stderr)
 
-    with cf.ThreadPoolExecutor(2 if source == "commons" else 12) as ex:
+    with cf.ThreadPoolExecutor(12) as ex:
         for line in ex.map(one, list(found)):
             if line:
                 print(line, flush=True)
