@@ -12,6 +12,7 @@ import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
+import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../photos/pieces.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -467,8 +468,16 @@ const IDLE_MS = 3000;
 
 let playing = null;
 // `resume`: true starts where the person stopped, false from the start
-function play(t, v, resume, convert = false, burn = null) {
+// films this window's decoder stopped at (by video, while the app runs):
+// played encoded anew, never as they are
+const undecodable = new Set();
+// when films were begun again in place, lately
+let restarts = [];
+
+function play(t, v, resume, convert = false, burn = null, paused = false) {
   stopPlaying(false);
+  const whole = lib?.converts && undecodable.has(v.id);
+  if (whole) convert = true;
   // MP4 box parsing plays only MP4: anything else goes the converter's way
   if (!convert && lib?.converts && v.container && !["mp4", "m4v", "mov"].includes(v.container)) convert = true;
   const from = resume && v.place?.started ? v.place.at : 0;
@@ -483,7 +492,7 @@ function play(t, v, resume, convert = false, burn = null) {
   video.muted = Boolean(sound.muted);
   // what the person asked for: the element is held to it, whatever else
   // starts or stops it (a player readied ahead, a stream begun again)
-  let want = "play";
+  let want = paused ? "pause" : "play";
   const note = el("p", { className: "mv-note", role: "status" });
   let noteTimer = 0;
   const say = (text, ms = 0) => { clearTimeout(noteTimer); note.textContent = text; if (ms) noteTimer = setTimeout(() => { if (note.textContent === text) note.textContent = ""; }, ms); };
@@ -518,9 +527,88 @@ function play(t, v, resume, convert = false, burn = null) {
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
-  let nextSeek = null;
-  const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
-  video.addEventListener("seeked", () => { trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? ""); if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
+  let nextSeek = null, leaving = null, wanted = 0;
+  // where the clock and the bar are: at the jump's place the moment it is
+  // asked for, the picture follows
+  const clockAt = () => nextSeek ?? leaving ?? video.currentTime;
+  const seekTo = async (t) => {
+    if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
+    leaving = wanted = t;
+    paint();
+    // what the jump needs that is not here is asked for now, while what is here is made ready for it
+    playing?.stop?.ahead?.(t);
+    try {
+      // (moved on meanwhile: made ready for where it goes now)
+      for (;;) {
+        await playing?.stop?.fresh?.(wanted);
+        if (nextSeek === null) break;
+        wanted = nextSeek;
+        nextSeek = null;
+      }
+    } finally { leaving = null; }
+    if (playing?.video !== video) return;
+    listen();
+    video.currentTime = wanted;
+    clearTimeout(landing);
+    landing = setTimeout(landAgain, 3000);
+  };
+  // A jump that has not landed though its place is held: now and then the
+  // window's player got no picture of it for good (WebKitGTK 2.52, AV1). Made
+  // again, to where the bar is now, and if that does not land either, the
+  // player is begun again there (asked for again and again it never landed)
+  let landing = 0;
+  const landAgain = (tried = false) => {
+    if (playing?.video !== video || !video.seeking) return;
+    const b = video.buffered;
+    let held = false;
+    for (let i = 0; i < b.length; i++) held ||= b.start(i) <= wanted + NEAR && b.end(i) > wanted + 0.5;
+    if (held && tried && beginAgain("a jump did not land")) return;
+    if (held) {
+      wanted = nextSeek ?? wanted;
+      nextSeek = null;
+      trace("again", wanted.toFixed(1));
+      listen();
+      video.currentTime = wanted;
+    }
+    landing = setTimeout(landAgain, 3000, held);
+  };
+  // where the film is, also once its player has failed (which then says 0)
+  let lastAt = 0;
+  video.addEventListener("timeupdate", () => { if (!video.error && !video.seeking && video.currentTime) lastAt = video.currentTime; });
+  const placeNow = () => nextSeek ?? (leaving !== null || video.seeking || !lastAt ? wanted || from : lastAt);
+  // The film begun again where it is, playing or paused as it was. `anew`: encoded anew
+  const restart = (anew) => {
+    const at = placeNow(), still = want === "pause";
+    stopPlaying(false);
+    play(t, { ...v, place: { started: at > 0, at } }, at > 0, anew, burn, still);
+  };
+  // the same way, a few times at most: a film that stops each time is said to
+  const beginAgain = (why) => {
+    restarts = restarts.filter((x) => performance.now() - x < 30_000);
+    if (restarts.length >= 3) return false;
+    restarts.push(performance.now());
+    trace("again from here", placeNow().toFixed(1), why);
+    restart(convert);
+    return true;
+  };
+  // the picture of the jump being made is out, or none is told of
+  let told = null;
+  const listen = () => { told = new Promise((ok) => { video.requestVideoFrameCallback?.(ok); }); };
+  const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
+  video.addEventListener("seeked", () => {
+    trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
+    if (nextSeek === null) return;
+    // the next one only once this one's picture is out: a jump begun in the
+    // moment the last had landed hung the window's player for good (AV1, the
+    // bar dragged, WebKitGTK 2.52)
+    leaving = nextSeek;
+    nextSeek = null;
+    pictureOut().then(() => {
+      const t = nextSeek ?? leaving;
+      leaving = nextSeek = null;
+      if (playing?.video === video) seekTo(t);
+    });
+  });
   // a skip is shown: a mark by the side it goes to, for a moment
   let markEl = null, markTimer = 0;
   const mark = (d) => {
@@ -534,7 +622,7 @@ function play(t, v, resume, convert = false, burn = null) {
   const skip = (d) => {
     mark(d);
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
-    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
+    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, clockAt() + d)));
   };
   const castOff = async () => {
     const c = cast;
@@ -543,7 +631,7 @@ function play(t, v, resume, convert = false, burn = null) {
     castBtn.ariaPressed = "false";
     say("");
     await ask({ do: "castStop" }).catch(() => {});
-    if (playing?.video === video) { video.currentTime = c.at; start(); }
+    if (playing?.video === video) { await seekTo(c.at); start(); }
   };
   // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
   // screen, typed once, then the key's fingerprint approved before it is kept
@@ -826,12 +914,12 @@ function play(t, v, resume, convert = false, burn = null) {
   function paint() {
     const len = video.duration || v.ms / 1000 || 0;
     seek.max = String(Math.max(1, Math.round(len)));
-    if (!seek.matches(":active")) seek.value = String(Math.round(video.currentTime));
+    if (!seek.matches(":active")) seek.value = String(Math.round(clockAt()));
     const pct = (x) => `${len ? Math.min(100, (x / len) * 100) : 0}%`;
-    played.style.width = pct(video.currentTime);
+    played.style.width = pct(clockAt());
     buffered.style.width = pct(ahead());
     // all of it on hover where a phone's width cuts it short
-    if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
+    if (!cast) time.textContent = time.title = len ? `${clock(clockAt())} / ${clock(len)}` : clock(clockAt());
     const paused = cast ? cast.paused : want === "pause";
     // (drawn anew only when it changes: this runs with every tick of the clock)
     if (playBtn.ariaLabel !== (paused ? "Play" : "Pause")) playBtn.replaceChildren(icon(paused ? "play" : "pause"));
@@ -844,6 +932,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // the bar and the subtitles follow the picture, also while it waits
   const ticker = setInterval(() => { if (video.isConnected) paint(); }, 250);
   video.addEventListener("timeupdate", () => {
+    if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;
     paint();
     const now = performance.now();
     if (now - lastLocal > 10_000) { lastLocal = now; save(now - lastStored > 120_000); if (now - lastStored > 120_000) lastStored = now; }
@@ -883,6 +972,9 @@ function play(t, v, resume, convert = false, burn = null) {
   });
   seek.addEventListener("pointerleave", () => { hover.classList.remove("on"); clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
   seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
+  // the bar let go by a mouse or a finger: the arrows are the player's ten
+  // seconds again, not the bar's own one (reached by Tab, it keeps them)
+  seek.addEventListener("pointerup", () => overlay.focus());
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();
@@ -909,12 +1001,21 @@ function play(t, v, resume, convert = false, burn = null) {
   document.addEventListener("visibilitychange", hidden);
   window.__movies.play = -1;
   // what the window cannot play is converted on this computer, when it can
-  const cannot = (why) => {
-    if (!convert && lib?.converts) { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true); return; }
+  // (the place is the last one asked for: a player that failed says 0)
+  const cannot = (why, stopped = false) => {
+    trace("cannot", why, stopped);
+    // encoded anew already, and its decoder stopped: begun again as it is
+    if (stopped && whole && beginAgain(why)) return;
+    // its decoder stopped, or it never played: from the same place, encoded anew
+    if ((!convert || (stopped && !whole)) && lib?.converts) {
+      if (stopped) undecodable.add(v.id);
+      restart(true);
+      return;
+    }
     // nothing on this device can contain the converter: said as it is
     say(String(why).startsWith("Can't convert safely") ? String(why) : `This device cannot play this file yet (${why}).`);
   };
-  const stop = convert ? convertedStream(video, source, v, from, cannot, burn) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
+  const stop = convert ? convertedStream(video, source, v, from, cannot, burn, whole) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
   if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
   playing = { overlay, video, stop, save, t0, v, t, done: () => { clearInterval(ticker); clearTimeout(idleTimer); clearTimeout(noteTimer); document.removeEventListener("visibilitychange", hidden); } };
   held = null;
@@ -984,11 +1085,19 @@ function copying(v) {
 // A converted stream (movies_convert.rs): pieces of fragmented MP4 in
 // order, appended as they come; a seek outside what is here starts the
 // conversion again there. The bar keeps the film's own time.
-function convertedStream(video, source, v, from, cannot, burnIn = null) {
+function convertedStream(video, source, v, from, cannot, burnIn = null, whole = false) {
   let session = null, stopped = false, sb = null, gen = 0;
+  // the stream playing was let go by whoever converts it: what is loaded is all there is of it
+  let cut = false;
+  // an H.264 film with open groups of pictures, once a piece has shown it (pieces.js)
+  let openGroups = false;
   // where the stream being asked for begins: a seek there is its own start,
   // not a reason to ask again; and where the stream playing began
   let starting = null, playingFrom = null, asked = 0;
+  // The window closes the source as its decoder stops, a moment before it tells
+  // of the error (`failed`): from then on the buffer answers nothing
+  const over = () => stopped || source.readyState === "closed";
+  const loaded = () => (sb && !over() ? sb.buffered : { length: 0 });
   // the source buffer done with whatever it was doing, whoever asked
   const idle = async () => { while (sb?.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); };
   // A conversion asked for ahead of a jump, while the pointer rests on the
@@ -997,7 +1106,13 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // time, let go if no jump takes it
   let prepared = null, asking = 0, lastPrepared = 0, preparing = null;
   // an error ends this stream and lets the one asked for ahead go with it
-  const giveUp = (why) => { dropPrepared(); cannot(why); };
+  const giveUp = (why, decoder = false) => { dropPrepared(); cannot(why, decoder); };
+  // the window's decoder stopped: nothing more of this stream shows
+  const failed = () => { if (!stopped) giveUp("the window could not play this video", true); };
+  video.addEventListener("error", failed);
+  // a piece the window refused: every one is, once its decoder has stopped, a
+  // moment before the error is told of
+  const refused = (e) => { if (video.error) failed(); else giveUp(String(e)); };
   const dropPrepared = () => {
     clearTimeout(preparing);
     const p = prepared;
@@ -1011,25 +1126,37 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // the one before), and a new one only after a pause since the last, so the
   // pointer moving along the bar starts no conversion after another
   const PREPARE_EVERY = 1500;
+  // whether a jump to `t` can take it
+  const suits = (p, t) => t >= p.at && t - p.at < 3;
   const prepare = (t) => {
     if (stopped || !sb || here(t)) return;
-    if (prepared && Math.abs(prepared.at - t) < 2) return;
+    if (prepared && suits(prepared, Math.round(t))) return;
     clearTimeout(preparing);
     const wait = Math.max(0, lastPrepared + PREPARE_EVERY - performance.now());
-    if (asking || (prepared && !prepared.answered) || wait) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
+    // nor while a jump waits for its first picture: a box or this device keeps
+    // few conversions, and one more would end the one the jump took
+    if (asking || (prepared && !prepared.answered) || wait || !here(video.currentTime)) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
+    // from a second before: the bar lands on whole seconds, the pointer rests
+    // between them, and a stream from after the place would never show it
+    askAhead(Math.max(0, Math.round(t) - 1));
+  };
+  // `own`: asked for by the jump itself, as it begins, so its failure is the jump's
+  const askAhead = (from, own = false) => {
     dropPrepared();
     lastPrepared = performance.now();
-    const p = prepared = { at: t, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
-    p.r = ask({ do: "convert", video: v.id, from: t, copy: copying(v), burn: burnIn });
+    const p = prepared = { at: from, own, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
+    p.r = ask({ do: "convert", video: v.id, from, copy: whole ? null : copying(v), burn: burnIn });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
     // its first piece too, as soon as it answers
     p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null); // none ahead: the jump asks for it itself
-    p.r.catch(() => { if (prepared === p) prepared = null; });
+    p.r.catch(() => { if (prepared === p && !own) prepared = null; });
   };
   // the prepared one, when it is for where the jump lands
   const takePrepared = (at) => {
     const p = prepared;
-    if (!p || Math.abs(p.at - at) >= 2) return null;
+    if (!p) return null;
+    // (one for elsewhere would end the one this jump asks for: two are kept)
+    if (!suits(p, at)) { dropPrepared(); return null; }
     prepared = null;
     clearTimeout(p.timer);
     return p;
@@ -1052,15 +1179,17 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     asking++;
     try {
       // one that failed is no failure of the jump: asked again the ordinary way, and only then said
-      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch { trace("prepared failed", mine, at.toFixed(1)); ahead = null; } }
-      if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn });
+      if (ahead) { try { r = await ahead.r; trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1)); } catch (e) { trace("prepared failed", mine, at.toFixed(1)); if (ahead.own) throw e; ahead = null; } }
+      if (!ahead) r = await ask({ do: "convert", video: v.id, from: at, copy: whole ? null : copying(v), burn: burnIn });
     } catch (e) { if (!stopped && mine === asked) giveUp(String(e)); return; } finally { asking--; }
     if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
     const now = video.currentTime;
-    if (!(now >= at - 0.01 && now - at < 10)) {
+    // (a place the playing one has, though this one would come to it too,
+    // as after ten seconds back and forward again, is played from there)
+    const keep = sb && !cut && here(now);
+    if (!(now >= at - 0.01 && now - at < 10) || (keep && now - at > 1)) {
       ask({ do: "convertStop", session: r.session }).catch(() => {});
       starting = playingFrom;
-      const keep = sb && here(now);
       trace("moved", mine, at.toFixed(1), now.toFixed(1), keep ? "kept" : "again");
       if (!keep) begin(now);
       return;
@@ -1068,6 +1197,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     // this stream's now: the one before ends
     const g = ++gen;
     playingFrom = at;
+    cut = false;
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     session = r.session;
     const sess = r.session;
@@ -1075,6 +1205,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     mark("answered");
     trace("answered", mine, r.on ?? "", r.offset ?? "");
     if (!sb) {
+      // closed while the conversion was asked for: the video's own error, which
+      // comes with it, ends this stream (failed)
+      if (source.readyState !== "open") { trace("closed", mine); return; }
       if (!MediaSource.isTypeSupported(r.mime)) { giveUp("no H.264 here"); return; }
       sb = source.addSourceBuffer(r.mime);
       sb.mode = "segments";
@@ -1083,68 +1216,117 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // then the buffer is this stream's alone (setting its offset while it
       // updates threw, and this stream never began: a far seek never landed)
       await idle();
-      if (stopped || g !== gen) return;
-      trace("clear", mine, source.readyState, ranges(sb.buffered));
+      if (over() || g !== gen) return;
+      trace("clear", mine, source.readyState, ranges(loaded()));
       if (source.readyState === "open") sb.abort();
-      if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
-      if (stopped || g !== gen) return;
+      if (loaded().length) { sb.remove(0, Infinity); await idle(); }
+      if (over() || g !== gen) return;
       // moved after the answer and before the clearing was done: the place
       // still counted as here, so nothing asked for it, and it is gone now
       const moved = video.currentTime;
       if (!(moved >= at - 0.01 && moved - at < 10)) { trace("moved", mine, at.toFixed(1), moved.toFixed(1), "cleared"); begin(moved); return; }
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
-    sb.timestampOffset = r.offset ?? at;
-    while (!stopped && g === gen) {
+    const offset = r.offset ?? at;
+    let tracks = null, times = null, waiting = null;
+    while (!over() && g === gen) {
       // the first piece may be here already (asked for ahead)
       const early = k === 0 && ahead ? await ahead.piece : null;
       const res = early ? { ok: true, status: 200, arrayBuffer: async () => early } : await fetch(`${base}mc/${sess}/${k}`).catch(() => null); // no answer is said below, as a stopped conversion
       // a stream begun again elsewhere (a seek) or stopped: this one's end,
       // a refusal of its ended session, is not the film's end
-      if (stopped || g !== gen) return;
+      if (over() || g !== gen) return;
       // not made yet (the file reads slowly): asked again, never taken for the end
       if (res?.status === 503) { trace("503", mine, k); continue; }
       // the end of the film; before any of it, the conversion stopped:
       // said, never a black screen waiting
       if (!res?.ok) {
-        if (k > 1) { if (source.readyState === "open") source.endOfStream(); return; }
+        if (waiting) { const last = waiting; waiting = null; await idle(); if (over() || g !== gen) return; try { sb.appendBuffer(last); } catch (e) { refused(e); return; } await idle(); }
         const why = res ? await res.text().catch(() => "") : "";
-        if (stopped || g !== gen) return;
+        if (over() || g !== gen) return;
+        // Let go by whoever converts it (movies_convert.rs keeps two, and a jump
+        // on another's heels ends the older): not the film's end. Taken for it,
+        // the film's length was cut to what is loaded, the jump landed there
+        // instead, and the window's decoder failed. The jump begins its own
+        if (why === "no such session" || (mine !== asked && why !== "the end")) {
+          trace("let go", mine, k, why);
+          cut = true;
+          if (mine === asked) begin(video.currentTime);
+          return;
+        }
+        if (k > 1) { trace("end", mine, k, why); if (source.readyState === "open") source.endOfStream(); return; }
+        // one asked for ahead that ended meanwhile: asked for again, the ordinary way
+        if (ahead) { trace("prepared ended", mine, k, why); begin(at); return; }
         giveUp(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
         return;
       }
-      const piece = await res.arrayBuffer();
+      let piece = await res.arrayBuffer();
+      // each piece as the window's player needs it (pieces.js)
+      if (k === 0) tracks = tracksOf(piece);
+      else {
+        if (/avc[13]/.test(r.mime)) openGroups ||= hasLeading(piece, tracks);
+        times ??= timesOf(piece, tracks, offset);
+        const edge = !waiting && !here(video.currentTime) && edgeAt(piece, tracks, video.currentTime - offset);
+        piece = ready(piece, tracks, times, k === 1);
+        if (!piece) { giveUp("a piece of it does not read as one"); return; }
+        if (waiting) { piece = joined(waiting, piece); waiting = null; }
+        // the picture waited for comes with the next piece: together, then
+        if (edge) { waiting = piece; k++; continue; }
+      }
       mark(`got ${k} (${Math.round(piece.byteLength / 1e3)} kB)`, k);
-      if (stopped || g !== gen) return;
+      if (over() || g !== gen) return;
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
-      if (stopped || g !== gen) return;
-      try { sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); giveUp(String(e)); return; }
+      while (!over() && g === gen && left(mine)) await new Promise((ok) => setTimeout(ok, 10));
+      if (over() || g !== gen) return;
+      try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
-      if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
+      // (closed meanwhile: the buffer is no longer its source's)
+      if (over()) return;
+      if (k < 3) trace("appended", mine, k, ranges(loaded()), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${k}`, k);
       k++;
       // far enough ahead: wait for the player to catch up
-      while (!stopped && g === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
+      while (!over() && g === gen && loaded().length && loaded().end(loaded().length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
     }
   };
-  const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
+  const here = (t) => { for (let i = 0; i < loaded().length; i++) if (loaded().start(i) <= t + NEAR && t < loaded().end(i)) return true; return false; };
+  // Whether the player has gone on from stream `mine` to a place not held: the
+  // stream then adds nothing more until the place is held or another is asked
+  // for. The window takes the next piece for the one the jump waits for, and a
+  // piece that goes on from the one before has no key picture for its decoder:
+  // AV1's stopped at it for good, others draw grey or green
+  let seen = from;
+  const left = (mine) => (mine !== asked || video.currentTime !== seen) && video.seeking && !here(video.currentTime);
   const seeking = () => {
-    const t = video.currentTime;
+    const t = seen = video.currentTime;
     // a stream sends from where it began on: a seek just before that start
     // is not its own, and begins one there
     const why = !sb ? "no buffer" : here(t) ? "here" : starting !== null && t >= starting - 0.01 && t - starting < 1 ? "starting" : "";
-    trace("seeking", t.toFixed(1), why || "begin", ranges(sb?.buffered));
+    trace("seeking", t.toFixed(1), why || "begin", ranges(loaded()));
     if (why) return;
     begin(t);
   };
   video.addEventListener("seeking", seeking);
   // the bar in the film's own time: its length as read at import
   // the film's own times: the picture is at `from` (a resume), not at 0
-  const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
+  const open = () => { if (over()) return; const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
-  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
+  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); video.removeEventListener("error", failed); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
+  // Before a jump to where what the window holds ends, and before each of a
+  // film with open groups of pictures: what the window holds is let go, so the
+  // jump begins a stream of its own (video.js, fresh)
+  stop.fresh = async (t) => {
+    if (!sb || over() || !(openGroups || endsBy(loaded(), t))) return;
+    const g = ++gen;
+    starting = playingFrom = null;
+    await idle();
+    if (over() || g !== gen) return;
+    if (loaded().length) { sb.remove(0, Infinity); await idle(); }
+  };
   stop.prepare = prepare;
+  // a jump to `t` has begun: its stream from exactly there, unless it is here or asked for
+  stop.ahead = (t) => { if (!stopped && sb && !here(t) && !(prepared && suits(prepared, t))) askAhead(t, true); };
   stop.unprepare = dropPrepared;
   return stop;
 }

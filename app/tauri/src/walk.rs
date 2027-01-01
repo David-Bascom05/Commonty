@@ -1465,6 +1465,36 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
     }
 }
 
+/// `WALK_JUMPS=n`: n jumps of the film WALK_MOVIE names (walk_jumps.js), for
+/// tests/movies/jumps.py, which reads the screen meanwhile (WALK_JUMPS_HAND:
+/// and presses the keys and the mouse). Ends the walk: 0
+/// when they were made, 3 when the page stopped answering.
+fn jumps(win: &tauri::WebviewWindow, n: u32) {
+    let _ = win.eval(include_str!("walk_jumps.js").replace("HAND", if std::env::var_os("WALK_JUMPS_HAND").is_some() { "true" } else { "false" }).replace("EDGE", if std::env::var_os("WALK_JUMPS_EDGE").is_some() { "true" } else { "false" }).replace("JUMPS", &n.to_string()));
+    let start = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval("window.__TAURI__.core.invoke('set_setting', { name: 'walk-step', value: window.__jumps?.done ? 'jumps-done' : 'jumps-going' })");
+        let said = {
+            let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+            let t = std::time::Instant::now();
+            while seen.is_none() && t.elapsed() < Duration::from_secs(25) {
+                seen = STEP.1.wait_timeout(seen, Duration::from_secs(25)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            seen.clone()
+        };
+        match said.as_deref() {
+            None => {
+                eprintln!("walk: jumps not reported after {} s: the page stopped answering", start.elapsed().as_secs());
+                crate::testexit::end(3);
+            }
+            Some("jumps-done") => crate::testexit::end(0),
+            _ => {}
+        }
+    }
+}
+
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
 struct Step {
@@ -2136,6 +2166,49 @@ fn desktop() -> Vec<Step> {
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
             r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
+        // the same jumps, by the picture people see. The limits stand just above the slowest middle time in
+        // three runs, each row at least as fast as the player before it was, by the same clock
+        s("PlayerJumpSeen", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            // the first moment the place asked for stands on top: the page's copy of it over the
+            // film, or the film itself where nothing lies over it; then the frame that has it is
+            // made and handed on (a message sent from a frame's callback comes after the frame)
+            const draw = CanvasRenderingContext2D.prototype.drawImage; let look = null;
+            CanvasRenderingContext2D.prototype.drawImage = function (...a) { const r = draw.apply(this, a); if (this.canvas.className === 'mv-before') look?.(true); return r; };
+            const jump = (act, target) => new Promise((done) => {
+              const t0 = performance.now(), near = (t) => Math.abs(t - target) < 2.5; let told = false;
+              const end = () => { if (!look) return; look = null; clearTimeout(late); const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); done(performance.now() - t0); }; requestAnimationFrame(() => port2.postMessage(0)); };
+              const late = setTimeout(() => { look = null; done(6000); }, 6000);
+              look = (copied) => { const over = document.querySelector('.mv-player .mv-before'), lies = over && !over.hidden; if (!v.seeking && near(v.currentTime) && (lies ? copied : told)) end(); else if (told && look) requestAnimationFrame(() => look?.(false)); };
+              const frame = (_, f) => { if (near(f.mediaTime)) { told = true; look?.(false); } else if (look) v.requestVideoFrameCallback(frame); };
+              act(); v.requestVideoFrameCallback(frame);
+              // (and the clock says the place at once)
+              const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__seenClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__seenLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__seenFarStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__seens = out; CanvasRenderingContext2D.prototype.drawImage = draw; } catch (e) { window.__seenErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 170, 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -2235,8 +2308,19 @@ fn desktop() -> Vec<Step> {
         s("PlayerSpinnerLate", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), spin = () => { const s = document.querySelector('.mv-player .mv-spin'); return !!s && getComputedStyle(s).opacity !== '0'; }; await __w.world({ convertHold: true }); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; const to = [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10) ?? 170; bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); await wait(150); const early = spin(); await wait(1100); const late = spin(); await __w.world({ convertHold: false }); for (let i = 0; i < 100 && (v.seeking || v.readyState < 3); i++) await wait(100); await wait(300); window.__spinner = { early, late, after: spin(), landed: !v.seeking }; })()"#,
             r#"=(() => { const s = window.__spinner; if (!s) return false; window.__note = JSON.stringify(s); return !s.early && s.late && !s.after && s.landed; })()"#),
         // the captions' look: the box behind the words, or an edge round them, or neither
-        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); }; const css = async () => { while (!document.querySelector('.mv-subs span')) await wait(50); const c = getComputedStyle(document.querySelector('.mv-subs span')); return { bg: c.backgroundColor, shadow: c.textShadow }; }; const r = {}; await pick('Edge'); r.edge = [p.dataset.subsbg, await css()]; await pick('None'); r.none = [p.dataset.subsbg, await css()]; await pick('Box'); r.box = [p.dataset.subsbg, await css()]; window.__style = r; })()"#,
-            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
+        // (read while a caption stands: the film has none for a fifth of a second
+        // after each, and a look read then was read off nothing. The film waits
+        // meanwhile, and the caption on the page stays the same one throughout)
+        s("PlayerCaptionStyle", r#"(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), p = __mv.p(), v = __mv.v(), span = () => document.querySelector('.mv-subs span'), r = {}; window.__style = null;
+            const t0 = performance.now();
+            for (;;) { if (span()) { v.pause(); await wait(200); if (span()) break; } if (performance.now() - t0 > 10000) { window.__style = { none_stood: `no caption stood in 10 s, at ${v.currentTime.toFixed(2)}` }; return; } if (v.paused) await v.play(); await wait(20); }
+            const stood = span(); r.words = stood.textContent; r.taken = 0;
+            const watch = new MutationObserver((m) => { r.taken += m.length; }); watch.observe(document.querySelector('.mv-subs'), { childList: true, characterData: true, subtree: true });
+            const pick = async (label) => { __mv.b('Subtitles').click(); await wait(250); [...document.querySelectorAll('.mv-menu .bg button')].find((b) => b.getAttribute('aria-label') === label)?.click(); await wait(100); document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); await wait(150); };
+            const css = () => { const sp = span(), c = sp && getComputedStyle(sp); return { bg: c?.backgroundColor, shadow: c?.textShadow }; };
+            await pick('Edge'); r.edge = [p.dataset.subsbg, css()]; await pick('None'); r.none = [p.dataset.subsbg, css()]; await pick('Box'); r.box = [p.dataset.subsbg, css()];
+            r.same = span() === stood; watch.disconnect(); await v.play(); window.__style = r; })()"#,
+            r#"=(() => { const r = window.__style; if (!r) return false; window.__note = JSON.stringify(r); const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return r.same && r.taken === 0 && !__mv.v().paused && r.edge?.[0] === 'edge' && clear(r.edge[1].bg) && r.edge[1].shadow !== 'none' && r.none?.[0] === 'none' && clear(r.none[1].bg) && r.none[1].shadow !== 'none' && r.box?.[0] === 'box' && !clear(r.box[1].bg); })()"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's
@@ -2271,6 +2355,13 @@ fn desktop() -> Vec<Step> {
         // closing the player, and next the lock (which ends the player), let it go at once
         s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
+        // a jump the window's player never lands though its place is loaded, nor when it is made again: the player is begun again there, playing on
+        s("PlayerJumpStuck", r#"(async () => { window.__stuck = null; const p = __prep, wait = (ms) => new Promise((r) => setTimeout(r, ms)); await p.reopen(); const v = __mv.v(), key = (k) => __mv.p().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); key('ArrowRight'); await wait(300); for (let i = 0; i < 100 && v.seeking; i++) await wait(50); await wait(1500); const t0 = performance.now(); key('ArrowLeft'); for (let i = 0; i < 100 && !v.seeking; i++) await wait(5); const sent = v.currentTime; Object.defineProperty(v, 'seeking', { get: () => true }); let n = null; for (let i = 0; i < 300 && !(n && n !== v && !n.seeking && n.readyState >= 3 && n.currentTime > 0); i++) { await wait(50); n = __mv.v(); } window.__stuck = { sent, now: n?.currentTime, paused: n?.paused, other: n !== v, ms: Math.round(performance.now() - t0) }; })().catch((e) => { window.__stuck = { error: String(e) }; })"#,
+            r#"=(() => { const g = window.__stuck; if (!g) { window.__note = (window.__movies.trace ?? []).slice(-14).join(' | '); return false; } window.__note = JSON.stringify(g); return g.other && g.paused === false && Math.abs(g.now - g.sent) < 1.5 && g.ms < 9000; })()"#),
+        // the window's player fails long after the last jump, while the film is paused:
+        // it begins again where it stood (not where it was last sent) and stays paused
+        s("PlayerBeginsAgain", r#"(async () => { window.__again = null; const p = __prep, wait = (ms) => new Promise((r) => setTimeout(r, ms)); await p.reopen(); const v = __mv.v(), key = (k) => __mv.p().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); key('ArrowRight'); await wait(300); const sent = v.currentTime; for (let i = 0; i < 200 && (v.seeking || v.currentTime < sent + 3); i++) await wait(50); key('k'); await wait(500); const at = v.currentTime; v.dispatchEvent(new Event('error')); let n = null; for (let i = 0; i < 300 && !(n && n !== v && !n.seeking && n.readyState >= 2 && n.currentTime > 0); i++) { await wait(50); n = __mv.v(); } await wait(700); window.__again = { sent, at, now: n?.currentTime, paused: n?.paused, other: n !== v }; document.querySelector('.mv-player .mv-p-top button')?.click(); })().catch((e) => { window.__again = { error: String(e) }; })"#,
+            r#"=(() => { const g = window.__again; if (!g) { window.__note = (window.__movies.trace ?? []).slice(-14).join(' | ') + (window.__errors ?? []).slice(-2).join('; '); return false; } window.__note = JSON.stringify(g); return g.other && g.paused && g.at > g.sent + 2 && Math.abs(g.now - g.at) < 0.5; })()"#),
         s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
             r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "window.__left = false; document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => { a.go('home'); window.__left = !document.querySelector('.mv-card'); a.go('movies'); })", "=window.__left && document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-player')"),
@@ -4341,6 +4432,11 @@ pub fn run(app: tauri::AppHandle) {
                     }
                 }
                 // a shorter walk while working on one screen: no verdict
+                if st.name == "PlayerOpen" {
+                    if let Some(n) = std::env::var("WALK_JUMPS").ok().and_then(|v| v.parse().ok()) {
+                        jumps(&w, n);
+                    }
+                }
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
                     crate::testexit::end(2);
@@ -4760,6 +4856,17 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
+    }
+    // the walk's film, when it is an MP4 (jumps.py): read as from storage
+    if let Some(film) = crate::walk_movies::direct(path) {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(film).map_err(|e| e.to_string())?;
+        let total = f.metadata().map_err(|e| e.to_string())?.len();
+        if start >= total { return Err("past the video's end".into()); }
+        f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        f.take(len.min(commonty_photos_store::library::MOST_READ)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        return Ok(commonty_app_photos::photos::Played { bytes, start, total });
     }
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
