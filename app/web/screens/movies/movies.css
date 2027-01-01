@@ -5,18 +5,10 @@
 .mv-main { display: grid; gap: 36px; padding: 32px 40px 56px; max-width: 1600px; margin: 0 auto; min-width: 0; }
 .mv-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .mv-head h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
-.mv-tabs { display: flex; gap: 2px; padding: 3px; background: var(--paper); border-radius: var(--r); box-shadow: var(--shadow-card); }
-.mv-tabs button { padding: 7px 16px; border: 0; border-radius: var(--r-sm); background: transparent; font: 600 14px var(--sans); color: var(--ink-3); cursor: pointer; }
-.mv-tabs button[aria-pressed="true"] { background: var(--navy); color: #fff; }
+/* the tabs beside the page's name */
+.mv-head c-tabs { width: auto; margin-right: 12px; border: 0; }
+/* the player's own buttons, over the film */
 .mv-btn { height: 40px; padding: 0 18px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--navy); font: 600 14px var(--sans); cursor: pointer; white-space: nowrap; }
-.mv-btn.primary { border: 0; background: var(--green); color: #fff; }
-.mv-btn.primary:hover { background: var(--green-dark); }
-.mv-btn.big { height: 48px; padding: 0 22px; font-size: 15px; }
-.mv-btn.ghost { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .25); color: #fff; font-weight: 500; }
-.mv-btn.quiet { background: var(--panel); border: 0; color: var(--ink); font-weight: 500; }
-.mv-btn.link { background: none; border: 0; color: var(--ink-3); font-weight: 500; }
-.mv-btn.link:hover { text-decoration: underline; }
-.mv-btn:disabled { opacity: .6; cursor: default; }
 .mv-status { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13.5px; color: var(--ink-4); }
 /* a family library not started yet */
 .mv-start { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; background: var(--paper); border-radius: var(--r); box-shadow: var(--shadow-card); }
@@ -248,22 +240,17 @@
 .mv-t-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mv-t-art img.blur { filter: blur(28px) saturate(1.1); transform: scale(1.25); }
 .mv-t-art::after { content: ""; grid-area: 1 / 1; background: linear-gradient(180deg, rgba(15, 31, 51, 0) 35%, rgba(15, 31, 51, .85) 75%, var(--navy-deep) 100%); }
-.mv-t-close { position: absolute; top: 16px; right: 16px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(15, 31, 51, .6); color: #fff; cursor: pointer; }
+.mv-t-close { position: absolute; top: 16px; right: 16px; z-index: 2; border-radius: 50%; background: rgba(15, 31, 51, .6); } .mv-t-close button { border-radius: 50%; }
 .mv-t-copy { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 0 40px 32px; }
 .mv-t-copy h2 { margin: 0; font-size: 44px; font-weight: 700; line-height: 1.05; letter-spacing: -.01em; text-wrap: balance; }
 .mv-t-meta { margin: 0; font-size: 14px; color: var(--head-ink, #C9D7E6); }
 .mv-t-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 6px; }
+.mv-t-actions c-keep > button { height: 40px; border-color: var(--edge); }
 .mv-btn.white { height: 44px; display: flex; align-items: center; gap: 8px; border: 0; background: #fff; color: var(--navy-deep); font-weight: 700; font-size: 15px; padding: 0 22px; }
 .mv-btn.white:hover { background: #E6ECF3; }
 .mv-btn.outline { height: 44px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font-weight: 500; font-size: 15px; }
 .mv-btn.outline:hover { background: rgba(255, 255, 255, .16); }
 /* the kit's Download button, on a title's dark picture */
-.mv-t-actions c-keep > button { height: 44px; border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font-size: 15px; }
-.mv-t-actions c-keep > button:hover { background: rgba(255, 255, 255, .16); }
-.mv-t-actions c-keep .size { opacity: .75; }
-.mv-t-actions c-keep .size, .mv-t-actions c-keep.kept .icon { color: inherit; }
-.mv-t-actions c-keep .ring { --paper: var(--navy-deep); --green: #fff; --line: rgba(255, 255, 255, .3); }
-.mv-title .mv-btn.link { color: #C9D7E6; }
 .mv-t-left { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #C9D7E6; }
 .mv-t-left .mv-progress { width: 240px; background: rgba(255, 255, 255, .2); }
 .mv-t-text { margin: 4px 0 0; max-width: 680px; font-size: 15px; line-height: 1.55; color: #DCE4EE; }
@@ -300,12 +287,10 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 .mv-import { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .mv-import[hidden] { display: none; }
 .mv-import li { display: grid; grid-template-columns: auto 40px minmax(0, 1fr); gap: 14px; align-items: center; padding: 10px 12px; background: var(--panel); border-radius: var(--r); }
-.mv-import input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); }
 .mv-pic.mini { width: 40px; aspect-ratio: 2 / 3; padding: 0; border-radius: var(--r-sm); }
 .mv-import .w { display: grid; gap: 4px; min-width: 0; }
+.mv-import .fields c-field { flex: 1; min-width: 0; } .mv-import .fields .year { flex: 0 0 96px; }
 .mv-import .fields { display: flex; gap: 8px; min-width: 0; }
-.mv-import input[type=text], .mv-import input[type=number] { padding: 7px 10px; font: 600 15px var(--sans); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm); min-width: 0; flex: 1; }
-.mv-import input.year { flex: 0 0 76px; width: 76px; font-weight: 400; }
 .mv-import .file { min-width: 0; font: 12px var(--mono); color: var(--ink-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .grow { flex: 1; }
@@ -316,12 +301,11 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 .mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
-.mv-num { width: 64px; height: 40px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r); font: var(--t) var(--sans); color: var(--ink); background: var(--paper); }
+.mv-num { flex: none; width: 88px; }
 p.mv-spec { margin: 0; text-align: left; }
 
 /* the TVs found, to pick one */
 .mv-cast { display: inline-flex; gap: 8px; flex-wrap: wrap; }
-.mv-cast .mv-btn { height: 34px; }
 .mv-cast > span { align-self: center; }
 .mv-pin { width: 76px; height: 34px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: rgba(255, 255, 255, .08); color: #fff; font: 600 16px var(--sans); letter-spacing: .2em; }
 

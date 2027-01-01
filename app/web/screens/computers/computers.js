@@ -108,14 +108,14 @@ export function bar(label, part, cls = "cp-bar", right = null) {
 }
 
 export function copyButton(text, label = "Copy") {
-  const b = el("button", { type: "button", className: "cp-copy", ariaLabel: `Copy ${text}` }, icon("copy", 14), label ? el("span", { text: label }) : null);
+  const says = `Copy ${text}`;
+  const b = label ? el("c-button", { className: "cp-copy", variant: "secondary", size: "tiny", icon: "copy", label, says }) : el("c-iconbutton", { className: "cp-copy", size: "small", icon: "copy", label: says });
   b.onclick = async (e) => {
     e.stopPropagation();
     try { await navigator.clipboard.writeText(text); } catch { fail("Could not copy"); return; }
     b.classList.add("done");
-    const word = b.querySelector("span:not(.icon)");
-    if (word) word.textContent = "Copied";
-    setTimeout(() => { b.classList.remove("done"); if (word) word.textContent = label; }, 1200);
+    if (label) b.label = "Copied";
+    setTimeout(() => { b.classList.remove("done"); if (label) b.label = label; }, 1200);
   };
   return b;
 }
@@ -327,7 +327,7 @@ export function newComputer(like = null) {
   const where = el("c-choice", { ariaLabel: "Runs on", value: from.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
-  const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
+  const make = el("c-button", { size: "small", label: "Create" });
   let making = false;
   function fit() {
     const r = room?.[where.value];
@@ -361,7 +361,7 @@ export function newComputer(like = null) {
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
-    foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
+    foot: [line, el("c-button", { variant: "secondary", size: "small", label: "Cancel", onclick: () => p.close() }), make] });
   async function create() {
     name.error = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name.value) ? null : "Lowercase letters, digits and dashes, a letter or digit at each end";
     if (name.error) { name.focus(); return; }
@@ -450,7 +450,7 @@ export const computers = {
         el("div", {}, el("h1", { text: "Computers" }), summary),
         el("div", { className: "cp-top-acts" },
           el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }),
-          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: () => newComputer() }, icon("plus", 16), "New computer"))),
+          el("c-button", { className: "cp-new-btn", size: "small", icon: "plus", label: "New computer", onclick: () => newComputer() }))),
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
@@ -512,18 +512,16 @@ export const askDelete = (c) => confirmPopup({ title: `Delete ${c.name}?`, yes: 
 // moment to see the terminal did not fail), and what went wrong said. In the
 // app where the person chose so, or where there is no terminal to start
 function terminalButton(c) {
-  const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
+  const b = el("c-button", { size: "small", icon: "terminal", label: "Open terminal" });
   b.onclick = async () => {
     const here = () => go("computerTerminal", { id: c.id, name: c.name });
     if (status?.settings?.terminalHere) { here(); return; }
-    b.disabled = true;
-    b.ariaBusy = "true";
+    b.busy = true;
     try {
       const { opened } = await ask({ do: "terminal", id: c.id });
       if (!opened && b.isConnected) { here(); return; }
     } catch (err) { fail(`Could not open a terminal: ${err}`); }
-    b.disabled = false;
-    b.ariaBusy = null;
+    b.busy = false;
   };
   return b;
 }
@@ -549,9 +547,8 @@ export const computer = {
       const now = nows.get(c.id);
       const d = doing.get(c.id);
       // the one asked for busy with a spinner, the others held while it goes
-      const act = (label, what, cls = "quiet") => el("button", { type: "button", className: `c-btn ${cls}`, disabled: Boolean(d),
-        ariaBusy: d?.what === what ? "true" : undefined, onclick: () => change(c, what, () => draw(known?.find((x) => x.id === c.id) ?? last)) },
-      d?.what === what ? el("span", { className: "c-spin", ariaHidden: "true" }) : null, label);
+      const act = (label, what, variant = "secondary") => el("c-button", { label, variant, size: "small", disabled: Boolean(d), busy: d?.what === what,
+        onclick: () => change(c, what, () => draw(known?.find((x) => x.id === c.id) ?? last)) });
       const on = d ? d.what !== "start" : c.state === "running" || c.state === "starting";
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
@@ -579,7 +576,7 @@ export const computer = {
         el("div", { className: "cp-panels" },
           el("section", { className: "cp-connect", ariaLabel: "Connect" },
             el("h2", { text: "Connect" }),
-            el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
+            el("div", { className: "cp-cmd c-dark" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
               Object.assign(terminalButton(c), { disabled: c.state !== "running" })),
             el("p", { className: "cp-addr mono", text: c.address })),
