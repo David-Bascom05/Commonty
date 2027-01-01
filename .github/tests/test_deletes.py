@@ -214,6 +214,10 @@ MAY = {
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
     "core/git/remote/src/releases.rs": {ASKED: "drop_files drop_records", OWN: "copy_files reads_back"},
+    "core/git/remote/src/leaving.rs": {
+        SPENT: "forget stored",
+        "release files a person took out, or made a draft's: all boxes answered and all records were read just now, and none in the clear names them; what was not heard or read keeps them, and one another device is storing, or that is only listed under a draft, waits a day": "clear",
+    },
     "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "in_packs move_to_with pack_reached transfer_lfs",

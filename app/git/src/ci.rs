@@ -1013,6 +1013,15 @@ impl Ci<'_> {
                     eprintln!("schedules of {repo}: {e}");
                 }
             }
+            // release files a box that was away kept (commonty_git::leaving)
+            use std::sync::atomic::Ordering;
+            if at.saturating_sub(CLEARED.load(Ordering::SeqCst)) >= CLEAR_EVERY && self.git_beside(|c| commonty_git::leaving::waits(c))? {
+                CLEARED.store(at, Ordering::SeqCst);
+                let _ = self.git_away(false, |c| {
+                    local.clear_left(c);
+                    Ok(())
+                });
+            }
         }
         // the scan asks the controller and reads the names log, each a
         // Cloudflare request: at most every SCAN_EVERY, with a sync
@@ -1300,6 +1309,9 @@ const CI_EVERY: u64 = 30;
 const SCAN_EVERY: u64 = 30 * 60;
 /// when it last did
 static SCANNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How often release files left on a box are tried again
+const CLEAR_EVERY: u64 = 600;
+static CLEARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether the public CI sender is due: none running, the last a while ago;
 /// true takes the turn

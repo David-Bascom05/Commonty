@@ -539,7 +539,7 @@ pub fn reached_all(c: &dyn Storage) -> bool {
     c.current() && c.boxes().iter().any(|b| !c.removed(b.place)) && all_answer(c)
 }
 
-fn all_answer(c: &dyn Storage) -> bool {
+pub(crate) fn all_answer(c: &dyn Storage) -> bool {
     c.boxes()
         .iter()
         .filter(|b| !c.removed(b.place))
@@ -1308,7 +1308,7 @@ fn finish_move(
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
-    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages", "storing"]
         .iter()
         .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
         .collect();
@@ -1547,6 +1547,7 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
             Err(e) => eprintln!("git: {} waits: {e}", p.repo),
         }
     }
+    crate::leaving::retry(c, seen);
 }
 
 // The Git LFS objects a repository's signed records reach name, oid ->

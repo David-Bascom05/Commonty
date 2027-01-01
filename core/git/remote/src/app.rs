@@ -811,6 +811,32 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
+// the releases as their page shows them, each with the files that are to be
+// off the boxes and may not be yet, as `behind`
+fn releases_shown(c: &mut dyn Storage, repo: &str, all: Vec<crate::releases::Release>) -> Result<Vec<Value>, String> {
+    // the releases are shown also when this cannot be said
+    let mut behind = crate::leaving::behind(c, repo, &all).unwrap_or_else(|e| {
+        eprintln!("git {repo}: what boxes still hold is not known: {e}");
+        Default::default()
+    });
+    all.into_iter()
+        .map(|r| {
+            let left = behind.remove(&r.tag);
+            let mut v = to_json(r)?;
+            if let Some(left) = left {
+                v["behind"] = json!(left);
+            }
+            Ok(v)
+        })
+        .collect()
+}
+
+fn release_shown(c: &mut dyn Storage, repo: &str, r: crate::releases::Release) -> Result<Value, String> {
+    let all = crate::releases::list(c, repo)?;
+    let shown = releases_shown(c, repo, all)?.into_iter().find(|v| v["tag"] == r.tag);
+    shown.map_or_else(|| to_json(r), Ok)
+}
+
 // A public repository's record with its id, which issues, pull requests and
 // stars need and only its owner gives (talk::ensure_rid). It is public by
 // now, so one not given here is no failure: the next look gives it
@@ -2090,7 +2116,10 @@ impl Local {
                 }
                 Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
             }
-            Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
+            Action::Releases { repo } => {
+                let all = crate::releases::list(c, &repo)?;
+                releases_shown(c, &repo, all).map(Value::Array)
+            }
             Action::ReleaseNew { repo, tag, name, notes, prerelease, draft } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let keep = crate::releases::list(c, &repo)?.into_iter().find(|r| r.tag == tag).map(|r| r.assets).unwrap_or_default();
@@ -2100,7 +2129,7 @@ impl Local {
                     crate::releases::New { name: if name.is_empty() { tag.clone() } else { name }, tag, notes, draft, prerelease, assets: keep, now: repo::now() },
                     &fresh,
                 )?;
-                to_json(r)
+                release_shown(c, &repo, r)
             }
             Action::ReleaseAdd { repo, tag, files, mut stored } => {
                 for (name, path) in &files {
@@ -2110,11 +2139,13 @@ impl Local {
                     return Err("only the app's window adds files".into());
                 }
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                to_json(crate::releases::add(c, &repo, &tag, stored, repo::now(), &fresh)?)
+                let r = crate::releases::add(c, &repo, &tag, stored, repo::now(), &fresh)?;
+                release_shown(c, &repo, r)
             }
             Action::ReleaseRemove { repo, tag, name } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                to_json(crate::releases::remove(c, &repo, &tag, &name, repo::now(), &fresh)?)
+                let r = crate::releases::remove(c, &repo, &tag, &name, repo::now(), &fresh)?;
+                release_shown(c, &repo, r)
             }
             Action::ReleaseDelete { repo, tag } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
@@ -2350,6 +2381,12 @@ impl Local {
             .unwrap_or(Value::Null))
     }
 
+    /// Release files a box that was away kept: taken off it now, with nobody
+    /// looking at the repository
+    pub fn clear_left(&self, c: &mut dyn Storage) {
+        crate::leaving::retry(c, &|r| Settings::seen(&self.dir, r));
+    }
+
     /// What a fresh look finishes at the boxes behind its answer: purges and
     /// deletes a box has not taken yet, a public copy a box lacks
     pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String> {
@@ -2366,6 +2403,10 @@ impl Local {
         if public {
             if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
                 eprintln!("git: {repo}: no id for issues and stars yet: {e}");
+            }
+            // a draft's files another device left in the clear, too
+            if let Err(e) = crate::leaving::clear(c, repo, &fresh, repo::now()) {
+                eprintln!("git: {repo}: files to leave the boxes wait: {e}");
             }
             match repo::repair_public(c, repo, &fresh, &self.bare(repo)) {
                 Ok(0) => {}
