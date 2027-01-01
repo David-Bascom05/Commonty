@@ -746,6 +746,43 @@ degrees by guide lines and 0.5 by Auto; a photo with no clear lines is left
 alone; and an agent straightens a photo from the CLI alone, by looking at it,
 drawing guides, looking at the preview and saving.
 
+### Photo types: the spec
+
+Decided with David 2027-01-01, not built: every common type of photo is shown at
+its full size, edited and exported, not only kept.
+
+| Type | Today | To come |
+| --- | --- | --- |
+| JPEG, PNG, WebP, GIF | Shown and edited | The photo's own colour profile is kept to |
+| HEIC, HEIF (iPhone, Samsung) | Shown from a picture ffmpeg makes, where a computer has it | Full size on every device, edited |
+| RAW: DNG, NEF, CR2, CR3, ARW, RAF, ORF, RW2, PEF and others | The JPEG the camera put inside is shown | The sensor's own data, developed here and edited |
+| AVIF, JPEG XL, TIFF | Kept; not shown everywhere | Shown and edited |
+
+- RAW is developed in the same linear light and wide colour the editor works in, so
+  Exposure, Highlights and Temperature use all the camera saw. Until it is
+  developed the camera's own JPEG shows, and the page says which of the two it is.
+- A RAW and its JPEG of the same shot can be one tile; neither file goes.
+- A camera this version can't read shows the JPEG inside and says that its RAW
+  can't be edited yet. It is never shown wrong.
+- HEIC uses the system's own decoder where there is one.
+- Export: JPEG, PNG, HEIC where the system can write it, AVIF, and 16-bit TIFF.
+- For agents: `photos.get` and `photos.export` take `format` and `size`; a RAW can
+  be asked for as the camera wrote it or as developed.
+
+Libraries do the hard part: colour profiles (moxcms), RAW (rawler), and HEIC, AVIF
+and JPEG XL by decoders chosen when that part is built. Each stands behind an
+interface of ours with tests that hold for any decoder, so that one that is slow
+or reads too little is replaced without the editor knowing. Each gets its row in
+docs/internal/dependencies.md.
+
+Threats: a photo is a hostile file. Decoders run with a limit on size, memory and
+time, those that are not memory-safe in the sandbox, and each is fuzzed. A file
+that breaks one is kept, shown as unreadable, and breaks nothing else.
+
+Done when a set of real files, one at least for each type and camera maker above,
+opens at full size, is edited and exported on Linux, Windows, macOS and Android,
+or is named here as not read.
+
 ### Adjust: the spec
 
 Decided with David 2027-01-01, not built. The bar is Adobe Lightroom: each tool
@@ -814,9 +851,9 @@ agent can judge a photo by numbers as well as by looking. The CLI:
 can be copied from one photo to many: `--like <id>`, one question and one step
 to undo.
 
-**Not at the bar yet, and said so**: bright skies that the camera cut off come back
-only from RAW, and RAW is not read yet. Lightroom's strongest noise reduction is
-a model; ours starts without one.
+**Not at the bar yet, and said so**: until RAW is developed (Photo types), bright
+skies that the camera cut off do not come back. Lightroom's strongest noise
+reduction is a model; ours starts without one.
 
 ## Sharing
 
