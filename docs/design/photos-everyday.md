@@ -68,6 +68,22 @@ with 20,000 made-up photos.
   drawn again. Words being written in its caption are kept first.
 - Built.
 
+**Looking at one photo** (photos.md has the whole of it)
+
+- The photo has the whole window. Over it: Back, its day and time and the town;
+  Share, heart, Edit, Details, Trash, More. On a phone those six are at the
+  foot, under the thumb. Add to album, Download, Keep on this device, Hide and
+  what other parts add are under More; on a computer some of those have a
+  button of their own.
+- All of it goes after two seconds without movement, + and - too, zoomed or
+  not. It stays while the mouse or the keyboard is on a button, or a menu is
+  open. A move, a key, or a tap brings it back; that tap presses nothing.
+- Not seen, the buttons are still there for a screen reader.
+- Fingers have no arrows and no + and -.
+- A screen says `whole: true` to have the window without the header (app.js).
+- Not yet: the gestures a finger follows, the strip of small photos, more
+  decoded ahead in the direction of travel, and shared albums in this viewer.
+
 **Where one is in time**
 
 - Days have headings, "Mon, Nov 24", with the town most of the day's photos

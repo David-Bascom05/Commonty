@@ -52,6 +52,8 @@
   /* by what they are for, so a dark place can change them (.c-dark) */
   --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--amber);
 }
+/* a screen that has the whole window: no header over it (app.js) */
+:root.whole { --header: 0px; }
 
 /* on a picture, a film or navy: the same parts, light on dark */
 .c-dark {

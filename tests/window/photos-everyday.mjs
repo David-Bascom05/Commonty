@@ -63,7 +63,9 @@ parts.undo = async () => {
   await p.press("Undo");
   await p.settles(`${AT} === ${first}`, "Undo shows it again");
   hold(await p.run(`!window.__dev.all[${first}].trashed`), "and it is out of Trash");
-  await p.press("Hide");
+  await p.press("More");
+    await p.settles("window.__menu().some((b) => b.textContent.trim() === 'Hide')", "Hide is under More");
+    await p.run("window.__menu().find((b) => b.textContent.trim() === 'Hide').click()");
   await p.settles(`${toast("Hidden")} && ${AT} === ${first + 1}`, "hidden, and on to the next");
   // gone back to the grid meanwhile, Undo puts it there
   await p.key("Escape");
@@ -287,7 +289,7 @@ parts.one = async () => {
   await at(1, "the next photo");
     await p.press("More");
   await p.settles("window.__menu()[0]", "More opens");
-  hold(await p.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Add to album,Play the moment", "with what is for this photo, and not what is for many alone");
+  hold(await p.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Add to album,Play the moment,Download,Keep on this device,Hide", "with what is for this photo, and not what is for many alone");
   await p.picture("one-more");
   await p.run("window.__menu().find((b) => b.textContent.includes('moment')).click()");
   hold(await p.run("window.__played?.join() === window.__dev.all[1].id"), "and it is told the photo");
@@ -408,6 +410,58 @@ parts.time = async () => {
     await p.close();
   }
 };
+// The photo has the whole window: its day, time and town at the top, and
+// what lies over it goes at rest and comes back
+parts.whole = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1, org: true }), touch = size === PHONE;
+    const over = "['.ph-bar', '.ph-zoom', '.ph-next'].map((q) => getComputedStyle(document.querySelector(q)).opacity === '1').join()", all = touch ? "true,true,false" : "true,true,true";
+    const middle = [size.width / 2, size.height / 2];
+    await p.run("document.querySelector('.ph-tile').click()");
+    await p.settles("document.querySelector('.ph-fact') && document.querySelector('.ph-pic img')", "a photo is open");
+    hold(await p.run("(() => { const r = document.querySelector('.ph-stage').getBoundingClientRect(); return !document.querySelector('c-header').offsetHeight && r.top === 0 && r.left === 0 && r.width === innerWidth && r.height === innerHeight; })()"), "the photo has the whole window");
+    hold(await p.run("window.__dev.views.at(-1)") === `${size.width}x${size.height}`, "its picture is made for the whole window");
+    await p.settles("/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d/.test(document.querySelector('.ph-when b').textContent) && document.querySelector('.ph-when small').textContent", "its day and time, and where it was taken");
+    hold(await p.run(`${over}`) === all, "what lies over it is there at first");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === "Share,Favourite,Edit,Details,Move to Trash,More", "the buttons, few");
+    hold(await p.run("(() => { const all = [...document.querySelectorAll('.ph-bar .ph-act, .ph-when')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()); return all.every((r) => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.height >= 34) && all.every((r, i) => all.every((q, j) => i >= j || r.right <= q.left || q.right <= r.left || r.bottom <= q.top || q.bottom <= r.top)); })()"), "each on the screen, none over another");
+    await p.picture("whole");
+    // at rest the photo alone
+    await p.settles(`${over} === 'false,false,false'`, "gone after two seconds");
+    await p.rest();
+    await p.picture("whole-rest");
+    const back = await p.run("(() => { const r = document.querySelector('.ph-bar [aria-label=Back]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+    if (touch) {
+      await p.tap(...back);
+      await p.rest();
+      hold(await p.run("Boolean(document.querySelector('.ph-viewer'))"), "a button that is not seen is not pressed");
+      await p.settles(`${over} === ${JSON.stringify(all)}`, "a tap brings them");
+      await new Promise((r) => setTimeout(r, 500)); // not a double tap
+      await p.tap(...middle);
+      await p.settles(`${over} === 'false,false,false'`, "and another takes them away");
+    } else {
+      await p.move(...middle);
+      await p.settles(`${over} === ${JSON.stringify(all)}`, "the mouse brings them");
+      await p.move(...back);
+      await new Promise((r) => setTimeout(r, 2600));
+      hold(await p.run(over) === all, "they stay while the mouse is on one");
+      await p.move(...middle);
+      await p.settles(`${over} === 'false,false,false'`, "and go once it rests on the photo");
+      // a key, and what has the keyboard
+      await p.key("Tab");
+      await p.settles(`document.activeElement.closest('.ph-left button') && ${over} === ${JSON.stringify(all)}`, "the keyboard in them brings them");
+      await new Promise((r) => setTimeout(r, 2600));
+      hold(await p.run(over) === all, "and they stay as long as it is");
+      await p.run("document.activeElement.blur()");
+      await p.settles(`${over} === 'false,false,false'`, "then go");
+    }
+    // the header is there again in the grid
+    await p.key("Escape");
+    await p.settles("document.querySelector('.ph-tile') && document.querySelector('c-header').offsetHeight > 40 && document.querySelector('.ph-page').getBoundingClientRect().bottom <= innerHeight + 1", "back in the grid, with its header");
+    await p.close();
+  }
+};
+
 // sending photos to others: one list for the photo shown and for many, with
 // the ways other parts add
 parts.share = async () => {

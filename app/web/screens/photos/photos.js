@@ -102,8 +102,7 @@ function readyVideos(ids, url = videoUrl) {
 // stage in device pixels (viewer.css, .ph-stage), made by the device as a
 // bitmap, so the window only copies pixels and draws them one for one.
 function stageBox() {
-  const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) || 0;
-  return [Math.max(1, Math.round(innerWidth * devicePixelRatio)), Math.max(1, Math.round((innerHeight - header) * devicePixelRatio))];
+  return [innerWidth, innerHeight].map((n) => Math.max(1, Math.round(n * devicePixelRatio)));
 }
 export const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${named(id)}`; };
 // the device fits these to the viewer next, on its own threads, before

@@ -8,7 +8,7 @@
 @media (min-width: 721px) { .ph-rail { bottom: var(--corner-h); } }
 /* a page has the foot of the window for something of its own */
 :root.monty-away { --corner-w: 0px; --corner-h: 0px; }
-:root.monty-away #monty > :is(.m-btn, .m-arrow) { display: none; }
+:root:is(.monty-away, .whole) #monty > :is(.m-btn, .m-arrow) { display: none; }
 /* or a phone's page has its sections there, and him under More (kit/sidenav.js) */
 @media (max-width: 720px) {
   :root.foot-nav { --corner-w: 0px; --corner-h: var(--foot-h); }

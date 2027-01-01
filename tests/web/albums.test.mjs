@@ -189,7 +189,7 @@ test("a photo opened from an album stays in it: the arrows and Back", async () =
   assert.equal(shown(), "1");
   page.viewer.step(-1);
   assert.equal(shown(), "1", "nothing before its first");
-  page.viewer.actions.find((b) => b.ariaLabel === "Back").onclick();
+  page.viewer.close();
   assert.deepEqual(page.went.at(-1), ["photoAlbum", { album: "a", at: 0 }]);
 });
 

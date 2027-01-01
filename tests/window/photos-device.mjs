@@ -141,6 +141,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
     const at = /\/(?:v\/(\d+)x(\d+)|s|g2?)\/([0-9a-f]{64})/.exec(url);
     if (!at) return src.set.call(this, url);
+    if (at[1]) (dev.views ??= []).push(`${at[1]}x${at[2]}`);
     const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;
     const c = document.createElement("canvas");
     c.width = Math.round(e.w * k); c.height = Math.round(e.h * k);
