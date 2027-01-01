@@ -15,25 +15,27 @@
 //! `SILENT` is ended and loaded again the same way. Not while the page holds
 //! something it could not save, and not in the walk, which has to see a hang.
 //!
-//! Linux only (WebKitGTK): the other engines name their own events
-//! (WKWebView's content process, WebView2's process failure), not built here.
+//! An iPhone ends the page's process too, most often when the app is behind
+//! others: loaded again the same way (`ended`, from tauri's own event). A page
+//! that hangs is not asked for there. The other engines name their own events
+//! (WebView2's process failure), not built here.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 use std::sync::Mutex;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 use std::time::{Duration, Instant};
 
 /// Loaded again at most this many times in `WINDOW`
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 const MOST: usize = 3;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 const WINDOW: Duration = Duration::from_secs(60);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 static ENDS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 
 /// Whether the page may be loaded again after an end at `now`; remembers it
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "ios"))]
 fn may_reload(ends: &mut Vec<Instant>, now: Instant) -> bool {
     ends.retain(|t| now.duration_since(*t) < WINDOW);
     if ends.len() >= MOST {
@@ -181,6 +183,19 @@ fn signal(what: &str) -> String {
         said = format!("{pid} kill {what}: {ok}");
     }
     said
+}
+
+/// iOS ended the page's process
+#[cfg(target_os = "ios")]
+pub(crate) fn ended(page: &tauri::Webview) {
+    eprintln!("web process terminated");
+    if !may_reload(&mut ENDS.lock().unwrap_or_else(|e| e.into_inner()), Instant::now()) {
+        return eprintln!("web process terminated {MOST} times in {} s: the page is left as it is", WINDOW.as_secs());
+    }
+    match page.reload() {
+        Ok(()) => eprintln!("web process terminated: the page is loaded again"),
+        Err(e) => eprintln!("web process terminated: the page is not loaded again: {e}"),
+    }
 }
 
 #[cfg(not(target_os = "linux"))]

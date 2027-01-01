@@ -40,7 +40,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={root}/usr/lib/swift");
     let tools = PathBuf::from(&swiftc);
     println!("cargo:rustc-link-search=native={}", tools.parent().and_then(|p| p.parent()).expect("a toolchain").join("lib/swift").join(sdk).display());
-    for framework in ["AVFoundation", "CryptoKit", "Foundation", "LocalAuthentication", "Network", "Security", "UIKit"] {
+    for framework in ["AVFoundation", "CryptoKit", "Foundation", "LocalAuthentication", "Network", "Security", "UIKit", "WebKit"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

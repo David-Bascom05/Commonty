@@ -5,6 +5,14 @@ use commonty_app_ios::call;
 use serde_json::Value;
 use std::path::Path;
 
+/// The page between the phone's bars and above the keyboard, from now on.
+/// Once, at the start
+pub fn place_page() {
+    if let Err(e) = call("page.place", &[]) {
+        eprintln!("phone: {e}");
+    }
+}
+
 /// The phone's news are kept from now on (`state`). Once, at the start, off
 /// the window's own thread
 pub fn watch() {

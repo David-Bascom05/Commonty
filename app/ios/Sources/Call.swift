@@ -32,6 +32,7 @@ private let parts: [String: Part] = [
     "phone.rest": { _ in Phone.rest(); return Data() },
     "phone.noBackup": { try Phone.noBackup(String(decoding: $0, as: UTF8.self)); return Data() },
     "phone.settings": { _ in Phone.settings(); return Data() },
+    "page.place": { _ in Page.place(); return Data() },
     "scan": { try Scan.code(String(decoding: $0, as: UTF8.self)) },
 ]
 
