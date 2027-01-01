@@ -548,6 +548,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Download { names: Vec<St
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadRetry {}
 crate::files: #[derive(Deserialize)] pub enum Action :: DownloadStop {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String, space: Option<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: KeepBack { names: Vec<String>, on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
@@ -576,6 +577,7 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files: pub fn kept_back(c: &Client) -> Vec<(Shown, bool)>
 crate::files: pub fn shown(c: &Client) -> Vec<Shown>
 crate::files: pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String>
 crate::files_open: impl Device

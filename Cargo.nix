@@ -7644,6 +7644,10 @@ rec {
             target = { target, features }: ("linux" == target."os" or null);
           }
           {
+            name = "commonty-accounts-contacts";
+            packageId = "commonty-accounts-contacts";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
