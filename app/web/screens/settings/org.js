@@ -118,44 +118,34 @@ function lost(v, who, g) {
 
 const pinField = () => (status.needsPin ? el("c-pin", { id: "again", label: "Device PIN" }) : null);
 
-// storage and a leaver's things: cards to pick from, or rows with Change (a family)
-function settingsPart(v, tab) {
+// whose storage it uses: cards to pick from, or a row with Change (a family).
+// `leaving` is sent back as it was set
+function storagePart(v, tab) {
   const s = v.settings;
   const owners = v.owners.length === 1 ? `${v.owners[0]}'s storage` : "The owners' storage";
-  const storage = [
+  const opts = [
     { value: "owners", label: owners, line: v.owners.length === 1 ? "The owner" : "The owners" },
     { value: "shared", label: "Shared", line: `Everyone in ${v.title}` },
   ];
-  const leaving = [
-    { value: "stay", label: "Stay", line: `Kept by ${v.title}` },
-    { value: "go", label: "Go with them", line: "Moved to their account" },
-  ];
-  const save = async (change) => {
-    try {
-      await act(v.id, { do: "configure", storage: s.storage, leaving: s.leaving, ...change });
-      toast("Saved");
+  const cards = () => {
+    const c = el("c-choice", { options: opts.map((o) => ({ ...o, disabled: !v.can.configure })), value: s.storage, cols: 2, ariaLabel: "Storage" });
+    c.addEventListener("change", async (e) => {
+      try {
+        await act(v.id, { do: "configure", storage: e.detail, leaving: s.leaving });
+        toast("Saved");
+      } catch (x) { fail(x); }
       go("settings", tab);
-    } catch (e) { fail(e); go("settings", tab); }
+    });
+    return c;
   };
-  const part = (title, opts, key, iconName) => {
-    const picked = opts.find((o) => o.value === s[key]);
-    const cards = () => {
-      const c = el("c-choice", { options: opts.map((o) => ({ ...o, disabled: !v.can.configure })), value: s[key], cols: 2, ariaLabel: title });
-      c.addEventListener("change", (e) => save({ [key]: e.detail }));
-      return c;
-    };
-    if (v.kind === "work" && v.can.configure) return section(title, cards());
-    const row = el("c-row", { icon: iconName, title: picked?.label ?? "" });
-    const body = rows(row);
-    if (v.can.configure) {
-      row.update({ action2: "Change" });
-      row.onaction2 = () => body.replaceWith(cards());
-    }
-    return section(title, body);
-  };
-  return el("div", { className: "org-pair" },
-    part("Storage", storage, "storage", "box"),
-    part("A leaver's things", leaving, "leaving", "folder"));
+  if (v.kind === "work" && v.can.configure) return section("Storage", cards());
+  const row = el("c-row", { icon: "box", title: opts.find((o) => o.value === s.storage)?.label ?? "" });
+  const body = rows(row);
+  if (v.can.configure) {
+    row.update({ action2: "Change" });
+    row.onaction2 = () => body.replaceWith(cards());
+  }
+  return section("Storage", body);
 }
 
 function leaveRow(v) {
@@ -230,7 +220,7 @@ function orgPage(v) {
     teams.length || v.can.teams
       ? section("Teams", teams.length ? rows(...teams) : rows(empty("No teams yet")), v.can.teams ? button("New team", () => go("orgTeam", { org: v.id })) : null)
       : null,
-    settingsPart(v, tab),
+    storagePart(v, tab),
     v.role !== "owner" && v.can.leave ? leaveRow(v) : null];
 }
 
@@ -284,7 +274,7 @@ function personPage(v, key) {
   if (p.canRemove) {
     const row = el("c-row", {
       icon: "person", title: `Remove from ${v.title}`,
-      meta: v.settings.leaving === "go" ? "Their things go with them" : `Their things stay with ${v.title}`,
+      meta: `Their things stay with ${v.title}`,
       action: "Remove", danger: true, confirm: `Remove ${p.username} from ${v.title}?`, askPin: status.needsPin,
     });
     row.onaction = async () => {

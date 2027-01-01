@@ -482,8 +482,8 @@ Someone with grants only is sent their own grants and nothing of anyone
 else.
 
 Settings, Organisations: families, then the other organisations, each with
-its own New; an organisation's page has People, Teams, Storage and a
-leaver's things; a person's page has their role, grants and removal; Add a
+its own New; an organisation's page has People, Teams and Storage; a
+person's page has their role, grants and removal; Add a
 person (or a grant) and New team are pages of their own. Not done: naming
 a single thing (a repository, folder or album) for a grant, as services do
 not yet name the things organisations own (a grant's thing shows a short
