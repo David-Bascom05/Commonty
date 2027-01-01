@@ -117,7 +117,7 @@ impl Service for Ear {
         heard("contact_app");
         None
     }
-    fn contact_copy<'a>(&self, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+    fn contact_copy(&self, kept: Box<dyn std::io::Read>) -> Result<Box<dyn std::io::Read>, String> {
         heard("contact_copy");
         Ok(Box::new(std::io::Read::chain(kept, &b"!"[..])))
     }

@@ -129,7 +129,7 @@ pub trait Service: Sync + Send {
     }
     /// A contact reads a thing whole: what the person's storage has of it,
     /// made the file the person knows. Another person wrote it
-    fn contact_copy<'a>(&self, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+    fn contact_copy(&self, kept: Box<dyn std::io::Read>) -> Result<Box<dyn std::io::Read>, String> {
         Ok(kept)
     }
     /// What `app` keeps back, or has, changed: whoever keeps the contact's
@@ -494,7 +494,7 @@ pub fn contact_app(device: &Device, app: &str) -> Option<Box<dyn commonty_accoun
 }
 
 /// What a contact reads of a thing of `app`, as the file the person knows
-pub fn contact_copy<'a>(app: &str, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+pub fn contact_copy(app: &str, kept: Box<dyn std::io::Read>) -> Result<Box<dyn std::io::Read>, String> {
     services().into_iter().find(|(n, _)| *n == app).ok_or("this device doesn't have that app")?.1.contact_copy(kept)
 }
 

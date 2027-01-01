@@ -54,7 +54,7 @@ fn what_is_hidden_in_trash_or_in_an_album_kept_back_is_out() {
     let id: [u8; 32] = hex::decode(ids[0].as_str().unwrap()).unwrap().try_into().unwrap();
     let kept = Store(&d).get(&lib.original_at(&id, true).unwrap()).unwrap();
     let mut back = vec![];
-    hooks::contact_copy("photos", Box::new(&kept[..])).unwrap().read_to_end(&mut back).unwrap();
+    hooks::contact_copy("photos", Box::new(std::io::Cursor::new(kept.clone()))).unwrap().read_to_end(&mut back).unwrap();
     assert!(kept != back && back == jpeg(50));
 
     let ask = |v: Value| d.photos(&v).unwrap();
