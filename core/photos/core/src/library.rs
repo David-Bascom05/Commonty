@@ -117,6 +117,8 @@ pub enum View {
     Timeline,
     Favourites,
     Hidden,
+    /// Hidden photos in Trash.
+    HiddenTrash,
     Trash,
 }
 
@@ -277,6 +279,7 @@ impl Library {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
+            View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
         }
     }

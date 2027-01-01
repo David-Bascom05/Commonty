@@ -2428,6 +2428,9 @@ fn desktop() -> Vec<Step> {
         // and locks again once left
         s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
         s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile :is(canvas, img)') && !document.querySelector('c-pin#hidden-pin')"),
+        // a hidden photo in Trash: seen from Hidden, and restored there
+        s("HiddenTrash", "__w.click('.ph-head c-button button', 'Trash')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden photos in Trash' && document.querySelector('.ph-count').textContent === '1 photo' && document.querySelector('.ph-tile :is(canvas, img)')"),
+        s("HiddenRestore", "document.querySelector('.ph-tile').click(); setTimeout(() => document.querySelector('.ph-act[aria-label=Restore]').click(), 800)", "=document.querySelector('.ph-scroll .empty')?.textContent === 'Trash is empty' && window.__hiddenClosed === false"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // Trash is emptied only once the question is answered
@@ -4494,6 +4497,14 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
+        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "open" | "month" if action["view"] == "hiddenTrash" => {
+            let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
+            if action["do"] == "month" { return Ok(there); }
+            let one = there[0].is_object();
+            Ok(json!({ "token": walk_token(), "summary": if one { json!([{ "month": 202512, "count": 1 }]) } else { json!([]) },
+                "first": if one { json!({ "month": 202512, "entries": there }) } else { Value::Null } }))
+        }
         "summary" => Ok(walk_summary(month_of)),
         "month" => {
             let mut late = MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -4560,6 +4571,7 @@ static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world
 static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
+static HIDDEN_IN_TRASH: AtomicBool = AtomicBool::new(true);
 // the newest month's first photos and videos with no grid picture (videos,
 // HEIC): what David's library opened on
 static PHOTOS_NO_TILES: AtomicBool = AtomicBool::new(false);

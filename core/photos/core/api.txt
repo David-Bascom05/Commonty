@@ -91,6 +91,7 @@ crate::kept: pub use commonty_storage_media::kept::
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Favourites
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Hidden
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: HiddenTrash
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Timeline
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Trash
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album

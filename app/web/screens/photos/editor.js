@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
-import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, leftHidden } from "./photos.js";
+import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
@@ -47,7 +47,7 @@ export const photoEdit = {
     return true;
   },
   render(p) {
-    nowIn(p.view === "hidden");
+    nowIn(hiddenView(p.view));
     let recipe = plain(), saved = plain(), history = steps(recipe);
     let src = null; // the original upright, its size
     let part = "Crop", sharp = null, asked = false, over = false;

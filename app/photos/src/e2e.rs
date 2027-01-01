@@ -278,6 +278,16 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
+    // in Trash it shows in Hidden's own Trash, only while Hidden is open, and
+    // comes back from there
+    let bin = || ask(serde_json::json!({ "do": "open", "view": "hiddenTrash" })).unwrap();
+    assert!(leaks(&bin()));
+    laptop.photos_close_hidden().unwrap();
+    assert!(!leaks(&bin()));
+    laptop.photos_open_hidden(&pin()).unwrap();
+    ask(serde_json::json!({ "do": "restore", "id": secret })).unwrap();
+    assert!(!leaks(&bin()) && leaks(&ask(serde_json::json!({ "do": "open", "view": "hidden" })).unwrap()));
+    ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     ask(serde_json::json!({ "do": "deep", "id": id })).unwrap();
     // the grid's glances: a view's, never Hidden's though it is open
     assert!(pic("gl", "timeline").is_ok_and(|(b, _, keep)| b.len() > 4 && !keep));
