@@ -20,12 +20,18 @@ enum Page {
             page.scrollView.contentInsetAdjustmentBehavior = .never
             page.translatesAutoresizingMaskIntoConstraints = false
             let safe = over.safeAreaLayoutGuide
+            // the keyboard's guide is the view's own edge while none is there
+            // (on the safe area it left the bar's height free twice); above the
+            // home bar then, above the keyboard once it is higher
+            over.keyboardLayoutGuide.usesBottomSafeArea = false
+            let down = page.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+            down.priority = .defaultHigh
             NSLayoutConstraint.activate([
                 page.topAnchor.constraint(equalTo: safe.topAnchor),
                 page.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
                 page.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-                // the keyboard's guide stands on the safe area while no keyboard is there
-                page.bottomAnchor.constraint(equalTo: over.keyboardLayoutGuide.topAnchor),
+                page.bottomAnchor.constraint(lessThanOrEqualTo: over.keyboardLayoutGuide.topAnchor),
+                down,
             ])
         }
     }

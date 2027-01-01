@@ -540,6 +540,17 @@ pub fn run() {
     let builder = builder.plugin(updater::plugin());
     #[cfg(target_os = "ios")]
     let builder = builder.on_web_content_process_terminate(webprocess::ended);
+    // A simulator on a virtual Mac, GitHub's: its graphics driver ends at a
+    // WebGL drawing (the map Photos makes ready), and nothing of the page is
+    // drawn after. Asked for by what drives it (tests/iphone/simulator.py)
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    let builder = if std::env::var_os("COMMONTY_TEST_NO_WEBGL").is_some() {
+        eprintln!("test: the page is given no WebGL, so no map and no model is drawn");
+        let none = "const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return /webgl/.test(kind) ? null : get.call(this, kind, ...more); };";
+        builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("no-webgl").js_init_script(none).build())
+    } else {
+        builder
+    };
     builder
         .setup(move |app| {
             titlebar::buttons();

@@ -60,6 +60,15 @@ class Phone:
     def picture(self, name):
         simctl("io", self.id, "screenshot", "--type=png", self.pictures / f"{name}.png", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def allow(self, service, version):
+        """As if the person had allowed it: a question of iOS's own cannot be
+        pressed from here. `version`: the one iOS writes for this service"""
+        db = Path.home() / f"Library/Developer/CoreSimulator/Devices/{self.id}/data/Library/TCC/TCC.db"
+        with sqlite3.connect(db, timeout=30) as c:
+            c.execute("REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) "
+                      "VALUES (?, ?, 0, 2, 2, ?, 0)", (service, APP_ID, version))
+            print("allowed:", c.execute("SELECT service, auth_value, auth_version FROM access WHERE client = ?", (APP_ID,)).fetchall(), flush=True)
+
     def look_at_page(self):
         """Once: what the page's own process is doing, into the pictures'
         folder. A simulator's processes are this Mac's own, so its tools see them"""
@@ -81,7 +90,7 @@ class Phone:
     def log(self, name):
         """The simulator's log of the last minutes, of the app, its page and who ends them"""
         done = subprocess.run(["xcrun", "simctl", "spawn", self.id, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
-                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app"}'],
+                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app", "tccd"}'],
                               capture_output=True, text=True, errors="replace", timeout=180)
         (self.pictures / name).write_text(done.stdout[-8_000_000:] + done.stderr)
 
@@ -99,7 +108,7 @@ class Phone:
         wanted = data / "tmp/walk-shot"
         said = []
         p = subprocess.Popen(["xcrun", "simctl", "launch", "--console", "--terminate-running-process", self.id, APP_ID, *args], text=True, errors="replace",
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {f"SIMCTL_CHILD_{k}": v for k, v in (env or {}).items()})
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {f"SIMCTL_CHILD_{k}": v for k, v in ({"COMMONTY_TEST_NO_WEBGL": "1"} | (env or {})).items()})
 
         def read():
             for line in p.stdout:
@@ -133,10 +142,7 @@ class FaceID:
         self.phone = phone
         self.post("-s", "com.apple.BiometricKit.enrollmentChanged", "1")
         self.post("-p", "com.apple.BiometricKit.enrollmentChanged")
-        db = Path.home() / f"Library/Developer/CoreSimulator/Devices/{phone.id}/data/Library/TCC/TCC.db"
-        with sqlite3.connect(db, timeout=30) as c:
-            c.execute("REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) "
-                      "VALUES ('kTCCServiceFaceID', ?, 0, 2, 2, 1, 0)", (APP_ID,))
+        phone.allow("kTCCServiceFaceID", 1)
 
     def post(self, *what):
         simctl("spawn", self.phone.id, "notifyutil", *what, stdout=subprocess.DEVNULL)
@@ -200,6 +206,7 @@ def sign_in(phone, users):
             "COMMONTY_TEST_FLEET": fleet(admin, re.search(r"names key ([0-9a-f]+),", said)[1]),
         })
         if "signin: passed" not in out:
+            phone.log("signin-log.txt")
             raise SystemExit("the sign-in did not pass")
     finally:
         service.kill()
