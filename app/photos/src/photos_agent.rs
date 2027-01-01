@@ -306,7 +306,7 @@ impl PhotosAgentExt for Device {
                 crate::photos_export::start(self, ask, &None).map(|n| Reply::Json(json!({ "photos": n })))
             }
             #[cfg(not(target_os = "android"))]
-            Request::PhotosExportState => crate::photos_export::state(self).map(Reply::Json),
+            Request::PhotosExportState => crate::photos_export::state_for_program(self).map(Reply::Json),
             Request::PhotosAlbums => {
                 let lib = p.read();
                 let list: Vec<Value> = lib.albums_shown(false).into_iter()

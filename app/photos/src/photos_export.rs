@@ -73,10 +73,36 @@ struct Plan {
 }
 
 #[derive(Clone, Default)]
-struct Now { running: bool, stop: bool, done: usize, stage: String, plan: Option<Plan> }
+struct Now { running: bool, stop: bool, done: usize, stage: String, plan: Option<Plan>, to: Option<PathBuf> }
 impl OfSitting for Now {
     const APP: &'static str = "photos";
 }
+/// The folder the person picked, in the system's own dialog; the page only
+/// says which it is, and an export goes to no other.
+pub fn picked(device: &Device, to: Option<PathBuf>) -> Result<Value, String> {
+    device.photos_unlocked()?;
+    let s = device.this_sitting().ok_or("locked")?;
+    let to = s.memory(|n: &mut Now| { if to.is_some() { n.to = to; } n.to.clone() }).ok_or("locked")?;
+    Ok(json!({ "folder": to }))
+}
+
+/// What the page asks (export.js).
+pub fn asked(device: &Device, what: &str, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+    let ask = || -> Result<Ask, String> {
+        let to = device.this_sitting().and_then(|s| s.memory(|n: &mut Now| n.to.clone())).flatten().unwrap_or_default();
+        Ok(Ask { to, ..serde_json::from_value(action.clone()).map_err(|e| e.to_string())? })
+    };
+    match what {
+        "exportLook" => look(device, &ask()?),
+        "exportStart" => start(device, ask()?, pin).map(|n| json!({ "photos": n })),
+        "exportState" => state(device),
+        "exportStop" => stop(device),
+        "exportAgain" => again(device),
+        "exportForget" => forget(device),
+        _ => Err("unknown action".into()),
+    }
+}
+
 // one export at a time: the last sitting's ends at its next step
 static ONE: Mutex<()> = Mutex::new(());
 
@@ -235,7 +261,7 @@ pub fn forget(device: &Device) -> Result<Value, String> {
         match std::fs::remove_file(part(&p)) { Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.to_string()), _ => {} }
     }
     keep(device, None)?;
-    device.this_sitting().ok_or("locked")?.memory(|n: &mut Now| *n = Now::default());
+    device.this_sitting().ok_or("locked")?.memory(|n: &mut Now| *n = Now { to: n.to.take(), ..Now::default() });
     state(device)
 }
 
@@ -252,6 +278,14 @@ pub fn go_on(device: &Device) {
 // how the last one ended is not said of this one
 fn fresh(device: &Device) { if let Some(s) = device.this_sitting() { s.memory(|n: &mut Now| n.stage.clear()); } }
 fn running(device: &Device) -> bool { device.this_sitting().and_then(|s| s.memory(|n: &mut Now| n.running)).unwrap_or(false) }
+
+/// The same for a program: nothing of an export with hidden photos in it,
+/// whose count and names would tell of them.
+pub fn state_for_program(device: &Device) -> Result<Value, String> {
+    device.photos_unlocked()?;
+    if kept(device)?.is_some_and(|p| p.ask.hidden) { return Err("the person is exporting hidden photos: ask again when that is cleared".into()); }
+    state(device)
+}
 
 pub fn state(device: &Device) -> Result<Value, String> {
     device.photos_unlocked()?;

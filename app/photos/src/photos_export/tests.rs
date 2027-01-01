@@ -273,3 +273,45 @@ fn photos_anothers_photo_has_neither_its_place_nor_its_edits_beside_it() {
     let x = String::from_utf8(xmp::of(&p)).unwrap();
     assert!(!x.contains("GPS") || x.contains("GPSVersionID") && !x.contains("GPSLatitude"));
 }
+
+#[test]
+fn photos_an_export_from_the_page_goes_only_where_the_person_picked() {
+    let (a, to, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = open_at(a.path());
+    bring(&d, &[1]);
+    let begin = json!({ "do": "exportStart", "to": other.path(), "size": 0 });
+    assert!(asked(&d, "exportStart", &begin, &None).is_err());
+    picked(&d, Some(to.path().into())).unwrap();
+    // the dialog closed again changes nothing
+    assert_eq!(picked(&d, None).unwrap()["folder"], json!(to.path()));
+    assert_eq!(asked(&d, "exportStart", &begin, &None).unwrap()["photos"], 1);
+    let st = (0..200).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); state(&d).unwrap() }).find(|s| s["over"] == true).unwrap();
+    assert_eq!((st["written"].as_u64(), files(to.path()).len(), files(other.path()).len()), (Some(1), 1, 0));
+}
+
+#[test]
+fn photos_a_program_exports_only_with_all_of_photos_and_never_the_hidden_ones() {
+    use crate::photos_agent::PhotosAgentExt;
+    use commonty_agent::proto::{Grant, Request};
+    use commonty_agent::server::Reply;
+    let (a, to, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = open_at(a.path());
+    bring(&d, &[1, 2]);
+    album(&d, &[1]);
+    change(&d, 2, |l| l.hide(&[2; 32], true));
+    change(&d, 1, |l| l.set_facts(&[1; 32], &Facts { people: vec!["Ana Who".into()], ..Facts::default() }));
+    let asks = |r: Request, g: &Grant| d.photos_agent(r, "p", g, None, &mut |_| Ok(true));
+    let zips = || Request::PhotosExportZips { to: to.path().to_str().unwrap().into(), album: Some(ALBUM.into()), year: None, size: 0 };
+    let some = Grant { write: true, albums: Some(vec![ALBUM.into()]) };
+    assert!(asks(zips(), &some).is_err() && asks(Request::PhotosExportState, &some).is_err());
+    assert!(files(to.path()).is_empty());
+    let all = Grant::read_only();
+    asks(Request::PhotosExportZips { to: to.path().to_str().unwrap().into(), album: None, year: None, size: 0 }, &all).unwrap();
+    let told = || match asks(Request::PhotosExportState, &all) { Ok(Reply::Json(v)) => v, _ => panic!("no answer") };
+    let st = (0..200).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); told() }).find(|s| s["over"] == true).unwrap();
+    assert_eq!((st["written"].as_u64(), st["total"].as_u64()), (Some(1), Some(1)));
+    assert!(!unpacked(to.path()).values().any(|f| String::from_utf8_lossy(f).contains("Ana Who")));
+    // nor does it learn of one the person makes with them
+    begin(&d, Ask { hidden: true, ..ask(two.path()) }, &Some(PIN.to_string().into())).unwrap();
+    assert!(asks(Request::PhotosExportState, &all).is_err());
+}

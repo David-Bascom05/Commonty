@@ -89,6 +89,8 @@ photos.list   { view?, album?, from?, to?, text?, kind?, limit?, after? }
 photos.get    { id, what }                   the photo's bytes (original, edited, screen, grid)
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
+photos.export.zips { to, album?, year?, size? }            zips into a folder; asks every time
+photos.export.state                                        how far it is, and what could not be read
 photos.albums
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }

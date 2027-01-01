@@ -23,6 +23,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_switches
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod towns
@@ -201,11 +202,14 @@ crate::photos_export: impl OfSitting for Now
 crate::photos_export: impl One
 crate::photos_export: impl Read for Source<'_>
 crate::photos_export: pub fn again(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn asked(device: &Device, what: &str, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::photos_export: pub fn forget(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn go_on(device: &Device)
 crate::photos_export: pub fn look(device: &Device, ask: &Ask) -> Result<Value, String>
+crate::photos_export: pub fn picked(device: &Device, to: Option<PathBuf>) -> Result<Value, String>
 crate::photos_export: pub fn start(device: &Device, ask: Ask, pin: &Option<zeroize::Zeroizing<String>>) -> Result<usize, String>
 crate::photos_export: pub fn state(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn state_for_program(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn stop(device: &Device) -> Result<Value, String>
 crate::photos_filing: impl Drop for Turn<'_>
 crate::photos_filing: impl OfSitting for Filing
@@ -328,6 +332,9 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
+crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
+crate::photos_switches: pub fn tidy(device: &Device)
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

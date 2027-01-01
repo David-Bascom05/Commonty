@@ -25,6 +25,7 @@ import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { switches } from "./switches.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName } from "./said.js";
@@ -391,7 +392,7 @@ const VIEWS = [
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "down", monty: "photos.import-tab" },
-  { key: "settings", label: "Backup and Trash", icon: "upload" },
+  { key: "settings", label: "Settings", icon: "gear" },
 ];
 
 // Hidden (photos.md, Browsing): opened only after the device's own check,
@@ -1206,13 +1207,40 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
+    const itself = card("Done by itself", by.body);
+    itself.classList.add("wide");
+    itself.hidden = true;
+    ready().then(by.start);
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        itself,
+        ...(onPhone() ? [] : [card("Export", el("p", { text: "Your photos as ordinary files, in zips." }), el("div", { className: "ph-tools" }, el("c-button", { label: "Export", variant: "secondary", onclick: () => go("photoExport") })))]),
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
+  },
+};
+
+// Export (export.js); `ids`: of the photos selected
+export const photoExport = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    const cards = el("div", { className: "ph-cards import" });
+    let left = false;
+    photoExport.leave = () => { left = true; };
+    Promise.all([import("./export.js"), ready()]).then(([{ exporting }]) => {
+      if (left) return;
+      const e = exporting({ fail, ids: p?.ids, ask: (action, pin) => invoke("photos", { action, pin: pin ?? null }) });
+      photoExport.leave = e.leave;
+      cards.append(...e.parts);
+      e.start();
+    }).catch(fail);
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
+      el("div", { className: "ph-head" }, el("h1", { text: "Export" })), cards));
   },
 };
 
@@ -1316,4 +1344,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoExport, photoMap };
