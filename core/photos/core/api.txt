@@ -1,14 +1,25 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod auto
 crate: pub mod exif
+crate: pub mod frame
+crate: pub mod guides
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
 crate: pub mod mp4
+crate: pub mod over
 crate: pub mod pack
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
+crate: pub mod tools
 crate: pub use commonty_storage_media::fingerprint
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub from: (f64, f64)
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub length: f64
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub to: (f64, f64)
+crate::auto: pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
+crate::auto: pub fn levelled(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8) -> Option<f64>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -34,6 +45,70 @@ crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub crop: Option<Rect>
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub flip: bool
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub perspective: Perspective
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub straighten: f64
+crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub turns: u8
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub horizontal: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub lens: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub skew: f64
+crate::frame: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Perspective :: pub vertical: f64
+crate::frame: #[derive(Clone, Debug)] pub struct Frame
+crate::frame: impl Default for Perspective
+crate::frame: impl Frame
+crate::frame: impl Frame :: pub fn from_source(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn matrix(&self) -> [[f64; 3]; 3]
+crate::frame: impl Frame :: pub fn new(w: f64, h: f64, g: &Geometry) -> Frame
+crate::frame: impl Frame :: pub fn scale(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn stretch(&self) -> f64
+crate::frame: impl Frame :: pub fn to_source(&self, x: f64, y: f64) -> (f64, f64)
+crate::frame: impl Frame :: pub fn turned(&self) -> (f64, f64)
+crate::frame: impl Geometry
+crate::frame: impl Geometry :: pub fn of(r: &Recipe) -> Self
+crate::frame: impl Perspective
+crate::frame: impl Perspective :: pub fn check(&self) -> Result<(), String>
+crate::frame: impl Perspective :: pub fn is_none(&self) -> bool
+crate::frame: impl Perspective :: pub fn mirrored(self) -> Self
+crate::frame: impl Perspective :: pub fn turned(self) -> Self
+crate::frame: pub const LENS: f64
+crate::frame: pub const LENSES: (f64, f64)
+crate::frame: pub const MOST_SKEW: f64
+crate::frame: pub const TOOL: &str
+crate::frame: pub fn about(x: f64, y: f64, w: f64, h: f64) -> Rect
+crate::frame: pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometry) -> Vec<Mark>
+crate::frame: pub fn corrected(r: &Recipe, size: (f64, f64), straighten: f64, numbers: Perspective, guides: &[Guide]) -> Recipe
+crate::frame: pub fn cropped(r: &Recipe, crop: Option<Rect>, size: (f64, f64)) -> Recipe
+crate::frame: pub fn lens_of(focal35: f64, w: f64, h: f64) -> Option<f64>
+crate::frame: pub fn mirrored(r: &Recipe, size: (f64, f64)) -> Recipe
+crate::frame: pub fn perspective(r: &Recipe) -> (Perspective, Vec<Guide>)
+crate::frame: pub fn set_perspective(r: &mut Recipe, numbers: Perspective, guides: &[Guide])
+crate::frame: pub fn turned(r: &Recipe, size: (f64, f64)) -> Recipe
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub perspective: Perspective
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Found :: pub straighten: f64
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Apart
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Count
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Place
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Short
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stretch
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Level
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Upright
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub from: (f64, f64)
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub kind: Kind
+crate::guides: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub to: (f64, f64)
+crate::guides: impl Kind
+crate::guides: impl Kind :: pub fn other(self) -> Self
+crate::guides: impl std::fmt::Display for Refused
+crate::guides: pub const MOST: usize
+crate::guides: pub const MOST_STRETCH: f64
+crate::guides: pub fn follow(guides: &[Guide], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Result<Found, Refused>
+crate::guides: pub fn kind(from: (f64, f64), to: (f64, f64), (w, h): (f64, f64), turns: u8) -> Kind
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -194,6 +269,22 @@ crate::mp4: pub struct Streamed :: pub duration_ms: Option<u64>
 crate::mp4: pub struct Streamed :: pub ml: u64
 crate::mp4: pub struct Streamed :: pub moov: Vec<u8>
 crate::mp4: pub struct Streamed :: pub ms: u64
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grain
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grain :: pub amount: f32
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grain :: pub size: f32
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Vignette
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Vignette :: pub amount: f32
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Vignette :: pub size: f32
+crate::over: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Vignette :: pub soft: f32
+crate::over: pub const GRAIN: &str
+crate::over: pub const GRAINS: f32
+crate::over: pub const SIZE: f32
+crate::over: pub const SOFT: f32
+crate::over: pub const VIGNETTE: &str
+crate::over: pub fn check_grain(t: &Tool) -> Result<(), String>
+crate::over: pub fn check_vignette(t: &Tool) -> Result<(), String>
+crate::over: pub fn grain(t: &Tool) -> Grain
+crate::over: pub fn vignette(t: &Tool) -> Vignette
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size :: Grid
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size :: Grid2x
@@ -249,8 +340,10 @@ crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub filter: Option<Filter>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub flip: bool
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub markup: Vec<Mark>
+crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub other: Map<String, Value>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub saturation: f32
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub straighten: f32
+crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub tools: BTreeMap<String, Tool>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub trim: Option<(u32, u32)>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub turns: u8
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub warmth: f32
@@ -258,6 +351,7 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Arrow { from: Point, to: Point, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Blur { rect: Rect, size: f32 }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Ellipse { rect: Rect, color: String, width: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Newer { whole: Map<String, Value>, near: Option<Box<Mark>> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
@@ -277,7 +371,13 @@ crate::recipe: impl Recipe :: pub fn blurs(&self) -> bool
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn frame(&self, w: u32, h: u32) -> (u32, u32, u32, u32)
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
+crate::recipe: impl Recipe :: pub fn newer(&self) -> Vec<String>
+crate::recipe: impl Recipe :: pub fn set(&mut self, name: &str, to: Option<Tool>)
 crate::recipe: impl Recipe :: pub fn solid(self) -> Self
+crate::recipe: impl Recipe :: pub fn tool(&self, name: &str) -> Option<&Tool>
+crate::recipe: impl Recipe :: pub fn uncovers(&self) -> bool
+crate::recipe: impl Serialize for Mark
+crate::recipe: impl<'de> Deserialize<'de> for Mark
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
@@ -290,3 +390,19 @@ crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub title: Option<String>
 crate::takeout: pub fn pair(paths: &[String]) -> BTreeMap<&str, &str>
 crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub hides: bool
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub set: Map<String, Value>
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub v: u32
+crate::tools: impl Tool
+crate::tools: impl Tool :: pub fn amount(&self) -> f32
+crate::tools: impl Tool :: pub fn new(v: u32, set: Value) -> Self
+crate::tools: impl Tool :: pub fn num(&self, key: &str) -> Option<f32>
+crate::tools: pub const TOOLS: &[Spec]
+crate::tools: pub fn slider(t: &Tool, most: f32) -> Result<(), String>
+crate::tools: pub fn spec(name: &str) -> Option<&'static Spec>
+crate::tools: pub fn tidy(v: Value) -> Value
+crate::tools: pub struct Spec
+crate::tools: pub struct Spec :: pub check: fn(&Tool) -> Result<(), String>
+crate::tools: pub struct Spec :: pub name: &'static str
+crate::tools: pub struct Spec :: pub version: u32
