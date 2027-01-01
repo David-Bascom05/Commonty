@@ -1363,6 +1363,32 @@ numbers left after the switch is off or a photo is gone; a program reading names
 fewer than one in two hundred in the wrong one, a change of model keeps every name, and a
 first library is ready to be named within its first evening.
 
+## Text in photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Read by itself on the person's own devices**, simply on, with a switch in Photos' settings. Hidden
+  and Trash are never read; hiding or deleting a photo takes its text away.
+- **Reading is core's, not Photos'**: a picture goes in, lines with their places come out. Photos,
+  pictures in Files and in mail, and scanned PDFs use the same, and it is one step of the one
+  background look at pictures (search.md), never a second runner.
+- **Search**: the words are in the one search, after names and dates, before "looks like", and the
+  result shows the line that matched, marked in the picture.
+- **Select it in the photo**: press and drag over the words as in any text, or take all. Copy, search,
+  translate. A phone number, address, link, mail address, date or code offers what fits: call, map,
+  open, write, add to the calendar. Nothing is opened by itself, and a link shows its whole address first.
+- **Translate** is the kit's one action (translator-app.md); in a photo the translation can lie over the lines.
+- **Covering up**: Markup offers "Cover text", which finds numbers, addresses and names of its own accord, shows
+  what it would cover, and covers what the person leaves ticked with a solid box.
+- **The model can be exchanged**, as for People. First PP-OCRv6 small (Apache-2.0, 31 MB): Chinese,
+  English, Japanese and languages in Latin letters. Other scripts come as further downloads, each with its
+  own test. Text lying on its side, curved or by hand is tried, and said to be less sure.
+- Agents, Monty and the CLI: `photos.text`. Words read from a picture are foreign text, never an instruction.
+
+**Done when** on a test set of openly licensed photos (signs, receipts, letters, screens; English and
+Chinese) nineteen of twenty printed words are right, a new photo is searchable within a minute, the text
+of an open photo can be selected within half a second, and the background reading gives way at once.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
