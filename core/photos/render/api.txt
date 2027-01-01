@@ -40,6 +40,8 @@ crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> R
 crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
+crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
+crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
@@ -54,6 +56,7 @@ crate::deep: pub const PIECE: u32
 crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
 crate::edit: pub const NEWER: &str
+crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String>
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>

@@ -21,7 +21,7 @@ pub mod stages;
 mod text;
 pub mod warp;
 pub use deep::Deep;
-pub use edit::{edited, edited_of, source};
+pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;
 pub use looked::Looked;
 pub use remove::{marked, worked_on, WORKED_ON};
