@@ -10,12 +10,17 @@ const APP = `(() => {
   const ways = [{ key: "1", name: "Laptop", kind: "device", thisDevice: true, vouched: true }, { key: "2", name: "Pixel", kind: "device", vouched: true }, { key: "3", name: "YubiKey", kind: "security key", vouched: true }, { key: "4", name: "", kind: "password" }];
   const removals = [{ key: "2222222222", name: "Pixel", asker: "device", by: "Laptop", until: now + 86400 }];
   window.__asked = [];
+  const roles = ["guest", "member", "admin", "owner"].map((role) => ({ role, ok: true }));
+  const org = { id: "o", title: "The bakery on the corner of the long street", kind: "work", role: "owner", mine: [], owners: ["ann"], settings: { storage: "owners", leaving: "stay" }, can: { add: true, teams: true, configure: true, leave: true, roles: ["guest", "member", "admin"] },
+    people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [], grants: [], roles }, { key: "2", username: "a-baker-with-a-long-username", role: "member", teams: ["Design"], canChange: true, canRemove: true, roles, grants: [{ service: "git", label: "Git", rung: "write", rungLabel: "Write", canTake: true, at: { service: "git" } }] }],
+    teams: [{ id: "t", name: "Design", people: [{ key: "2", username: "a-baker-with-a-long-username" }], grants: [], canChange: true, canDrop: true }], rungs: { everything: 5 }, things: [] };
   const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, protects: true, developer: true, signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
     settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [], homesShort: full() ? 1 : 0,
     account: { username: "ann", admin: true, vouched: true, ways: full() ? ways : ways.slice(0, 1), removals: full() ? removals : [] } });
   const box = (key, more) => ({ key, lifecycle: "active", seen: now, owner: "ann", ...more });
   const answers = {
-    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    apps: () => ({ apps: {}, running: {} }),
+    org: (a) => (a.do === "read" ? org : a.do === "list" && full() ? [{ id: "o", title: org.title, kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
     my_boxes: () => (full() ? [{ id: "a", name: "home", up: true }, { id: "b", name: "cabin", up: false }] : []),
     control: (a) => ({ joined: full() ? [box("a1b2c3d4")] : [], adminBoxesKept: null, adminBoxes: { published: false, boxes: full() ? [box("a1b2c3d4"), box("e5f6a7b8", { owner: "bo" })] : [] }, claimTicket: "/home/ann/ticket" })[a.do],
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, ...(full() ? [{ name: "bo", key: "2" }] : [])], invites: full() ? [{ key: "1", email: "sam@example.com", sent: now }] : [] })[a.do],
@@ -26,7 +31,7 @@ const APP = `(() => {
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve(status());
-    if (["my_boxes", "control", "admin", "monty", "agent", "storage_usage", "manage"].includes(name)) {
+    if (["my_boxes", "control", "admin", "monty", "agent", ...(args?.action?.do === "read" ? ["org"] : []), "storage_usage", "manage"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
     }
@@ -61,6 +66,9 @@ await look({
     form("whatsNew", { full: [["Settings", true], ["What's new", true]] }),
     form("licences", { full: [["Settings", true], ["Notices", true]] }),
     form("bugReport", { full: [["Settings", true], ["Commonty 0.14.0", true]] }),
+    tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]] }),
+    ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["Everyone in", true], ["When someone leaves", false], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
+    ["person", "settings", { tab: "orgs", org: "o", person: "2" }, "", { full: [["a-baker-with-a-long-username", true], ["Role", true]], refused: [["the disk does not answer", true]] }],
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
   also: async (p, mode, width) => {
@@ -92,6 +100,15 @@ await look({
     await p.rest();
     found.push(...await p.run(`[...document.querySelectorAll(".page .roomy c-row")].filter((r) => { const b = r.querySelector(".body"), a = r.querySelector(".act"); return a && a.getBoundingClientRect().top >= b.getBoundingClientRect().bottom; }).map((r) => "the buttons of " + r.querySelector(".title .text").textContent + " are under it")`));
     if (width === 1280) await p.resize(1280, 720);
+    // an organisation's page has its own name for its title, once, and leads back step by step
+    await p.run(`import("./app.js").then((m) => { m.go("settings", { tab: "orgs", org: "o", person: "2" }); })`);
+    const title = "document.querySelector('.page h1')?.textContent", titled = (text) => p.until(`${title}?.endsWith(${JSON.stringify(text)}) && document.querySelectorAll("#view h1").length === 1`, `a page titled ${text}`);
+    await titled("a-baker-with-a-long-username");
+    const up = () => p.run("import('./app.js').then(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))");
+    await up();
+    await p.until(`${title}?.includes("The bakery on the corner")`, "the organisation again");
+    await up();
+    await titled("Organisations");
     return found;
   },
 });

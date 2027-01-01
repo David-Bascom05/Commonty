@@ -12,6 +12,8 @@ import "./sidenav.js";
 // stand there, or [title, other words for it]; with many of them there is a
 // search field. `label`: the page's name, over the list or over the section
 // alone. `back`: where the arrow goes, in words ("Movies").
+// `inside`: something opened in a section, over its page: { up (where its
+// arrow goes, in words), onup, head (with its h1.page-title; else the section's name) }.
 // On a phone the list comes first and a section opens over it (`open`).
 // Fires "pick" (detail: a key) and "back": the arrow, Esc, and on a phone
 // Esc in an open section, whose detail is then "list"
@@ -82,7 +84,9 @@ class Settings extends Kit {
     this.classList.toggle("listed", listed);
     this.classList.toggle("open", Boolean(this.opt("open", false)));
     const arrow = () => (back ? el("c-button", { className: "to", label: back, icon: "back", variant: "quiet", size: "small", onclick: () => this.leave() }) : null);
-    const page = el("div", { className: "page" }, listed ? null : arrow(), el("h1", { className: "page-title", text: listed || !label ? at?.label ?? "" : label }), this._body ?? null);
+    const inside = this._inside;
+    const up = inside ? el("c-button", { className: "to", label: inside.up, icon: "back", variant: "quiet", size: "small", onclick: () => inside.onup() }) : listed ? null : arrow();
+    const page = el("div", { className: "page" }, up, inside?.head ?? el("h1", { className: "page-title", text: listed || !label ? at?.label ?? "" : label }), this._body ?? null);
     if (listed) this.append(el("nav", { className: "side" }, this.side(all, at, label, arrow())));
     this.append(page);
     this.seek(page, at?.key);
@@ -138,7 +142,7 @@ class Settings extends Kit {
     const late = new MutationObserver(() => { if (look()) late.disconnect(); });
     queueMicrotask(() => { if (!look()) late.observe(page, { childList: true, subtree: true }); });
   }
-  leave() { this.dispatchEvent(new CustomEvent("back", { detail: narrow.matches && this.classList.contains("listed") && this.classList.contains("open") ? "list" : "out" })); }
+  leave() { if (this._inside) this._inside.onup(); else this.dispatchEvent(new CustomEvent("back", { detail: narrow.matches && this.classList.contains("listed") && this.classList.contains("open") ? "list" : "out" })); }
   connectedCallback() {
     super.connectedCallback();
     // a menu or a dialog over the page takes Esc first, and a field being typed in keeps it
@@ -150,5 +154,5 @@ class Settings extends Kit {
   }
   disconnectedCallback() { document.removeEventListener("keydown", this.esc); }
 }
-prop(Settings, "sections", "active", "body", "label", "back", "open");
+prop(Settings, "sections", "active", "body", "label", "back", "inside", "open");
 customElements.define("c-settings", Settings);

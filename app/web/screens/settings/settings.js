@@ -9,7 +9,7 @@ import { invoke, take, status, go, refresh, toast, fail, phone, when, here, sett
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
-import { orgsTab } from "./org.js";
+import { orgsTab, orgInside } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { keyList, keysUse } from "../../shared/keys/keys.js";
@@ -23,6 +23,8 @@ keysUse({ invoke, fail, when });
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
 let opened = false;
+// what is opened inside a section: an organisation, a person in it
+let inside = null;
 const needsPin = () => Boolean(status?.needsPin);
 const offers = (way) => Boolean(status?.signIn.includes(way));
 const kindIcon = { device: "laptop", passkey: "passkey", "security key": "key", password: "password" };
@@ -722,7 +724,8 @@ export const settings = {
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
     const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, network: networkTab, keys: () => el("c-sections", { className: "tab" }, el("section", { className: "sect wide" }, keyList())), admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
-    return el("c-settings", { className: "settings", sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
+    inside = tab === "orgs" ? orgInside(p) : null;
+    return el("c-settings", { className: "settings", inside, sections: shown.map((t) => ({ ...t, find: FIND[t.key]?.() })), active: tab, body, open: opened,
       onpick: (e) => go("settings", { tab: e.detail }), onback: (e) => { if (e.detail === "list") go("settings"); } });
   },
   sub: (p) => p.tab !== undefined,
@@ -730,6 +733,7 @@ export const settings = {
   leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
+    if (inside) { inside.onup(); return true; }
     go("settings");
     return true;
   },

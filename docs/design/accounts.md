@@ -810,7 +810,8 @@ one, so the app and boxes that know it go out before the first is published.
   Organisations (work), each with its own heading and its own New; a group
   with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
-  owner's or shared), and what happens to a leaver's things.
+  owner's or shared). A leaver's things stay with it; taking them along
+  comes later, as a feature of its own (2026-12-26).
 
 ## Closing an account
 

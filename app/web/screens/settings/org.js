@@ -89,7 +89,6 @@ function section(title, body, ...buttons) {
 
 const rows = (...children) => el("div", { className: "card rows" }, ...children);
 const empty = (text) => el("div", { className: "empty", text });
-const back = (label, onclick) => el("button", { type: "button", className: "back-link", onclick }, icon("back"), label);
 const button = (label, onclick) => el("c-button", { label, variant: "secondary", size: "small", onclick });
 
 function mark(v) {
@@ -100,7 +99,19 @@ function head(v) {
   const badge = v.role
     ? el("c-badge", { text: roleLabel[v.role], tone: roleTone[v.role] ?? "grey" })
     : v.mine?.[0] ? el("c-badge", { text: `${v.mine[0].label} · ${v.mine[0].rungLabel}`, tone: "grey" }) : null;
-  return el("div", { className: "org-head" }, mark(v), el("span", { className: "org-name", text: v.title }), badge);
+  return el("h1", { className: "page-title org-head" }, mark(v), v.title, badge);
+}
+
+// what is opened over the list, for the page itself: an organisation, or a
+// person in it, with its title (none before it was read) and the way back
+export function orgInside(p) {
+  if (!p.org) return null;
+  const v = views.get(p.org);
+  if (!p.person) return { up: "Organisations", onup: () => go("settings", { tab: "orgs" }), head: v && head(v) };
+  const who = v?.people?.find((x) => x.key === p.person);
+  return { up: v?.title ?? "Back", onup: () => go("settings", tabOf(p.org)),
+    head: who && el("div", { className: "me-line" }, el("span", { className: "avatar", text: who.username.slice(0, 1).toUpperCase(), ariaHidden: "true" }),
+      el("span", { className: "names" }, el("h1", { className: "page-title", text: who.username }), el("span", { text: `${who.username}@${status.mailDomain}` }))) };
 }
 
 // a grant as a row: what, where, how much
@@ -119,42 +130,34 @@ function lost(v, who, g) {
 
 const pinField = () => (status.needsPin ? el("c-pin", { id: "again", label: "Device PIN" }) : null);
 
-// storage and a leaver's things: cards to pick from, or rows with Change (a family)
-function settingsPart(v, tab) {
+// whose storage it uses: cards to pick from, or a row with Change (a family).
+// `leaving` is sent back as it was set
+function storagePart(v, tab) {
   const s = v.settings;
   const owners = v.owners.length === 1 ? `${v.owners[0]}'s storage` : "The owners' storage";
-  const storage = [
+  const opts = [
     { value: "owners", label: owners, line: v.owners.length === 1 ? "The owner" : "The owners" },
     { value: "shared", label: "Shared", line: `Everyone in ${v.title}` },
   ];
-  const leaving = [
-    { value: "stay", label: "Stay", line: `Kept by ${v.title}` },
-    { value: "go", label: "Go with them", line: "Moved to their account" },
-  ];
-  const save = async (change) => {
-    try {
-      await act(v.id, { do: "configure", storage: s.storage, leaving: s.leaving, ...change });
-      toast("Saved");
+  const cards = () => {
+    const c = el("c-choice", { options: opts.map((o) => ({ ...o, disabled: !v.can.configure })), value: s.storage, cols: 2, ariaLabel: "Storage" });
+    c.addEventListener("change", async (e) => {
+      try {
+        await act(v.id, { do: "configure", storage: e.detail, leaving: s.leaving });
+        toast("Saved");
+      } catch (x) { fail(x); }
       go("settings", tab);
-    } catch (e) { fail(e); go("settings", tab); }
+    });
+    return c;
   };
-  const part = (title, opts, key, iconName) => {
-    const picked = opts.find((o) => o.value === s[key]);
-    const cards = () => {
-      const c = el("c-choice", { options: opts.map((o) => ({ ...o, disabled: !v.can.configure })), value: s[key], cols: 2, ariaLabel: title });
-      c.addEventListener("change", (e) => save({ [key]: e.detail }));
-      return c;
-    };
-    if (v.kind === "work" && v.can.configure) return section(title, cards());
-    const row = el("c-row", { icon: iconName, title: picked?.label ?? "" });
-    const body = rows(row);
-    if (v.can.configure) {
-      row.update({ action2: "Change" });
-      row.onaction2 = () => body.replaceWith(cards());
-    }
-    return section(title, body);
-  };
-  return [part("Storage", storage, "storage", "box"), part("A leaver's things", leaving, "leaving", "folder")];
+  if (v.kind === "work" && v.can.configure) return section("Storage", cards());
+  const row = el("c-row", { icon: "box", title: opts.find((o) => o.value === s.storage)?.label ?? "" });
+  const body = rows(row);
+  if (v.can.configure) {
+    row.update({ action2: "Change" });
+    row.onaction2 = () => body.replaceWith(cards());
+  }
+  return section("Storage", body);
 }
 
 function leaveRow(v) {
@@ -176,8 +179,7 @@ function orgPage(v) {
   const tab = tabOf(v.id);
   // with grants only: what was granted, and nothing of anyone else
   if (v.grantsOnly) {
-    return [back("Organisations", () => go("settings", { tab: "orgs" })), head(v),
-      section("Your access", v.mine.length ? rows(...v.mine.map(grantRow)) : rows(empty("Nothing granted"))),
+    return [section("Your access", v.mine.length ? rows(...v.mine.map(grantRow)) : rows(empty("Nothing granted"))),
       v.can.leave ? leaveRow(v) : null];
   }
   const people = v.people.map((p) => {
@@ -224,21 +226,19 @@ function orgPage(v) {
     }
     return row;
   });
-  return [back("Organisations", () => go("settings", { tab: "orgs" })), head(v),
-    section("People", rows(...people), v.can.add ? button("Add a person", () => go("orgAdd", { org: v.id })) : null),
+  return [section("People", rows(...people), v.can.add ? button("Add a person", () => go("orgAdd", { org: v.id })) : null),
     teams.length || v.can.teams
       ? section("Teams", teams.length ? rows(...teams) : rows(empty("No teams yet")), v.can.teams ? button("New team", () => go("orgTeam", { org: v.id })) : null)
       : null,
-    ...settingsPart(v, tab),
+    storagePart(v, tab),
     v.role !== "owner" && v.can.leave ? leaveRow(v) : null];
 }
 
 // one person: their role, their grants, and taking them out
 function personPage(v, key) {
   const tab = tabOf(v.id);
-  const toOrg = back(v.title, () => go("settings", tab));
   const p = v.people.find((x) => x.key === key);
-  if (!p) return [toOrg, empty("Not in this organisation")];
+  if (!p) return [empty("Not in this organisation")];
   const ok = Object.fromEntries(p.roles.map((r) => [r.role, r.ok]));
   const role = el("c-choice", {
     cols: 5, value: p.role ?? "none", ariaLabel: "Role",
@@ -283,7 +283,7 @@ function personPage(v, key) {
   if (p.canRemove) {
     const row = el("c-row", {
       icon: "person", title: `Remove from ${v.title}`,
-      meta: v.settings.leaving === "go" ? "Their things go with them" : `Their things stay with ${v.title}`,
+      meta: `Their things stay with ${v.title}`,
       action: "Remove", danger: true, confirm: `Remove ${p.username} from ${v.title}?`, askPin: status.needsPin,
     });
     row.onaction = async () => {
@@ -296,10 +296,6 @@ function personPage(v, key) {
     out = section("Leave", rows(row));
   }
   return [
-    el("div", { className: "org-who" }, toOrg,
-      el("div", { className: "me-line" },
-        el("span", { className: "avatar", text: p.username.slice(0, 1).toUpperCase() }),
-        el("span", { className: "names" }, el("b", { text: p.username }), el("span", { text: `${p.username}@${status.mailDomain}` })))),
     section("Role", el("div", { className: "org-role" }, role, asking)),
     section("Grants", grants.length ? rows(...grants) : rows(empty("No grants")),
       v.can.add ? button("Add a grant", () => go("orgAdd", { org: v.id, person: p.key })) : null),
@@ -313,12 +309,14 @@ function orgTab(id, p) {
   let shown = views.get(id);
   const draw = (v) => box.replaceChildren(...(p.person ? personPage(v, p.person) : orgPage(v)).filter(Boolean));
   if (shown) draw(shown);
-  else box.replaceChildren(back("Organisations", () => go("settings", { tab: "orgs" })), empty("Loading…"));
+  else box.replaceChildren(empty("Loading…"));
   readOrg(id).then((v) => {
     if (!box.isConnected || same(v, shown)) return;
+    // read for the first time, or under another name: the page's title with it
+    if (shown?.title !== v.title) { go("settings", { tab: "orgs", ...p }); return; }
     shown = v;
     draw(v);
-  }).catch((e) => { if (!shown) box.replaceChildren(back("Organisations", () => go("settings", { tab: "orgs" })), says(empty(""), e)); });
+  }).catch((e) => { if (!shown) box.replaceChildren(says(empty(""), e)); });
   return box;
 }
 
@@ -362,7 +360,7 @@ export function orgsTab(p) {
     // a record other than the one first seen: said, never opened
     if (o.error) row.update({ meta: String(failure(o.error)), badge: undefined, action2: undefined });
     return row;
-  })), button("New", () => go("orgFound", { kind })));
+  })), button(kind === "family" ? "New family" : "New organisation", () => go("orgFound", { kind })));
   watch(box, () => {
     if (!list) { box.replaceChildren(rows(empty("Loading…"))); return; }
     const asked = list.filter((o) => o.asked);
