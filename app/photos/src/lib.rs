@@ -30,7 +30,7 @@ pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", all(test, unix)))]
 pub mod photos_iphone;
 pub mod photos_draft;
 pub mod photos_filing;

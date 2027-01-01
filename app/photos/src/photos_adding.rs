@@ -42,7 +42,7 @@ impl Drop for Adding {
 }
 
 /// What became of files that went in by themselves, for the page to say once
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", all(test, unix)))]
 pub(crate) fn say_later(d: &Device, became: Vec<Value>) {
     if let Some(s) = d.this_sitting() { s.memory(|h: &mut Here| h.later.extend(became)); }
 }
