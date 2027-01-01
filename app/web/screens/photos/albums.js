@@ -11,9 +11,11 @@ import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
+import { saver } from "./many.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
+import { ofAlbum } from "./collage/start.js";
 
 const UNDO_FOR = 12000;
 const ask = (action) => invoke("photos", { action });
@@ -245,36 +247,6 @@ export async function picker(main, there, { cancel, add }) {
   new IntersectionObserver((s, o) => { if (!end.isConnected) o.disconnect(); else if (s.some((x) => x.isIntersecting)) fill(); }, { rootMargin: "100%" }).observe(end);
 }
 
-// A download of several goes on behind the window: how far it is, a way to
-// stop it, and at its end the files that were not saved. Followed again on
-// coming back to an album
-let downloading = false;
-function progress(box) {
-  let shown = false;
-  const end = () => { downloading = false; shown = false; };
-  const look = async () => {
-    let s;
-    try { s = await ask({ do: "downloadState" }); } catch { end(); box.replaceChildren(); return; }
-    if (!box.isConnected) { shown = false; return; }
-    if (s.running) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { text: `Saving ${s.done} of ${s.total}` }), button("Stop", () => ask({ do: "downloadStop" }).catch(fail), { variant: "secondary" }));
-      setTimeout(look, 500);
-      return;
-    }
-    end();
-    if (s.failed?.length) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { className: "names", text: `Not saved: ${s.failed.join(", ")}` }), act("Close", "x", () => { box.hidden = true; }));
-    } else {
-      box.hidden = true;
-      box.replaceChildren();
-      toast(s.stopped ? `Stopped, ${s.saved} saved` : "Saved");
-    }
-  };
-  return () => { if (downloading && !shown) { shown = true; look(); } };
-}
-
 export const photoAlbum = {
   frame: "app",
   service: "Photos",
@@ -290,9 +262,7 @@ export const photoAlbum = {
     const change = (action) => { fresh = false; return ask(action); };
     const opened = async () => { const now = await ask({ do: "album", album: id }); noted(now.entries); return now; };
     const main = el("main", { className: "ph-main ph-album-page" });
-    const saving = el("div", { className: "ph-undo ph-saving", role: "status" });
-    saving.hidden = true;
-    const follow = progress(saving);
+    const saving = saver();
 
     // taken as done at once, so leaving meanwhile neither loses nor repeats it
     const edit = async (to) => {
@@ -334,7 +304,7 @@ export const photoAlbum = {
           try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
-          if (v === "download") download([...pick.chosen]);
+          if (v === "download") saving.save([...pick.chosen]);
           else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
         } });
         const pick = picking(grid, (size) => {
@@ -360,7 +330,7 @@ export const photoAlbum = {
       }
       if (a.manual) byHand(grid);
       const stills = entries.filter((e) => e.media !== 1).map((e) => e.id);
-      const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
+      const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null, stills.length ? { value: "collage", label: "Make a collage" } : null,
         phone() ? null : { value: "download", label: "Download" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
       const share = act("Share", "invite", () => shareAlbum(orgs));
@@ -376,14 +346,14 @@ export const photoAlbum = {
         share,
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
-          else if (v === "download") download(entries.map((e) => e.id));
+          else if (v === "collage") ofAlbum(id, a.name === UNTITLED ? "" : a.name, entries);
+          else if (v === "download") saving.save(entries.map((e) => e.id));
           else remove();
         } }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
     }
 
     const phone = () => Boolean(status?.canScan);
-    const download = (ids) => ask({ do: "download", ids }).then((r) => { if (r?.saved) { downloading = true; follow(); } }, fail);
     const remove = async () => {
       try {
         const name = a.name;
@@ -485,9 +455,9 @@ export const photoAlbum = {
       // the device checks again that it is empty and untouched
       if (fresh && !a.entries.length && a.name === UNTITLED) ask({ do: "albumDiscard", album: id, name: UNTITLED }).catch(() => {}); // left as an empty album, which the person can delete
     };
-    const root = el("div", { className: "ph-page" }, side("albums"), main, saving);
+    const root = el("div", { className: "ph-page" }, side("albums"), main, saving.box);
     // once it is on screen
-    ready().then(follow).catch(fail);
+    ready().then(saving.follow).catch(fail);
     return root;
   },
 };

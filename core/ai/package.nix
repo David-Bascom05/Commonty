@@ -26,6 +26,7 @@ let
       COMMONTY_TEST_CHAT_MODEL = models.chat;
       COMMONTY_TEST_WHISPER_MODEL = models.whisper;
       COMMONTY_TEST_VAD_MODEL = models.vad;
+      COMMONTY_TEST_SAM_MODEL = models.sam;
       COMMONTY_TEST_ASR_MODEL = models.asr;
       COMMONTY_TEST_ASR_PROJECTOR = models.asrProjector;
     });
