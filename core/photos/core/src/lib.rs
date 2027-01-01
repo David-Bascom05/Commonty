@@ -2,6 +2,8 @@
 //! A device makes everything here; boxes only ever hold it sealed.
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
+pub mod frame;
+pub mod guides;
 pub mod index;
 pub mod kept;
 pub mod library;
