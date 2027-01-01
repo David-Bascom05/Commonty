@@ -537,6 +537,10 @@ parts.hands = async () => {
   await p.run("window.__fly = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.className === 'ph-fly') window.__fly.push(n.getBoundingClientRect().width); }).observe(document.body, { childList: true }); 0");
   await p.finger([W / 2, 300], [W / 2, 560], { ms: 200 });
   await p.settles(`!document.querySelector('.ph-viewer') && !document.querySelector('.ph-fly') && window.__fly.length === 1 && [...document.querySelectorAll('.ph-tile')].some((t) => { const r = t.getBoundingClientRect(); return t.dataset.id === window.__dev.all[${shown[6]}].id && r.top >= 0 && r.bottom <= innerHeight; })`, "down closes, and its tile is there");
+  // pressed, it grows out of its tile
+  const tile = await p.run("(() => { const r = document.querySelectorAll('.ph-tile')[1].getBoundingClientRect(); const was = Element.prototype.animate; window.__grew = []; Element.prototype.animate = function (...a) { if (this.className === 'ph-pic') window.__grew.push(a[0][0].transform); return was.apply(this, a); }; return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+  await p.tap(...tile);
+  await p.settles("document.querySelector('.ph-pic img') && window.__grew.length === 1 && /scale\\(0\\.[1-9]/.test(window.__grew[0])", "pressed, a photo grows out of its tile");
   await p.close();
   // less movement asked for: the same is done, and nothing slides
   const q = await photos(PHONE, { photos: 60, years: 1 });
