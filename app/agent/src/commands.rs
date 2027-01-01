@@ -375,6 +375,9 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },
+    Command { group: "photos", verb: "restore", usage: "<id>...", note: "", about: "Takes photos out of Trash again, at most 1,000 at a time. Only those this program moved there since you unlocked the app.", opts: &[], does: Does::Changes, prints: "How many were restored." },
+    Command { group: "photos", verb: "favourite", usage: "[--off] <id>...", note: "", about: "Makes photos favourites, at most 1,000 at a time.", opts: &[flag("off", "Takes them out of Favourites.")], does: Does::Changes, prints: "How many were changed." },
+    Command { group: "photos", verb: "hide", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Hidden, at most 1,000 at a time. No program can see them there.", opts: &[], does: Does::Asks, prints: "How many were hidden." },
     // computers
     Command { group: "computer", verb: "list", usage: "", note: "", about: "Lists your computers.", opts: &[], does: Does::Reads, prints: "One computer a line: its name, its state, and the login and address, as `user@address`." },
     Command {
