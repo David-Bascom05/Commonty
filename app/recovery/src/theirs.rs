@@ -245,8 +245,21 @@ impl Opened {
     }
 
     /// Its picture of a screen's size, else the thing itself
-    pub fn shown(e: &Entry) -> Option<&SharedFile> {
-        Self::file(e, SCREEN).or_else(|| Self::file(e, WHOLE))
+    pub fn shown(&self, app: &str, e: &Entry, most: u64) -> Result<Option<Vec<u8>>, String> {
+        if let Some(f) = Self::file(e, SCREEN) {
+            return self.read(f, most).map(Some);
+        }
+        let Some(whole) = self.whole(app, e)? else { return Ok(None) };
+        let mut out = vec![];
+        std::io::Read::read_to_end(&mut std::io::Read::take(whole, most + 1), &mut out).map_err(|e| e.to_string())?;
+        if out.len() as u64 > most { Err(TOO_LARGE.into()) } else { Ok(Some(out)) }
+    }
+
+    /// The file itself, as the person knows it; None: it is a record
+    fn whole<'a>(&'a self, app: &str, e: &'a Entry) -> Result<Option<Box<dyn std::io::Read + 'a>>, String> {
+        let Some(f) = Self::file(e, WHOLE) else { return Ok(None) };
+        let size = shared::length(f).map_err(|e| e.to_string())?;
+        commonty_app_device::hooks::contact_copy(app, Box::new(Reads { o: self, f, at: 0, size, part: Default::default() })).map(Some)
     }
 
     pub fn file<'a>(e: &'a Entry, role: &str) -> Option<&'a SharedFile> {
@@ -255,11 +268,13 @@ impl Opened {
 
     pub fn read(&self, f: &SharedFile, most: u64) -> Result<Vec<u8>, String> {
         if shared::length(f).map_err(|e| e.to_string())? > most {
-            return Err("It is too large to show. Save a copy.".into());
+            return Err(TOO_LARGE.into());
         }
         self.reader.read(f).map_err(|e| e.to_string())
     }
 }
+
+const TOO_LARGE: &str = "It is too large to show. Save a copy.";
 
 // a file read from the boxes as it goes
 struct Reads<'a> {
@@ -289,15 +304,15 @@ impl std::io::Read for Reads<'_> {
 
 /// A copy of one thing among this account's own files, in a folder of the
 /// person's name. What it is called there
-pub(crate) fn save(s: &Sitting, folder: &str, o: &Opened, thing: &str) -> Result<String, String> {
+pub(crate) fn save(s: &Sitting, folder: &str, o: &Opened, app: &str, thing: &str) -> Result<String, String> {
     let e = o.find(thing)?;
     let facts = Facts::read(&e.facts);
     let d = s.device();
     let name = format!("{folder}/{}", facts.file_name());
     let place = d.with_client(|c| d.place(c, &name))?;
     let text: String;
-    let mut bytes: Box<dyn std::io::Read> = match Opened::file(e, WHOLE) {
-        Some(f) => Box::new(Reads { o, f, at: 0, size: shared::length(f).map_err(|e| e.to_string())?, part: Default::default() }),
+    let mut bytes: Box<dyn std::io::Read> = match o.whole(app, e)? {
+        Some(b) => b,
         // a record: what there is to read of it
         None => {
             text = facts.more.iter().map(|(k, v)| format!("{k}: {v}\n")).collect();

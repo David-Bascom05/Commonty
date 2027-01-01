@@ -127,6 +127,11 @@ pub trait Service: Sync + Send {
     fn contact_app(&self, _device: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
         None
     }
+    /// A contact reads a thing whole: what the person's storage has of it,
+    /// made the file the person knows. Another person wrote it
+    fn contact_copy<'a>(&self, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+        Ok(kept)
+    }
     /// What `app` keeps back, or has, changed: whoever keeps the contact's
     /// space looks again
     fn contact_things_changed(&self, _device: &Device, _app: &str) {}
@@ -486,6 +491,11 @@ pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<St
 /// What `app` answers of its things for a recovery contact; none: it can't
 pub fn contact_app(device: &Device, app: &str) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
     services().into_iter().find(|(n, _)| *n == app)?.1.contact_app(device)
+}
+
+/// What a contact reads of a thing of `app`, as the file the person knows
+pub fn contact_copy<'a>(app: &str, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+    services().into_iter().find(|(n, _)| *n == app).ok_or("this device doesn't have that app")?.1.contact_copy(kept)
 }
 
 /// Said by an app once a thing of it is hidden or kept back, or no longer

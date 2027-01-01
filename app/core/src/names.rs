@@ -29,6 +29,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "photos/state",
             "photos/settings",
             "photos/colours",
+            "photos/kept-back",
             "photos/a/{hex32}",
             "photos/ad/{hex32}",
             "photos/e/{hex64}",

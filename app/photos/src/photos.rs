@@ -10,10 +10,11 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::hooks;
 use commonty_shared_take::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
-use commonty_photos_store::{joined, Added, Blobs, Photos};
+use commonty_photos_store::{joined, kept_back, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
@@ -1090,6 +1091,7 @@ impl PhotosExt for Device {
                 // in place first, so that a pass making glances meanwhile keeps none of it
                 drop(lib);
                 // (it is hidden all the same: the next pass drops it)
+                if matches!(what, "hide" | "trash" | "restore") { hooks::contact_things_changed(self, "photos"); }
                 if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
@@ -1118,7 +1120,19 @@ impl PhotosExt for Device {
                 lib.album_restore(&b, &album, was)?;
                 // only once it is back: a restore that failed can be tried again
                 deleted().remove(&album);
+                hooks::contact_things_changed(self, "photos");
                 Ok(json!({ "ok": true }))
+            }
+            // whether a recovery contact never sees what is in it
+            "albumKeepBack" => {
+                let album = album_id(action)?;
+                lib.library().albums.get(&album).ok_or("no such album")?;
+                drop(lib);
+                if let Some(on) = action["on"].as_bool() {
+                    kept_back::set(&b, &album, on, commonty_app_device::device::now() as i64)?;
+                    hooks::contact_things_changed(self, "photos");
+                }
+                Ok(json!({ "on": kept_back::albums(&b)?.contains(&album) }))
             }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" | "albumDiscard" => {
                 let album = album_id(action)?;
@@ -1152,6 +1166,7 @@ impl PhotosExt for Device {
                 if let Some(was) = was.filter(|_| lib.album_kept(&album).is_none()) { deleted.lock().unwrap_or_else(|e| e.into_inner()).insert(album.clone(), was); }
                 wrote?;
                 if what == "albumOrder" { lib.album_details(&b, &album, |d| d.by_hand = true)?; }
+                hooks::contact_things_changed(self, "photos");
                 Ok(json!({ "ok": true }))
             }
             // its name, description, cover and kind of order: what is given

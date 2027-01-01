@@ -304,10 +304,10 @@ impl RecoveryExt for Device {
                 let o = theirs::opened(&s, &p, a)?.ok_or("That is no longer there.")?;
                 let e = o.find(thing)?;
                 let facts = Facts::read(&e.facts);
-                let picture = match Opened::shown(e).filter(|_| facts.kind.starts_with("image/")) {
-                    // refused, or moved: what is known of it is read anew next time
-                    Some(f) => Some(STANDARD.encode(o.read(f, MOST_SHOWN).inspect_err(|_| forget(&s, &p, a))?)),
-                    None => None,
+                // refused, or moved: what is known of it is read anew next time
+                let picture = match facts.kind.starts_with("image/") {
+                    true => o.shown(a, e, MOST_SHOWN).inspect_err(|_| forget(&s, &p, a))?.map(|x| STANDARD.encode(x)),
+                    false => None,
                 };
                 return Ok(json!({ "id": e.name, "title": facts.title, "at": facts.at, "kind": facts.kind, "size": facts.size, "more": facts.more, "picture": picture }));
             }
@@ -321,7 +321,7 @@ impl RecoveryExt for Device {
                     if !s.now() {
                         return Err("locked".into());
                     }
-                    saved.push(theirs::save(&s, &folder, &o, t).inspect_err(|_| forget(&s, &p, a))?);
+                    saved.push(theirs::save(&s, &folder, &o, a, t).inspect_err(|_| forget(&s, &p, a))?);
                 }
                 return Ok(json!({ "saved": saved }));
             }

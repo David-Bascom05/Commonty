@@ -117,6 +117,10 @@ impl Service for Ear {
         heard("contact_app");
         None
     }
+    fn contact_copy<'a>(&self, kept: Box<dyn std::io::Read + 'a>) -> Result<Box<dyn std::io::Read + 'a>, String> {
+        heard("contact_copy");
+        Ok(Box::new(std::io::Read::chain(kept, &b"!"[..])))
+    }
     fn contact_things_changed(&self, _: &Device, app: &str) {
         heard("contact_things_changed");
         assert_eq!(app, "another app");
@@ -268,6 +272,8 @@ fn every_call_reaches_a_registered_service() {
     assert!(hooks::kept_files(&device, "nobody", "a").is_err());
     // a recovery contact: what nobody answers is no answer, and a failure is the caller's to hear
     assert!(hooks::contact_app(&device, "ear").is_none() && hooks::contact_app(&device, "nobody").is_none());
+    assert_eq!(std::io::read_to_string(hooks::contact_copy("ear", Box::new(&b"a"[..])).unwrap()).unwrap(), "a!");
+    assert!(hooks::contact_copy("nobody", Box::new(&b"a"[..])).is_err());
     hooks::contact_things_changed(&device, "another app");
     assert_eq!(hooks::friends(&device), Ok(vec![[3; 32]]));
     assert_eq!(hooks::write_friend(&device, &[3; 32], "a"), Err("not this time".into()));

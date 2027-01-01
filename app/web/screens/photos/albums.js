@@ -100,7 +100,7 @@ export const photoAlbums = {
     }).catch(fail);
     let undo = null;
     if (p?.deleted) {
-      undo = el("div", { className: "ph-undo", role: "status" }, el("span", { text: `${p.deleted.name} deleted` }),
+      undo = el("div", { className: "ph-undo", role: "status" }, el("span", { text: `${p.deleted.name} deleted${p.deleted.kept ? ". Its photos are no longer kept from your recovery contact" : ""}` }),
         button("Undo", async () => {
           try { await ask({ do: "albumRestore", album: p.deleted.id }); undo.remove(); mine = await ask({ do: "albums" }); draw(); } catch (e) { fail(e); }
         }, { variant: "secondary" }));
@@ -283,6 +283,8 @@ export const photoAlbum = {
     const id = p.album;
     let a = null;
     let left = false;
+    // whether the person's recovery contact never sees what is in it; null: they have none
+    let kept = null;
     // the plus made it, and nothing has been asked of it since
     let fresh = p.fresh;
     // saves what is typed in the title and description and not yet told
@@ -316,7 +318,7 @@ export const photoAlbum = {
       if (first) picture(ownThumbs, cover, tileUrl(first));
       const head = el("div", { className: "ph-album-head" }, first ? cover : null,
         el("div", { className: "ph-album-words" }, el("h1", {}, title),
-          el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : ""].filter(Boolean).join(" · ") }), about));
+          el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : "", kept ? "Kept from your recovery contact" : ""].filter(Boolean).join(" · ") }), about));
       const back = act("Albums", "back", () => go("photoAlbums"));
       if (!entries.length) {
         main.replaceChildren(el("div", { className: "ph-head" }, back), head,
@@ -362,6 +364,7 @@ export const photoAlbum = {
       const stills = entries.filter((e) => e.media !== 1).map((e) => e.id);
       const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
         phone() ? null : { value: "download", label: "Download" },
+        kept === null ? null : { value: "contact", label: kept ? "Let recovery contact open it" : "Keep from recovery contact" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
       const share = act("Share", "invite", () => shareAlbum(orgs));
       share.hidden = true;
@@ -377,6 +380,7 @@ export const photoAlbum = {
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
           else if (v === "download") download(entries.map((e) => e.id));
+          else if (v === "contact") change({ do: "albumKeepBack", album: id, on: !kept }).then((r) => { kept = r.on; drawAlbum(); }, fail);
           else remove();
         } }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
@@ -389,7 +393,7 @@ export const photoAlbum = {
         const name = a.name;
         await ask({ do: "albumDelete", album: id });
         a = null;
-        go("photoAlbums", { deleted: { id, name } });
+        go("photoAlbums", { deleted: { id, name, kept } });
       } catch (e) { fail(e); }
     };
 
@@ -472,6 +476,7 @@ export const photoAlbum = {
 
     ready().then(async () => {
       a = await opened();
+      if (status?.account?.contact) kept = (await ask({ do: "albumKeepBack", album: id })).on;
       if (left) return;
       drawAlbum();
       if (p.at) document.getElementById("view").scrollTop = p.at;
