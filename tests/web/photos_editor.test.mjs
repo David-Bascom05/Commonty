@@ -503,7 +503,7 @@ test("a tab of its own file sets a tool of the edit, a step like any other", asy
   e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
   assert.ok(strip(), "its tools are in the strip");
   ed.use("exposure", { amount: 0.5 });
-  assert.deepEqual([ed.tool("exposure"), page.wanted], [{ v: 1, amount: 0.5 }, { exposure: { v: 1, amount: 0.5 } }], "drawn while it moves");
+  assert.deepEqual([ed.tool("exposure"), page.wanted], [{ v: 1, amount: 0.5 }, { tools: { exposure: { v: 1, amount: 0.5 } } }], "drawn while it moves");
   ed.done();
   ed.use("exposure", null);
   assert.equal(ed.tool("exposure"), null);

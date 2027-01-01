@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { toSource, fromSource, scale, carried, css, left } from "../../app/web/screens/photos/frame.js";
+import { toSource, fromSource, scale, carried, css, left, seenEdit } from "../../app/web/screens/photos/frame.js";
 
 const { marks, cases } = JSON.parse(readFileSync(new URL("../../core/photos/core/tests/frame.json", import.meta.url), "utf8"));
 const near = (a, b, by, said) => assert.ok(Math.abs(a - b) <= by * (1 + Math.abs(b)), `${said}: ${a} is not ${b}`);
@@ -11,6 +11,14 @@ function alike(a, b, said) {
   else if (b && typeof b === "object") for (const k of Object.keys(b)) alike(a[k], b[k], `${said}.${k}`);
   else assert.equal(a, b, said);
 }
+
+test("the device is told how the photo is cut where a vignette is set, and nothing where no tool is", () => {
+  const r = { turns: 1, flip: true, straighten: 2, crop: { x: 0, y: 0, w: 0.5, h: 1 }, markup: [1], tools: { perspective: { v: 1, vertical: 3 } } };
+  assert.deepEqual(seenEdit(r), {});
+  const grain = { v: 1, amount: 9 }, vignette = { v: 1, amount: -9 };
+  assert.deepEqual(seenEdit({ ...r, tools: { ...r.tools, grain } }), { tools: { grain } });
+  assert.deepEqual(seenEdit({ ...r, tools: { ...r.tools, vignette } }), { turns: 1, flip: true, straighten: 2, crop: r.crop, tools: { ...r.tools, vignette } });
+});
 
 test("each place is the device's, there and back", () => {
   assert.equal(cases.length, 12);

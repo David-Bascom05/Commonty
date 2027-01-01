@@ -25,6 +25,15 @@ export function withPerspective(r, { vertical, horizontal, skew, lens, guides = 
 }
 // the tools that change what the photo looks like, and not only where it is
 export function seenTools(r) { const { [TOOL]: _, ...tools } = r.tools ?? {}; return tools; }
+// What the device draws the editor's picture by; nothing where no tool does. A
+// vignette lies round what is left of the photo, so how that is cut goes with it
+export function seenEdit(r) {
+  const tools = seenTools(r);
+  if (!Object.keys(tools).length) return {};
+  if (!tools.vignette) return { tools };
+  const { turns, flip, straighten, crop } = r;
+  return { tools: r.tools, turns, flip, straighten, ...(crop ? { crop } : {}) };
+}
 const other = (g) => ({ ...g, kind: g.kind === "upright" ? "level" : "upright" });
 // 0, never -0: an edit is compared as it is written
 const less = (v) => (v ? -v : 0);

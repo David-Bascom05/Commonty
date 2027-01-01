@@ -809,8 +809,11 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 }
 
 // `photos edit`: each option that is a number, and the tool of photos.edit it
-// belongs to, where it has the same name
-const EDITS: &[(&str, &str)] = &[("exposure", "adjust"), ("vertical", "crop"), ("horizontal", "crop"), ("turns", "crop")];
+// belongs to, with its name there
+const EDITS: &[(&str, &str, &str)] = &[
+    ("exposure", "adjust", "exposure"), ("vertical", "crop", "vertical"), ("horizontal", "crop", "horizontal"), ("turns", "crop", "turns"),
+    ("vignette", "vignette", "amount"), ("vignette-size", "vignette", "size"), ("vignette-soft", "vignette", "soft"), ("grain", "grain", "amount"), ("grain-size", "grain", "size"),
+];
 
 // numbers with commas between, as many as are wanted
 fn numbers<const N: usize>(s: &str) -> Option<[f64; N]> {
@@ -977,11 +980,11 @@ fn photos(args: &[String]) -> Result<(), String> {
         "edit" => {
             let id = plain.first().ok_or("which photo?")?.clone();
             let mut tools = serde_json::Map::new();
-            for (option, tool) in EDITS {
+            for (option, tool, name) in EDITS {
                 let Some(v) = named.get(*option) else { continue };
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
                 // (a whole one as it is said: turns are counted)
-                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v.parse::<i64>().map_or(n.into(), Value::from);
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*name] = v.parse::<i64>().map_or(n.into(), Value::from);
             }
             for (name, v) in crop_asked(&named)? { tools.entry("crop").or_insert_with(|| json!({}))[name] = v; }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;

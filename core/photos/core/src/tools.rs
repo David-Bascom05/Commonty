@@ -48,6 +48,9 @@ pub struct Spec {
 pub const TOOLS: &[Spec] = &[
     // in stops
     Spec { name: "exposure", version: 1, check: |t| slider(t, 5.0) },
+    // Filters': what lies over it all (over.rs)
+    Spec { name: crate::over::VIGNETTE, version: 1, check: crate::over::check_vignette },
+    Spec { name: crate::over::GRAIN, version: 1, check: crate::over::check_grain },
     // Crop's: where pixels go (frame.rs)
     Spec { name: crate::frame::TOOL, version: 1, check: crate::frame::check },
 ];

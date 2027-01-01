@@ -26,6 +26,8 @@ pub struct Ask {
 pub const ASKS: &[Ask] = &[
     Ask { name: "adjust", apply: adjust },
     Ask { name: "crop", apply: crate::crop::crop },
+    Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },
+    Ask { name: "grain", apply: |r, v, _| crate::over::ask(r, "grain", v) },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it

@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("straighten", "<degrees|auto>", "The angle, from -45 to 45, or `auto`: level by the photo's own lines."),
@@ -382,6 +382,11 @@ pub const COMMANDS: &[Command] = &[
             opt("frame", "<x,y,w,h>", "The part to keep, from 0 to 1 on the photo as it was taken, or `off`."),
             opt("turns", "<0-3>", "Quarter turns clockwise, from how it was taken."),
             opt("flip", "<on|off>", "Mirrored, or not."),
+            opt("vignette", "<n>", "The corners darker, from -100, or lighter, up to 100. 0 takes it off."),
+            opt("vignette-size", "<n>", "How far from the middle it begins, from 0 to 100."),
+            opt("vignette-soft", "<n>", "How slowly it begins, from 0 to 100."),
+            opt("grain", "<n>", "Grain as of film, from 0 to 100. 0 takes it off."),
+            opt("grain-size", "<n>", "How large its grains are, from 0 to 100."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),
