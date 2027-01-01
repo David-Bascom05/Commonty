@@ -76,6 +76,8 @@ with 20,000 made-up photos.
 - The month at the top of the grid stands in the head.
 - At the right edge the years, as a scroll bar: dragged, it says the month
   beside the hand; a click goes there. On a phone it shows while scrolling.
+- A photo whose day is not known stands under no day: after the days of its
+  month, or under its season, year or decade, which have a heading alone.
 - Days are counted by the device with the months (`photos_days.rs`), so the grid is
   laid out whole before any month is read. Their towns are asked for once the
   first screen has drawn.
@@ -93,6 +95,9 @@ with 20,000 made-up photos.
   Seasons are by whole months, the northern ones unless most of the photos with
   a place were taken south of the equator. A word that is also a name still
   finds the name.
+- A date that is not sure is found only when all the time it may mean lies in
+  the days asked for (`dates::span`): "1974" finds "about 1974", "winter 1974"
+  does not. It is found by its own words too. "1990s" is ten years.
 - A winter is the year's it begins in. Weeks begin on Monday.
 - A program's search asks the same function, with the day in UTC.
 - Threat, with a test: a program finding out, by searching, the name of an album

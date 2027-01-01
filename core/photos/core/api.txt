@@ -75,6 +75,7 @@ crate::dates: pub fn planned(i: &Item, change: &Change, now: i64) -> Result<Date
 crate::dates: pub fn rank(heading: u32) -> u32
 crate::dates: pub fn read(text: &str) -> Result<Said, String>
 crate::dates: pub fn settle(i: &mut Item)
+crate::dates: pub fn span(d: &Date) -> (i64, i64)
 crate::dates: pub fn undo(i: &mut Item, was: &Dates, made: &Dates, now: i64) -> bool
 crate::dates: pub fn words(d: &Date) -> String
 crate::dates: pub fn zone(w: &str) -> Option<i16>

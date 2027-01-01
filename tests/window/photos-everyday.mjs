@@ -302,6 +302,9 @@ parts.one = async () => {
   await q.settles("[...document.querySelectorAll('.ph-bar .ph-act')].some((b) => b.ariaLabel === 'More' && b.offsetParent)", "on a phone it is under More");
   hold(await q.run("[...document.querySelectorAll('.ph-bar .ph-act')].every((b) => !b.offsetParent || (b.getBoundingClientRect().right <= innerWidth && b.getBoundingClientRect().width >= 40))"), "every button is on the screen and large enough");
   await q.picture("one-phone");
+  // opened from an album, what others add is told which
+  await q.run(`Promise.all([import("./app.js"), import("./screens/photos/one.js")]).then(([m, one]) => { window.__of = []; one.onShown((o) => window.__of.push(o?.album)); const a = window.__dev.albums[0]; m.go("photo", { view: "timeline", id: a.items[0], from: { album: a.id } }); return 0; })`);
+  await q.settles("window.__of.at(-1) === window.__dev.albums[0].id", "the album it was opened from");
   // from another app it is only looked at
   await q.run(`import("./app.js").then((m) => { m.go("photo", { id: window.__dev.all[3].id, readOnly: true, among: [], from: {} }); return 0; })`);
   await q.settles("document.querySelector('.ph-fact')", "from Files");

@@ -29,6 +29,14 @@ pub enum Days {
 }
 
 impl Days {
+    /// Whether every day from the first to the last is one of them.
+    pub fn hold(&self, (first, last): (i64, i64)) -> bool {
+        match *self {
+            Days::From(a, b) => a <= first && last <= b,
+            // (no more than a year need be looked at)
+            _ => (first..=last.min(first + 366)).all(|d| self.holds(d)),
+        }
+    }
     pub fn holds(&self, day: i64) -> bool {
         match *self {
             Days::From(a, b) => (a..=b).contains(&day),
