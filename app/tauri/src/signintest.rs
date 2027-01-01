@@ -184,6 +184,11 @@ fn photos(w: &WebviewWindow, device: &Device) -> Result<(), String> {
     if std::env::temp_dir().join("photo-going-up").exists() {
         return Err("a copy of a photo is still in the temporary folder".into());
     }
+    // what the person sees of it, the page opened anew (an open one is not
+    // told of photos the phone sent): all of them there, and their pictures
+    ask(w, "(import('./app.js').then((m) => { m.go('home'); setTimeout(() => m.go('photos'), 500); }), true)");
+    let all = format!("says('{} photos') && document.querySelectorAll('.ph-tile:has(canvas, img)').length >= 2", view["total"]);
+    until(w, "the phone's photos on the page", &all)?;
     std::thread::sleep(Duration::from_secs(2));
     shot("signin-photos");
     println!("signin: the phone's photos are in Photos");
