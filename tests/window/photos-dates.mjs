@@ -79,7 +79,10 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   // seen to be on and pressed in one go: a preview asked for meanwhile turns it off
   const press = (label) => p.until(`((b) => Boolean(b) && !b.disabled && (b.click(), true))(${button(label)})`, `a button ${label}${at}`);
   // the newest from one to another, by their ids: the grid's rows are used again, and older ones may stand first in the page
-  const pick = (from, to) => p.until(`((all) => all.every(Boolean) && (all.forEach((t) => t.click()), true))([...window.__dev.all].sort((a, b) => b.taken - a.taken).slice(${from}, ${to}).map((e) => document.querySelector('.ph-tile[data-id="' + e.id + '"]')))`, `their tiles${at}`);
+  const pick = async (from, to) => {
+    await p.run("document.querySelector('.ph-scroll').scrollTop = 0");
+    await p.until(`((all) => all.every(Boolean) && (all.forEach((t) => t.click()), true))([...window.__dev.all].sort((a, b) => b.taken - a.taken).slice(${from}, ${to}).map((e) => document.querySelector('.ph-tile[data-id="' + e.id + '"]')))`, `their tiles${at}`);
+  };
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const types = (text) => p.run(`(() => { const i = ${SAY}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const change = (label) => `[...document.querySelectorAll('.c-popup-foot button')].some((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled)`;
