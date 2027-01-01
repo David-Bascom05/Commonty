@@ -15,6 +15,7 @@ pub enum Kind {
     Gif,
     Tiff,
     Jxl,
+    Avif,
     // camera raw in a TIFF container (DNG, CR2, NEF, ARW, PEF, ORF, RW2)
     RawTiff,
     // Canon's ISO-BMFF raw, and Fujifilm's
@@ -41,12 +42,21 @@ pub fn sniff(b: &[u8]) -> Kind {
     if at(4, b"ftyp") {
         let brand = b.get(8..12).unwrap_or_default();
         return match brand {
-            b"heic" | b"heix" | b"mif1" | b"msf1" | b"heim" | b"heis" | b"avif" => Kind::Heic,
+            b"avif" | b"avis" => Kind::Avif,
+            // the box both share: AVIF where the file says it is that as well
+            b"mif1" | b"msf1" if brands(b).any(|b| b == b"avif") => Kind::Avif,
+            b"heic" | b"heix" | b"mif1" | b"msf1" | b"heim" | b"heis" => Kind::Heic,
             _ => Kind::Video,
         };
     }
     if at(0, &[0x1a, 0x45, 0xdf, 0xa3]) || (at(0, b"RIFF") && at(8, b"AVI ")) { return Kind::Video; }
     Kind::Other
+}
+
+// the other kinds a file says it is, in its first box
+fn brands(b: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let end = b.get(..4).map_or(0, |n| u32::from_be_bytes([n[0], n[1], n[2], n[3]]) as usize).min(b.len()).min(256);
+    b.get(16..end).unwrap_or_default().chunks_exact(4)
 }
 
 /// A lossless codec for one kind of file. `shrink` may decline (None).
@@ -175,6 +185,9 @@ mod tests {
         assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Kind::Webp);
         assert_eq!(sniff(&[0xff, 0x0a, 0, 0]), Kind::Jxl);
         assert_eq!(sniff(b"\0\0\0\x0cJXL \r\n\x87\n\0\0"), Kind::Jxl);
+        assert_eq!(sniff(b"\0\0\0\x18ftypavif\0\0\0\0avifmif1"), Kind::Avif);
+        assert_eq!(sniff(b"\0\0\0\x1cftypmif1\0\0\0\0mif1avifmiaf"), Kind::Avif);
+        assert_eq!(sniff(b"\0\0\0\x18ftypmif1\0\0\0\0mif1heicavif"), Kind::Heic);
         assert_eq!(sniff(b"hello"), Kind::Other);
     }
 

@@ -87,6 +87,14 @@ fn damaged_jpeg_xls() {
     run("JPEG XLs", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
 }
 
+// the boxes are damaged as often as the pictures in them, as both are small
+#[test]
+fn damaged_avifs() {
+    let files = [&include_bytes!("files/p444.avif")[..], include_bytes!("files/p3-420.avif"), include_bytes!("files/pq422.avif"), include_bytes!("files/grid.avif"),
+        include_bytes!("files/alpha.avif"), include_bytes!("files/clip.avif"), include_bytes!("files/lossless.avif")].map(<[u8]>::to_vec);
+    run("AVIFs", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
+}
+
 // a raw file's own data is large and its head small: the head is what is
 // damaged, mostly
 #[test]

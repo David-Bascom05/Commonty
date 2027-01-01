@@ -12764,6 +12764,14 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "heifer-av1-dec";
+            packageId = "heifer-av1-dec";
+          }
+          {
+            name = "heifer-av1-enc";
+            packageId = "heifer-av1-enc";
+          }
+          {
             name = "image";
             packageId = "image";
             usesDefaultFeatures = false;
@@ -23951,6 +23959,28 @@ rec {
         version = "0.5.0";
         edition = "2021";
         sha256 = "1sjmpsdl8czyh9ywl3qcsfsq9a307dg4ni2vnlwgnzzqhc4y0113";
+
+      };
+      "heifer-av1-dec" = rec {
+        crateName = "heifer-av1-dec";
+        version = "1.11.0";
+        edition = "2024";
+        sha256 = "0cipc2vyq7zpvfqyzys6ic2srb6nr219fvfz3cmfbnw8ss0vsjcs";
+        libName = "heifer_av1_dec";
+
+      };
+      "heifer-av1-enc" = rec {
+        crateName = "heifer-av1-enc";
+        version = "1.11.1";
+        edition = "2024";
+        sha256 = "0gb0c62xk8nkdjc90npm1y1xqm5xwg97a30l8bpcnp4ffavwv9gl";
+        libName = "heifer_av1_enc";
+        dependencies = [
+          {
+            name = "heifer-av1-dec";
+            packageId = "heifer-av1-dec";
+          }
+        ];
 
       };
       "hermit-abi" = rec {

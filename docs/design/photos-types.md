@@ -84,3 +84,42 @@ Open: writing one; its HDR when the file is plain light.
 Tests for both: `tests/more.rs`, with files of libtiff and libjxl;
 `a_size_past_the_limit_is_refused_before_it_is_read`,
 `many_layers_are_work_and_have_a_limit`, `damaged_tiffs`, `damaged_jpeg_xls`.
+
+## AVIF
+
+The boxes are read by `core/photos/types/src/heif.rs`, which is ours and is for HEIC
+as well: which picture is the photo, its tiles, its see-through part, its crop, turn
+and mirror, its profile or colour numbers. `av1.rs` decodes a picture by
+heifer-av1-dec, and `avif.rs` turns brightness and colour into the file's own red,
+green and blue: 8, 10 and 12 bits, colours at full, half or quarter size, grey, PQ
+and HLG.
+
+Decoders weighed, 2027-01-01, on 115 pictures made by libavif (every chroma, 8 to 12
+bits, film grain, screens, without loss, in steps):
+
+| | rav1d 1.1.0 | heifer-av1-dec 1.11.0 |
+|---|---|---|
+| Is | dav1d in Rust, called as a C library | written from AV1's text in Rust |
+| Licence | BSD-2 | MIT or Apache-2.0 |
+| Unsafe code | 481 lines | none, and forbidden |
+| Other crates | 28 | none |
+| The same pictures | yes | yes, to the last bit |
+| Time for all, one thread | 1.64 s | 1.53 s |
+| A damaged file | ends the whole program within seconds of trying: a panic cannot pass a C function | 298,000 tried, no panic |
+
+heifer-av1-dec it is. It is young (since November 2026, by one person), so its version is fixed until the next was looked
+at, and it is behind one function. rav1d-safe, zenavif and others are AGPL-only or sold.
+
+`write` makes an AVIF of 10 bits with a colour for every four pixels, which every
+reader of AVIF takes, with the profile in it; the boxes are ours (`avif_write.rs`), the
+coding heifer-av1-enc's. On a photo of 1.5 million pixels and at the same size it is as good as
+rav1e 0.8.1 at speed 9 in about the same time; rav1e at speed 6 is half a dB better and
+takes 2.5 times as long. 10.7 million pixels take 4.7 s on a busy computer of four
+cores. Chromium, libavif and libheif read what it writes.
+
+A photo is at most 8 frames, tiles are all as large as the first and none lies outside
+its picture, and no size past the limit on pixels is decoded.
+
+Tests: `tests/more.rs` with libavif's files; `tiles_are_as_large_as_their_picture`,
+`a_film_is_not_a_photo`, `a_picture_larger_than_it_may_be_is_refused`, `damaged_avifs`.
+Open: films (.avis) show their first picture or nothing; no HDR AVIF is written.

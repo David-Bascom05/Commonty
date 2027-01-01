@@ -14,5 +14,8 @@ jxl-oxide = "0.12"
 moxcms = "0.8"
 png = "0.18"
 # LGPL-2.1, used under its section 3 as GPL-3.0; a release is read before it is taken
+# young, so this version and no other until it was looked at
+heifer-av1-dec = "=1.11.0"
+heifer-av1-enc = "=1.11.1"
 rawler = { version = "=0.9.0", default-features = false, features = ["crx"] }
 tiff = "0.11"
