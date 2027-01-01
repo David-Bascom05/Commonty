@@ -901,6 +901,60 @@ broken skin or skies; a photo matched to one taken in the same light comes
 within a difference of 5 (CIEDE2000) of its average colours; and a look saved on
 one device is used from the CLI on another.
 
+### Portrait: the spec
+
+Decided with David 2027-01-01, not built. The bar is Meitu: everything it does to
+people in a photo is here, as good or better, with nothing left out. All of it
+runs on the device.
+
+| Group | Tools |
+| --- | --- |
+| Skin | Smooth with its texture kept, even tone, lighter or warmer tone, shine, wrinkles, blemishes by themselves or by a tap, a concealer brush |
+| Eyes | Under-eyes, whites, iris, colour (lenses), size, distance, red-eye |
+| Teeth and mouth | Whiten, straighten, smile, lips' colour and fullness |
+| Brows and lashes | Shape, fullness, colour |
+| Hair | Volume, stray hairs, roots, colour, hairline, fringe |
+| Makeup | Foundation, blush, contour, highlight, eye shadow, liner, lashes, lipstick; whole looks; mending smudged makeup |
+| Face shape | Width, jaw, chin, cheekbones, forehead, nose, mouth, head size, fullness |
+| Body | Height, waist, hips, arms, legs, shoulders, muscle; ready shapes; a free push and pull |
+
+- **A face, or everyone.** Each person in the photo is picked and set by
+  themselves, a body with its face. Left and right can be set apart.
+- **Portrait Auto**, with a strength. What it starts with is subtle and never
+  changes anyone's shape, skin colour or moles.
+- **What is behind stays straight.** Reshaping is held off the background: door
+  frames, tiles and horizons beside a person don't bend. A brush protects more.
+- Every tool has a strength, back to 0 by a double press. A makeup look or a set of
+  settings can be saved and used on other photos and people.
+- It works on a video and on a motion photo once it works on photos, without
+  flicker.
+- Faces, their parts, hair, skin and bodies are found by models on the device. It
+  is not who somebody is: no face is compared with another or remembered,
+  and it works with People off. What a model found is kept with the edit, so the
+  photo looks the same on every device.
+
+**The list is kept whole.** Before building, every tool in Meitu's current portrait
+and body menus is written down beside its counterpart here; one without a
+counterpart is added. It is gone through again at each release of this tab.
+
+**For agents.** `photos.faces { id }` gives the people in a photo by place, never by
+name. `photos.edit { portrait: [{ person, skin: { smooth: 30 }, ... }] }` takes
+every tool; the CLI: `commonty photos edit <id> --person 1 --smooth 30`.
+
+**Threats, each with a test**: what a model found of a face leaves the device
+only sealed, as the edit itself, and goes with it; Hidden photos are not looked
+at until opened in the editor; a model is a file checked against its hash.
+
+**What as good as Meitu means**: 100 openly licensed portraits, with every skin
+tone of the Monk scale, all ages, glasses, beards, head coverings, profiles and
+groups, done here and in Meitu. People who don't know which is which pick one,
+for how good it looks and for how natural. Results are written down for each tool
+and each skin tone; a tool that does worse for some is not done. At the normal
+strength most people can't say that the photo was touched.
+
+**Order**: 1 skin, blemishes, teeth, eyes, Auto. 2 brows, lips, hair, makeup.
+3 face shape and body. 4 video.
+
 ## Sharing
 
 All three in version one:
