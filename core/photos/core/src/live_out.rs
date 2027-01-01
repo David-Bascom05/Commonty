@@ -61,8 +61,10 @@ fn jpeg_end(b: &[u8]) -> Option<usize> {
     }
 }
 
-// an MP4's boxes inside `of`: kind, the whole box, its body
-fn boxes(b: &[u8], of: Range<usize>) -> Option<Vec<([u8; 4], Range<usize>, Range<usize>)>> {
+// one of an MP4's boxes: its kind, all of it, its body
+type Part = ([u8; 4], Range<usize>, Range<usize>);
+// those inside `of`
+fn boxes(b: &[u8], of: Range<usize>) -> Option<Vec<Part>> {
     let (mut at, mut out) = (of.start, Vec::new());
     while at < of.end {
         let h = b.get(at..at + 8).filter(|_| at + 8 <= of.end)?;
