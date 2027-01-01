@@ -2,9 +2,11 @@
 // text a model is asked with (a person's names and words, their messages), which has no place in the system's journal.
 #include "shim_log.h"
 #include "ggml.h"
+#ifndef COMMONTY_NETS_ONLY
 #include "llama.h"
 #include "mtmd.h"
 #include "whisper.h"
+#endif
 #include <cstdio>
 
 static void say(ggml_log_level level, const char * text, void *) {
@@ -17,9 +19,11 @@ static void say(ggml_log_level level, const char * text, void *) {
 void ce_quiet() {
     static const bool done = [] {
         ggml_log_set(say, nullptr);
+#ifndef COMMONTY_NETS_ONLY
         llama_log_set(say, nullptr);
         mtmd_log_set(say, nullptr);
         whisper_log_set(say, nullptr);
+#endif
         return true;
     }();
     (void) done;

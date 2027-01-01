@@ -39,6 +39,8 @@ Code, tests and OS use the same areas.
     the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
     llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
     (`commonty-ai-device`): models on this device, in a process of their own.
+    `faces` (`commonty-ai-faces`): where faces are in a picture, and numbers that
+    tell two apart, by a model that can be exchanged.
     `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
     shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:

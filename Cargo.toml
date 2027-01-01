@@ -36,6 +36,7 @@ members = [
     "core/calendar",
     "core/ai/runtime",
     "core/ai/engine",
+    "core/ai/faces",
     "core/ai/device",
     "core/ai/box",
     "core/voice",
