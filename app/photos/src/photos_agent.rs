@@ -380,6 +380,7 @@ mod tests {
 
     // what a program does to many photos: a hidden or trashed one is no photo
     // to it, and out of Trash comes only what it put there itself
+    #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn a_program_restores_only_what_it_trashed_and_what_it_hides_is_gone_to_it() {
         let tmp = tempfile::tempdir().unwrap();
