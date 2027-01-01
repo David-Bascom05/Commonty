@@ -203,6 +203,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-reading" = rec {
+      packageId = "commonty-ai-reading";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-reading";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-runtime" = rec {
       packageId = "commonty-ai-runtime";
       build = internal.buildRustCrateWithFeatures {
@@ -6647,6 +6657,27 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-ai-reading" = rec {
+        crateName = "commonty-ai-reading";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/reading; };
+        libName = "commonty_ai_reading";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 
