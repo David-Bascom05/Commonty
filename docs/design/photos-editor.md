@@ -192,3 +192,8 @@ with three in a row, both with AAC): every decoded picture of the cut is the ver
 source, in a row, by its hash. Making the new index took 1 ms. Not checked: a video off a real
 phone, one of several GB, slow motion, HDR.
 
+## What an edited photo's file carries
+
+A download, an export and what a program is given keep the date, the place, the camera and the
+caption (`exif::with_details`). What others are given keeps the date alone, so that a shared
+photo never tells where it was taken.

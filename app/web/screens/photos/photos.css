@@ -141,10 +141,10 @@
 .ph-curves { display: flex; align-items: center; gap: 12px; padding: 4px 0 8px; } .ph-curves .ph-dots { flex-direction: column; }
 .ph-dot i { display: block; width: 18px; height: 18px; margin: auto; border-radius: 50%; background: var(--c); }
 .ph-edit .ph-dot[aria-pressed="true"] { background: transparent; } .ph-dot[aria-pressed="true"] i { outline: 2px solid var(--ink); outline-offset: 3px; }
-.ph-dot.light { --c: #fff; } .ph-dot.red { --c: #e5484d; } .ph-dot.orange { --c: #f08c3a; } .ph-dot.yellow { --c: #e8c93a; } .ph-dot.green { --c: #43b05c; } .ph-dot.aqua { --c: #3bb8c0; } .ph-dot.blue { --c: #4a7df0; } .ph-dot.purple { --c: #9260e0; } .ph-dot.magenta { --c: #d84fb0; }
+.ph-dot.light { --c: #fff; } .ph-dot.red { --c: #e5484d; } .ph-dot.orange { --c: #f08c3a; } .ph-dot.yellow { --c: #e8c93a; } .ph-dot.green { --c: #43b05c; } .ph-dot.aqua { --c: #3bb8c0; } .ph-dot.blue { --c: #4a7df0; } .ph-dot.purple { --c: #9260e0; } .ph-dot.magenta { --c: #d84fb0; } /* the colours of the photo they change */
 .ph-curve { position: relative; flex: none; width: 192px; height: 192px; margin: 8px; border: 1px solid var(--line); color: var(--ink); cursor: crosshair; touch-action: none; }
 .ph-curve canvas { display: block; width: 190px; height: 190px; }
-.ph-curve[data-of="red"] { color: #e5484d; } .ph-curve[data-of="green"] { color: #43b05c; } .ph-curve[data-of="blue"] { color: #4a7df0; }
+.ph-curve[data-of="red"] { color: #e5484d; } .ph-curve[data-of="green"] { color: #43b05c; } .ph-curve[data-of="blue"] { color: #4a7df0; } /* the same */
 .ph-curve button { position: absolute; width: 14px; height: 14px; margin: -7px; padding: 0; border: 2px solid currentColor; border-radius: 50%; background: var(--paper); color: inherit; cursor: grab; }
 .ph-curve button::after { content: ""; position: absolute; inset: -10px; }
 .ph-mixer { display: flex; flex-direction: column; align-items: center; max-width: 100%; } .ph-three { display: flex; flex-wrap: wrap; justify-content: center; }
