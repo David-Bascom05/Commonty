@@ -52,12 +52,49 @@ fn photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back() 
     until(&t.other, "it came back on the other device", || titles(&t.other) == ["4 years ago"]);
     assert_eq!(titles(&t.laptop), ["4 years ago"]);
     let day = memories::day("2024-06-20").unwrap();
-    assert!(memories::between(&t.other, day, day, 50).unwrap().is_empty(), "nor for one who asks by its dates");
+    assert!(memories::between(&t.other, day, day, |_| true).unwrap().is_empty(), "nor for one who asks by its dates");
     let away = ask(&t.other, json!({ "do": "memoriesAway" }));
     assert_eq!((away.as_array().unwrap().len(), &away[0]["name"]), (1, &json!("20 June 2024")));
     assert_eq!(ask(&t.other, json!({ "do": "memoryBack", "key": away[0]["key"] })), json!([]));
     assert_eq!(titles(&t.other).len(), 2);
     for bad in [json!({ "do": "memoryAway" }), json!({ "do": "memoryAway", "place": {} }), json!({ "do": "memories", "day": "today" })] { assert!(t.laptop.photos(&bad).is_err(), "{bad}"); }
+}
+
+// a program sees the memories of what it was given, and none of what was put
+// away or hidden
+#[test]
+fn photos_a_programs_memories_are_of_the_albums_it_was_given_alone() {
+    use commonty_agent::{proto::{Grant, Request}, server::Reply};
+    let t = two();
+    add(&t, &[2022, 2024]);
+    let ids = |v: &Value| v["ids"].as_array().unwrap().iter().map(|i| i.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (new, old) = (ids(&row(&t.laptop)[0]), ids(&row(&t.laptop)[1]));
+    let album = "a".repeat(32);
+    ask(&t.laptop, json!({ "do": "albumNew", "album": album, "name": "Ours" }));
+    ask(&t.laptop, json!({ "do": "albumAdd", "album": album, "ids": old }));
+    let all = Grant { write: false, albums: None };
+    let one = Grant { write: false, albums: Some(vec![album]) };
+    let program = |g: &Grant, more: Value| {
+        let mut v = more; v["do"] = json!("photos.memories");
+        let r: Request = serde_json::from_value(v).unwrap();
+        r.check().unwrap();
+        use crate::photos_agent::PhotosAgentExt;
+        t.laptop.photos_agent(r, "a program", g, None, &mut |_| panic!("nothing to ask")).map(|r| match r { Reply::Json(v) => v, _ => panic!("no bytes") })
+    };
+    let of_day = |g: &Grant| program(g, json!({ "day": TODAY })).unwrap()["memories"].as_array().unwrap().clone();
+    let days = json!({ "from": "2020-01-01", "to": "2026-01-01" });
+    assert_eq!(of_day(&all).len(), 2);
+    let told = of_day(&one);
+    assert!(told.len() == 1 && ids(&told[0]).iter().all(|i| old.contains(i)) && told[0]["title"] == "4 years ago", "{told:?}");
+    let best = ids(&program(&one, days.clone()).unwrap());
+    assert!(!best.is_empty() && best.iter().all(|i| old.contains(i)));
+    assert!(ids(&program(&all, days.clone()).unwrap()).iter().any(|i| new.contains(i)));
+    ask(&t.laptop, json!({ "do": "memoryAway", "from": "2024-06-20", "to": "2024-06-20" }));
+    ask(&t.laptop, json!({ "do": "hide", "id": old[0] }));
+    let left = ids(&program(&all, days.clone()).unwrap());
+    assert!(!left.is_empty() && left.iter().all(|i| old[1..].contains(i)));
+    ask(&t.laptop, json!({ "do": "switch", "key": "memories", "on": false }));
+    assert!(program(&all, days).is_err() && program(&all, json!({})).is_err(), "off, there are none for a program either");
 }
 
 // Hidden and deleted in the library itself, as many at once, a program or an
@@ -113,4 +150,57 @@ fn photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_not
     // one kind off
     ask(&t.laptop, json!({ "do": "switch", "key": "onThisDay", "on": false }));
     assert!(row(&t.laptop).is_empty() && switches::on(&t.laptop, "trips"));
+}
+
+// the photo is hidden when the video is done, in the last moment before it is
+// put into the library: it is made again without it
+#[test]
+fn photos_a_video_is_not_made_with_a_photo_hidden_or_put_away_meanwhile() {
+    use crate::photos_film::{make, program, Asked};
+    if !commonty_storage_ffmpeg::still::available() { eprintln!("no contained ffmpeg here: not tried"); return; }
+    let t = two();
+    add(&t, &[2022, 2024]);
+    let lib = crate::photos::library_of(&t.laptop).unwrap();
+    let (new, old) = (row(&t.laptop)[0]["ids"].clone(), row(&t.laptop)[1]["ids"].clone());
+    let ids: Vec<[u8; 32]> = new.as_array().unwrap()[..3].iter().chain(&old.as_array().unwrap()[..1]).map(|i| commonty_photos_core::fingerprint::parse(i.as_str().unwrap()).unwrap()).collect();
+    let asked = |ids: &[[u8; 32]]| Asked { ids: ids.to_vec(), title: "Ours: a/b".into(), music: None, size: (160, 90) };
+    let long = |id: &[u8; 32]| { let l = lib.read(); let i = l.get(id, false).unwrap().clone(); (i.name, i.media, i.duration_ms) };
+    let all = make(&t.laptop, asked(&ids), |_| true).unwrap();
+    assert_eq!(long(&all), ("Ours  a b.mp4".into(), 1, 4 * 3200));
+    let times = std::cell::Cell::new(0);
+    let made = make(&t.laptop, asked(&ids), |n| {
+        if n == 4 && times.replace(times.get() + 1) == 0 { ask(&t.laptop, json!({ "do": "hide", "id": new[1] })); }
+        true
+    }).unwrap();
+    assert_eq!(long(&made).2, 3 * 3200, "it was made with the hidden one");
+    ask(&t.laptop, json!({ "do": "memoryAway", "from": "2022-06-20", "to": "2022-06-20" }));
+    assert_eq!(long(&make(&t.laptop, asked(&ids), |_| true).unwrap()).2, 2 * 3200, "nor of a day put away");
+    assert!(program(&t.laptop, "2022-06-20", "2022-06-20", None, None, || true).is_err());
+    // stopped, there is none
+    let had = lib.read().library().items.len();
+    assert!(make(&t.laptop, asked(&ids), |n| n < 1).is_err());
+    assert_eq!(lib.read().library().items.len(), had);
+}
+
+// a face may be blurred in its edits: a video shows it so, or not at all
+#[test]
+fn photos_a_video_shows_a_photo_with_its_edits_or_not_at_all() {
+    use crate::photos_film::{drawn, make, Asked};
+    use commonty_photos_store::Blobs as _;
+    let t = two();
+    add(&t, &[2024]);
+    let ids: Vec<String> = row(&t.laptop)[0]["ids"].as_array().unwrap().iter().map(|i| i.as_str().unwrap().into()).collect();
+    let keys: Vec<[u8; 32]> = ids.iter().map(|i| commonty_photos_core::fingerprint::parse(i).unwrap()).collect();
+    let grey = || {
+        let s = drawn(&t.laptop, &keys[0], (160, 90)).unwrap();
+        commonty_photos_render::show::frame(&s, 0.0, None, 160, 90).chunks(3).all(|p| p.iter().max().unwrap() - p.iter().min().unwrap() < 10)
+    };
+    assert!(!grey());
+    ask(&t.laptop, json!({ "do": "edit", "id": ids[0], "recipe": { "filter": { "name": "Mono", "strength": 1.0 } } }));
+    assert!(grey(), "shown as it was taken");
+    crate::photos::Store(&t.laptop).put(&format!("photos/marks/{}", ids[0]), b"not a record").unwrap();
+    assert!(drawn(&t.laptop, &keys[0], (160, 90)).is_err(), "its original in place of its edits");
+    if !commonty_storage_ffmpeg::still::available() { eprintln!("no contained ffmpeg here: no video tried"); return; }
+    let made = make(&t.laptop, Asked { ids: keys[..3].to_vec(), title: String::new(), music: None, size: (160, 90) }, |_| true).unwrap();
+    assert_eq!(crate::photos::library_of(&t.laptop).unwrap().read().get(&made, false).unwrap().duration_ms, 2 * 3200, "the rest is made without it");
 }

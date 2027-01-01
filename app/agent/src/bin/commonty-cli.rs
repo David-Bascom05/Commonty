@@ -921,6 +921,33 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "memories" => {
+            let day = |k: &str| named.get(k).cloned();
+            let req = Request::PhotosMemories { day: day("day"), from: day("from"), to: day("to") };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            let ids = |v: &serde_json::Value, before: &str| {
+                for i in v["ids"].as_array().into_iter().flatten() { say!("{before}{}", i.as_str().unwrap_or("")); }
+            };
+            ids(&v, "");
+            for m in v["memories"].as_array().into_iter().flatten() {
+                let t = |k: &str| safe(m[k].as_str().unwrap_or(""));
+                say!("{} to {}  {:>2}  {}", t("from"), t("to"), m["ids"].as_array().map_or(0, Vec::len), t("title"));
+                ids(m, "  ");
+            }
+            Ok(())
+        }
+        "video" => {
+            let day = |k: &str| named.get(k).cloned().ok_or(format!("--{k} which day?"));
+            let mut music = match named.get("music") { Some(f) => Some(std::fs::File::open(f).map_err(|e| format!("{f}: {e}"))?), None => None };
+            let size = music.as_ref().map(|f| f.metadata().map(|m| m.len())).transpose().map_err(|e| e.to_string())?.unwrap_or(0);
+            let req = Request::PhotosVideo { from: day("from")?, to: day("to")?, title: named.get("title").cloned(), size };
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = match &mut music { Some(f) if size > 0 => c.call_with(&req, f)?, _ => c.call(&req)? };
+            say!("{}", v["id"].as_str().unwrap_or(""));
+            Ok(())
+        }
         "album-add" | "album-remove" => {
             let album = plain.first().ok_or("which album?")?.clone();
             let ids = plain[1..].to_vec();

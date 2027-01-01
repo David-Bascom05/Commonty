@@ -39,6 +39,7 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_film;
 pub mod photos_memories;
 pub mod photos_mend;
 pub mod photos_on_tv;
