@@ -337,6 +337,36 @@ Open:
   (#311), and `vm-required` becomes required once every test passes on Intel
   and AMD.
 
+## Home-loss protection: what holds (2027-01-01)
+
+Protection is compiled out of releases (`core/storage/store/src/protection.rs`).
+This table is what a build with `--features home-loss-protection` does, each
+line by a test that was run with it. `one_house.rs`, `house.rs` and
+`powercut_device.rs` run over real retention authorities behind their sockets,
+with signed time the test sets. "No" means it must be mended before it is
+turned on.
+
+| Requirement (storage.md) | Holds | Shown by | Missing |
+| --- | --- | --- | --- |
+| One home, three boxes: saves and reads go on | Yes | `one_house.rs` `three_boxes_in_one_house_save_hold_and_survive_a_box`, `a_box_that_is_off_holds_no_save_back` | while the first box a save was committed on is off, saves go up and read back but their commit has no certificate; a box that never comes back leaves it so, and the account can then never become protected |
+| Deleted data stays 90 days of signed time, in one home too, whoever asks | Yes | `one_house.rs` `nothing_deleted_goes_before_ninety_days_and_then_it_goes` | |
+| After 90 days its space is free again | Mended here | the same test | purged and thinned versions were named again by every later commit, and a purge with no save after it made no commit: nothing was ever freed |
+| More homes come: what is there is protected by itself | Yes, within the hour | `one_house.rs` `two_more_homes_protect_what_was_there_before`; `protection_turned_on.rs` | |
+| Any one home lost with its boxes and devices: everything comes back | Yes | the same test (each home in turn, recovery key and disks alone); `recovery.rs` `offline_export_…`; core `home_loss.rs` | |
+| Never back to best effort | Yes | `recovery.rs` `a_device_that_saw_the_mark_stays_protected_…`, `stale_original_creator_cannot_bootstrap_again_…` | |
+| Saves are committed however many there were | **No** | measured: one device, files of 3 KB, saved one by one. After save 257 no commit is made, and the sync says nothing | a commit's own copy of every file's record is summed over all commits, up to 16 MiB |
+| What a save costs stays small | **No** | the same run, on a machine busy with other tests: save 100 took 1.9 s, save 240 7.8 s; 258 commits hold 370 MB on each box for 0.8 MB of files | a commit holds the whole catalog three times |
+| Certificates and old commits go | Half | `one_house.rs`: commits go after 90 days | certificates, retirement records and time proofs stay for good |
+| A second device's saves are protected | **No** | `second_device.rs` (#700): red without it | #700 |
+| Homes learned after the first save | **No** | `second_device.rs` `homes_learned_after_the_first_save_protect` (#700) | #700 |
+| A second box in a home | **No** | `homes_change.rs` (#700) | #700 |
+| A box opens quickly after years | not settled | | measured with the commit's new form |
+| A sync gives way at any call and loses nothing | Yes, without retention in the boxes it uses | `gives_way.rs`, both tests | the same over boxes that keep retention: needs #700, it has two devices |
+| A commit reads little | **No** | by the code: each start of the app reads every piece of every bundle again before the first commit | `check_recovery`, `publish_snapshot` |
+| The note "already committed" goes before what it no longer covers, flushed | Mended here | `powercut_device.rs` | |
+| The owner hears that homes are missing, members do not | Yes | `listed.rs` `one_box_says_the_fleet_is_in_too_few_homes_until_it_is_not`; `worker.test.mjs` `too few homes is mailed …`; `boxes-list.sh` | |
+| The clean-up keeps up | **No** | #579 | #579 |
+
 ## Mechanisms
 
 | Requirement | Implementation |

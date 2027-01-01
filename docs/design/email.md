@@ -49,7 +49,7 @@ later. What is and is not yet is listed at the end.
   stored message, index and mail-generation keys then use the same recovery
   guarantee as every other personal file. Unadmitted incoming mail remains
   explicitly pending; it is not a protected save. One-home bootstrap remains
-  best effort with a persistent warning. Queue data is captured on write and
+  best effort, which the fleet's owner is told (os.md, Alerts). Queue data is captured on write and
   protected by the authority's minimum retention even after logical deletion.
   Until accounts' upload tokens, a box counts mail against a mail budget its
   secrets give per member, and never fills past the fill limit; over either,

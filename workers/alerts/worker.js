@@ -64,8 +64,10 @@ const OIDC_AUDIENCE = 'commonty-alerts';
 // Capacity warnings are not release failures. Storage regressions do count.
 // Nor is a box that could not fetch the list of boxes: that says nothing of its
 // release
-// nor one on battery
-const NOT_HEALTH = new Set(['space-80', 'boxes-list', 'power']);
+// nor one on battery, nor a fleet in too few homes
+const NOT_HEALTH = new Set(['space-80', 'boxes-list', 'power', 'homes']);
+
+const HOMES_SHORT = 'files are not yet protected against the loss of a home: that needs boxes in three homes. Saving and reading go on';
 
 // What is mailed (David, 2026-12-09): only real problems, once each and once
 // when mended; routine events (an update, a restart that comes back well, a
@@ -87,7 +89,7 @@ const SETTLE = 60 * 60;
 // a cord bumped for a moment says nothing
 const POWER_GRACE = 2 * 60;
 export function kindOf(check) {
-  if (['disks', 'storage', 'boxes-list', 'space-90'].includes(check)) return 'storage';
+  if (['disks', 'storage', 'boxes-list', 'space-90', 'homes'].includes(check)) return 'storage';
   if (check === 'update' || check === 'power') return check;
   return 'service';
 }
@@ -294,7 +296,7 @@ function checksOf(report) {
   if (!Array.isArray(list) || list.length > MOST_CHECKS) throw new Error('not a report');
   let release = null;
   const checks = [];
-  for (const { name, ok, detail, kept, trial, booted, failed, bootId, authorized, rollback } of list) {
+  for (const { name, ok, detail, kept, trial, booted, failed, bootId, authorized, rollback, few } of list) {
     if (typeof name !== 'string' || !NAME.test(name) || typeof ok !== 'boolean') throw new Error('not a check');
     if (name === 'release') {
       if (![kept, trial, failed].every(counter) || typeof booted !== 'boolean') throw new Error('not a release');
@@ -304,6 +306,10 @@ function checksOf(report) {
           !(rollback.target < rollback.withdrawn && rollback.withdrawn < rollback.counter))) throw new Error('not a rollback');
       release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null, bootId: bootId ?? null,
         authorized: authorized ?? null, rollback: rollback ?? null };
+    } else if (name === 'homes') {
+      // (the report calls it well, for a service from before it; never which
+      // boxes share a home)
+      checks.push({ name, ok: few !== true, detail: few === true ? HOMES_SHORT : '' });
     } else {
       checks.push({ name, ok, detail: plain(detail ?? '') });
     }

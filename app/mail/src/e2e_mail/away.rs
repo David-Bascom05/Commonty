@@ -133,7 +133,7 @@ fn with_nothing_reachable_mail_is_read_and_written_and_sent_later() {
     away.go(SILENT);
     assert_eq!(quick("open one that is not here", || open(id_of(gone))).unwrap_err(), "This email is not on this device and cannot be fetched now.");
     let l = quick("list", || ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap());
-    assert_eq!((l["entries"].as_array().unwrap().len(), &l["protectionWarning"]), (2, &Value::Null));
+    assert_eq!(l["entries"].as_array().unwrap().len(), 2);
     let id = id_of("a prize");
     quick("open", || ann.mail(&Mail::Open { id: id.clone(), quietly: true }).unwrap());
     quick("mark", || ann.mail(&Mail::Mark { id: id.clone(), read: Some(true), spam: None }).unwrap());

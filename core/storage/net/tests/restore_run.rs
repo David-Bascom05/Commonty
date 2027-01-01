@@ -385,9 +385,12 @@ fn the_scheduled_run_fails_for_each_fault_and_names_it() {
     let mut newest = BTreeMap::new();
     files(&w.space(0).join("index"), &mut newest);
     assert_ne!(newest, w.older);
+    // through the box's own store, which says at once which names it has: what
+    // is changed under it is seen only when its slow walk comes by
+    let name = |p: &PathBuf| p.strip_prefix(w.disks[0].root()).unwrap().to_str().unwrap().to_string();
     let put = |out: &BTreeMap<PathBuf, Vec<u8>>, back: &BTreeMap<PathBuf, Vec<u8>>| {
-        out.keys().for_each(|p| std::fs::remove_file(p).unwrap());
-        back.iter().for_each(|(p, b)| std::fs::write(p, b).unwrap());
+        out.keys().for_each(|p| w.disks[0].delete(&name(p)).unwrap());
+        back.iter().for_each(|(p, b)| w.disks[0].put(&name(p), b).unwrap());
     };
     put(&newest, &w.older);
     w.found(&format!("FAULT {}: an old catalog of device 1", number(0)), "WEAKENED: 3 of 3 files");

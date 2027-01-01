@@ -212,8 +212,6 @@ fn not_opened(d: &Device, now: Vec<String>) {
     }
 }
 
-const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
-
 fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
     d.dir.join(format!("mail-aliases-{}.json", hex::encode(account)))
 }
@@ -275,7 +273,6 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
         }
         let labels = looks.ordered(lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect());
         let list = MailList {
-            protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
                 MailEntry { read: e.read && whole.iter().all(|m| m.read), starred: labels::starred(e, whole), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), snoozed: late.asleep(e, now), back: late.back(e, now), ..seen(d, e) }
@@ -854,20 +851,6 @@ impl MailExt for Device {
             // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
                 let (mut list, _) = listed(self, filter)?;
-                // the status is a walk of every file: asked for only when it
-                // is said
-                list.protection_warning = if !commonty_storage::protection::ON {
-                    None
-                } else {
-                    let protection = self.with_client(|c| Ok(c.protection_status()))?;
-                    if protection.established && !protection.current_protected {
-                        Some(PENDING.into())
-                    } else if !protection.established {
-                        Some("Best effort: mail does not yet have protection against losing an entire home.".into())
-                    } else {
-                        None
-                    }
-                };
                 list.addresses = self.addresses(&account);
                 json!(list)
             }
