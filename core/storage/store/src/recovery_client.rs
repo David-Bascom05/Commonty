@@ -1925,9 +1925,9 @@ impl Client {
         // plus one id per bundle, however large the library.
         // with a piece goes its group: one that no box has any more is no
         // fault while the others still make the whole
-        type Item=(String,(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>));
-        let plan=|after:&str|->Result<Vec<Item>,Error> {
-            let mut window=BTreeMap::<String,(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>)>::new();
+        type What=(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>);
+        let plan=|after:&str|->Result<Vec<(String,What)>,Error> {
+            let mut window=BTreeMap::<String,What>::new();
             let mut push=|name:String,digest:Hash,local:Option<PathBuf>,group:Option<&Arc<RequiredGroup>>|{
                 if name.as_str()<=after || (window.len()>=max_objects && window.last_key_value().is_some_and(|(last,_)|name>*last)) {return;}
                 window.insert(name,(digest,local,group.cloned()));

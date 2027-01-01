@@ -227,6 +227,7 @@ pub fn one(dir: &Path, i: usize, home: &str) -> House {
     let (root, at) = (dir.join(format!("box{i}")), dir.join(format!("at{i}")));
     std::fs::create_dir_all(at.join("state")).unwrap();
     let authority = Arc::new(DirStore::create_local(&root).unwrap().with_retention_policy(fake::policy(SEED)).unwrap());
+    let _ = std::fs::remove_file(at.join("sock"));
     let listener = UnixListener::bind(at.join("sock")).unwrap();
     let disk = Arc::new(Disk::new(authority.clone(), 0));
     std::thread::spawn(move || serve_listener(listener, vec![Some(disk)]).unwrap());
