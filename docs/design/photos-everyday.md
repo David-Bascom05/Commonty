@@ -54,7 +54,7 @@ with 20,000 made-up photos.
   its own file, with `addAct` in `acts.js`: a title, an icon, the views it is
   for, the fewest and the most photos, and what it does. It is under More; one
   that asks for it has a button of its own on a computer.
-- Built, but for Share.
+- Built.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
 
@@ -114,7 +114,11 @@ with 20,000 made-up photos.
   runs. How long Trash keeps photos is set in Trash.
 - Share, first in the viewer and in the selecting head: a family's or a
   friend's shared album, new or there already. Links and Android's own sheet
-  add their rows to the same list.
+  add their rows to the same list, with `addWay` in `share.js`. An album made
+  for it takes the name typed. Undo takes out what was not there before.
+- Trash says on each photo how many days it has left: `left`, from the store's
+  own time for it.
+- Built.
 
 ## What a program may ask
 

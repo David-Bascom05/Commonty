@@ -235,6 +235,8 @@ parts.many = async () => {
     await n.tap(...await spot(n, 2));
     await n.settles(said(1), "one taken");
     hold(await n.run("(() => { const all = [...document.querySelectorAll('.ph-many-acts > *')].map((b) => b.getBoundingClientRect()); return all.length === 6 && all.every((r, i) => r.left >= 0 && r.right <= innerWidth && (!i || r.left >= all[i - 1].right)); })()"), `every act is on a screen of ${width}, none over another`);
+    const gap = await n.run("document.querySelector('.ph-many-acts').getBoundingClientRect().top - document.querySelector('.ph-box').getBoundingClientRect().bottom");
+    hold(gap >= 0 && gap <= 8, `the photos go down to the bar: ${gap}`);
     await n.press("More");
     await n.settles("window.__menu()[0]", "More opens");
     hold(await n.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Hide,Collage,Archive", "with Hide and what others add");

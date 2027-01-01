@@ -65,7 +65,7 @@ pub fn month(lib: &Photos, view: View, month: u32, open: bool) -> Vec<Entry> {
 /// says it: when one goes is the store's to decide.
 pub fn left(trashed: i64, keeps: u32, now: i64) -> i64 {
     let ends = trashed.saturating_add(i64::from(keeps) * DAY);
-    (ends.saturating_sub(now).max(0) + DAY - 1) / DAY
+    ends.saturating_sub(now).max(0).saturating_add(DAY - 1) / DAY
 }
 
 #[cfg(test)]
