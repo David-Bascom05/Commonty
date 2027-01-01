@@ -92,6 +92,8 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     },
     box: () => box,
     fit: () => say(fit()),
+    // that view, as another picture beside it is looked at
+    to: (view) => say(within(view, box, pic)),
     by: (k, at = middle()) => say(zoomed(v, v.s * k, ...at, box, pic, most())),
     pan: (dx, dy) => say(within({ s: v.s, x: v.x + dx, y: v.y + dy }, box, pic)),
     // 100 % at that point, and back
