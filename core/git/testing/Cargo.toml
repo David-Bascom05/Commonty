@@ -18,6 +18,8 @@ serde_json = "1"
 [dev-dependencies]
 tempfile = "3"
 blake3 = "1"
+commonty-accounts-limited = { path = "../../accounts/limited" }
+commonty-buckets = { path = "../../buckets" }
 
 [[bin]]
 name = "commonty-test-agent"

@@ -2506,7 +2506,9 @@ name = "commonty-git-testing"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts-limited",
  "commonty-agent",
+ "commonty-buckets",
  "commonty-git",
  "commonty-storage",
  "commonty-storage-net",
