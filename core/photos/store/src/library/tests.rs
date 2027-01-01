@@ -270,11 +270,38 @@ fn a_pass_that_fails_is_tried_again() {
 }
 
 #[test]
+fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
+    use commonty_photos_core::facts::{As, Facts, With};
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("a.mov", b"moves".to_vec(), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[1], T, |l| l.set_facts(&a[1], &Facts { with: Some(With { of: a[0], part: As::Motion }), ..Facts::default() })).unwrap();
+    let in_view = |p: &Photos, v: View, open: bool| { let mut x: Vec<[u8; 32]> = p.listed(v, open).into_iter().map(|(_, i)| i).collect(); x.sort(); x };
+    let sorted = |x: &[[u8; 32]]| { let mut x = x.to_vec(); x.sort(); x };
+    assert_eq!(in_view(&p, View::Timeline, false), sorted(&[a[0], a[2]]));
+    let kept = p.files_of(&Kept::Photo(a[0])).unwrap();
+    assert!(kept.contains(&original(&p.library().get(&a[1]).unwrap().content)), "kept on a device with its picture");
+    p.change_all(&b, &a[0], T + 1, |l, i| l.hide(i, true)).unwrap();
+    assert!(p.get(&a[1], false).is_none() && in_view(&p, View::Timeline, false) == [a[2]] && in_view(&p, View::Hidden, true) == [a[0]]);
+    p.change_all(&b, &a[0], T + 2, |l, i| l.hide(i, false)).unwrap();
+    p.change_all(&b, &a[0], T + 3, |l, i| l.trash(i, T + 3)).unwrap();
+    assert_eq!((in_view(&p, View::Timeline, false), in_view(&p, View::Trash, false)), (vec![a[2]], vec![a[0]]));
+    // another device reads the same
+    let other = tempfile::tempdir().unwrap();
+    let mut q = device(other.path());
+    q.refresh(&b).unwrap();
+    assert!(q.library().get(&a[1]).unwrap().trashed.is_some());
+    p.purge(&b, T + 4, true, false).unwrap();
+    assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
+}
+
+#[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, id: None };
+    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, ..Given::default() };
     let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
     let one = p.library().get(&a[0]).unwrap();
     assert_eq!((one.taken, one.caption.as_deref(), one.favourite), (T - 5000, Some("a day"), true));
