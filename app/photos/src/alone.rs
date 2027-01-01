@@ -12,10 +12,34 @@ use std::path::{Path, PathBuf};
 // its records are open once, as a device has them, whoever opens the library
 thread_local! { static OPEN: RefCell<HashMap<PathBuf, Facts>> = RefCell::default(); }
 
-pub fn library(dir: &Path) -> Photos {
-    let facts = OPEN.with_borrow_mut(|o| o.entry(dir.into()).or_insert_with(|| Facts::alone(&dir.join("records")).unwrap()).clone());
+pub fn library(dir: &Path) -> Photos { beside(dir, dir) }
+
+/// Another device's, all of `of`'s records heard
+pub fn beside(dir: &Path, of: &Path) -> Photos {
+    let facts = OPEN.with_borrow_mut(|o| o.entry(of.into()).or_insert_with(|| Facts::alone(&of.join("records")).unwrap()).clone());
     Photos::open(dir, [1; 32], [2; 32], facts).unwrap()
 }
+
+/// The disk is full for the device's records until this is dropped: its
+/// journal, open as it is, is the device that has no room
+#[cfg(target_os = "linux")]
+pub struct Full { journal: i32, kept: i32 }
+#[cfg(target_os = "linux")]
+unsafe extern "C" { fn dup(fd: i32) -> i32; fn dup2(from: i32, to: i32) -> i32; fn close(fd: i32) -> i32; }
+#[cfg(target_os = "linux")]
+impl Full {
+    pub fn of(d: &Device) -> Full {
+        use std::os::fd::IntoRawFd;
+        let under = d.storage_dir().join("records").canonicalize().unwrap();
+        let journal = std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|f| f.ok()).find(|f| std::fs::read_link(f.path()).is_ok_and(|to| to.starts_with(&under) && to.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal"))));
+        let journal = journal.expect("the journal is open").file_name().to_str().unwrap().parse().unwrap();
+        let full = std::fs::File::options().write(true).open("/dev/full").unwrap().into_raw_fd();
+        // SAFETY: both are open, and nobody else closes the one kept
+        unsafe { let kept = dup(journal); assert!(kept >= 0 && dup2(full, journal) == journal); close(full); Full { journal, kept } }
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for Full { fn drop(&mut self) { unsafe { dup2(self.kept, self.journal); close(self.kept); } } }
 
 /// What the records hold of a photo's edits, written over where `new` says so
 pub fn edits(d: &Device, id: &str, new: Option<&str>) -> Vec<String> {

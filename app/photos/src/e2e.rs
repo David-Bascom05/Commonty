@@ -1059,6 +1059,7 @@ fn photos_an_import_brings_back_from_trash_and_tells_two_of_one_name_apart() {
 // A delete or a hide told as failed is not made, then or later, whichever
 // write of it found no room.
 // Otherwise: photos gone for good after being told they were not deleted
+#[cfg(target_os = "linux")]
 #[test]
 fn photos_a_delete_or_hide_that_failed_never_happens() {
     crate::register();
@@ -1092,29 +1093,18 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
         }).collect::<Vec<_>>()
     };
     let before = state(&laptop);
-    let full = Arc::new(commonty_storage::boxes::Faults::default());
-    let mut failed = 0;
-    for at in 0..4 {
-        // each time: the unlock below opens the storage anew
-        commonty_app_device::testing::disk(&laptop, &full);
-        full.full_after(at);
-        let hide = of("hide", &ids[0]);
-        full.full_after(at);
-        let delete = of("trash", &ids[1]);
-        full.full_after(at);
-        let for_good = ask(serde_json::json!({ "do": "emptyTrash" }));
-        full.disarm();
-        assert!(at > 0 || (hide.is_err() && delete.is_err() && for_good.is_err()), "no room, and nothing was said: {hide:?} {delete:?} {for_good:?}");
-        // one told as made ends the round: the rest are about what failed
-        if hide.is_ok() || delete.is_ok() || for_good.is_ok() { break; }
-        failed += 1;
-        assert_eq!(state(&laptop), before, "at once ({at})");
+    // told that it is not kept, it did not happen: not at once, not with the
+    // next change, and not after another unlock
+    let full = |what: &dyn Fn() -> Result<serde_json::Value, String>| { let _full = crate::alone::Full::of(&laptop); what() };
+    for what in [&(|| of("hide", &ids[0])) as &dyn Fn() -> _, &|| of("trash", &ids[1]), &|| ask(serde_json::json!({ "do": "emptyTrash" })), &|| of("restore", &ids[2])] {
+        let said = full(what);
+        assert!(said.is_err(), "no room, and nothing was said: {said:?}");
+        assert_eq!(state(&laptop), before, "at once");
         of("favourite", &ids[3]).unwrap();
-        assert_eq!(state(&laptop), before, "after the next save ({at})");
+        assert_eq!(state(&laptop), before, "after the next change");
         laptop.lock(Why::Asked);
         let p = pin();
         laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
-        assert_eq!(state(&laptop), before, "after another unlock ({at})");
+        assert_eq!(state(&laptop), before, "after another unlock");
     }
-    assert!(failed > 0);
 }

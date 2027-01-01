@@ -247,3 +247,56 @@ fn an_edit_looks_before_it_writes_and_columns_are_whole() {
     assert_eq!(sets.len(), 2000 + 2);
     assert!(sets.contains(&(ids[8], vec![b"late".to_vec()])) && sets.contains(&(id, vec![b"kept".to_vec()])));
 }
+
+/// An app that kept what it read knows it for old once the store was opened
+/// again, whatever was written meanwhile
+#[test]
+fn a_turn_read_before_the_store_was_opened_again_is_no_turn_of_it() {
+    let d = tempfile::TempDir::new().unwrap();
+    let turn = |home: &Home| home.app("photos").read(|db| db.turn()).unwrap();
+    let mut had = Vec::new();
+    for _ in 0..5 {
+        let home = open(d.path(), 1);
+        had.push(turn(&home));
+        put(&home.app("photos"), &PHOTOS, "sea");
+        had.push(turn(&home));
+        home.close();
+    }
+    let all: std::collections::BTreeSet<u64> = had.iter().copied().collect();
+    assert_eq!(all.len(), had.len(), "{had:?}");
+}
+
+/// Several fields of each record at once, and the same of one record
+#[test]
+fn rows_give_each_record_its_fields_whole() {
+    let d = tempfile::TempDir::new().unwrap();
+    let (home, mut want) = (open(d.path(), 1), std::collections::BTreeMap::new());
+    let app = home.app("photos");
+    let fields = ["b", "tags", "a", "nowhere"];
+    let look = |app: &App| app.read(|db| db.rows(&PHOTOS, &fields, |_, v| (v[2] != b"left out").then(|| v.iter().map(|b| b.to_vec()).collect::<Vec<_>>()))).unwrap();
+    // some pages of them, then some laid over those
+    for (from, to) in [(0, 9000u32), (8990, 9010)] {
+        app.edit(&PHOTOS, |e| {
+            for n in from..to {
+                let id: [u8; 16] = [&n.to_be_bytes()[..], &[7; 12]].concat().try_into().unwrap();
+                let a = if n % 100 == 0 { "left out".into() } else { format!("{from} {n}") };
+                e.put(id, A, &a);
+                if n % 2 == 0 { e.put(id, B, n.to_string()); }
+                if n % 3 == 0 { e.add(id, TAGS, "red"); }
+                let tags = if n % 3 == 0 { b"\x03red".to_vec() } else { vec![] };
+                let b = if n % 2 == 0 { n.to_string().into_bytes() } else { vec![] };
+                want.insert(id, vec![b, tags, a.into_bytes(), vec![]]);
+            }
+        })
+        .unwrap();
+    }
+    let same = |app: &App| {
+        let sixth = want.iter().nth(6).unwrap();
+        assert_eq!(app.read(|db| db.row(&PHOTOS, *sixth.0, &fields)).unwrap(), *sixth.1);
+        let all: Vec<_> = want.iter().filter(|(_, v)| v[2] != b"left out").map(|(k, v)| (*k, v.clone())).collect();
+        assert!(look(app) == all);
+    };
+    same(&app);
+    home.close();
+    same(&open(d.path(), 1).app("photos"));
+}

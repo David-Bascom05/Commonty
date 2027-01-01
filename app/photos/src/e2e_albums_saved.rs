@@ -371,6 +371,8 @@ fn sent(d: &Device) -> bool { crate::photos::library_of(d).unwrap().read().sent(
 
 fn take(d: &Device) {
     d.sync_on_signal(&commonty_app_device::feed::Pending { gap: true, ..Default::default() }, &|| {});
+    // as it goes on to by itself
+    d.records_sync().unwrap();
 }
 
 #[test]

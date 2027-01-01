@@ -146,7 +146,7 @@ impl Device {
     /// `<app>.<table>`. Asked for again each time, as a change of the
     /// account's keys opens the store anew. Waits for no box
     pub fn records(&self, app: &'static str) -> Result<App, String> {
-        Ok(self.home()?.app(app))
+        Ok(self.records_home()?.app(app))
     }
 
     /// The same for what is kept in the device's memory, which must not hold
@@ -156,7 +156,7 @@ impl Device {
         move || faint.device().ok_or("locked")?.records(app)
     }
 
-    fn home(&self) -> Result<Home, String> {
+    pub(crate) fn records_home(&self) -> Result<Home, String> {
         self.open_records(false)
     }
 
@@ -165,7 +165,7 @@ impl Device {
         let c = self.read_copy()?;
         let keys = (c.device_key().public(), c.ring().gens.keys().copied().collect());
         let out = self.records.open.with(|| sitting.stands(), |open| {
-            if let Some(home) = open.home.as_ref().filter(|_| open.keys == keys && !recover) {
+            if let Some(home) = open.home.as_ref().filter(|home| open.keys == keys && !recover && !home.broken()) {
                 return Ok(home.clone());
             }
             if let Some(old) = open.home.take() {
@@ -236,6 +236,9 @@ impl Device {
                     if let Err(e) = commonty_storage_net::relay_budget::background(|| d.records_sync()) {
                         eprintln!("records: {e}");
                     }
+                    // both follow an app's records as they follow its files
+                    d.here_soon();
+                    d.behind("tvs", |s| s.device().give_tvs());
                 }
                 running.store(false, SeqCst);
                 // asked for between the two
@@ -257,10 +260,15 @@ impl Device {
         }
         let _one = self.records.syncing.lock().unwrap_or_else(|e| e.into_inner());
         let Some(sitting) = self.this_sitting() else { return Ok(()) };
+        // signed in a moment ago, it was not asked yet; the service away or the
+        // account closed, it is asked at each sync, and nothing is sent
         if !self.may_save_content() {
-            return Ok(());
+            self.content_allowed_again();
+            if !self.may_save_content() {
+                return Ok(());
+            }
         }
-        let (c, home) = (self.read_copy()?, self.home()?);
+        let (c, home) = (self.read_copy()?, self.records_home()?);
         if let Some(members) = self.with_open(|o| o.members.clone()) {
             *members.write().unwrap_or_else(|e| e.into_inner()) = Members::of(&c);
         }
@@ -302,14 +310,14 @@ impl Device {
     pub fn records_heard(&self) -> bool {
         let heard = || -> Option<bool> {
             let (sitting, c) = (self.this_sitting()?, self.read_copy().ok()?);
-            self.home().ok()?.heard(&lent(&places(&c, &sitting))).ok()
+            self.records_home().ok()?.heard(&lent(&places(&c, &sitting))).ok()
         };
         heard().unwrap_or(false)
     }
 
     /// What is shown of the records in one place for all apps
     pub fn records_shown(&self) -> Result<Shown, String> {
-        let home = match self.home() {
+        let home = match self.records_home() {
             Ok(home) => home,
             Err(e) if self.this_sitting().is_some() => return Ok(Shown { closed: Some(e), ..Shown::default() }),
             Err(e) => return Err(e),
@@ -328,6 +336,6 @@ impl Device {
 
     /// The person saw the changes that were not made again, and chose
     pub fn records_dismiss(&self) -> Result<(), String> {
-        self.home()?.dismiss_unsent().map_err(told)
+        self.records_home()?.dismiss_unsent().map_err(told)
     }
 }

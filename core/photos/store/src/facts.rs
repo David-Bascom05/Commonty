@@ -7,7 +7,7 @@ use commonty_photos_core::library::{Album, Details, Item, Library, Place, View};
 use commonty_photos_core::recipe::Recipe;
 use commonty_records::codec::{Reader, Writer};
 use commonty_records::RecordId;
-use commonty_records_store::app::{members, position, Bytes, Db, Edit, Indexes, Kept, Set, Table, Text};
+use commonty_records_store::app::{members, position, Bytes, Db, Edit, Indexes, Kept, Latest, Set, Table, Text};
 use commonty_records_store::home::App;
 use rayon::prelude::*;
 use serde_json::{Map, Value};
@@ -19,18 +19,20 @@ pub const APP: &str = "photos";
 
 pub(crate) const ENTRIES: Table = Table::new("photos.entries", 1);
 pub(crate) const FILE: Bytes = Bytes::new("file");
-const TAKEN: Bytes = Bytes::new("taken");
-const CAPTION: Text = Text::new("caption");
-const FAVOURITE: Text = Text::new("favourite");
-const HIDDEN: Text = Text::new("hidden");
-const TRASHED: Bytes = Bytes::new("trashed");
+// what a person sets: of two changes made apart the newest shows, and a wrong
+// clock pins nothing, for a change made knowing of one always follows it
+const TAKEN: Latest = Latest::new("taken");
+const CAPTION: Latest = Latest::new("caption");
+const FAVOURITE: Latest = Latest::new("favourite");
+const HIDDEN: Latest = Latest::new("hidden");
+const TRASHED: Latest = Latest::new("trashed");
 const EDITS: Kept = Kept::new("edits");
 // where it was taken, once that was put right: before that `file` has it
-const WHERE: Bytes = Bytes::new("where");
+const WHERE: Latest = Latest::new("where");
 // what is known of a photo beyond the first form (`Item::other`), each a field
 // of its own, so that two devices that change different ones both win. A name
 // that is not here is not written, and said: one more fact is one more line
-const FACTS: [Text; 7] = [Text::new("people"), Text::new("archived"), Text::new("with"), Text::new("bare"), Text::new("import"), Text::new("copyOf"), Text::new("approved")];
+const FACTS: [Latest; 8] = [Latest::new("people"), Latest::new("archived"), Latest::new("with"), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series")];
 // what each of two devices said of its date is there until it is joined
 const DATES: Kept = Kept::new("dates");
 const GONE: Kept = Kept::new("gone");
@@ -40,17 +42,17 @@ const LIBRARY: &str = "library";
 const KEPT: &str = "kept";
 
 const ALBUMS: Table = Table::new("photos.albums", 1);
-const NAME: Text = Text::new("name");
-const ABOUT: Text = Text::new("about");
-const COVER: Text = Text::new("cover");
-const BY_HAND: Text = Text::new("by_hand");
+const NAME: Latest = Latest::new("name");
+const ABOUT: Latest = Latest::new("about");
+const COVER: Latest = Latest::new("cover");
+const BY_HAND: Latest = Latest::new("by_hand");
 const CREATED: Bytes = Bytes::new("created");
 
 // one for a photo in an album, its id made from both
 const MEMBERS: Table = Table::new("photos.in", 1);
 const ALBUM: Bytes = Bytes::new("album");
 const PHOTO: Bytes = Bytes::new("photo");
-const PLACE: Bytes = Bytes::new("place");
+const PLACE: Latest = Latest::new("place");
 
 // an edit another took the place of, its id made from the photo and the edit
 const ASIDE: Table = Table::new("photos.aside", 1);
@@ -58,7 +60,7 @@ const RECIPE: Text = Text::new("recipe");
 
 const SETTINGS: Table = Table::new("photos.settings", 1);
 const SETTING: RecordId = [1; 16];
-const TRASH_DAYS: Text = Text::new("trash_days");
+const TRASH_DAYS: Latest = Latest::new("trash_days");
 
 const YES: &str = "1";
 type Id = [u8; 32];
@@ -342,7 +344,7 @@ pub(crate) fn library(db: &Db) -> Read {
 
 fn album(db: &Db, r: RecordId, lib: &mut Library) {
     let id = hex::encode(r);
-    let text = |f: Text| db.text(&ALBUMS, r, f).unwrap_or_default();
+    let text = |f: Latest| db.text(&ALBUMS, r, f).unwrap_or_default();
     let created = db.bytes(&ALBUMS, r, CREATED).and_then(|b| to_number(&b)).unwrap_or(0);
     let d = Details { about: text(ABOUT), cover: Some(text(COVER)).filter(|c| !c.is_empty()), by_hand: !text(BY_HAND).is_empty() };
     if d != Details::default() { lib.details.insert(id.clone(), d); }

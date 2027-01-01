@@ -119,7 +119,7 @@ impl OfSitting for Mem {
 
 // what a TV's shelf is made of, as it is now: where it is the same as at the
 // last whole round, there is nothing to do
-fn made_of(c: &Client, record: &Record, folders: &[&str]) -> Result<[u8; 32], String> {
+fn made_of(c: &Client, record: &Record, folders: &[&str], records: &[u64]) -> Result<[u8; 32], String> {
     let mut h = blake3::Hasher::new();
     let mut part = |b: &[u8]| {
         h.update(&(b.len() as u64).to_be_bytes());
@@ -132,6 +132,7 @@ fn made_of(c: &Client, record: &Record, folders: &[&str]) -> Result<[u8; 32], St
         part(l.name.as_bytes());
         part(format!("{}.{}", l.version.device, l.version.seq).as_bytes());
     }
+    records.iter().for_each(|turn| part(&turn.to_be_bytes()));
     Ok(*h.finalize().as_bytes())
 }
 
@@ -255,7 +256,10 @@ impl Device {
 
     fn give_one(&self, record: &Record) -> Result<(), String> {
         let folders = record.given.keys().map(|app| hooks::tv_folders(app)).collect::<Result<Vec<_>, _>>()?.concat();
-        let now = self.with_client(|c| made_of(c, record, &folders))?;
+        // what an app keeps as records counts as its files do
+        let home = self.records_home().ok();
+        let turn = home.and_then(|h| h.app("tvs").read(|db| db.turn()).ok()).unwrap_or(0);
+        let now = self.with_client(|c| made_of(c, record, &folders, &[turn]))?;
         let sitting = self.this_sitting().ok_or("locked")?;
         if sitting.memory(|m: &mut Mem| m.whole.get(&record.tv.key) == Some(&now)).ok_or("locked")? {
             return Ok(());

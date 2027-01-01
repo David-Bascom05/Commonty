@@ -97,13 +97,18 @@ fn pictures(d: &Device) -> Vec<(String, String)> {
     all
 }
 
+/// The stored files of photos, tiles apart, each with its version
+fn photos(d: &Device) -> BTreeMap<String, String> {
+    d.with_client(|c| Ok(c.list_under("photos/"))).unwrap().into_iter().filter(|l| !l.name.starts_with("photos/p/")).map(|l| (l.name.clone(), format!("{:?}", l.version))).collect()
+}
+
 fn summer(d: &Device) -> u64 {
     let albums = d.photos(&json!({ "do": "albums" })).unwrap();
     albums.as_array().unwrap().iter().find(|a| a["name"] == "Summer trip").and_then(|a| a["count"].as_u64()).unwrap_or(0)
 }
 
 #[test]
-fn a_used_folder_from_012_and_013_keeps_everything() {
+fn a_used_folder_from_012_and_013_keeps_every_file() {
     crate::register();
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/used");
     for version in ["0.12", "0.13"] {
@@ -124,9 +129,6 @@ fn a_used_folder_from_012_and_013_keeps_everything() {
             file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.as_u64().unwrap())).unwrap();
         }
         let names: BTreeMap<String, String> = serde_json::from_value(expect["files"].clone()).unwrap();
-        let had: BTreeMap<String, String> = serde_json::from_value(expect["photos"].clone()).unwrap();
-        let had: Vec<(String, String)> = had.into_iter().collect();
-
         let d = open(&release, &root);
         let s = d.status();
         assert!(s.unlocked && s.username.as_deref() == Some("david"), "{version}: signed out");
@@ -136,7 +138,11 @@ fn a_used_folder_from_012_and_013_keeps_everything() {
             assert_eq!(&settings[key], was, "{version}: setting {key}");
         }
         files(&d, &names, version);
-        assert_eq!(pictures(&d), had, "{version}: the pictures");
+        // what those versions wrote of photos is not read: the library is empty,
+        // and every file of it is still stored, whatever this version does
+        assert_eq!(pictures(&d), [], "{version}: the pictures");
+        let old = photos(&d);
+        assert!(["photos/o/", "photos/e/"].iter().all(|f| old.keys().any(|n| n.starts_with(f))), "{version}: {:?}", old.keys());
 
         // the import goes on: 0.13 kept a list of what was left, 0.12 kept
         // none and is asked again for the same folder
@@ -152,8 +158,9 @@ fn a_used_folder_from_012_and_013_keeps_everything() {
         assert_eq!(d.photos_pending(), 0, "{version}: {state}");
         assert_eq!(state["failed"].as_u64(), Some(0), "{version}: {state}");
         let after = pictures(&d);
-        assert!(had.iter().all(|p| after.contains(p)), "{version}: a picture is gone after the import");
-        assert_eq!(after.len(), 8, "{version}: each picture once: {after:?}");
+        assert_eq!(after.len(), 6, "{version}: each picture once: {after:?}");
+        let now = photos(&d);
+        assert!(old.iter().all(|(n, v)| now.get(n) == Some(v)), "{version}: a file of the old library was changed");
         // the album holds them all, those brought in before the stop too
         assert_eq!(summer(&d), 6, "{version}: the album");
 

@@ -230,10 +230,10 @@ mod tests {
     #[test]
     fn each_pack_is_read_once_and_a_phone_reads_none_for_it() {
         let b = Mem::default();
-        let _made = world(&b);
+        let (made, _, _) = world(&b);
         // another device, which holds no pack yet
         let dir = tempfile::tempdir().unwrap();
-        let mut two = open(dir.path());
+        let mut two = crate::alone::beside(dir.path(), made.path());
         two.refresh(&b).unwrap();
         let (two, g) = (Shared::new(two), Glances::default());
         let reads = || b.1.load(Ordering::SeqCst);
@@ -254,12 +254,12 @@ mod tests {
     fn the_tiles_a_computer_read_are_there_when_a_month_is_opened_and_push_nothing_out() {
         use commonty_photos_core::pack::Size;
         let b = Mem::default();
-        let (_made, _, ids) = world(&b);
+        let (made, _, ids) = world(&b);
         let reads = || b.1.load(Ordering::SeqCst);
         // another device; `room`: its recent cache
         let device = |room: u64| {
             let dir = tempfile::tempdir().unwrap();
-            let mut p = open(dir.path());
+            let mut p = crate::alone::beside(dir.path(), made.path());
             p.set_recent(room);
             p.refresh(&b).unwrap();
             (dir, Shared::new(p))
@@ -276,7 +276,7 @@ mod tests {
         for id in &ids { p.read().image(&b, Size::Grid, id, false).unwrap(); }
         g.make(&p, &b, true, || true).unwrap();
         assert_eq!(reads(), before, "every tile was here");
-        let again = open(dir.path());
+        let again = crate::alone::beside(dir.path(), made.path());
         for id in &ids { again.image(&b, Size::Grid, id, false).unwrap(); }
         assert_eq!(reads(), before, "and after a restart");
         // half the cache taken: what was looked at stays, nothing is read ahead

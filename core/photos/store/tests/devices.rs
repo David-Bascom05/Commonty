@@ -614,6 +614,34 @@ fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
     w.both(|l| assert!(!l.get(&id).unwrap().other.contains_key("unheard")));
 }
 
+// of two changes of one thing made apart the later shows, on every device,
+// whichever device made it and however often the other had changed things before
+#[test]
+fn the_later_of_two_changes_made_apart_shows() {
+    let mut w = world();
+    let id = w.id;
+    for n in 0..12usize {
+        let (first, later) = (n % 2, 1 - n % 2);
+        // the earlier one also made more changes
+        for d in [first, first, first, later] {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            let said = format!("{n} {d}");
+            w.change(d, T, |l, id| { l.caption(id, Some(said.clone()))?; l.favourite(id, true)?; l.hide(id, true) }).unwrap();
+            // on and off again on the later one
+            if d == later { w.change(d, T, |l, id| { l.favourite(id, false)?; l.hide(id, false) }).unwrap(); }
+            fact(&mut w, d, &id, "archived", Some(said.clone().into())).unwrap();
+            w.album(d, |l| l.album_rename(SUMMER, &said));
+        }
+        w.sync();
+        let want = format!("{n} {later}");
+        w.both(|l| {
+            let i = l.get(&id).unwrap();
+            assert_eq!((i.caption.as_deref(), i.favourite, i.hidden, i.other["archived"].as_str()), (Some(want.as_str()), false, false, Some(want.as_str())));
+            assert_eq!(l.albums[SUMMER].name, want);
+        });
+    }
+}
+
 #[test]
 fn a_copy_says_what_it_is_of_on_every_device_and_keeps_the_original_its_photo_leaves() {
     let mut w = world();

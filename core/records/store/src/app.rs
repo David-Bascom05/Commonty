@@ -410,6 +410,13 @@ pub struct Db {
     dir: PathBuf,
 }
 
+// where a store that is opened begins to count its turns: not where the one
+// before it did, or what an app read then would pass for what there is now
+fn another() -> Result<u64, Error> {
+    let random = commonty_storage::crypto::random_bytes::<8>().map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
+    Ok(u64::from_le_bytes(random) >> 1)
+}
+
 impl Db {
     /// Opens (or begins) the store kept in `dir`
     pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error> {
@@ -431,7 +438,7 @@ impl Db {
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: 0, dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: another()?, dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -445,7 +452,7 @@ impl Db {
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
-        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: 0, dir: dir.to_path_buf() }, recovered))
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), news: Some(BTreeSet::new()), turn: another()?, dir: dir.to_path_buf() }, recovered))
     }
 
     fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
@@ -462,6 +469,12 @@ impl Db {
             }
         });
         store.as_ref().map_err(|e| Error::Io(std::io::Error::other(e.clone())))
+    }
+
+    /// Whether the disk did not take something: what is held can be read, and
+    /// nothing is written until the store is opened again. Waits for nothing
+    pub fn broken(&self) -> bool {
+        self.store.get().and_then(|s| s.as_ref().ok()).and_then(|s| s.try_lock().ok()).is_some_and(|s| s.replica.broken())
     }
 
     /// The store, waiting for it if it is still loading
@@ -769,7 +782,8 @@ impl Db {
         self.keys.device.public()
     }
 
-    /// Another number whenever what is read here may differ, whoever changed it
+    /// Another number whenever what is read here may differ, whoever changed
+    /// it, and another each time the store is opened
     pub fn turn(&self) -> u64 {
         self.turn
     }

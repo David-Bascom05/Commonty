@@ -111,6 +111,11 @@ impl Home {
         App { home: self.clone(), name }
     }
 
+    /// [`Db::broken`]: whoever lends the store to apps opens it again
+    pub fn broken(&self) -> bool {
+        self.with(Db::broken).unwrap_or(false)
+    }
+
     /// Waits for the store itself, which loads behind what is shown, and says
     /// why it did not open: then [`Home::recover`] is offered
     pub fn whole(&self) -> Result<(), Error> {
