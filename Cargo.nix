@@ -423,6 +423,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-recovery" = rec {
+      packageId = "commonty-app-recovery";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-recovery";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-translate" = rec {
       packageId = "commonty-app-translate";
       build = internal.buildRustCrateWithFeatures {
@@ -5654,6 +5664,15 @@ rec {
             features = [ "getrandom" ];
           }
           {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
           }
@@ -6539,6 +6558,10 @@ rec {
             packageId = "commonty-app-projects";
           }
           {
+            name = "commonty-app-recovery";
+            packageId = "commonty-app-recovery";
+          }
+          {
             name = "commonty-app-translate";
             packageId = "commonty-app-translate";
           }
@@ -7333,6 +7356,10 @@ rec {
           {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-contacts";
+            packageId = "commonty-accounts-contacts";
           }
           {
             name = "commonty-accounts-core";
@@ -9123,6 +9150,99 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+        ];
+
+      };
+      "commonty-app-recovery" = rec {
+        crateName = "commonty-app-recovery";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/recovery; };
+        libName = "commonty_app_recovery";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-contacts";
+            packageId = "commonty-accounts-contacts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
           }
           {
             name = "tempfile";

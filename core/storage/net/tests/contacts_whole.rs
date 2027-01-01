@@ -310,7 +310,7 @@ impl World {
         let named = st.contact(&self.ann).named.unwrap();
         let standing = Standing {
             fleet: fleet(), account: self.ann, storage: self.client.owner(), naming: named.m, seal: named.accepted.unwrap().1,
-            ways: [Speaker::public(&self.dev), self.client.owner()].into(), stopped: 0,
+            ways: [Speaker::public(&self.dev), self.client.owner()].into(), stopped: Some(0),
         };
         let by: Vec<By> = self.boxes.iter().map(|b| By { server: b.server.clone(), key: Keys::from_master([77; 32]).signer().clone() }).collect();
         let at: Vec<At> = by.iter().map(|b| At { to: b, storage: self.client.owner() }).collect();

@@ -113,6 +113,26 @@ impl Service for Ear {
         heard("update_ready");
         None
     }
+    fn contact_app(&self, _: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
+        heard("contact_app");
+        None
+    }
+    fn contact_things_changed(&self, _: &Device, app: &str) {
+        heard("contact_things_changed");
+        assert_eq!(app, "another app");
+    }
+    fn friends(&self, _: &Device) -> Option<Result<Vec<[u8; 32]>, String>> {
+        heard("friends");
+        Some(Ok(vec![[3; 32]]))
+    }
+    fn write_friend(&self, _: &Device, _: &[u8; 32], _: &str) -> Option<Result<(), String>> {
+        heard("write_friend");
+        Some(Err("not this time".into()))
+    }
+    fn contact_letter(&self, _: &Device, _: &[u8; 32], _: &[u8]) -> Option<Result<(), String>> {
+        heard("contact_letter");
+        Some(Err("not this time".into()))
+    }
 }
 
 /// The users Worker, silent
@@ -246,6 +266,12 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::kept_files(&device, "ear", "a"), Ok(Some(vec!["b".to_string()])));
     assert_eq!(hooks::kept_files(&device, "ear", "gone"), Ok(None));
     assert!(hooks::kept_files(&device, "nobody", "a").is_err());
+    // a recovery contact: what nobody answers is no answer, and a failure is the caller's to hear
+    assert!(hooks::contact_app(&device, "ear").is_none() && hooks::contact_app(&device, "nobody").is_none());
+    hooks::contact_things_changed(&device, "another app");
+    assert_eq!(hooks::friends(&device), Ok(vec![[3; 32]]));
+    assert_eq!(hooks::write_friend(&device, &[3; 32], "a"), Err("not this time".into()));
+    assert_eq!(hooks::contact_letter(&device, &[3; 32], b"a"), Err("not this time".into()));
     hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);

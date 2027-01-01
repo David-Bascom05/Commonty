@@ -78,9 +78,9 @@ pub struct Standing {
     pub seal: Key,
     /// the recovery key and every way of the account
     pub ways: BTreeSet<Key>,
-    /// the newest step that stopped an ask or an opening: another number
-    /// after each
-    pub stopped: u64,
+    /// another number after each step that stopped an ask or an opening; none
+    /// while there is an ask or it is open, when nothing has stopped it
+    pub stopped: Option<u64>,
 }
 
 /// What signs for the person: this device's key.
@@ -169,7 +169,9 @@ struct Record {
 
 const MAGIC: &str = "commonty contact record v1";
 const META: &str = "commonty contact page names v1";
-const FOLDER: &str = "contacts";
+/// Where a space lies among the person's own files: an app's folder, so no file
+/// the person names can be there
+pub const FOLDER: &str = ".commonty/recovery/spaces";
 
 fn bad(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -416,7 +418,7 @@ impl Space<'_> {
                 || space::needs_new_key(&was, &marks)
                 || c.dealt.boxes.iter().copied().collect::<BTreeSet<_>>() != boxes
                 || r.seal != self.standing.seal
-                || r.stopped != self.standing.stopped
+                || self.standing.stopped.is_some_and(|n| n != r.stopped)
                 || r.ways.iter().any(|w| !self.standing.ways.contains(w))
         });
         let plan = match self.plan(own, &mut r, &inside, &now, &before)? {
@@ -557,7 +559,7 @@ impl Space<'_> {
         r.anew = false;
         r.seal = self.standing.seal;
         r.ways = self.standing.ways.clone();
-        r.stopped = self.standing.stopped;
+        r.stopped = self.standing.stopped.unwrap_or(r.stopped);
         r.current = Some(next);
         self.write(own, r)
     }
@@ -801,7 +803,7 @@ mod tests {
     }
     impl Files for Space_<'_> {
         fn shared(&mut self, path: &str) -> Result<SharedFile, String> {
-            if path.starts_with("contacts/") && !self.files.contains_key(path) {
+            if path.starts_with(FOLDER) && !self.files.contains_key(path) {
                 return Err("no such file".into());
             }
             let mut f = file(ANN, path.as_bytes(), 2);
@@ -921,7 +923,7 @@ mod tests {
         fn new(worker: &'a Service, boxes: u8) -> Set<'a> {
             let standing = Standing {
                 fleet: [9; 32], account: [2; 32], storage: ANN, naming: 1, seal: *bob().public_key().as_bytes(),
-                ways: [[30; 32], [31; 32]].into(), stopped: 0,
+                ways: [[30; 32], [31; 32]].into(), stopped: Some(0),
             };
             let boxes = (0..boxes).map(|i| Box_ { key: [40 + i; 32], away: Cell::new(false), held: RefCell::default(), out: Cell::default(), lists: RefCell::default(), power: &worker.power }).collect();
             Set { standing, worker, boxes, on: on() }
@@ -960,7 +962,7 @@ mod tests {
 
     // everything of the space that no order in force names
     fn left_over(own: &Space_) -> usize {
-        let Some(b) = own.files.get("contacts/photos/record") else { return own.files.len() };
+        let Some(b) = own.files.get(&record_name("photos")) else { return own.files.len() };
         let c = Record::read(b).unwrap().current.unwrap();
         own.files.len() - 2 - 2 * c.pages.len()
     }
@@ -1038,7 +1040,7 @@ mod tests {
         changed(&s, &mut own, true, "that device goes");
         s.standing.ways = [[30; 32], [33; 32]].into();
         changed(&s, &mut own, true, "a new recovery key");
-        s.standing.stopped = 5;
+        s.standing.stopped = Some(5);
         changed(&s, &mut own, true, "closed");
         // a repair moved the files: a new order, the same key
         own.moved = 1;
@@ -1203,7 +1205,7 @@ mod tests {
         for names in [&["a", "b"][..], &["a"]] {
             s.keep(&app(names), &mut own).unwrap();
         }
-        let b = own.files["contacts/photos/record"].clone();
+        let b = own.files[&record_name("photos")].clone();
         assert_eq!(Record::read(&b).unwrap().encode(), b);
         for cut in 0..b.len() {
             assert!(Record::read(&b[..cut]).is_err());

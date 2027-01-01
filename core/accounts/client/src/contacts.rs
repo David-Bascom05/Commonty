@@ -34,6 +34,11 @@ impl Who<'_> {
 }
 
 impl Users {
+    /// Whether the fleet takes recovery contacts at all.
+    pub fn contacts_open(&self) -> Result<bool, String> {
+        Ok(self.info()?["contacts"].as_bool().unwrap_or(false))
+    }
+
     fn contact_step(&self, st: &State, account: &Key, by: &Key, change: Change) -> Act {
         let seq = st.contact(account).revision.saturating_add(1);
         Act::Contact(Entry { account: *account, by: *by, seq, change, at: 0 })
@@ -80,7 +85,8 @@ impl Users {
         self.as_contact(person, &act, own, who, None)
     }
 
-    fn worker_time(&self) -> Result<u64, String> {
+    /// The Worker's time, which its waits go by.
+    pub fn worker_time(&self) -> Result<u64, String> {
         self.info()?["now"].as_u64().ok_or_else(|| "users service omitted its time".into())
     }
 

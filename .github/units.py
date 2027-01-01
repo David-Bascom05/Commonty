@@ -40,6 +40,7 @@ WALKED = {
     "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-people": ["shell"],
+    "commonty-app-recovery": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],

@@ -7,6 +7,7 @@
 //! - `parts`: the three parts that make a space's key, and nothing less.
 //! - `decide`: the one function that lets a thing in. Only what it let in can
 //!   be written to a page: `decide::Admitted` is made nowhere else.
+//! - `facts`: what a contact is shown of a thing, the same for every app.
 //! - `space`: the pages, the root that names them, the door, and the record
 //!   the person's device signs of what may be read.
 //! - `deal`: what one box holds of it, and the contact's device opening it.
@@ -16,6 +17,7 @@
 //! Nothing here talks to a box or a Worker itself, and nothing here is switched on.
 pub mod deal;
 pub mod decide;
+pub mod facts;
 pub mod keep;
 pub mod parts;
 pub mod space;

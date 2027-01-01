@@ -1346,6 +1346,8 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "frost-ed25519",
  "rand_core 0.6.4",
+ "serde",
+ "serde_json",
  "zeroize",
 ]
 
@@ -1589,6 +1591,7 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-recovery",
  "commonty-app-translate",
  "commonty-app-updater",
  "commonty-ci-client",
@@ -1769,6 +1772,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "commonty-accounts",
+ "commonty-accounts-contacts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-keys",
@@ -2206,6 +2210,30 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-recovery"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-contacts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-storage",
+ "commonty-storage-net",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "zeroize",
 ]
 

@@ -1,8 +1,8 @@
 # Recovery contacts: the design, checked against the code
 
 The spec is accounts.md, "Recovery contacts: the spec". This is how it is built on what is here, what
-it costs, and where the spec cannot hold as it is written. Written 2027-01-01; nothing of it is built
-yet, and it ships behind a switch that is off.
+it costs, and where the spec cannot hold as it is written. Written 2027-01-01. It ships
+behind a switch that is off (`CONTACTS` at the users Worker); "On the device" below says what is built.
 
 ## Where the spec can't hold as written
 
@@ -163,6 +163,24 @@ very thing. No answer, an error, or an app that doesn't know: out.
 - Every app starts out. One that can't answer can't be switched on, and the page says *not yet*. One new to the
   account shows as not chosen. Passwords' switch stands beside the others, out, until it can answer.
 - What other people shared with the person is never offered.
+
+## On the device
+
+`app/recovery` is the person's side and the contact's; `core/accounts/contacts` decides and keeps the spaces.
+
+- **Naming** goes through Friends: the contact is one of the person's friends, and the invitation (the one-off
+  key and the salt) is one sealed message in their friends' inbox (people.md), sent again each day until it is
+  answered. The contact's app answers by itself, once its new keys are in its own storage. A friend's app from
+  before this drops the message unseen, so the page says *not answered yet*.
+- **The choices** (the switches, whom the naming went to) are one small record of the person's that merges between
+  their devices: the later word counts, and of two at the same second the one that says off.
+- **Keeping a space** runs after a sync, and only if this device took in what the others wrote within five minutes:
+  one that is behind could let in again what another device just hid.
+- **A "no", close or end** is signed, kept on this device, and sent to every box and the log at once. It holds as soon
+  as enough boxes have it. If its number in the log went to another step first, it is signed again.
+- **What a contact sees of a thing** is the same for every app (`facts.rs`): its name, when it was made, its kind,
+  its files, or for a record what there is to read. So the contact's app needs no code of the app it came from.
+- **Nothing shows** while the users service says `contacts: false` (`/v1/info`) and nobody was named before.
 
 ## Threats, and the test each gets
 

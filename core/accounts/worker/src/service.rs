@@ -2701,6 +2701,8 @@ impl Service {
                 "count": self.len(),
                 // how many kinds of shared things this service takes
                 "kinds": commonty_accounts_core::access::SERVICES,
+                // whether it takes the steps of a recovery contact
+                "contacts": self.contacts_open,
                 "head": hex::encode(self.head),
             })),
             "log" if method == "GET" => {

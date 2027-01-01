@@ -1,6 +1,7 @@
 # commonty-accounts-contacts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod deal
 crate: pub mod decide
+crate: pub mod facts
 crate: pub mod keep
 crate: pub mod parts
 crate: pub mod space
@@ -62,6 +63,18 @@ crate::decide: pub trait App :: fn thing(&self, thing: &str) -> Result<Thing, St
 crate::decide: pub trait App :: fn things(&self) -> Result<Vec<String>, String>
 crate::decide: pub trait Files
 crate::decide: pub trait Files :: fn shared(&mut self, path: &str) -> Result<SharedFile, String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub at: Option<i64>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub kind: String
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub more: BTreeMap<String, String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub size: Option<u64>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Facts :: pub title: String
+crate::facts: impl Facts
+crate::facts: impl Facts :: pub fn encode(&self) -> Vec<u8>
+crate::facts: impl Facts :: pub fn file_name(&self) -> String
+crate::facts: impl Facts :: pub fn read(bytes: &[u8]) -> Facts
+crate::facts: pub const SCREEN: &str
+crate::facts: pub const WHOLE: &str
 crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took
 crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took :: Newer(u64)
 crate::keep: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Took :: Yes
@@ -74,7 +87,7 @@ crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub account: Key
 crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub fleet: Key
 crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub naming: u64
 crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub seal: Key
-crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub stopped: u64
+crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub stopped: Option<u64>
 crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub storage: Key
 crate::keep: #[derive(Clone, Debug)] pub struct Standing :: pub ways: BTreeSet<Key>
 crate::keep: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Now
@@ -86,6 +99,7 @@ crate::keep: impl Record
 crate::keep: impl Space<'_>
 crate::keep: impl Space<'_> :: pub fn keep(&self, own: &mut dyn Own) -> Result<Now, String>
 crate::keep: impl Space<'_> :: pub fn out(&self, own: &mut dyn Own) -> Result<Now, String>
+crate::keep: pub const FOLDER: &str
 crate::keep: pub fn kept_back(on: &Switches, storage: &Key, app: &dyn App, files: &mut dyn Files) -> Result<BTreeMap<String, Why>, String>
 crate::keep: pub struct Space<'a>
 crate::keep: pub struct Space<'a> :: pub app: &'a dyn App

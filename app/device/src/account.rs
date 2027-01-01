@@ -397,6 +397,7 @@ impl Device {
                 by_me: Some(r.by) == me,
                 until: r.since.saturating_add(rules::WAIT),
             }),
+            contact: st.contact(&account).named.map(|d| contact_view(&d, me, now())),
             closed: {
                 use commonty_accounts_worker::closing::Status;
                 let c = st.closed(&account);
@@ -440,6 +441,7 @@ impl Device {
             recovery_check_due: false,
             recovery_test: self.recovery_test(),
             root_ask: None,
+            contact: None,
             closed: None,
             kind: None,
         }
@@ -2292,6 +2294,25 @@ fn typed_back(key: &str, check: &[u8], typed: &str) -> bool {
 
 // how long a new recovery key, shown and not yet confirmed saved, is kept
 const REPLACING_SECS: u64 = 15 * 60;
+
+// how the recovery contact stands, for every device to show
+fn contact_view(d: &commonty_accounts_worker::recovery_contacts::Named, me: Option<Key>, now: u64) -> commonty_app_core::commands::ContactView {
+    use commonty_accounts_worker::recovery_contacts::Phase;
+    let (state, since, until) = match d.phase {
+        Phase::Asked { since, .. } => ("asks", since, d.due()),
+        Phase::Opened { since, .. } => ("open", since, None),
+        _ if d.accepted.is_none() || now < d.counts_from() => ("named", d.since, Some(d.counts_from())),
+        _ => ("ready", d.since, None),
+    };
+    commonty_app_core::commands::ContactView {
+        state: state.into(),
+        since,
+        until,
+        days: d.days,
+        by_person: d.opened().is_some_and(|(_, p)| p),
+        by_me: Some(d.by) == me,
+    }
+}
 
 // A sign-in step numbered after the last: another device's step landing
 // first (a stolen one racing, say) makes it Replayed; signed again with the
