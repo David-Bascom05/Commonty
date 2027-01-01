@@ -185,7 +185,8 @@ def sign_in(phone, users):
         for i, p in enumerate(photos, 1):
             p.write_bytes(picture(i))
         simctl("addmedia", phone.id, *photos)
-        simctl("privacy", phone.id, "grant", "photos", APP_ID)
+        # (`simctl privacy grant photos` left the library closed on iOS 26.5)
+        phone.allow("kTCCServicePhotos", 2)
 
         def each(line):
             if line.startswith("signin: asks for the person"):
