@@ -801,24 +801,30 @@ pub fn refresh_retirements(cfg:&BoxConfig)->io::Result<()> {
 }
 
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
-struct NamespaceState {namespace:String,protected:bool,#[serde(default)] established:bool,signer:Option<[u8;32]>,epoch:u64,generation:u64,sequence:u64,#[serde(default)] anchors:Vec<commonty_storage::recovery_certificate::Binding>,#[serde(default)] account:Option<Vec<u8>>,#[serde(default)] keyset:Option<String>,#[serde(default)] last_commit:String}
+struct NamespaceState {namespace:String,protected:bool,#[serde(default)] established:bool,signer:Option<[u8;32]>,epoch:u64,generation:u64,sequence:u64,#[serde(default)] anchors:Vec<commonty_storage::recovery_certificate::Binding>,#[serde(default)] witnesses:commonty_storage::recovery_certificate::Anchors,#[serde(default)] account:Option<Vec<u8>>,#[serde(default)] keyset:Option<String>,#[serde(default)] last_commit:String}
 fn check_namespace(root:&Path,name:&str,bytes:&[u8])->io::Result<()> {
     let state=journal(root);
     let anchors=envelope_anchors(bytes)?;
     let mut shared=None;
     let mut next=if name.starts_with("s/") {
         let envelope=commonty_storage::shared_recovery::Envelope::parse(bytes).map_err(bad)?;
-        let next=NamespaceState{namespace:envelope.namespace.clone(),protected:envelope.protected,established:false,signer:Some(envelope.signer),epoch:envelope.epoch,generation:envelope.generation,sequence:envelope.sequence,anchors:anchors.clone(),account:None,keyset:Some(envelope.keyset.clone()),last_commit:name.into()};
+        let next=NamespaceState{namespace:envelope.namespace.clone(),protected:envelope.protected,established:false,signer:Some(envelope.signer),epoch:envelope.epoch,generation:envelope.generation,sequence:envelope.sequence,anchors:anchors.clone(),witnesses:Default::default(),account:None,keyset:Some(envelope.keyset.clone()),last_commit:name.into()};
         shared=Some(envelope);next
     } else {
         let (envelope,account)=commonty_storage::recovery::Envelope::parse(bytes).map_err(bad)?;
-        NamespaceState{namespace:format!("o/{}/",hex::encode(account.owner)),protected:envelope.protected,established:false,signer:None,epoch:0,generation:0,sequence:envelope.sequence,anchors:anchors.clone(),account:Some(account.encode()),keyset:None,last_commit:name.into()}
+        NamespaceState{namespace:format!("o/{}/",hex::encode(account.owner)),protected:envelope.protected,established:false,signer:None,epoch:0,generation:0,sequence:envelope.sequence,anchors:vec![],witnesses:envelope.anchors(),account:Some(account.encode()),keyset:None,last_commit:name.into()}
     };
     let path=format!("namespaces/{}",blake3::hash(next.namespace.as_bytes()).to_hex());
     match read_bounded(state.join(&path)) {
         Ok(bytes)=>{
             let old:NamespaceState=serde_json::from_slice(&bytes).map_err(bad)?;
             if old.namespace!=next.namespace || old.protected && !next.protected || old.anchors.iter().any(|a|!next.anchors.contains(a)) {return Err(bad("root namespace protection cannot downgrade"));}
+            // the boxes that witness it change as every box takes it (retention.rs);
+            // one held here from before that change is receipted as it was
+            if !old.witnesses.set.is_empty() && !next.witnesses.follows(&old.witnesses) {
+                if next.witnesses.generation>=old.witnesses.generation || !state.join(committed_path(name)).is_file() {return Err(bad("root namespace protection cannot downgrade"));}
+                next.witnesses=old.witnesses;
+            }
             if let (Some(held),Some(incoming))=(&old.account,&next.account) {
                 let held=commonty_storage::account::Account::decode(held).map_err(bad)?;
                 let incoming=commonty_storage::account::Account::decode(incoming).map_err(bad)?;
@@ -849,16 +855,17 @@ fn migrate_namespaces(root:&Path,cfg:&BoxConfig)->io::Result<()> {
         let anchors=envelope_anchors(&commitment.envelope)?;
         let next=if commitment.name.starts_with("s/") {
             let e=commonty_storage::shared_recovery::Envelope::parse(&commitment.envelope).map_err(bad)?;
-            NamespaceState{namespace:e.namespace,protected:e.protected,established:false,signer:Some(e.signer),epoch:e.epoch,generation:e.generation,sequence:e.sequence,anchors:anchors.clone(),account:None,keyset:Some(e.keyset),last_commit:commitment.name.clone()}
+            NamespaceState{namespace:e.namespace,protected:e.protected,established:false,signer:Some(e.signer),epoch:e.epoch,generation:e.generation,sequence:e.sequence,anchors:anchors.clone(),witnesses:Default::default(),account:None,keyset:Some(e.keyset),last_commit:commitment.name.clone()}
         } else {
             let (e,a)=commonty_storage::recovery::Envelope::parse(&commitment.envelope).map_err(bad)?;
-            NamespaceState{namespace:format!("o/{}/",hex::encode(a.owner)),protected:e.protected,established:false,signer:None,epoch:0,generation:0,sequence:e.sequence,anchors:anchors.clone(),account:Some(a.encode()),keyset:None,last_commit:commitment.name.clone()}
+            NamespaceState{namespace:format!("o/{}/",hex::encode(a.owner)),protected:e.protected,established:false,signer:None,epoch:0,generation:0,sequence:e.sequence,anchors:vec![],witnesses:e.anchors(),account:Some(a.encode()),keyset:None,last_commit:commitment.name.clone()}
         };
         namespaces.entry(next.namespace.clone()).and_modify(|old|{
             let protected=old.protected||next.protected;
             let mut anchors=old.anchors.clone();for anchor in &next.anchors {if !anchors.contains(anchor){anchors.push(anchor.clone());}}
+            let witnesses=if next.witnesses.generation>old.witnesses.generation{next.witnesses.clone()}else{old.witnesses.clone()};
             if next.sequence>old.sequence{*old=next.clone();}
-            old.protected=protected;old.anchors=anchors;
+            old.protected=protected;old.anchors=anchors;old.witnesses=witnesses;
         }).or_insert(next);
     }
     for (_,mut namespace) in namespaces {
@@ -899,7 +906,7 @@ fn set_latch(root:&Path,namespace:&str)->io::Result<()> {
     let path=format!("namespaces/{}",blake3::hash(namespace.as_bytes()).to_hex());
     let mut value=match read_bounded(state.join(&path)) {
         Ok(bytes)=>serde_json::from_slice::<NamespaceState>(&bytes).map_err(bad)?,
-        Err(e) if e.kind()==io::ErrorKind::NotFound=>NamespaceState{namespace:namespace.clone(),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],account:None,keyset:None,last_commit:String::new()},Err(e)=>return Err(e),
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>NamespaceState{namespace:namespace.clone(),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],witnesses:Default::default(),account:None,keyset:None,last_commit:String::new()},Err(e)=>return Err(e),
     };
     if value.namespace!=namespace{return Err(bad("root latch namespace mismatch"));}value.protected=true;value.established=true;
     atomic_write(&state,&path,&serde_json::to_vec(&value).map_err(bad)?,None)?;fs::File::open(state.join("namespaces"))?.sync_all()
@@ -1113,7 +1120,7 @@ mod tests {
         DirStore::create_local(dir.path()).unwrap();let cfg=config(dir.path());prepare(&cfg).unwrap();
         let outside_mode=fs::metadata(outside.path()).unwrap().permissions().mode();let victim=outside.path().join("victim");fs::write(&victim,b"secret").unwrap();fs::set_permissions(&victim,fs::Permissions::from_mode(0o600)).unwrap();
         let namespace="o/victim";let state=journal(dir.path());
-        let value=NamespaceState{namespace:format!("{namespace}/"),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],account:None,keyset:None,last_commit:String::new()};
+        let value=NamespaceState{namespace:format!("{namespace}/"),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],witnesses:Default::default(),account:None,keyset:None,last_commit:String::new()};
         atomic_write(&state,&format!("namespaces/{}",blake3::hash(format!("{namespace}/").as_bytes()).to_hex()),&serde_json::to_vec(&value).unwrap(),None).unwrap();
         let proofs=dir.path().join(".retained-v1/protection-proofs");let file=blake3::hash(namespace.as_bytes()).to_hex().to_string();
         // the proof directory as a symlink out of the store
@@ -1147,6 +1154,32 @@ mod tests {
         assert!(check_namespace(root.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).is_err());
         dropped.bootstrap_anchors=old.bootstrap_anchors;
         let bytes=dropped.sign(&signer).unwrap();check_namespace(root.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).unwrap();
+    }
+    // A witness lost for good is replaced (recovery_certificate.rs, Anchors):
+    // the root takes what every box takes, and still no set that skips the old
+    #[test]
+    fn root_follows_the_boxes_that_witness_an_account_and_refuses_a_set_that_skips_them() {
+        use commonty_storage::recovery_certificate::{Anchors,Binding};
+        let root=tempfile::tempdir().unwrap();let dev=tempfile::tempdir().unwrap();
+        let (client,_)=commonty_storage::Client::init(&dev.path().join("laptop"),"laptop").unwrap();
+        let on=|n:&[u8]|->Vec<Binding>{n.iter().map(|n|Binding{authority:[*n;32],place:*n as u64,home:1,region:1}).collect()};
+        let take=|anchors:&Anchors,sequence:u64|{
+            let bytes=commonty_storage::recovery::Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),false,vec![],vec![],sequence,vec![],&std::collections::BTreeMap::new(),anchors,&[],vec![],&mut |_,_|Ok(())).unwrap();
+            let name=commonty_storage::recovery::name(&bytes);
+            (name.clone(),bytes.clone(),check_namespace(root.path(),&name,&bytes).is_ok())
+        };
+        let first=Anchors::first(&on(&[1,2,3]));let second=first.next(on(&[1,2,4]));
+        let (name,bytes,taken)=take(&first,1);assert!(taken);
+        assert!(!take(&Anchors::first(&on(&[1,2,4])),2).2,"a witness dropped without a word");
+        assert!(!take(&Anchors::default(),2).2,"all of them dropped");
+        assert!(take(&second,2).2,"replaced in order");
+        assert!(!take(&first,3).2,"back to the old set");
+        // a commit the root holds from before the change is receipted again,
+        // and takes nothing back
+        assert!(check_namespace(root.path(),&name,&bytes).is_err());
+        atomic_write(&journal(root.path()),&committed_path(&name),b"held",None).unwrap();
+        check_namespace(root.path(),&name,&bytes).unwrap();
+        assert!(!take(&first,4).2,"and the newer set still stands");
     }
     #[test]
     fn root_latch_receipt_survives_daemon_policy_loss_and_is_namespace_bound() {
