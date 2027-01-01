@@ -59,7 +59,7 @@ RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/actions/rust
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
            "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
 # what keeps files there, tested a second time with home-loss protection on
-PROTECTED = ["commonty-accounts-keys", "commonty-app-device", "commonty-app-mail", "commonty-app-photos"]
+PROTECTED = ["commonty-accounts-keys", "commonty-app-device", "commonty-app-git", "commonty-app-mail", "commonty-app-photos"]
 # what Windows and the Macs test
 DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs

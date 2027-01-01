@@ -132,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [going-back, commonty-accounts-keys, commonty-app-device, commonty-app-mail, commonty-app-photos]
+        part: [going-back, commonty-accounts-keys, commonty-app-device, commonty-app-git, commonty-app-mail, commonty-app-photos]
     env:
       CARGO_TERM_COLOR: always
       PART: ${{ matrix.part }}
@@ -158,11 +158,12 @@ jobs:
         if: matrix.part == 'going-back'
         timeout-minutes: 45
         run: bash .github/storage/going_back.sh
-      # the members' app is protected, the admin's command has no storage
-      - name: The command their sign-in tests run
-        if: matrix.part == 'commonty-app-device' || matrix.part == 'commonty-app-photos'
+      - name: The commands the app's tests run, protected
+        if: startsWith(matrix.part, 'commonty-app-')
         timeout-minutes: 45
-        run: cargo build --locked --profile test -p commonty --bins
+        run: |
+          cargo build --locked --profile test -p commonty -p commonty-git -p commonty-git-testing --bins --features commonty-storage/home-loss-protection
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: Its tests, protected
         if: matrix.part != 'going-back'
         timeout-minutes: 110
