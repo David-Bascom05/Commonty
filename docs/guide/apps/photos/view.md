@@ -17,7 +17,7 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 ## See one
 
-1. Click a picture. The arrow keys move to the one before or after.
+1. Click a picture. The arrow keys move to the one before or after, through all your photos.
 2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
 3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
 4. Type in **Caption** to describe it. It is saved when you leave the box.
@@ -28,7 +28,7 @@ A video plays when you open it.
 ## Mark a favourite
 
 1. Open the photo.
-2. Click **Favourite** at the top. Point at a button to see its name.
+2. Click the heart at the top, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo

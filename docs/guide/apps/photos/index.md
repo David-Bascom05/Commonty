@@ -5,7 +5,7 @@ description: Your photos and videos by date, with albums, a map and simple editi
 
 ![Photos: months of pictures, with the views on the left](timeline.png)
 
-Photos shows everything you added, newest first. The list on the left changes what you see: **Photos**, **Favourites**, **Albums**, **Map**, **Hidden**, **Trash**, **Import** and **Backup and Trash**.
+Photos shows everything you added, newest first. The list on the left changes what you see: **Photos**, **Favourites**, **Albums**, **Archive**, **Map**, **Hidden**, **Trash**, **Import** and **Backup and Trash**.
 
 ## Your first photos
 
@@ -24,6 +24,7 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Share an album](share-an-album.md)
 - [Your family's photos](family.md)
 - [The map](map.md)
+- [Archive photos](archive.md)
 - [Hide photos](hidden.md)
 - [Delete and get back](trash.md)
 - [Back up a folder](backup.md)

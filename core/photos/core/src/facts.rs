@@ -1,0 +1,153 @@
+//! Small facts of a photo that came after the entry's first form (photos.md,
+//! Facts): who is on it, archived, and which photo it goes with. They are read
+//! and written here alone, `Item::facts` and `Item::set_facts`, so that where
+//! they are kept can change without anyone else knowing; each is a field of
+//! its own there, so two devices that change different ones both win.
+use crate::fingerprint;
+use crate::library::{Item, Library};
+use serde_json::{json, Value};
+
+/// What a file is to the photo it goes with. One file is always one entry,
+/// with its own original: a group is only this link, so nothing that frees
+/// originals has to know of groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum As {
+    /// a Live or motion photo's video: it shows and plays as part of its picture
+    Motion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct With { pub of: [u8; 32], pub part: As }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// the names of those on it
+    pub people: Vec<String>,
+    /// kept, and out of the timeline
+    pub archived: bool,
+    pub with: Option<With>,
+    /// what its source kept of it (its date among them) did not come with it
+    pub bare: bool,
+}
+
+/// The longest a video is that is taken for a photo's moving half
+pub const MOST_MOTION_MS: u32 = 10_000;
+
+fn with(i: &Item) -> Option<With> {
+    let w = i.other.get("with")?;
+    let of = fingerprint::parse(w["of"].as_str()?)?;
+    match w["as"].as_str()? { "motion" => Some(With { of, part: As::Motion }), _ => None }
+}
+
+impl Item {
+    /// The names of those on it, nothing copied: a search asks it of every photo
+    pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
+
+    /// The one alone, nothing copied: every view asks it of every photo
+    pub fn archived(&self) -> bool { self.other.get("archived") == Some(&Value::Bool(true)) }
+
+    pub fn facts(&self) -> Facts {
+        Facts {
+            people: self.people().map(str::to_string).collect(),
+            archived: self.other.get("archived") == Some(&Value::Bool(true)),
+            with: with(self),
+            bare: self.other.get("bare") == Some(&Value::Bool(true)),
+        }
+    }
+
+    pub fn set_facts(&mut self, f: &Facts) {
+        let mut put = |k: &str, v: Option<Value>| match v { Some(v) => { self.other.insert(k.into(), v); } None => { self.other.remove(k); } };
+        put("people", (!f.people.is_empty()).then(|| json!(f.people)));
+        put("archived", f.archived.then_some(json!(true)));
+        put("bare", f.bare.then_some(json!(true)));
+        put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
+    }
+}
+
+impl Library {
+    /// Out of the timeline, or back in it. Hidden ones are not in it anyway:
+    /// whether they are archived is as it was before they were hidden.
+    pub fn archive(&mut self, id: &[u8; 32], on: bool) -> Result<(), String> {
+        let f = Facts { archived: on, ..self.get(id).ok_or("no such photo")?.facts() };
+        self.set_facts(id, &f)
+    }
+
+    pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String> {
+        self.items.get_mut(&hex::encode(id)).ok_or("no such photo")?.set_facts(f);
+        Ok(())
+    }
+
+    /// The photo this one is shown as part of: then it is nowhere on its own,
+    /// and is hidden or in Trash as that photo is. None once that photo is gone.
+    pub fn lead(&self, i: &Item) -> Option<&Item> { with(i).and_then(|w| self.get(&w.of)).filter(|l| l.id != i.id && with(l).is_none()) }
+
+    /// What is shown as part of this photo.
+    pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]> {
+        self.items.values().filter(|i| !i.other.is_empty() && with(i).is_some_and(|w| w.of == *id) && self.lead(i).is_some()).map(|i| i.id).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{item, View};
+
+    #[test]
+    fn facts_are_kept_beside_what_a_later_version_wrote() {
+        let mut i = item(1, 5);
+        i.other.insert("later".into(), json!([1]));
+        assert_eq!(i.facts(), Facts::default());
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true };
+        i.set_facts(&f);
+        let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
+        assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
+        i.set_facts(&Facts::default());
+        assert_eq!(i.other.len(), 1);
+        // of a kind, or a shape, not known here: on its own
+        for w in [json!({ "of": hex::encode([2; 32]), "as": "later" }), json!(7), json!({ "of": "x", "as": "motion" })] {
+            i.other.insert("with".into(), w);
+            assert_eq!(i.facts().with, None);
+        }
+    }
+
+    #[test]
+    fn archived_is_out_of_the_timeline_and_nowhere_else() {
+        let mut l = Library::default();
+        for n in 1..=3 { l.add(item(n, i64::from(n))).unwrap(); }
+        let ids = |l: &Library, v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
+        l.favourite(&[1; 32], true).unwrap();
+        l.archive(&[1; 32], true).unwrap();
+        assert_eq!((ids(&l, View::Timeline), ids(&l, View::Archive), ids(&l, View::Favourites)), (vec![2, 3], vec![1], vec![1]));
+        assert!(l.entries(View::Archive)[0].flags & crate::index::ARCHIVED != 0);
+        // hidden or in Trash, it is there alone; back from there it is archived still
+        l.hide(&[1; 32], true).unwrap();
+        assert_eq!((ids(&l, View::Archive), ids(&l, View::Hidden)), (vec![], vec![1]));
+        l.hide(&[1; 32], false).unwrap();
+        l.trash(&[1; 32], 9).unwrap();
+        assert_eq!((ids(&l, View::Archive), ids(&l, View::Trash)), (vec![], vec![1]));
+        l.restore(&[1; 32]).unwrap();
+        assert_eq!(ids(&l, View::Archive), [1]);
+        l.archive(&[1; 32], false).unwrap();
+        assert_eq!((ids(&l, View::Timeline), ids(&l, View::Archive)), (vec![1, 2, 3], vec![]));
+        assert!(l.get(&[1; 32]).unwrap().other.is_empty());
+    }
+
+    #[test]
+    fn a_moving_half_shows_only_as_its_photo_until_that_is_gone() {
+        let mut l = Library::default();
+        for n in 1..=3 { l.add(item(n, i64::from(n))).unwrap(); }
+        let of = |l: &mut Library, a: u8, b: u8| { let i = l.items.get_mut(&hex::encode([a; 32])).unwrap(); i.set_facts(&Facts { with: Some(With { of: [b; 32], part: As::Motion }), ..i.facts() }); };
+        let ids = |l: &Library, v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
+        of(&mut l, 2, 1);
+        assert_eq!((ids(&l, View::Timeline), l.parts(&[1; 32])), (vec![1, 3], vec![[2; 32]]));
+        l.hide(&[1; 32], true).unwrap();
+        assert_eq!((ids(&l, View::Timeline), ids(&l, View::Hidden)), (vec![3], vec![1]));
+        l.drop_entry(&[1; 32]);
+        assert_eq!(ids(&l, View::Timeline), [2, 3]);
+        // two that name each other, one that names itself: none is lost from sight
+        l.add(item(1, 1)).unwrap();
+        of(&mut l, 1, 2);
+        of(&mut l, 3, 3);
+        assert_eq!(ids(&l, View::Timeline), [1, 2, 3]);
+    }
+}
