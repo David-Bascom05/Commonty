@@ -3,7 +3,9 @@
 //   node photos-everyday.mjs <app/web> <chromium> [folder for pictures]
 // The app's own pages with a made-up device (photos-device.mjs); nothing is
 // asked of any network.
-import { mkdir, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browser, page, serve } from "./corner.mjs";
 import { DEVICE } from "./photos-device.mjs";
@@ -682,6 +684,79 @@ parts.keys = async () => {
   await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "open");
   await right(p, ".ph-pic");
   await p.settles(`/^(.+,)?(Favourite|Take out of Favourites),Edit,Download,.*Hide,Move to Trash$/.test(${lines})`, "a right click on the open photo too");
+  await p.close();
+};
+
+// The one bar of every video: a real one, made here, in the open photo's
+// place. This browser plays no MP4, so the way to it from the grid is the
+// walk's (VideoOpen)
+parts.film = async () => {
+  const file = join(tmpdir(), `film-${process.pid}.webm`), made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:duration=12", "-c:v", "libvpx", "-b:v", "200k", "-g", "10", "-c:a", "libvorbis", "-f", "webm", file]);
+  if (made.status) throw new Error(`ffmpeg: ${made.error ?? made.stderr}`);
+  const film = (await readFile(file)).toString("base64"); // (written to a file, it knows how long it is)
+  await rm(file);
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1 });
+    await p.run("document.querySelector('.ph-tile').click()");
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "a photo is open");
+    await p.run(`(async () => {
+      const { filmBar } = await import(new URL("./shared/photo/film.js", location.href).href);
+      const v = Object.assign(document.createElement("video"), { className: "ph-video", playsInline: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob("${film}"), (c) => c.charCodeAt(0))], { type: "video/webm" })) });
+      const stage = document.querySelector(".ph-stage"), bar = filmBar(v, document.querySelector(".ph-viewer"));
+      stage.replaceChildren(v); stage.after(bar.el); document.querySelector('.ph-zoom').hidden = true; window.__v = v; window.__bar = bar;
+    })()`);
+    await p.key(" "); // a browser lets none play that nobody asked for
+    await p.settles("window.__v.currentTime > 0.3 && !window.__v.controls", "it plays, without the window's own bar");
+    if (!size.coarse) await p.move(size.width / 2, 300); else if (!await p.run("Boolean(document.querySelector('.ph-left.awake'))")) await p.tap(size.width / 2, 120);
+    const bar = (label) => `document.querySelector('.ph-controls [aria-label="${label}"]')`;
+    await p.settles("getComputedStyle(document.querySelector('.ph-controls')).opacity === '1'", "its bar is there with the others");
+    hold(await p.run("(() => { const c = document.querySelector('.ph-controls').getBoundingClientRect(), all = ['.ph-strip', '.ph-acts'].map((q) => document.querySelector(q).getBoundingClientRect()), v = window.__v.getBoundingClientRect(); return c.left >= 0 && c.right <= innerWidth && v.bottom <= c.top + 1 && c.bottom <= innerHeight && all.every((r) => r.bottom <= c.top + 1 || r.top >= c.bottom - 1); })()"), `it lies over nothing (${size.width})`);
+    await p.picture("film");
+    await p.run(`${bar("Pause")}.click()`);
+    await p.settles(`window.__v.paused && ${bar("Play")}`, "it stops");
+    await p.run("(() => { const w = document.querySelector('.ph-seek'); w.value = 6; w.dispatchEvent(new Event('input')); })()");
+    await p.settles("Math.abs(window.__v.currentTime - 6) < 0.2 && /^0:06 \\/ 0:1[12]$/.test(document.querySelector('.ph-time').textContent)", "the way through it");
+    hold(await p.run("/^6 seconds of 1[12] seconds$/.test(document.querySelector('.ph-seek').getAttribute('aria-valuetext'))"), "said in words");
+    await p.run("document.querySelector('.ph-seek').focus()");
+    const was = await p.run(AT);
+    await p.key("ArrowRight");
+    await p.settles("Math.abs(window.__v.currentTime - 11) < 0.3", "an arrow on it: five seconds");
+    hold(await p.run(AT) === was, "and not the next photo");
+    await p.run("document.querySelector('.ph-seek').blur()");
+    await p.key("m");
+    await p.settles(`window.__v.muted && ${bar("Sound on")}`, "m takes the sound away");
+    await p.key("m");
+    await p.run("window.__v.currentTime = 1");
+    await p.key(" ");
+    await p.settles(`!window.__v.paused && !window.__v.muted && ${bar("Pause")}`, "Space plays it");
+    if (!size.coarse) {
+      for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: size.width / 2, y: 300, button: "left", clickCount: 1 });
+      await p.settles("window.__v.paused", "and so does a press on the picture");
+    }
+    await p.run("window.__bar.leave(); window.__v.pause()");
+    await p.key(" ");
+    hold(await p.run("window.__v.paused"), "gone, it hears no keys");
+    await p.close();
+  }
+};
+
+// What could not be read says so where it belongs, and can be tried again
+parts.trouble = async () => {
+  const p = await photos(WIDE, { photos: 800, years: 2 });
+  await p.run("window.__dev.fail = 'month'; const s = document.querySelector('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; 0");
+  const inView = "[...document.querySelectorAll('.ph-trouble')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })";
+  await p.settles(`${inView}.some((t) => t.firstChild.data === 'These photos could not be read' && t.querySelector('.c-again') && t.querySelector('.c-copy'))`, "a month that does not come says so");
+  hold(await p.run("(() => { const m = [...document.querySelectorAll('.ph-trouble')].map((t) => t.parentNode.style.top); return new Set(m).size === m.length; })()"), "once for each");
+  await p.picture("trouble");
+  await p.run("window.__dev.fail = null");
+  const n = await p.run("document.querySelectorAll('.ph-trouble').length");
+  await p.run(`${inView}[0].querySelector('.c-again').click()`);
+  await p.settles(`document.querySelectorAll('.ph-trouble').length < ${n} && document.querySelectorAll('.ph-tile canvas').length > 3`, "Try again reads it");
+  // the library itself
+  await p.run("window.__dev.fail = 'open'; dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['photos'] } }))");
+  await p.settles("document.querySelector('.ph-note').firstChild?.data === 'Not up to date' && document.querySelector('.ph-note .c-again')", "what is shown is old: said, with Try again");
+  await p.run("window.__dev.fail = null; document.querySelector('.ph-note .c-again').click()");
+  await p.settles("document.querySelector('.ph-note').textContent === ''", "and it goes");
   await p.close();
 };
 

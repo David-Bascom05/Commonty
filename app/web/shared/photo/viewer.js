@@ -127,7 +127,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   // Not seen they are still there for a screen reader, which brings them back
   // (a button the mouse pressed has the focus too, and nobody's keyboard)
   let rest = 0, byKeys = false;
-  const OURS = ".ph-bar button, .ph-step, .ph-zoom button, .ph-strip";
+  const OURS = ".ph-bar button, .ph-step, .ph-zoom button, .ph-strip, .ph-controls :is(button, input)";
   const used = () => foot?.busy || (byKeys && left.querySelector(OURS.replace(/[^,]+/g, "$&:focus"))) || left.querySelector(OURS.replace(/[^,]+/g, "$&[aria-expanded=true]"))
     || (!left.classList.contains("touch") && left.querySelector(OURS.replace(/[^,]+/g, "$&:hover"))) || document.querySelector("[role=menu]:not([hidden]), .c-veil");
   const sleep = () => { clearTimeout(rest); if (used()) rest = setTimeout(sleep, REST); else left.classList.remove("awake"); };
@@ -147,13 +147,13 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   });
   // a finger on the photo is ours alone: else the browser sees a throw in it,
   // and the next tap, on whatever is there by then, only stops that
-  stage.addEventListener("touchmove", (e) => { if (e.cancelable && !e.target.closest("video")) e.preventDefault(); }, { passive: false });
+  stage.addEventListener("touchmove", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   let pressed = -Infinity;
   left.addEventListener("pointerdown", (e) => {
     pressed = e.timeStamp;
     byKeys = false;
     byHand(e.pointerType === "touch");
-    if (e.pointerType !== "touch" || e.target.closest("button, .ph-strip")) { tapped = null; wake(); return; }
+    if (e.pointerType !== "touch" || e.target.closest("button, .ph-strip, .ph-controls")) { tapped = null; wake(); return; }
     tapped = e.isPrimary ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
   });
   // a tap on the photo brings them, and the next takes them away

@@ -137,9 +137,9 @@ export function look(stage, { drawn, hand = null, mine = () => true, twice = tru
   };
   stage.addEventListener("pointerdown", (e) => {
     fingers = e.pointerType === "touch";
-    // a finger goes on over a video too, but for its own controls at the foot
+    // a finger goes on over a video too
     const film = fingers && hand && e.target.closest?.("video");
-    if (film ? e.clientY > film.getBoundingClientRect().bottom - 88 : e.target.closest?.("button, input, textarea, video")) return;
+    if (!film && e.target.closest?.("button, input, textarea, video")) return;
     if (e.pointerType !== "touch" && !mine(e)) return;
     if (downs.size === 2) return;
     downs.set(e.pointerId, point(e));

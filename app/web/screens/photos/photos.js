@@ -35,6 +35,7 @@ import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName, told as inWords, SURE } from "./said.js";
 import { walks } from "./keys.js";
+import { trouble } from "./trouble.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -689,6 +690,17 @@ export const photos = {
       b.style.width = b.style.height = `${tile}px`;
       return b;
     }
+    // a month that could not be read says so, once, in the first of its rows
+    // that is drawn
+    function unread(rowEl, r, e) {
+      const of = [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row");
+      rowEl.replaceChildren();
+      if (of.some(([, x]) => x.querySelector(".ph-trouble"))) return;
+      rowEl.append(trouble(el("div", { className: "ph-trouble", role: "status" }), "These photos could not be read", e, () => {
+        for (const [i, x] of [...rows]) if (layout[i].kind === "row" && layout[i].month === r.month) { x.remove(); rows.delete(i); }
+        draw();
+      }));
+    }
     // `rough`: a small picture first, from the screen's sheet (`sheets`), and
     // the tiles' own once that is there
     async function fill(rowEl, r, rough) {
@@ -703,13 +715,14 @@ export const photos = {
         }
         rowEl.append(...early);
       }
-      let entries;
-      try { entries = await month(view, r.month, r.count); } catch { return; }
+      let entries, wrong;
+      try { entries = await month(view, r.month, r.count); } catch (e) { wrong = e; }
       // a row taken out meanwhile (scrolled past, the grid built again or
       // left) fills nothing: a picture is one canvas, and it would take it
       // from the tile on screen
       const gone = () => left || rowEl.parentNode !== sizer;
       if (gone()) return;
+      if (wrong) { unread(rowEl, r, wrong); return; }
       const part = entries.slice(r.start, r.start + r.n);
       rowEl.tiles = part.map((e) => tileUrl(e.id));
       const own = [];
@@ -977,7 +990,7 @@ export const photos = {
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;
-        note.textContent = shown ? "Not up to date" : "Photos could not be read just now";
+        trouble(note, shown ? "Not up to date" : "Photos could not be read", e, () => { clearTimeout(again); open(); });
         console.info("photos: open", e);
         clearTimeout(again);
         again = setTimeout(open, 3000);
@@ -1029,7 +1042,7 @@ export const photos = {
           show(o);
           scroller.scrollTop = top;
           drawSoon();
-        }, (e) => console.info("photos: read again", e));
+        }, (e) => { console.info("photos: read again", e); open(); }); // which says so, and asks until it is answered
       }, 0);
     };
     // an import under way: its progress in the head, and the grid read

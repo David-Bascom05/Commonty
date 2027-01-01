@@ -180,3 +180,16 @@ photos.restore     ids           only what it moved to Trash itself since the un
   tile, for all that are taken when it is one of them, and on the open photo.
   A held finger selects and has no menu (`rightclick.js`).
 - Not yet: a day taken by the keyboard alone, and the caption in a tile's name.
+
+## Videos, and what goes wrong
+
+- One bar for every video, turned or not: play, the way through it, the time,
+  the sound, the whole screen. What was played is white. It comes and goes with
+  the other bars. Space plays and stops, `m` is the sound, an arrow on the line
+  goes five seconds. The sound taken away stays away for the next one, until
+  the app is closed (`shared/photo/film.js`).
+- What could not be read says so where it belongs, in a few words, with Try
+  again and the kit's Copy details: a month in its place in the grid, the
+  library in the head, a photo where it would stand (`trouble.js`). The grid
+  keeps what it has meanwhile.
+- The map no longer counts its missing parts: nobody can do anything about them.

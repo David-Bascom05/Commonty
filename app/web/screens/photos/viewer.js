@@ -9,6 +9,7 @@ import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/vid
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
+import { filmBar } from "../../shared/photo/film.js";
 import { sides } from "../../shared/photo/strip.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { addFact, addViewAct, rows, shows as tell } from "./one.js";
@@ -21,6 +22,7 @@ import { presses } from "./steps.js";
 import { closes, opens, pressedAt } from "./grow.js";
 import { along } from "./along.js";
 import { opensMenu } from "./rightclick.js";
+import { trouble } from "./trouble.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
@@ -57,12 +59,14 @@ export function playIn(stage, url, id, opened, download) {
   const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
   const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
   const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id } });
-  v.controls = true;
+  const bar = filmBar(v, stage.closest(".ph-viewer") ?? stage.parentNode ?? stage);
   v.ariaLabel = "Video";
   v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
+    bar.leave();
+    bar.el.remove();
     const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
@@ -74,20 +78,10 @@ export function playIn(stage, url, id, opened, download) {
     fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
-    // the window's own controls would turn with the picture: these stay upright
-    v.controls = false;
-    const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-    const toggle = act("Pause", "pause", () => (v.paused ? v.play() : v.pause()));
-    const shows = (what) => { toggle.ariaLabel = toggle.title = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
-    const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
-      oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
-    const time = el("span", { className: "ph-time", text: "0:00" });
-    v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
-    v.addEventListener("play", () => shows("pause"));
-    v.addEventListener("pause", () => shows("play"));
-    stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
   };
-  return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+  stage.after(bar.el);
+  const stop = got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+  return () => { bar.leave(); stop?.(); };
 }
 
 // the details' own rows; others add theirs (one.js)
@@ -313,7 +307,7 @@ export const photo = {
       picture(e.id).then((img) => {
         phase(had ? "ready" : "decoded");
         if (line.now !== e) return;
-        if (img) { put(e, img); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+        if (img) { put(e, img); shownNow(); } else eye.empty(trouble(el("div", { className: "empty" }), "This photo could not be shown", "no picture of this photo came", show));
       });
       const next = [1, -1, 2, -2].map((n) => (gone < 0 ? -n : n)).concat([3, 4, 5].map((n) => n * gone).filter(Boolean)).map(line.beside).filter(Boolean).map((x) => x.id);
       fitAhead(next);

@@ -22,6 +22,7 @@
 .ph-timeline .ph-scroll { height: auto; }
 .ph-timeline .ph-sizer { width: auto; margin-right: 56px; }
 .ph-note { color: var(--ink-4); font-size: 14px; }
+.ph-trouble { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: var(--t-sm); }
 .ph-add[hidden] { display: none; }
 @media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 12px; right: 12px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
 .ph-far { display: flex; flex-direction: column; gap: 8px; }
@@ -215,9 +216,14 @@
 .ph-status { font-size: 14px; }
 .ph-failures { font-size: 13px; color: var(--ink-4); margin: 0; padding-left: 18px; }
 .ph-input { height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); min-width: 0; }
-.ph-controls { display: flex; align-items: center; gap: 12px; padding: 0 16px 16px; color: #fff; font-size: 13px; }
-.ph-seek { flex: 1; accent-color: var(--green); }
-.ph-time { font-variant-numeric: tabular-nums; }
+.ph-controls { display: flex; align-items: center; gap: 4px; padding: 0 12px 8px; color: #fff; font-size: 13px; }
+/* no Monty stands beside it on an open photo */
+.ph-viewer .ph-left > .ph-controls { padding-right: 12px; }
+/* what was played is light, on the photo's dark and on a page alike */
+.ph-seek { --played: 0%; -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 44px; margin: 0 8px; background: none; color: inherit; cursor: pointer; }
+.ph-seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor var(--played), color-mix(in srgb, currentColor 35%, transparent) var(--played)); }
+.ph-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: currentColor; }
+.ph-time { padding: 0 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* shared albums (photos.js, photoAlbums and photoShared) */
 .ph-section { display: flex; flex-direction: column; gap: 12px; }
@@ -279,7 +285,6 @@
 .ph-map-zoom button { width: 38px; height: 38px; border: 0; background: transparent; font: 600 20px var(--sans); color: var(--navy); cursor: pointer; }
 .ph-map-zoom button + button { border-top: 1px solid var(--line-soft); }
 .ph-map-zoom button:hover { background: var(--panel); }
-.ph-map-warn { padding: 6px 10px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 14px; }
 .ph-map-sign { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-3); }
 
 /* albums (albums.js); colours and type from the kit */

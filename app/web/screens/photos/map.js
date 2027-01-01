@@ -374,12 +374,10 @@ export const photoMap = {
       made.show(holder, first);
     }).catch(fail);
     // only what needs someone: a map the weekly check could not repair
-    const sign = el("span", { className: "ph-map-sign" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }), sign);
+    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count);
     status().then((st) => {
       planet = Boolean(st.planet);
       if (made) toPlanet(made, planet);
-      if (page.isConnected) sign.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
     }, () => {});
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address
     const osm = el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap",
