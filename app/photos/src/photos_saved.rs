@@ -31,6 +31,12 @@ pub(crate) fn copy(device: &Device, of: &[u8; 32], recipe: &Recipe, albums: &[St
     Ok(said)
 }
 
+/// Whether an edit of this photo is saved as a new one: always, but for a copy
+/// in no album, which is changed itself. What is in an album stays as it is.
+pub(crate) fn anew(lib: &commonty_photos_store::Photos, of: &commonty_photos_core::library::Item) -> bool {
+    commonty_photos_core::copies::original_of(of).is_none() || lib.albums_shown(true).iter().any(|(_, _, items)| items.contains(&of.id))
+}
+
 /// Copies whose original is gone for good become files of their own, behind
 /// the window: after Trash was emptied.
 pub(crate) fn alone(device: &Device) {

@@ -24,3 +24,20 @@ services, as far as it is built: how, what was measured, and what is open.
 on (0: none), `preview` gives the picture and saves nothing. It has a permission of its own,
 "Edit photos", beside "Read" and "Read and add". Each thousand edits of a program is asked
 about. Tools draw on the library as it stood: however long one takes, nothing waits for it.
+
+## Saving an edit
+
+Save makes a copy: an entry of its own with the recipe and the photo it was made of. A copy in
+no album is changed itself when it is opened and saved again. One in an album stays there as it
+is: Save asks as the first time, and makes one more. `photos.edit` follows the same rule.
+
+Code: `core/photos/core/src/copies.rs` (which photo it is a copy of),
+`core/photos/store/src/copies.rs` (the copy, what is shared of it, the write-out),
+`app/photos/src/photos_saved.rs`.
+
+`photos.edit` takes two more: `to` ("library", or "album:<id>", which needs the right to add to
+it) and `another`, one more copy of a copy. It answers the copy's `id` and its `edit`.
+
+Built: the copy, its write-out, the picture to share, the save menu for the library and its own
+albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
+timeline, many photos at once.

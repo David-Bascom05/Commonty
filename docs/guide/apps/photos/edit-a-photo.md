@@ -25,7 +25,7 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - **Blur** makes a part unreadable. Drag over it.
 6. Click **Save**. If the photo is in an album, pick whether the copy goes there too or stays **Only in my library**.
 
-Open the copy to change it again. **Save as another** keeps it and makes one more.
+Open the copy to change it again. If it is in an album, the one there stays as it is and you save a new one. **Save as another** keeps it and makes one more.
 
 Point at a symbol to see its name.
 
