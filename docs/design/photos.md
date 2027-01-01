@@ -655,6 +655,39 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
+### Saving an edit: the spec
+
+Decided with David 2027-01-01, not built. It goes before what Editing says of an edit being
+kept on the photo itself.
+
+- **An edit always saves a copy.** The photo that was opened stays as it was, in the
+  library and wherever it is shared. Save makes a new photo beside it, with its date, place,
+  caption and people.
+- The copy and its original show as one in the timeline, the copy on top (Similar photos); opened,
+  both are there.
+- **The copy can be opened and changed again**: it keeps what was done (the recipe) and which
+  original it came from. Editing a copy again changes that copy, as its original is safe
+  beside it; "Save as another" makes one more.
+- In the library a copy costs almost nothing: the recipe and its small pictures, the original's
+  bytes used and not copied. Deleting the original for good while a copy needs it writes the
+  copy out as a file of its own first.
+- **What is shared of a copy is a picture drawn with the edit**, a file of its own, full size.
+  Neither the original, nor the recipe, nor anything cut away or covered is in it or within
+  reach of who gets it.
+- **Where to save is asked before saving, when the photo is in an album or shared**, in the save
+  button's own menu, with what is likely chosen already:
+  - **To the album** (named; each, when it is in more than one), and so **to the same people**,
+    who are shown.
+  - **Only to my library.** Nobody else sees that there is a copy.
+  For a photo in no album and shared with nobody, Save just saves.
+- The same for many photos at once: asked once, for all of them.
+- For agents: `photos.edit` gives back the new photo's id; `to: library | album:<id>`, which is the
+  library when not said. A program saves to a shared album only if it may add there.
+
+Threats, each with a test: a member with everything their device holds gets neither the original
+nor what is under a cover, a blur or a crop; a save to the library tells no album; a crash while
+saving leaves the original and either a whole copy or none.
+
 ### Crop: the spec
 
 Decided with David 2027-01-01, not built. What Crop does today (above) stays;
