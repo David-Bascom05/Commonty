@@ -84,7 +84,8 @@ const WHOLE: [&str; 2] = ["curves", "mixer"];
 
 // each slider by its name, a number; 0 or null puts it back. Curves and the
 // mixer as they are kept (photos-core, adjust.rs); null or {} puts them back.
-// `auto`, from 0 to 100, sets Auto's first; those named beside it are as named
+// `auto`, from 0 to 100, sets Auto's first; those named beside it are as named.
+// `masks` takes them all, null or [] none
 fn adjusted(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String> {
     let asked = v.as_object().ok_or("sliders by their names")?;
     if let Some(much) = asked.get("auto") {
@@ -92,7 +93,8 @@ fn adjusted(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
         let p = seen.picture()?;
         for (name, v) in Photo::of(p, p.dimensions()).auto(much as f32 / 100.0) { r.set(name, (v != 0.0).then(|| Tool::new(1, json!({ "amount": v })))); }
     }
-    for (name, v) in asked.iter().filter(|(n, _)| *n != "auto") {
+    if let Some(list) = asked.get("masks") { r.set("masks", masks(list, seen)?); }
+    for (name, v) in asked.iter().filter(|(n, _)| *n != "auto" && *n != "masks") {
         if let Some(spec) = TOOLS.iter().find(|t| t.name == name && WHOLE.contains(&t.name)) {
             if !v.is_null() && !v.is_object() { return Err(format!("{name} takes its parts by their names")); }
             let tool = Tool::new(spec.version, v.clone());
@@ -108,9 +110,39 @@ fn adjusted(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
     }
     let whole = WHOLE.iter().filter_map(|n| Some((n.to_string(), Value::Object(r.tool(n)?.set.clone()))));
     let mut said: Map<String, Value> = SLIDERS.iter().filter_map(|n| Some((n.to_string(), r.tool(n)?.set.get("amount")?.clone()))).chain(whole).collect();
+    if let Some(list) = r.tool("masks").and_then(|t| t.set.get("list")?.as_array().cloned()) {
+        // (a selection's pixels are not told back)
+        said.insert("masks".into(), list.into_iter().map(|mut m| { if let Some(s) = m.get_mut("shape").and_then(Value::as_object_mut) { s.remove("mask"); } m }).collect());
+    }
     // what it does to the light, where the photo can be looked at
     if let Ok(p) = seen.picture() { said.insert("graph".into(), Graph::of(&Photo::of(p, p.dimensions()).draw(r)?).said()); }
     Ok(Value::Object(said))
+}
+
+// masks as the edit keeps them, with two things said shorter: a slider is a
+// number, and a selection is named as it is kept: { "kind": "selection", "name": "sky" }
+fn masks(v: &Value, seen: &dyn Seen) -> Result<Option<Tool>, String> {
+    let mut list = if v.is_null() { Vec::new() } else { v.as_array().ok_or("masks are a list")?.clone() };
+    for m in &mut list {
+        if let Some(tools) = m.get_mut("tools").and_then(Value::as_object_mut) {
+            for (name, t) in tools.iter_mut() {
+                let v = TOOLS.iter().find(|s| s.name == name).ok_or_else(|| format!("no slider is named {name}"))?.version;
+                if t.is_number() { *t = json!({ "amount": t }); }
+                if let Some(t) = t.as_object_mut() { t.entry("v").or_insert(json!(v)); }
+            }
+        }
+        let Some(s) = m.get_mut("shape").and_then(Value::as_object_mut).filter(|s| s.get("kind").is_some_and(|k| k == "selection")) else { continue };
+        let mask = match (s.remove("name"), s.remove("mask")) {
+            (Some(n), None) => seen.selected(n.as_str().ok_or("a selection's name")?)?,
+            (None, Some(m)) => serde_json::from_value(m).map_err(|e| format!("a selection: {e}"))?,
+            _ => return Err("a selection is named".into()),
+        };
+        s.insert("mask".into(), serde_json::to_value(mask).map_err(|e| e.to_string())?);
+    }
+    if list.is_empty() { return Ok(None); }
+    let t = Tool::new(1, json!({ "list": list }));
+    commonty_photos_core::masks::masks(&t)?;
+    Ok(Some(t))
 }
 
 #[cfg(test)]
@@ -155,6 +187,24 @@ mod tests {
         assert!(said["adjust"]["graph"]["average"]["light"].as_f64().unwrap() > 20.0 && said["adjust"]["graph"]["lost"]["bright"] == 0.0, "{said:?}");
         for bad in [json!(-1), json!(101), json!("all")] { assert!(ask(&mut r.clone(), json!({ "adjust": { "auto": bad } }).as_object().unwrap(), &dark).is_err()); }
         assert!(asked(&mut r, json!({ "adjust": { "auto": 50 } })).is_err(), "nothing to look at");
+    }
+
+    #[test]
+    fn masks_are_asked_for_in_short_and_answered_without_a_selections_pixels() {
+        struct Sky(One);
+        impl Seen for Sky {
+            fn picture(&self) -> Result<&RgbImage, String> { self.0.picture() }
+            fn selected(&self, n: &str) -> Result<Mask, String> { if n == "sky" { Ok(Mask::new(2, 1, vec![0, 255]).unwrap()) } else { Err("no such selection".into()) } }
+        }
+        let seen = Sky(One(RgbImage::from_pixel(20, 10, image::Rgb([90; 3]))));
+        let mut r = Recipe::default();
+        let mut go = |v: Value| ask(&mut r, json!({ "adjust": { "masks": v } }).as_object().unwrap(), &seen).map(|s| (s["adjust"].clone(), r.clone()));
+        let (said, r) = go(json!([{ "shape": { "kind": "selection", "name": "sky" }, "tools": { "exposure": -1 } }])).unwrap();
+        assert_eq!(said["masks"], json!([{ "shape": { "kind": "selection" }, "tools": { "exposure": { "v": 1, "amount": -1 } } }]));
+        let img = Photo::of(&seen.0.0, (20, 10)).draw(&r).unwrap();
+        assert!(img.get_pixel(0, 0)[0] == 90 && img.get_pixel(19, 0)[0] < 70);
+        for bad in [json!([{ "shape": { "kind": "selection", "name": "sea" } }]), json!([{ "shape": { "kind": "selection", "mask": { "w": 2, "h": 2, "cover": "AA" } } }]), json!([{ "shape": { "kind": "light", "from": 0, "to": 1 }, "tools": { "crop": 1 } }]), json!({}), json!([1])] { assert!(go(bad.clone()).is_err(), "{bad}"); }
+        assert!(go(json!([])).unwrap().1.is_empty() && go(Value::Null).unwrap().1.is_empty());
     }
 
     #[test]

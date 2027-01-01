@@ -20,6 +20,7 @@ crate: pub mod kept
 crate: pub mod library
 crate: pub mod looks
 crate: pub mod memories
+crate: pub mod masks
 crate: pub mod mp4
 crate: pub mod over
 crate: pub mod pack
@@ -689,6 +690,27 @@ crate::memories: pub fn between(photos: Vec<Photo>, away: &[Away], from: i64, to
 crate::memories: pub fn km(a: (f64, f64), b: (f64, f64)) -> f64
 crate::memories: pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, today: i64) -> Vec<Memory>
 crate::memories: pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo>
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Brush { strokes: Vec<Stroke> }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Colour { of: [f32; 3], wide: f32 }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Light { from: f32, to: f32, soft: f32 }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Line { from: At, to: At }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Round { at: At, size: At, turn: f32, soft: f32 }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Shape :: Selection { mask: Value }
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Mask
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Mask :: pub invert: bool
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Mask :: pub shape: Shape
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Mask :: pub tools: BTreeMap<String, Tool>
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub at: Vec<At>
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub erase: bool
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub size: f32
+crate::masks: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub soft: f32
+crate::masks: pub const HELD: &[&str]
+crate::masks: pub const MOST: usize
+crate::masks: pub const MOST_PLACES: usize
+crate::masks: pub fn masks(t: &Tool) -> Result<Vec<Mask>, String>
+crate::masks: pub type At = [f32; 2]
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>

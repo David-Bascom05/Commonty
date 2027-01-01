@@ -8,6 +8,7 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::DynamicImage;
 
 pub mod adjust;
+pub mod masks;
 pub mod ask;
 mod crop;
 mod deep;

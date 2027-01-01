@@ -816,7 +816,7 @@ const EDITS: &[(&str, &str, &str)] = &[
     ("auto", "adjust", "auto"), ("contrast", "adjust", "contrast"), ("highlights", "adjust", "highlights"), ("shadows", "adjust", "shadows"), ("whites", "adjust", "whites"), ("blacks", "adjust", "blacks"), ("temperature", "adjust", "temperature"), ("tint", "adjust", "tint"), ("vibrance", "adjust", "vibrance"), ("saturation", "adjust", "saturation"), ("clarity", "adjust", "clarity"), ("dehaze", "adjust", "dehaze"), ("sharpen", "adjust", "sharpen"), ("noise", "adjust", "noise"),
 ];
 // those that are more than a number, as JSON
-const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust")];
+const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust"), ("masks", "adjust")];
 
 // numbers with commas between, as many as are wanted
 fn numbers<const N: usize>(s: &str) -> Option<[f64; N]> {

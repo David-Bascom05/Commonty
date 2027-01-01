@@ -106,8 +106,9 @@ export const photoEdit = {
         for (const n of Object.keys(more)) if (!more[n]) delete tools[n];
         ed.set({ tools });
       },
-      // whether what has lost its detail is painted over, while that is asked
-      lost: false,
+      // what the device lays over the photo while it is asked (photos_look.rs,
+      // Over): { lost: true }, { mask: n }, or null
+      over: null,
     };
     // the crop's frame as it is moved, before the photo is fitted to it anew
     let held = null, going = 0;
@@ -155,7 +156,7 @@ export const photoEdit = {
     const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
     let taken = null;
-    const drawn = looked((seen, lost) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...(lost && { lost }) } }).then((l) => lookUrl(p.id, l.n)),
+    const drawn = looked((seen, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...laid } }).then((l) => lookUrl(p.id, l.n)),
       (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
     // the strip's own place, so it never covers the photo as it is fitted
@@ -183,7 +184,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(comparingNow ? {} : seenEdit(recipe), ed.lost && !comparingNow);
+      drawn.want(comparingNow ? {} : seenEdit(recipe), comparingNow ? null : ed.over);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;

@@ -381,6 +381,32 @@ impl Adjust {
         rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |px, out| for (i, o) in out.iter_mut().enumerate() { *o = [px[0][i], px[1][i], px[2][i]]; }));
     }
 
+    /// The same where a mask is, by how much it is there: `much` has it for
+    /// so many pixels from one on.
+    pub fn over(&self, p: &mut Picture, much: impl Fn(usize, &mut [f32]) + Sync) {
+        let (w, h) = (p.width as usize, p.height as usize);
+        let at = self.places(w, h);
+        rows(&mut p.px, w, |y, part| {
+            let (mut px, mut around, mut k, mut row) = ([[0.0; PIECE]; 3], [[0.0; PIECE]; 2], [0.0; PIECE], Vec::new());
+            for (i, line) in part.chunks_exact_mut(w).enumerate() {
+                row.clear();
+                for (j, out) in line.chunks_mut(PIECE).enumerate() {
+                    let k = &mut k[..out.len()];
+                    much((y + i) * w + j * PIECE, k);
+                    // (most of a photo is outside most masks)
+                    if k.iter().all(|k| *k <= 0.0) { continue; }
+                    for (x, p) in out.iter().enumerate() { [px[0][x], px[1][x], px[2][x]] = *p; }
+                    if let Some(n) = &self.around {
+                        if row.is_empty() { at.row(&n.0, y + i, &mut row); }
+                        at.piece(&row, j * PIECE, &mut around);
+                    }
+                    self.line(&around, &mut px);
+                    for (i, (o, k)) in out.iter_mut().zip(&*k).enumerate() { for c in 0..3 { o[c] += (px[c][i] - o[c]) * k; } }
+                }
+            }
+        });
+    }
+
     /// `p` drawn straight to what a screen shows, without a copy of it between.
     pub fn shown(&self, p: &Picture) -> image::RgbImage {
         let (w, h) = (p.width as usize, p.height as usize);

@@ -13,7 +13,7 @@ const read = (p) => readFileSync(new URL(`../../app/web/screens/photos/${p}`, im
 const loaded = (p) => import(`data:text/javascript,${encodeURIComponent(read(p).replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;"))}`);
 const waiting = [];
 globalThis.page = { el, invoke: (_, { action }) => new Promise((done) => waiting.push([action, done])), iconButton: (label, icon, onclick) => el("button", { label, onclick }) };
-for (const o of ["curves", "mixer", "graph"]) page[o] = () => ({ tools: () => el("div", { own: o }), let() { page.let = o; } });
+for (const o of ["curves", "mixer", "masks", "graph"]) page[o] = () => ({ tools: () => el("div", { own: o }), let() { page.let = o; } });
 page.newest = (await loaded("looked.js")).newest;
 const { adjust } = await loaded("adjust.js");
 const turns = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };

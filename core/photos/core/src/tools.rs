@@ -63,6 +63,7 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: "noise", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
     Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
     Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
+    Spec { name: "masks", version: 1, check: |t| crate::masks::masks(t).map(|_| ()) },
     // Filters': some of Adjust's in one, at a strength (looks.rs)
     Spec { name: crate::looks::LOOK, version: 1, check: crate::looks::check },
     // Filters': what lies over it all (over.rs)

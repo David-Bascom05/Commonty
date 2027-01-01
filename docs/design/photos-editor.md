@@ -45,6 +45,26 @@ about. Tools draw on the library as it stood: however long one takes, nothing wa
 | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation`, `clarity`, `dehaze` | the same, -100 to 100 |
 | `curves` | `{ "v": 1, "light": [[x, y], ...], "red": ..., "green": ..., "blue": ... }`: 2 to 16 points each from 0 to 1, left to right, 0.005 apart or more; one left out is straight |
 | `mixer` | `{ "v": 1, "red": [hue, saturation, lightness], ... }`, each -100 to 100; red, orange, yellow, green, aqua, blue, purple, magenta |
+| `masks` | `{ "v": 1, "list": [{ "shape": {...}, "invert": true, "tools": {...} }, ...] }`: 1 to 16, drawn in their order, each holding the other tools of this table |
+
+A mask's `shape` is one of these. Places are fractions of the photo as taken and upright,
+widths are fractions of its longer side, so a crop, a turn or a smaller picture moves nothing.
+
+| `kind` | With |
+|---|---|
+| `line` | `from` and `to`: whole up to the one, fading to nothing at the other |
+| `round` | `at`, `size` (half its width and height), `turn` in degrees, `soft` from 0 to 1 |
+| `brush` | `strokes`: each `size`, `soft`, `erase`, and `at`, its places. 20,000 places at most |
+| `light` | `from` and `to`, 0 to 1, and `soft`: what the photo as taken has of that light |
+| `colour` | `of`, red, green and blue, and `wide` from 0.01 to 1: what is near it in the photo as taken |
+| `selection` | `mask`, as `core/photos/select` keeps one. A program names a kept selection with `name` |
+
+A program may write a mask's slider as a number. An inner tool this version does not know makes
+the whole edit wrong rather than half drawn, so a tool added to masks is a new version of
+`masks`. Masks stay behind when an edit is copied to another photo.
+
+Code: `core/photos/core/src/masks.rs` (what they take), `core/photos/render/src/masks.rs` (where
+they are, and drawing them), `app/web/screens/photos/masks.js`.
 
 Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
 draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
@@ -56,6 +76,51 @@ curves; the mixer, vibrance and saturation in OKLab.
   side counts (the idea of Yin, Gong and Qiu's side window filter, 2019).
 - **Dehaze** takes one amount for the whole photo. One for each place made light edges up to 27
   levels high round what is near.
+
+## Adjust: measured
+
+On made-up pictures (`core/photos/render/tests/adjust.rs`), nothing from a camera.
+
+**How long a slider takes**: the whole picture of 2016 x 1512 drawn again, without a graphics
+card, on 4 cores of a 2.1 GHz Xeon, a release build. The middle of 25 steps, in two runs;
+the same runs differ by up to half, as the computer is shared. Taking the picture to the window is not in it.
+
+| Slider | ms | Slider | ms |
+|---|---|---|---|
+| Exposure | 5, 7 | Clarity | 9, 10 |
+| Contrast | 8, 9 | Dehaze | 7, 7 |
+| Highlights | 9, 13 | Curves | 19, 19 |
+| Shadows | 9, 14 | Colour mixer | 17, 17 |
+| Whites, blacks | 8, 14 | Sharpen | 22, 23 |
+| Temperature, tint | 5, 5 | Noise itself | 240, 250 |
+| Vibrance | 10, 11 | Any other, with noise set | 4, 5 |
+| Saturation | 9, 13 | In a mask: round, painted, by colour | 12 to 21 |
+| Auto, the photo read already | 30, 29 | Auto, from the start | 47, 44 |
+
+So 16 ms is not met by curves, the mixer, sharpen, masks that are painted or go by colour, and
+several tools at once (up to 56). **Noise misses it by far.** What it works out could be kept
+between two steps, at about 280 MB for one photo: too much for a phone. Auto's 100 ms is met.
+
+**How right**
+
+| Asked | Found |
+|---|---|
+| The fast sums against the exact ones, 1 in CIEDE2000 | for three edits up to the ends of the sliders, under 1 level of 255 at worst |
+| A light edge no higher than 2 levels | 1 at most, for 11 pairs of light and dark |
+| No steps in a grey ramp | none, each slider at both ends |
+| The preview is the export | 800 wide against 2400 made as small, five strong edits: 0.05 to 0.13 on average in CIEDE2000, 99 of 100 pixels within 0.6 to 2.3 |
+| The same with masks | 0.03 levels on average, 2 at worst |
+
+**Detail.** Noise of 4 levels, slider at 40: 0.2 are left, and 1.3 of the detail is lost. A blur
+that loses as much leaves 3.7. At 100 nothing is left, and 3.8 of the detail is lost. Of 8
+levels, 3.7 are left at 40. Sharpen at 100 takes the differences of neighbours from 4.1 to 6.5
+levels, and noise of 1 level to 1.4.
+
+**Not as the spec says, or not done**
+- Temperature goes from -100 to 100, not in kelvin: a JPEG no longer says what light it had.
+- Dehaze takes one amount for the whole photo, so haze that lies only far away goes less well.
+- Preview against export has single pixels past 1, where a fine thing is smaller than a pixel.
+- No blind comparison with Lightroom, no real photos, no phone, no graphics card.
 
 ## Saving an edit
 

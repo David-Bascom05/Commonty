@@ -10,6 +10,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { curves } from "./curves.js";
 import { mixer } from "./mixer.js";
 import { graph } from "./graph.js";
+import { masks } from "./masks.js";
 import { newest } from "./looked.js";
 
 // name, symbol, the edit's own name, then its least, most and step
@@ -17,9 +18,9 @@ const GROUPS = [
   ["Light", [["Exposure", "brightness", "exposure", -5, 5, 0.05], ["Contrast", "contrast", "contrast"], ["Highlights", "highlights", "highlights"], ["Shadows", "shadows", "shadows"], ["Whites", "whites", "whites"], ["Blacks", "blacks", "blacks"]]],
   ["Colour", [["Temperature", "warmth", "temperature"], ["Tint", "tint", "tint"], ["Vibrance", "vibrance", "vibrance"], ["Saturation", "saturation", "saturation"]]],
   ["Detail", [["Sharpen", "sharpen", "sharpen", 0], ["Reduce noise", "noise", "noise", 0], ["Clarity", "clarity", "clarity"], ["Dehaze", "dehaze", "dehaze"]]],
-  ["Advanced", [["Curves", "curve", "curves"], ["Colour mixer", "mixer", "mixer"], ["Graph of light", "chart", "graph"]]],
+  ["Advanced", [["Curves", "curve", "curves"], ["Colour mixer", "mixer", "mixer"], ["Masks", "mask", "masks"], ["Graph of light", "chart", "graph"]]],
 ];
-const OWN = { curves, mixer, graph };
+const OWN = { curves, mixer, masks: (ed) => masks(ed, GROUPS.slice(0, 3)), graph };
 const AUTO = "auto";
 
 export function adjust(ed) {
@@ -37,7 +38,7 @@ export function adjust(ed) {
 
   let picks = [];
   const dots = () => { for (const b of picks) { b.ariaPressed = String(b.value === at[group]); b.classList.toggle("set", Boolean(ed.tool(b.value))); } };
-  const put = () => { panel?.let?.(); panel = null; };
+  const put = () => { panel?.let?.(); panel?.close?.(); panel = null; };
   function slider([label, , name, min = -100, max = 100, step = 1]) {
     return el("c-slider", { label, min, max, step, from: 0, reset: 0, value: ed.tool(name)?.amount ?? 0,
       oninput: (e) => { ed.use(name, e.detail ? { amount: e.detail } : null); dots(); }, onchange: () => ed.done() });
@@ -61,6 +62,6 @@ export function adjust(ed) {
     idle: (e) => panel?.idle?.(e) ?? true,
     key: (e) => panel?.key?.(e) ?? false,
     draw: (g, b) => panel?.draw?.(g, b),
-    leave() { auto.leave(); for (const o of Object.values(own)) o.leave?.(); },
+    leave() { put(); auto.leave(); for (const o of Object.values(own)) o.leave?.(); },
   };
 }

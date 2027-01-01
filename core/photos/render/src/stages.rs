@@ -28,6 +28,7 @@ pub const STAGES: &[Stage] = &[
     // 2 light and colour: Adjust
     Stage { tools: &["noise"], draw: |p, see| { adjust::detail::noise(p, see.amount("noise") / 100.0, see.scale); Ok(()) } },
     Stage { tools: adjust::TOOLS, draw: light_and_colour },
+    Stage { tools: &["masks"], draw: crate::masks::draw },
     Stage { tools: &["sharpen"], draw: |p, see| { adjust::detail::sharpen(p, see.amount("sharpen") / 100.0, see.whole, see.scale); Ok(()) } },
     // 3 looks: Filters
     Stage { tools: &["look"], draw: look },
@@ -52,8 +53,14 @@ pub struct See<'a> {
     /// side: what is measured of the photo is measured on this, whatever size
     /// is drawn
     pub small: &'a Picture,
+    /// the photo as it was taken, of the picture's size: what is found by its
+    /// own light or colour stays found whatever the tools before made of it
+    pub taken: &'a Picture,
+    /// and that, `MEASURED` on its longer side
+    pub taken_small: &'a Picture,
     // what was measured of this very `small` before
     kept: Option<&'a Kept>,
+    pub(crate) masks: Option<&'a crate::masks::Memo>,
 }
 pub const MEASURED: u32 = 512;
 
@@ -65,14 +72,14 @@ impl See<'_> {
 // one after another, what is measured on as well: a stage sees what those
 // before it made. `kept` is what was measured of `small`; without it the small one
 // is taken through the last stage too, and given back
-fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, kept: Option<&Kept>) -> Result<Picture, String> {
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, kept: Option<&Kept>, taken: &Begun, masks: Option<&crate::masks::Memo>) -> Result<Picture, String> {
     let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut small = std::borrow::Cow::Borrowed(small);
     for (i, s) in stages.iter().enumerate() {
-        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, kept: kept.filter(|_| i == 0) })?;
+        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, taken: &taken.p, taken_small: &taken.small, kept: kept.filter(|_| i == 0), masks })?;
         if kept.is_none() || i + 1 < stages.len() {
             let mut next = small.as_ref().clone();
-            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, kept: kept.filter(|_| i == 0) })?;
+            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, taken: &taken.small, taken_small: &taken.small, kept: kept.filter(|_| i == 0), masks })?;
             small = std::borrow::Cow::Owned(next);
         }
     }
@@ -91,6 +98,10 @@ pub struct Photo {
     // what the stages before Adjust made last, and of which tools: they are
     // slow, and while a slider moves they make the same again and again
     before: Mutex<Option<Before>>,
+    // the memory the last one was drawn in, for the next: a slider asks for
+    // one after another, and new memory takes longer than the sums
+    spare: Mutex<Vec<[f32; 3]>>,
+    masks: crate::masks::Memo,
 }
 type Before = (Vec<Option<Tool>>, Arc<Begun>);
 // a picture, the small one of it that is measured on, and what was measured
@@ -106,7 +117,7 @@ impl Photo {
     pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
         // (a size nobody knew)
         let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
-        Self { taken: Begun { small: taken.small(MEASURED), p: taken, around: Kept::default() }, whole, before: Mutex::default() }
+        Self { taken: Begun { small: taken.small(MEASURED), p: taken, around: Kept::default() }, whole, before: Mutex::default(), spare: Mutex::default(), masks: crate::masks::Memo::default() }
     }
 
     // the photo as Adjust gets it: kept where a stage before it did something
@@ -117,7 +128,7 @@ impl Photo {
         let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, made)) = before.as_ref().filter(|(was, _)| *was == set) { return Ok(Some(made.clone())); }
         let mut p = self.taken.p.clone();
-        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, None)?;
+        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, None, &self.taken, None)?;
         let made = Arc::new(Begun { p, small, around: Kept::default() });
         *before = Some((set, made.clone()));
         Ok(Some(made))
@@ -127,8 +138,10 @@ impl Photo {
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {
         let begun = self.begun(recipe)?;
         let b = begun.as_deref().unwrap_or(&self.taken);
-        let mut p = b.p.clone();
-        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, Some(&b.around))?;
+        let mut px = std::mem::take(&mut *self.spare.lock().unwrap_or_else(|e| e.into_inner()));
+        px.clone_from(&b.p.px);
+        let mut p = Picture { width: b.p.width, height: b.p.height, px };
+        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, Some(&b.around), &self.taken, Some(&self.masks))?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
@@ -143,7 +156,15 @@ impl Photo {
                 return Ok(Adjust::kept(&Set::recipe(recipe), &b.small, &b.around).shown(&b.p));
             }
         }
-        Ok(self.light(recipe)?.shown())
+        let p = self.light(recipe)?;
+        let img = p.shown();
+        *self.spare.lock().unwrap_or_else(|e| e.into_inner()) = p.px;
+        Ok(img)
+    }
+    /// `img`, drawn of it, with one mask of the edit laid over in red.
+    pub fn masked(&self, img: &mut RgbImage, recipe: &Recipe, which: usize) -> Result<(), String> {
+        let list = recipe.tool("masks").map_or(Ok(Vec::new()), commonty_photos_core::masks::masks)?;
+        crate::masks::shown(img, &self.taken.p, list.get(which).ok_or("no such mask")?)
     }
     /// What Auto sets on this photo, `much` from 0 to 1.
     pub fn auto(&self, much: f32) -> [(&'static str, f32); 9] { adjust::auto::auto(&self.taken.small, much) }
@@ -226,7 +247,7 @@ mod tests {
         let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
         let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
         let small = p.clone();
-        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None).unwrap();
+        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None, &Begun { p: Picture::default(), small: small.clone(), around: Kept::default() }, None).unwrap();
         assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
     }
 
