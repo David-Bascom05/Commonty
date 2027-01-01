@@ -41,11 +41,13 @@ struct Draft {
     folders: Vec<PathBuf>,
     records: Option<PathBuf>,
     dump: Option<PathBuf>,
+    // zips Commonty exported, or a folder of one (photos_import_own.rs)
+    own: Vec<PathBuf>,
     takeout: Vec<PathBuf>,
     choose: Choose,
 }
 #[derive(Clone, Default)]
-struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String, by_program: Option<std::time::Instant>, waiting: usize }
+pub(crate) struct Progress { pub(crate) running: bool, pub(crate) total: usize, pub(crate) done: usize, pub(crate) failed: Vec<String>, pub(crate) stage: String, by_program: Option<std::time::Instant>, pub(crate) waiting: usize }
 
 // A file an import has not brought in yet, and how its source was when the
 // import began: one that changed since is refused, never stored half
@@ -168,7 +170,22 @@ impl OfSitting for Import {
     const APP: &'static str = "photos";
 }
 // one import at a time: the last sitting's ends at its next step
-static ONE: Mutex<()> = Mutex::new(());
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
+
+// for the import of an export (photos_import_own.rs): it shows where this does
+pub(crate) fn progress(s: &commonty_app_device::sitting::Sitting, f: impl FnOnce(&mut Progress)) { s.memory(|i: &mut Import| f(&mut i.progress)); }
+pub(crate) fn own_picked(s: &commonty_app_device::sitting::Sitting) -> Vec<PathBuf> { s.memory(|i: &mut Import| i.draft.as_ref().map(|d| d.own.clone())).flatten().unwrap_or_default() }
+// whether it is to end: its stop is taken with the asking
+pub(crate) fn stopped(s: &commonty_app_device::sitting::Sitting) -> bool { s.memory(|i: &mut Import| std::mem::take(&mut i.stop)) == Some(true) }
+/// An import of Commonty's own begins: none, where another is running.
+pub(crate) fn own_begun(device: &Device, s: &commonty_app_device::sitting::Sitting) -> Result<(), String> {
+    let first = s.memory(|i: &mut Import| !i.progress.running && { (i.stop, i.progress) = (false, Progress { running: true, stage: "Reading files".into(), ..Progress::default() }); true });
+    if first != Some(true) { return Err("an import is already running".into()); }
+    device.outcome_begun(Outcome::default(), false)
+}
+pub(crate) fn own_ended(device: &Device, came: usize, already: usize, albums: BTreeSet<String>, failed: Vec<(String, String)>, left: usize) {
+    device.outcome_keep(&Outcome { came, already, albums, failed, left, ..Outcome::default() }, &HashSet::new());
+}
 
 fn names(paths: &[PathBuf]) -> Vec<String> { paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect() }
 
@@ -209,13 +226,14 @@ impl PhotosImportExt for Device {
             "folders": d.map(|d| names(&d.folders)).unwrap_or_default(),
             "records": d.and_then(|d| d.records.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
             "dump": d.and_then(|d| d.dump.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
+            "own": d.map(|d| names(&d.own)).unwrap_or_default(),
             "takeout": d.map(|d| names(&d.takeout)).unwrap_or_default(),
             "outcome": self.outcome().filter(|_| !p.running).map(|o| json!({ "files": o.report.files, "copies": o.report.copies, "elsewhere": o.report.elsewhere, "left": o.left, "lockedShown": o.locked_shown, "came": o.came, "already": o.already, "albums": o.albums.len(), "trash": o.report.trash, "partner": o.report.partner,
                 "missing": o.report.missing, "broken": o.report.broken, "noFile": o.report.no_file, "noFileNames": o.report.no_file_names, "bare": o.report.bare,
                 "failed": o.failed.len(), "failures": o.failed.iter().take(200).collect::<Vec<_>>(), "again": !o.picked.is_empty() })),
             "running": p.running, "total": p.total, "done": p.done, "failed": p.failed.len(), "failures": p.failed.iter().take(20).collect::<Vec<_>>(), "stage": p.stage,
             // what an import has still to bring in, by itself later
-            "waiting": if p.running { p.waiting } else { self.photos_pending() },
+            "waiting": if p.running { p.waiting } else { self.photos_pending().max(p.waiting) },
         })
     }
 
@@ -227,6 +245,7 @@ impl PhotosImportExt for Device {
                 "folders" => { for p in paths { if !d.folders.contains(&p) { d.folders.push(p); } } }
                 "records" => d.records = paths.into_iter().next(),
                 "dump" => d.dump = paths.into_iter().next(),
+                "own" if !paths.is_empty() => d.own = paths,
                 "takeout" => { for p in paths { if !d.takeout.contains(&p) { d.takeout.push(p); } } }
                 _ => {}
             } });
@@ -270,7 +289,7 @@ impl PhotosImportExt for Device {
         self.photos_unlocked()?;
         let (running, draft) = self.this_sitting().and_then(|s| s.memory(|i: &mut Import| (i.progress.running, i.draft.clone()))).ok_or("locked")?;
         if running { return Err("an import is already running".into()); }
-        let Draft { folders, records, dump, takeout, choose } = draft.ok_or("pick what to import first")?;
+        let Draft { folders, records, dump, takeout, choose, .. } = draft.ok_or("pick what to import first")?;
         match source {
             "takeout" if takeout.is_empty() => Err("pick the parts of the Takeout export, or the folder they are in".into()),
             "takeout" => self.read_export(&takeout, choose, false),
@@ -309,6 +328,8 @@ impl PhotosImportExt for Device {
         let s = self.this_sitting().ok_or("locked")?;
         let running = s.memory(|i: &mut Import| { i.stop = i.progress.running; i.progress.running }).unwrap_or(false);
         if !running {
+            crate::photos_import_own::forget(self)?;
+            s.memory(|i: &mut Import| i.progress.waiting = 0);
             let left = self.pending_read()?.len();
             self.pending_write(&[]);
             if let Some(mut o) = self.outcome().filter(|_| left > 0) { o.left = left; self.outcome_begun(o, true)?; }
@@ -384,7 +405,7 @@ impl PhotosImportExt for Device {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
         if self.this_sitting().and_then(|s| s.memory(|i: &mut Import| i.progress.running)) != Some(false) { return; }
         let list = match self.pending_read() { Ok(l) => l, Err(e) => return eprintln!("photos: {e}") };
-        if list.is_empty() { return; }
+        if list.is_empty() { return crate::photos_import_own::go_on(self); }
         self.photos_import_pending(list, "Going on with the import");
     }
 

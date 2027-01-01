@@ -16,12 +16,17 @@ pub fn safe(name: &str, else_: &str) -> String {
     if s.len() > MOST {
         let (stem, end) = ending(&s);
         let end = if end.len() <= 16 { end } else { "" };
-        let mut keep = MOST - end.len();
-        while !stem.is_char_boundary(keep.min(stem.len())) { keep -= 1; }
-        s = format!("{}{end}", stem[..keep.min(stem.len())].trim_end_matches(['.', ' ']));
+        s = format!("{}{end}", cut(stem, MOST - end.len()).trim_end_matches(['.', ' ']));
     }
     if reserved(&s) { s.insert(0, '_'); }
     s
+}
+
+/// At most so many bytes of it, no letter cut in two.
+pub fn cut(s: &str, most: usize) -> &str {
+    let mut n = most.min(s.len());
+    while !s.is_char_boundary(n) { n -= 1; }
+    &s[..n]
 }
 
 /// "lake" and ".jpg"; a name that begins with its only dot has no ending.

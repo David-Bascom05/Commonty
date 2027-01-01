@@ -10,6 +10,7 @@ crate: pub mod facts
 crate: pub mod found
 crate: pub mod frame
 crate: pub mod guides
+crate: pub mod facts
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -166,6 +167,7 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Missing :: pub why: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub albums: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub archived: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub bytes: u64
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub camera: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub caption: Option<String>
@@ -178,6 +180,7 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub hidden: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub id: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub kind: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub motion_of: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub name: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub offset_minutes: i16
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub people: Vec<String>
@@ -210,6 +213,7 @@ crate::export::names: impl Names :: pub fn apart(&mut self, name: &str) -> Strin
 crate::export::names: impl Names :: pub fn free(&self, name: &str) -> bool
 crate::export::names: impl Names :: pub fn take(&mut self, name: &str) -> String
 crate::export::names: pub fn bundle(told: &mut Names, folder: &str, name: &str, raw: bool) -> (String, String, String)
+crate::export::names: pub fn cut(s: &str, most: usize) -> &str
 crate::export::names: pub fn ending(name: &str) -> (&str, &str)
 crate::export::names: pub fn month(month: u32) -> String
 crate::export::names: pub fn safe(name: &str, else_: &str) -> String
@@ -372,6 +376,31 @@ crate::guides: pub const MOST: usize
 crate::guides: pub const MOST_STRETCH: f64
 crate::guides: pub fn follow(guides: &[Guide], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Result<Found, Refused>
 crate::guides: pub fn kind(from: (f64, f64), to: (f64, f64), (w, h): (f64, f64), turns: u8) -> Kind
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub of: [u8; 32]
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub part: As
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub archived: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub bare: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub import: Option<Import>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub at: i64
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub export: String
+crate::facts: impl Item
+crate::facts: impl Item :: pub fn facts(&self) -> Facts
+crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
+crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
+crate::facts: impl Item :: pub fn still_untouched(&mut self)
+crate::facts: impl Item :: pub fn untouched(&self) -> bool
+crate::facts: impl Library
+crate::facts: impl Library :: pub fn lead(&self, i: &Item) -> Option<&Item>
+crate::facts: impl Library :: pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
+crate::facts: impl Library :: pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String>
+crate::facts: pub const MOST_MOTION_MS: u32
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32

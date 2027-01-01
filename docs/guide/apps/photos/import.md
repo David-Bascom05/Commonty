@@ -1,5 +1,5 @@
 ---
-title: Import from Ente or Google Photos
+title: Import from Google Photos, Ente or Commonty
 description: Bring a whole library over, on a computer.
 ---
 
@@ -24,6 +24,14 @@ When it is done, **Last import** says what came in, which parts are missing or d
 3. If you have them, pick the **Records** file (results.jsonl) and the **Database dump**.
 4. For albums, captions and places, type your Ente master key. It is used for this import only.
 5. Click **Import from Ente**.
+
+## A library Commonty exported
+
+1. Open **Photos**, then **Import**.
+2. Beside **Exported library**, click **Choose zips** and pick all of them, or **Choose folder** and pick the folder they are in or were unpacked to.
+3. Click **Import from Commonty**.
+
+The photos come back with their dates, places, captions, favourites, people and edits, in the same albums. Importing it again adds nothing twice, and what you changed since stays.
 
 The page counts as it goes and lists what could not be brought in. You can use the app while it runs.
 

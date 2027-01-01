@@ -975,9 +975,11 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
                 "folders" => d.set_title("Folders with the Ente originals").blocking_pick_folders().unwrap_or_default(),
                 "takeout" => d.set_title("The parts of the Takeout export").add_filter("Takeout", &["zip", "tgz", "gz"]).blocking_pick_files().unwrap_or_default(),
                 "takeoutFolder" => d.set_title("The folder the Takeout export is in").blocking_pick_folder().into_iter().collect(),
+                "own" => d.set_title("The zips Commonty exported").add_filter("Zip", &["zip"]).blocking_pick_files().unwrap_or_default(),
+                "ownFolder" => d.set_title("The folder they were unpacked in").blocking_pick_folder().into_iter().collect(),
                 "records" => d.set_title("Ente's records (results.jsonl)").blocking_pick_file().into_iter().collect(),
                 "dump" => d.set_title("Ente's database dump").blocking_pick_file().into_iter().collect(),
-                _ => return Err("pick folders, takeout, records or dump".into()),
+                _ => return Err("pick folders, takeout, records, dump or an export".into()),
             }.into_iter().filter_map(|p| p.into_path().ok()).collect();
             Ok(device.photos_import_picked(what.strip_suffix("Folder").unwrap_or(&what), picked))
         }
@@ -996,6 +998,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_import_choose(action["trash"] == true, action["partner"] != false);
             device.behind("photos", move |s| {
                 let device = s.device();
+                if source == "own" { return commonty_app_photos::photos_import_own::start(device); }
                 match device.photos_import_plan(&source, pin) {
                     Ok(found) => device.photos_import_run(found),
                     Err(e) => device.photos_import_failed(&e),

@@ -6376,7 +6376,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "addedLater" => Ok(json!([])),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
-            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
+            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
                 "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [], "outcome": if running { Value::Null } else { json!({ "files": 19_030, "copies": 417, "elsewhere": 0, "left": 0, "lockedShown": 0, "came": 18_204, "already": 312, "albums": 41, "trash": 96, "partner": 0, "missing": ["takeout-20260102T030405Z-002.zip"],
                     "broken": [["takeout-20260102T030405Z-003.zip", "not whole: download it again"]], "noFile": 2, "noFileNames": ["IMG_2071.JPG", "IMG_2072.JPG"], "bare": 7, "failed": 1, "failures": [["MVI_0007.MOV", "damaged: download it again"]], "again": true }) } }))
         }

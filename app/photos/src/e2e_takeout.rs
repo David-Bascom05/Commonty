@@ -20,7 +20,7 @@ fn part(d: &Path, n: u32) -> PathBuf { d.join(format!("takeout-20260102T030405Z-
 fn side(title: &str, taken: i64, more: &str) -> Vec<u8> { format!(r#"{{"title":"{title}","photoTakenTime":{{"timestamp":"{taken}"}}{more}}}"#).into_bytes() }
 
 // a video of nothing but its length
-fn video(seconds: u32, about: u8) -> Vec<u8> {
+pub(crate) fn video(seconds: u32, about: u8) -> Vec<u8> {
     let b = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
     let mut mvhd = vec![0u8; 100];
     mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());

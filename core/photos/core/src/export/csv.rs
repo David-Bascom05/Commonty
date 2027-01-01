@@ -20,12 +20,12 @@ pub fn photos(l: &Library) -> Vec<u8> {
     let row = |p: &Photo| vec![
         text(&p.file), text(&p.name), text(&p.taken),
         p.place.as_ref().map_or(String::new(), |x| x.lat.to_string()), p.place.as_ref().map_or(String::new(), |x| x.lon.to_string()),
-        text(p.caption.as_deref().unwrap_or_default()), p.favourite.to_string(), p.hidden.to_string(),
+        text(p.caption.as_deref().unwrap_or_default()), p.favourite.to_string(), p.hidden.to_string(), p.archived.to_string(),
         text(&p.people.join("; ")), text(&p.albums.join("; ")), text(p.camera.as_deref().unwrap_or_default()),
         text(&p.kind), p.width.to_string(), p.height.to_string(), p.duration_ms.to_string(), p.bytes.to_string(), text(&p.sha256),
         text(p.edited.as_deref().unwrap_or_default()),
     ];
-    table(&["file", "name", "taken", "latitude", "longitude", "caption", "favourite", "hidden", "people", "albums", "camera", "kind", "width", "height", "duration_ms", "bytes", "sha256", "edited"],
+    table(&["file", "name", "taken", "latitude", "longitude", "caption", "favourite", "hidden", "archived", "people", "albums", "camera", "kind", "width", "height", "duration_ms", "bytes", "sha256", "edited"],
         l.photos.iter().map(row))
 }
 

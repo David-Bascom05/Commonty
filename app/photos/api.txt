@@ -17,6 +17,7 @@ crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
+crate: pub mod photos_import_own
 crate: pub mod photos_locked
 crate: pub mod photos_look
 crate: pub mod photos_many
@@ -248,6 +249,7 @@ crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&s
 crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
 crate::photos_import: pub type Albums = BTreeMap<String, Vec<(usize, [u8; 32])>>
+crate::photos_import_own: pub fn start(device: &Device)
 crate::photos_locked: impl Its
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device

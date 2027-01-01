@@ -1,6 +1,7 @@
 # commonty-photos-import: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod ente
 crate: pub mod export
+crate: pub mod own
 crate: pub mod packed
 crate: pub mod plan
 crate: pub mod secretstream
@@ -44,6 +45,27 @@ crate::export: #[derive(Default)] pub struct Export :: pub report: Report
 crate::export: pub const FROM: &str
 crate::export: pub fn hash(f: &Found, parts: &Parts) -> Result<[u8; 32], String>
 crate::export: pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64) -> i16, told: &dyn Fn(usize) -> bool) -> Result<Export, String>
+crate::own: #[derive(Clone)] pub struct Bytes
+crate::own: #[derive(Clone)] pub struct Bytes :: pub len: u64
+crate::own: #[derive(Clone)] pub struct Own
+crate::own: #[derive(Clone)] pub struct Own :: pub bytes: Bytes
+crate::own: #[derive(Clone)] pub struct Own :: pub id: [u8; 32]
+crate::own: #[derive(Clone)] pub struct Own :: pub photo: Photo
+crate::own: #[derive(Default)] pub struct Found
+crate::own: #[derive(Default)] pub struct Found :: pub albums: Vec<Album>
+crate::own: #[derive(Default)] pub struct Found :: pub photos: Vec<Own>
+crate::own: #[derive(Default)] pub struct Found :: pub refused: Vec<String>
+crate::own: impl Bytes
+crate::own: impl Bytes :: pub fn open(&self) -> Io<Box<dyn Any>>
+crate::own: impl Own
+crate::own: impl Own :: pub fn other_id(&self) -> [u8; 32]
+crate::own: impl Own :: pub fn whole(&self) -> Io<Option<[u8; 32]>>
+crate::own: impl Source
+crate::own: impl<T: Read + Seek + Send> Any for T
+crate::own: pub const FROM: &str
+crate::own: pub fn is_one(dir: &Path) -> bool
+crate::own: pub fn read(paths: &[PathBuf], going: &dyn Fn() -> bool) -> Result<Found, String>
+crate::own: pub trait Any: Read + Seek + Send
 crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How
 crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Deflated
 crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Stored

@@ -9246,6 +9246,10 @@ rec {
             features = [ "jpeg" ];
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
