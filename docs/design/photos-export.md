@@ -14,7 +14,8 @@ built of it, and how.
   cut off. Nothing is kept of it but the zip itself.
 - Each zip's `library.json` has its own photos and every album whole, so each opens by itself. Its
   form is in `READ ME.txt`, and a test holds every field to it.
-- A favourite is five stars in the XMP, which other programs show, and a field of ours.
+- A favourite is five stars in the XMP, which other programs show, and a field of ours. A photo that is
+  none has no rating at all.
 
 ## Read back
 
