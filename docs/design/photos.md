@@ -1149,9 +1149,8 @@ placing, several pages, other shapes. 3 moving ones and together.
 
 ## Dates and places: the spec
 
-Decided with David 2027-01-01. Built: what a correction is, how it is kept, and the
-device's own commands for one or many with undo (below). Not yet: the page's dialog,
-places, Check dates, the corrected copy, albums, agents.
+Decided with David 2027-01-01. Built: correcting dates and time zones, one or many, with
+undo (below). Not yet: places, Check dates, the corrected copy, albums, agents.
 
 - **One photo or many**, from the viewer, the grid or an album, in one step to undo. Many
   are moved by the same amount (a camera whose clock was wrong; their order stays) or

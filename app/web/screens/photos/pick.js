@@ -117,8 +117,9 @@ export function librarySelect({ scroller, head, view, months }) {
   const tiles = () => scroller.querySelectorAll(".ph-tile");
   const count = el("h2");
   const add = el("c-button", { label: "Add to album", size: "small", onclick: () => chooseAlbum([...chosen], () => start(false)) });
+  const date = el("c-button", { label: "Date", size: "small", variant: "secondary", onclick: () => import("./dates.js").then((m) => m.correctDates([...chosen], { done: () => start(false) }), fail) });
   const bar = el("div", { className: "ph-head ph-pick-bar", hidden: true },
-    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), add);
+    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), date, add);
   const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
   head.after(bar);
   const mark = (t) => {
@@ -129,7 +130,7 @@ export function librarySelect({ scroller, head, view, months }) {
   function show() {
     for (const t of tiles()) mark(t);
     count.textContent = `${chosen.size} selected`;
-    add.disabled = !chosen.size;
+    add.disabled = date.disabled = !chosen.size;
   }
   function start(want) {
     on = want;
