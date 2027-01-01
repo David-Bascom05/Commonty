@@ -18,7 +18,7 @@ use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::stripe::{piece_name, stripe_name};
 use commonty_storage::time_evidence::{fake, Evidence, Policy};
 use commonty_storage_net::closed::TimeSource;
-use commonty_storage_net::contacts::{put_body, shown_bytes, Ask, Contacts, Holds, Kept, Log, Shown, NAME};
+use commonty_storage_net::contacts::{put_body, shown_bytes, AppOut, Ask, Contacts, Holds, Kept, Log, Shown, NAME};
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
 use ed25519_dalek::{Signer, SigningKey};
@@ -449,14 +449,24 @@ fn what_is_hidden_while_open_is_gone_at_the_next_read_and_the_old_share_with_it(
     assert_eq!(b.ask(3, Ask::Put, put_body(&first.kept[0], &first.lists)).status, Status::Refused);
     assert_eq!(b.ask(3, Ask::Put, put_body(&second.kept[0], &[])).status, Status::Ok);
     let held: Vec<Holds> = serde_json::from_slice(&b.ask(3, Ask::Holds, vec![]).body).unwrap();
-    assert_eq!(held, [Holds { app: "photos".into(), naming: m, number: 2, key: 2 }]);
+    let order = Some(hex::encode(space::hash(&second.kept[0].order.bytes())));
+    assert_eq!(held, [Holds { app: "photos".into(), naming: m, number: 2, order }]);
     // a list this box doesn't have is asked for
     let third = deal(&w, 3, 4, &[3]);
     assert_eq!(b.ask(3, Ask::Put, put_body(&third.kept[0], &[])).status, Status::NotFound);
     // the app's switch is off: nothing of it
-    assert_eq!(b.ask(3, Ask::Out, b"photos".to_vec()).status, Status::Ok);
+    let out = |number: u64, naming: u64| b.ask(3, Ask::Out, serde_json::to_vec(&AppOut { app: "photos".into(), naming, number }).unwrap()).status;
+    assert_eq!((out(1, m), out(3, m + 1)), (Status::Refused, Status::Refused));
+    assert_eq!(b.take(m).status, Status::Ok);
+    assert_eq!((out(3, m), out(3, m)), (Status::Ok, Status::Ok));
     assert_eq!((b.take(m).status, b.read(12, 1)), (Status::NotFound, Status::Refused));
     assert!(!b.has(&second.kept[0].share.secret));
+    // and no order from before comes back, whether it was here or not
+    for d in [&second, &third] {
+        assert_eq!(b.ask(3, Ask::Put, put_body(&d.kept[0], &d.lists)).status, Status::Refused);
+    }
+    let held: Vec<Holds> = serde_json::from_slice(&b.ask(3, Ask::Holds, vec![]).body).unwrap();
+    assert_eq!(held, [Holds { app: "photos".into(), naming: m, number: 3, order: None }]);
 }
 
 #[test]

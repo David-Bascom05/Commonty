@@ -57,6 +57,12 @@ For each app that is in, the space key is `derive_key(context, c ‖ w ‖ b)` (
   new share and kept the old asks for one more good one (proofs/model, `too_few_took`).
   Hiding, taking out, an app's switch, a device removed, a new recovery key and closing each change it.
   Many things hidden at once are one change. Adding a thing changes no key.
+- A box that is the person's no more keeps its old share until the naming ends. When such boxes could be a
+  majority of an older key, the page says so instead of done: the Worker's new part closes it, and ending the
+  naming takes the share away too.
+- Two of the person's devices at it at once: what the Worker and the boxes hold is looked at each time, and
+  the one that finds another's there goes past it with a new key. So a device takes in what the others
+  wrote before it keeps a space.
 - A Durable Object's storage can be wound back 30 days by Cloudflare, so an old `w` is out of Cloudflare's
   own reach only after that. Alone it opens nothing.
 

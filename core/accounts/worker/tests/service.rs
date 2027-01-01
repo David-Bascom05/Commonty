@@ -4805,6 +4805,8 @@ mod contacts {
         refused(put_part(&mut w, 12, m, 3, Some([3; 32]), now), "NotSpeaker");
         refused(put_part(&mut w, 4, m + 1, 3, Some([3; 32]), now), "NotNamed");
         refused(put_part(&mut w, 4, m, 3, Some([3; 32]), now - 301), "Replayed");
+        // the same again, its answer lost
+        put_part(&mut w, 4, m, 2, Some([1; 32]), now).unwrap();
         // the app is out: no part, and an older one doesn't come back
         put_part(&mut w, 4, m, 3, None, now).unwrap();
         refused(put_part(&mut w, 4, m, 2, Some([1; 32]), now), "Revision");

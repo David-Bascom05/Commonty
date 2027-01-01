@@ -17,8 +17,8 @@
 //! wait. This box's own clock and the log's time are never asked.
 use crate::closed::{bad, nonce, TimeSource};
 use crate::wire::{hex, unhex32, Answer, Key, Op, Request, Status};
-use commonty_accounts_contacts::space::{self, Order};
-use commonty_accounts_contacts::split::Share;
+pub use commonty_accounts_contacts::deal::Deal as Kept;
+use commonty_accounts_contacts::space;
 use commonty_accounts_core::signin;
 use commonty_accounts_worker::recovery_contacts::{Change, Named, Phase, Proof};
 use commonty_accounts_worker::service::State;
@@ -71,54 +71,6 @@ impl Log for crate::removed::UsersLog {
     }
 }
 
-/// One app's space at this box.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Kept {
-    pub order: Order,
-    pub signature: [u8; 64],
-    /// the contact's part of the key, sealed to them
-    pub sealed: Vec<u8>,
-    pub door: Vec<u8>,
-    pub share: Share,
-}
-
-impl Kept {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.str("commonty contact kept v1");
-        w.bytes(&self.order.bytes());
-        w.raw(&self.signature);
-        w.bytes(&self.sealed);
-        w.bytes(&self.door);
-        w.u32(self.share.at as u32);
-        w.raw(&self.share.secret);
-        w.buf
-    }
-
-    /// Whole and as its order says; whether the order counts is asked apart.
-    pub fn read(r: &mut Reader) -> Result<Kept, String> {
-        let e = |e: commonty_storage::Error| e.to_string();
-        if r.string().map_err(e)? != "commonty contact kept v1" {
-            return Err("not a contact's space".into());
-        }
-        let order = Order::read(r.bytes().map_err(e)?)?;
-        let signature: [u8; 64] = r.raw(64).map_err(e)?.try_into().map_err(|_| "a signature")?;
-        let (sealed, door) = (r.bytes().map_err(e)?.to_vec(), r.bytes().map_err(e)?.to_vec());
-        let at = u16::try_from(r.u32().map_err(e)?).map_err(|e| e.to_string())?;
-        let share = Share { at, secret: r.hash().map_err(e)? };
-        if space::hash(&sealed) != order.sealed || space::hash(&door) != order.door {
-            return Err("not the door or the part the order names".into());
-        }
-        if at == 0 || at > order.boxes {
-            return Err("a share of no box".into());
-        }
-        if !order.signed(&signature) {
-            return Err("bad signature".into());
-        }
-        Ok(Kept { order, signature, sealed, door, share })
-    }
-}
-
 /// A put's body: the space, and the lists this box may not have yet.
 pub fn put_body(k: &Kept, lists: &[Vec<u8>]) -> Vec<u8> {
     let mut w = Writer::default();
@@ -168,6 +120,10 @@ struct Notes {
     asks: BTreeMap<String, Note>,
     /// the newest stopping step told straight, for each naming
     told: BTreeMap<String, u64>,
+    /// the number each app went out with, for each naming: no order up to it
+    /// counts again
+    #[serde(default)]
+    out: BTreeMap<String, u64>,
 }
 
 struct Space {
@@ -201,6 +157,10 @@ fn naming_id(storage: &Key, naming: u64) -> String {
 
 fn ask_id(storage: &Key, naming: u64, k: u64) -> String {
     format!("{}:{k}", naming_id(storage, naming))
+}
+
+fn out_id(storage: &Key, naming: u64, app: &str) -> String {
+    format!("{}:{app}", naming_id(storage, naming))
 }
 
 // an app's folder in this box's
@@ -265,7 +225,7 @@ impl Contacts {
         let r = match (req.a, owner) {
             (a, true) if a == Ask::Put as u64 => self.put(&st, storage, &req.body),
             (a, true) if a == Ask::Told as u64 => self.told(&st, storage, &req.body),
-            (a, true) if a == Ask::Holds as u64 => Ok(self.holds(storage)),
+            (a, true) if a == Ask::Holds as u64 => self.holds(&st, storage),
             (a, true) if a == Ask::Out as u64 => self.out(&st, storage, &req.from, &req.body),
             (a, false) if a == Ask::Take as u64 => self.take(&st, storage, req, now),
             _ => Err(refused("not yours to ask")),
@@ -317,6 +277,9 @@ impl Contacts {
         } else if mine.len() >= MOST_APPS {
             return Err(refused("too many apps"));
         }
+        if held(&self.notes).out.get(&out_id(storage, d.m, &o.of.app)).is_some_and(|n| o.number <= *n) {
+            return Err(refused("an older order"));
+        }
         let mut lists = Vec::with_capacity(o.lists.len());
         for h in &o.lists {
             let l = given.get(h).or_else(|| old.and_then(|s| s.lists.iter().find(|l| space::list_hash(l) == *h)));
@@ -338,30 +301,54 @@ impl Contacts {
         Ok(())
     }
 
-    // an app is out: its share, door and lists go. Body: its name
+    // an app is out as of a number: its share, door and lists go
     fn out(&self, st: &State, storage: &Key, by: &Key, body: &[u8]) -> Result<Vec<u8>, Answer> {
-        let account = account_of(st, storage).ok_or_else(|| refused("no such account"))?;
+        let (account, d) = self.named(st, storage)?;
         self.may_order(st, &account, by)?;
-        let app = std::str::from_utf8(body).map_err(|_| refused("no app"))?;
+        let o: AppOut = serde_json::from_slice(body).map_err(|_| Answer::status(Status::Bad, "no app"))?;
+        if o.naming != d.m || !commonty_accounts_worker::contact_parts::app_name(&o.app) {
+            return Err(refused("no app of this naming"));
+        }
+        let failed = |e: io::Error| Answer::status(Status::Failed, &e.to_string());
         let mut spaces = held(&self.spaces);
-        if let Some(mine) = spaces.get_mut(storage) {
-            if mine.contains_key(app) {
-                gone(&self.app_dir(storage, app)).map_err(|e| Answer::status(Status::Failed, &e.to_string()))?;
-                mine.remove(app);
+        let mine = spaces.entry(*storage).or_default();
+        if mine.get(&o.app).is_some_and(|s| s.kept.order.of.naming == d.m && s.kept.order.number > o.number) {
+            return Err(refused("an older number"));
+        }
+        {
+            let mut notes = held(&self.notes);
+            let prefix = format!("{}:", naming_id(storage, d.m));
+            let id = out_id(storage, d.m, &o.app);
+            if !notes.out.contains_key(&id) && notes.out.keys().filter(|k| k.starts_with(&prefix)).count() >= MOST_APPS {
+                return Err(refused("too many apps"));
             }
+            if notes.out.get(&id).is_none_or(|n| *n < o.number) {
+                notes.out.insert(id, o.number);
+                self.save(&notes).map_err(failed)?;
+            }
+        }
+        if mine.contains_key(&o.app) {
+            gone(&self.app_dir(storage, &o.app)).map_err(failed)?;
+            mine.remove(&o.app);
         }
         Ok(Vec::new())
     }
 
-    fn holds(&self, storage: &Key) -> Vec<u8> {
+    fn holds(&self, st: &State, storage: &Key) -> Result<Vec<u8>, Answer> {
+        let (_, d) = self.named(st, storage)?;
         let spaces = held(&self.spaces);
-        let all: Vec<Holds> = spaces
-            .get(storage)
-            .into_iter()
-            .flat_map(|m| m.values())
-            .map(|s| Holds { app: s.kept.order.of.app.clone(), naming: s.kept.order.of.naming, number: s.kept.order.number, key: s.kept.order.key })
-            .collect();
-        serde_json::to_vec(&all).unwrap_or_default()
+        let mut all: BTreeMap<String, Holds> = BTreeMap::new();
+        let prefix = format!("{}:", naming_id(storage, d.m));
+        for (k, number) in &held(&self.notes).out {
+            if let Some(app) = k.strip_prefix(&prefix) {
+                all.insert(app.into(), Holds { app: app.into(), naming: d.m, number: *number, order: None });
+            }
+        }
+        for s in spaces.get(storage).into_iter().flat_map(|m| m.values()) {
+            let o = &s.kept.order;
+            all.insert(o.of.app.clone(), Holds { app: o.of.app.clone(), naming: o.of.naming, number: o.number, order: Some(hex(&space::hash(&o.bytes()))) });
+        }
+        serde_json::to_vec(&all.into_values().collect::<Vec<_>>()).map_err(|e| Answer::status(Status::Failed, &e.to_string()))
     }
 
     // a "no", a close or an end, straight from a device: the very step it
@@ -506,11 +493,12 @@ impl Contacts {
         let mut asks: Vec<(String, Note, u64, bool)> = Vec::new();
         {
             let mut notes = held(&self.notes);
-            let before = (notes.asks.len(), notes.told.len());
+            let before = (notes.asks.len(), notes.told.len(), notes.out.len());
             notes.asks.retain(|k, _| live.contains_key(k));
             let current: Vec<String> = namings.iter().map(|(s, m)| naming_id(s, *m)).collect();
             notes.told.retain(|k, _| current.contains(k));
-            let mut changed = before != (notes.asks.len(), notes.told.len());
+            notes.out.retain(|k, _| k.rsplit_once(':').is_some_and(|(n, _)| current.iter().any(|c| c == n)));
+            let mut changed = before != (notes.asks.len(), notes.told.len(), notes.out.len());
             for (k, (wait, opened)) in &live {
                 if !notes.asks.contains_key(k) {
                     notes.asks.insert(k.clone(), Note { nonce: hex(&nonce()?), policy: self.policy.clone(), start: None, over: false });
@@ -568,8 +556,19 @@ impl Contacts {
 pub struct Holds {
     pub app: String,
     pub naming: u64,
+    /// of its newest order, or of its going out
     pub number: u64,
-    pub key: u64,
+    /// the hash of the order's bytes, hex; none: the app is out
+    pub order: Option<String>,
+}
+
+/// The body of `Ask::Out`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppOut {
+    pub app: String,
+    pub naming: u64,
+    pub number: u64,
 }
 
 fn gone(dir: &Path) -> io::Result<()> {

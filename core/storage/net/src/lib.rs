@@ -33,6 +33,7 @@ pub mod noise;
 pub mod observe;
 pub mod people;
 pub mod contacts;
+pub mod contacts_ask;
 pub mod public;
 pub mod public_fetch;
 pub mod reach;

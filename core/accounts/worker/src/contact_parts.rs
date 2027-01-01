@@ -160,8 +160,14 @@ impl Parts {
         }
         let at = (account, r.app.clone());
         if let Some(old) = self.0.get(&at).filter(|old| old.naming == r.naming) {
+            // the same again is the same answer: the reply was lost
+            if r.number == old.number && part.map(hex::encode) == old.part {
+                return Ok(Reply::json(json!({ "ok": true, "number": r.number })));
+            }
             if r.number <= old.number {
-                return Err(refused("Revision"));
+                let mut reply = Reply::error(409, "contact part: Revision");
+                reply.body = json!({ "error": "contact part: Revision", "number": old.number }).to_string();
+                return Ok(reply);
             }
         } else if self.0.keys().filter(|(a, _)| *a == account).count() >= MOST_APPS {
             return Err(refused("too many apps"));

@@ -13352,6 +13352,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-records";
             packageId = "commonty-records";
           }
