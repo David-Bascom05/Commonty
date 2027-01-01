@@ -83,8 +83,9 @@ pub struct Photo {
     whole: (u32, u32),
     // what the stages before Adjust made last, and of which tools: they are
     // slow, and while a slider moves they make the same again and again
-    before: Mutex<Option<(Vec<Option<Tool>>, Arc<Begun>)>>,
+    before: Mutex<Option<Before>>,
 }
+type Before = (Vec<Option<Tool>>, Arc<Begun>);
 // a picture, the small one of it that is measured on, and what was measured
 struct Begun { p: Picture, small: Picture, around: Kept }
 // the stages before this one are kept
