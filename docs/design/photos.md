@@ -1112,6 +1112,46 @@ at least half the time without knowing which is which.
 **Order**: 1 the grid, templates, text and stickers, out as a picture or PDF. 2 free
 placing, several pages, other shapes. 3 moving ones and together.
 
+## Search by what is in a photo: the spec
+
+Decided with David 2027-01-01, not built.
+
+- Any words find photos by what they show: "dog on a beach". Not a list of labels: a
+  small model turns each photo, and the words, into numbers, and the nearest
+  win. New words never need the library read again.
+- **It is on, and nobody is asked**, as nothing leaves the person's own devices. The
+  model comes by itself from Commonty's own release files, checked against its
+  hash, over a line that is not metered. Settings can switch it off, which takes the
+  results away on all devices.
+- **Fast is part of it.**
+  - Results change as one types: 50 ms from a key to the photos, at 20,000 photos, and
+    100 ms at 100,000, the reading of the words included, on a middling laptop
+    without a graphics card. The model for words is ready when search opens.
+  - 20,000 photos are looked at within an hour on that laptop, from the pictures the
+    library already has and not from the originals; a new photo is found within a
+    minute of coming in. A graphics card or NPU is used where there is one.
+  - Nobody notices it working: it gives way at once to the person, and rests on low
+    battery or heat. What is done can be searched while the rest goes on.
+- A computer does most of the looking, and the sealed numbers go to the person's
+  other devices, so that a photo is looked at once. A phone searches by itself with the
+  small word model, offline too, and looks at new photos itself when it is
+  charging and no computer has.
+- Dates, places, albums and names that match exactly come first; what only looks like the
+  words comes under them, and weak matches are left out.
+- English and Chinese are held to the same bar. Videos are found by a few pictures of
+  them, not one.
+- Hidden and Trash are never looked at. Hiding a photo takes its numbers away. Other
+  people's photos in shared albums are not looked at; the family library is, on
+  each member's own device.
+- For agents: `photos.list { looks_like }`, `commonty photos find "dog on a beach"`.
+
+First the model is chosen by measuring: accuracy in both languages on openly licensed
+photos, speed, size, licence of the weights. The numbers are written down here.
+
+Threats, each with a test: the numbers tell much about a photo, so they are sealed as
+the photo is and no box sees them; a photo that breaks the reader is skipped
+and stops nothing; numbers made by another model are never compared.
+
 ## Sharing
 
 All three in version one:
