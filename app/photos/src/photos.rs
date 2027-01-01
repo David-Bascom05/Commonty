@@ -59,6 +59,8 @@ struct Opened {
     glances: Arc<crate::photos_glance::Glances>,
     // a pass looking at them for memories (photos_memories.rs)
     looking: Arc<crate::photos_memories::Looking>,
+    // the looks of photos, by which series and copies are found (photos_similar.rs)
+    alike: Arc<crate::photos_similar::Looks>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -474,7 +476,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), glances: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), glances: Arc::default(), looking: Arc::default(), alike: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -917,7 +919,7 @@ impl PhotosExt for Device {
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
         drop(lib);
-        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_memories::pass(self, &o.lib, &o.looking); }
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); crate::photos_memories::pass(self, &o.lib, &o.looking); crate::photos_similar::pass(self, &o.lib, &o.alike, || o.glances.quiet()); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -934,6 +936,7 @@ impl PhotosExt for Device {
         if what.starts_with("compare") {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
+        if what == "similar" { return Ok(crate::photos_similar::groups(&opened(self)?.alike, &p.read())); }
         if what == "refresh" {
             p.refresh(&b)?;
             return Ok(json!({ "ok": true }));

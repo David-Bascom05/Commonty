@@ -76,6 +76,7 @@ mod photos_news;
 mod photos_saved;
 pub mod photos_search;
 pub mod photos_select;
+pub mod photos_similar;
 pub mod photos_switches;
 pub mod photos_talk;
 pub mod photos_zoom;

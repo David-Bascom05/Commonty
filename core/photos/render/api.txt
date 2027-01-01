@@ -7,6 +7,7 @@ crate: pub const SHEET_MOST: usize
 crate: pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String>
 crate: pub fn glance(tile: &[u8]) -> Option<Glance>
 crate: pub fn grey(picture: &[u8], long: u32) -> Result<commonty_photos_core::alike::Grey, String>
+crate: pub fn look(tile: &[u8]) -> Option<commonty_photos_core::similar::Look>
 crate: pub fn make(original: &[u8]) -> Result<Renditions, String>
 crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String>
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>

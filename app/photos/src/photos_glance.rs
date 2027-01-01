@@ -60,6 +60,9 @@ impl Glances {
     /// The window asked for a picture: that goes first.
     pub fn asked(&self) { *held(&self.asked) = Some(Instant::now()); }
 
+    /// Waits while it is asking.
+    pub fn quiet(&self) { while held(&self.asked).is_some_and(|t| t.elapsed() < QUIET) { std::thread::sleep(QUIET / 3); } }
+
     /// Those of photos hidden or gone are dropped, here and from the disk.
     pub fn tidy(&self, lib: &Photos) -> Result<(), String> {
         let now = lib.grid_packs();
