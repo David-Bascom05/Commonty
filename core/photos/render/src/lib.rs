@@ -8,6 +8,7 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::{DynamicImage, ImageReader};
 use std::io::Cursor;
 
+pub mod adjust;
 pub mod ask;
 mod crop;
 mod deep;
@@ -22,7 +23,7 @@ pub mod stages;
 mod text;
 pub mod warp;
 pub use deep::Deep;
-pub use edit::{edited, edited_of, source};
+pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;
 pub use looked::Looked;
 pub use stages::Photo;

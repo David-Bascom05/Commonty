@@ -360,8 +360,10 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub service: Service
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub version: u32
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub another: bool
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub id: String
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub preview: bool
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub to: Option<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub tools: serde_json::Map<String, serde_json::Value>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub was: Option<i64>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct ReleaseAsset
@@ -383,6 +385,8 @@ crate::proto: impl Grant :: pub fn read_only() -> Grant
 crate::proto: impl Grant :: pub fn words(&self) -> String
 crate::proto: impl Part
 crate::proto: impl Part :: pub fn word(self) -> (&'static str, &'static str)
+crate::proto: impl PhotosEdit
+crate::proto: impl PhotosEdit :: pub fn album(&self) -> Option<&str>
 crate::proto: impl Request
 crate::proto: impl Request :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Request :: pub fn in_owner(self, owner: Option<&str>) -> Self

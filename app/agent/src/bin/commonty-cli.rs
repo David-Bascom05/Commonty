@@ -1010,14 +1010,14 @@ fn photos(args: &[String]) -> Result<(), String> {
             for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let all: Vec<Request> = plain.iter().map(|id| Request::PhotosEdit(PhotosEdit { id: id.clone(), was, preview: preview.is_some(), tools: tools.clone() })).collect();
+            let all: Vec<Request> = plain.iter().map(|id| Request::PhotosEdit(PhotosEdit { id: id.clone(), was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools: tools.clone() })).collect();
             for r in &all { r.check()?; }
             if all.len() > 1 {
                 // one at a time, each said as it is done: one refused stops none of the others
                 let mut wrong = 0;
                 for (req, id) in all.iter().zip(&plain) {
                     match Client::connect(Service::Photos).and_then(|mut c| c.call(req)) {
-                        Ok(mut v) => { v["id"] = id.as_str().into(); say!("{v}"); }
+                        Ok(mut v) => { v["of"] = id.as_str().into(); say!("{v}"); }
                         Err(e) => { wrong += 1; eprintln!("{id}: {e}"); }
                     }
                 }

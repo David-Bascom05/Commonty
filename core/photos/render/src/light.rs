@@ -11,12 +11,12 @@ pub struct Picture {
     pub px: Vec<[f32; 3]>,
 }
 
-type Matrix = [[f64; 3]; 3];
+pub(crate) type Matrix = [[f64; 3]; 3];
 // BT.2087's, from BT.709's primaries (sRGB's) to BT.2020's, both of white D65
-const WIDE: Matrix = [[0.627_403_9, 0.329_283_0, 0.043_313_1], [0.069_097_3, 0.919_540_4, 0.011_362_3], [0.016_391_4, 0.088_013_3, 0.895_595_3]];
-const NARROW: Matrix = inverse(WIDE);
+pub(crate) const WIDE: Matrix = [[0.627_403_9, 0.329_283_0, 0.043_313_1], [0.069_097_3, 0.919_540_4, 0.011_362_3], [0.016_391_4, 0.088_013_3, 0.895_595_3]];
+pub(crate) const NARROW: Matrix = inverse(WIDE);
 
-const fn inverse(m: Matrix) -> Matrix {
+pub(crate) const fn inverse(m: Matrix) -> Matrix {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     [[(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
@@ -32,7 +32,7 @@ const fn single(m: Matrix) -> [[f32; 3]; 3] {
 const TO_WIDE: [[f32; 3]; 3] = single(WIDE);
 const TO_SCREEN: [[f32; 3]; 3] = single(NARROW);
 #[inline(always)]
-fn through(m: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) }
+pub(crate) fn through(m: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) }
 
 fn linear(v: f64) -> f64 { if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }
 
@@ -57,6 +57,15 @@ impl Curve {
         while v >= self.next[l as usize] { l += 1; }
         l
     }
+}
+
+/// What a screen shows of light: what is past its white, its black or its
+/// colours is cut off.
+pub(crate) struct Screen(Curve);
+impl Default for Screen { fn default() -> Self { Self(curve()) } }
+impl Screen {
+    #[inline(always)]
+    pub fn show(&self, px: &[[f32; 3]], out: &mut [[u8; 3]]) { for (q, p) in out.iter_mut().zip(px) { *q = through(&TO_SCREEN, *p).map(|v| self.0.level(v)); } }
 }
 
 /// `f` over the rows of `out` in parts, one a thread: the first row of each
@@ -84,11 +93,9 @@ impl Picture {
     /// As a screen shows it: here, and only here, what is past its white,
     /// its black or its colours is cut off.
     pub fn shown(&self) -> RgbImage {
-        let (c, w) = (curve(), self.width as usize);
+        let (s, w) = (Screen::default(), self.width as usize);
         let mut out = vec![[0u8; 3]; self.px.len()];
-        rows(&mut out, w, |y, part| {
-            for (q, p) in part.iter_mut().zip(&self.px[y * w..]) { *q = through(&TO_SCREEN, *p).map(|v| c.level(v)); }
-        });
+        rows(&mut out, w, |y, part| { let n = part.len(); s.show(&self.px[y * w..][..n], part); });
         RgbImage::from_raw(self.width, self.height, out.into_flattened()).unwrap_or_default()
     }
 

@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes a photo's edit, or each of several, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("straighten", "<degrees|auto>", "The angle, from -45 to 45, or `auto`: level by the photo's own lines."),
@@ -390,6 +390,8 @@ pub const COMMANDS: &[Command] = &[
             opt("vignette-soft", "<n>", "How slowly it begins, from 0 to 100."),
             opt("grain", "<n>", "Grain as of film, from 0 to 100. 0 takes it off."),
             opt("grain-size", "<n>", "How large its grains are, from 0 to 100."),
+            opt("to", "<album>", "The album the copy goes into too. Without it, it is in your library alone."),
+            flag("another", "Given a copy, save one more instead of changing it."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),

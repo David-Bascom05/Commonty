@@ -2,7 +2,6 @@
 //! the spec): the looks there are, the person's own and how they change, and
 //! another photo's colours. The window and a program ask through here alike.
 use commonty_photos_core::{looks::{Look, LOOKS}, preset, recipe::Recipe};
-use commonty_photos_render::RgbImage;
 use commonty_photos_store::looks::{self, Change, Looks};
 use commonty_photos_store::Blobs;
 use serde_json::{json, Value};
@@ -49,12 +48,4 @@ pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String> {
 pub fn delete(b: &dyn Blobs, look: &str) -> Result<Value, String> {
     looks::change(b, &Change::Delete { look })?;
     Ok(json!({ "deleted": true }))
-}
-
-/// A photo as it is seen, its edit and all, to take its colours from.
-pub fn seen(screen: &[u8], edit: Option<&Recipe>, whole: (u32, u32)) -> Result<RgbImage, String> {
-    match edit {
-        Some(r) => commonty_photos_render::source(&commonty_photos_render::edited_of(screen, r, whole)?),
-        None => commonty_photos_render::source(screen),
-    }
 }

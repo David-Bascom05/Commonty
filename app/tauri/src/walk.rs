@@ -6389,11 +6389,11 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "recent": if c == "colourUsed" { vec![&action["color"]] } else { vec![] }, "saved": *saved }))
         }
         // the editor's save, kept for the export below
-        "edit" => {
+        "edit" | "copy" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
             let mut at = SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner());
             if at.0 { at.1 = Some((action["id"].as_str().unwrap_or("").into(), at.1.as_ref().map_or(1, |e| e.1 + 1), serde_json::from_value(action["recipe"].clone()).unwrap_or_default())); }
-            Ok(json!({ "ok": true, "edit": at.1.as_ref().map(|e| e.1) }))
+            Ok(json!({ "ok": true, "id": action["id"], "edit": at.1.as_ref().map(|e| e.1) }))
         }
         "walkTextExport" => text_export(action),
         // how far from grey the picture at an address is: the page may not

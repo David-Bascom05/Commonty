@@ -18,6 +18,7 @@
 pub mod album;
 pub use commonty_storage_media::cache;
 pub mod colours;
+pub mod copies;
 pub mod looks;
 pub mod joined;
 pub mod library;

@@ -3,6 +3,7 @@
 //! the whole photo as it was taken and upright, in linear light (light.rs), so
 //! neither the crop nor the size it is shown at changes what it does. Turning,
 //! straightening and cropping come after them all, then the marks (edit.rs).
+use crate::adjust::{self, Adjust, Set};
 use crate::light::Picture;
 use commonty_photos_core::looks::{Look, LOOK};
 use commonty_photos_core::recipe::Recipe;
@@ -20,7 +21,7 @@ pub struct Stage {
 pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
     // 2 light and colour: Adjust
-    Stage { tools: &["exposure"], draw: exposure },
+    Stage { tools: adjust::TOOLS, draw: light_and_colour },
     // 3 looks: Filters
     Stage { tools: &["look"], draw: look },
     // 4 what lies over it all: vignette, grain
@@ -84,28 +85,31 @@ impl Photo {
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
     /// what the editor lays its own frame and marks on.
-    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> { Ok(self.light(recipe)?.shown()) }
+    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> {
+        // light and colour alone, as while a slider is dragged: straight to the
+        // screen's picture, by the same sums
+        if let [one] = STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>()[..] {
+            if one.tools == adjust::TOOLS { return Ok(Adjust::new(&Set::recipe(recipe), &self.small).shown(&self.taken)); }
+        }
+        Ok(self.light(recipe)?.shown())
+    }
 }
 
-// a look's own tools, at its strength, each by the stage it has here. What they
-// measure of the photo is measured on it as it came to the look
+// a look's own tools, at its strength, each by the stage it has here. None of
+// them is a look
 fn look(p: &mut Picture, see: &See) -> Result<(), String> {
     let Some(t) = see.recipe.tool(LOOK) else { return Ok(()) };
     let mut own = Recipe { tools: Look::of(t)?.at_strength(), markup: Vec::new(), ..see.recipe.clone() };
     // where the photo's places go stays the edit's: a vignette in it asks
     for n in PLACED { own.set(n, see.recipe.tool(n).cloned()); }
-    let (mut small, scale) = (see.small.clone(), see.scale * p.width.max(p.height) as f32 / see.small.width.max(see.small.height).max(1) as f32);
-    let before = See { recipe: see.recipe, whole: see.whole, scale, small: see.small };
-    for s in STAGES.iter().take_while(|s| !s.tools.contains(&LOOK)).filter(|s| runs(s, see.recipe)) { (s.draw)(&mut small, &before)?; }
-    let see = See { recipe: &own, whole: see.whole, scale: see.scale, small: &small };
-    for s in STAGES.iter().filter(|s| runs(s, &own)) { (s.draw)(p, &see)?; }
+    let see = See { recipe: &own, ..*see };
+    for s in STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)) { (s.draw)(p, &see)?; }
     Ok(())
 }
 
-// so many stops more light
-fn exposure(p: &mut Picture, see: &See) -> Result<(), String> {
-    let k = see.amount("exposure").exp2();
-    p.each(|c| c.map(|v| v * k));
+// Adjust's, in one pass (adjust/mod.rs)
+fn light_and_colour(p: &mut Picture, see: &See) -> Result<(), String> {
+    Adjust::new(&Set::recipe(see.recipe), see.small).draw(p);
     Ok(())
 }
 
@@ -138,7 +142,8 @@ mod tests {
         }
     }
 
-    // a look is its tools at its strength, over the edit's own; a look in it too
+    // a look is its tools at its strength, over the edit's own; and that edit,
+    // saved as a look, is both
     #[test]
     fn a_look_is_its_tools_drawn_once_more() {
         let photo = Photo::of(&RgbImage::from_fn(64, 8, |x, _| Rgb([x as u8 * 2, 60, 90])), (64, 8));
@@ -150,7 +155,7 @@ mod tests {
         near(&r, 1.5);
         // that edit as a look, at twice its strength
         let mut again = Recipe::default();
-        again.set("look", Some(look(200.0, r.tools.clone())));
+        again.set("look", Some(look(200.0, commonty_photos_core::looks::made_of(&r.tools))));
         near(&again, 3.0);
         // its vignette lies round what is left, as the edit's own does
         let crop = Recipe { crop: Some(commonty_photos_core::recipe::Rect { x: 0.0, y: 0.0, w: 0.4, h: 0.4 }), ..with("perspective", 1, 0.0) };

@@ -14,7 +14,7 @@ const PARTS: [f32; 9] = [0.01, 0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95, 0.99];
 // a curve is no steeper and no flatter than this, so no steps and no mud
 const STEEP: (f32, f32) = (0.45, 2.2);
 // where the curves have their points
-const STEPS: usize = 16;
+const STEPS: usize = 15;
 // a side of the picture measured on
 const SIDE: u32 = 256;
 

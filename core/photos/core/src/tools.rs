@@ -48,6 +48,19 @@ pub struct Spec {
 pub const TOOLS: &[Spec] = &[
     // in stops
     Spec { name: "exposure", version: 1, check: |t| slider(t, 5.0) },
+    Spec { name: "contrast", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "highlights", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "shadows", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "whites", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "blacks", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "temperature", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "tint", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "vibrance", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "saturation", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "clarity", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "dehaze", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
+    Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
     // Filters': some of Adjust's in one, at a strength (looks.rs)
     Spec { name: crate::looks::LOOK, version: 1, check: crate::looks::check },
     // what lies over it all (over.rs)

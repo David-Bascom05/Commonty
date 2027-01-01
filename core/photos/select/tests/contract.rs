@@ -1,0 +1,182 @@
+//! What every tool that takes a selection may count on (photos.md, Selecting).
+use commonty_photos_core::recipe::{Point, Rect};
+use commonty_photos_select::*;
+
+const P: fn(f32, f32) -> Point = |x, y| Point { x, y };
+
+// a red ball with a yellow spot on it, and a small blue one, on grey with
+// some grain; and the red ball's own mask
+fn balls(w: u32, h: u32) -> (Picture, Mask) {
+    let within = |x: u32, y: u32, cx: f32, cy: f32, r: f32| {
+        let d = ((x as f32 + 0.5) / w as f32 - cx).hypot(((y as f32 + 0.5) / h as f32 - cy) * h as f32 / w as f32);
+        d <= r
+    };
+    let (mut rgb, mut ball) = (Vec::new(), Vec::new());
+    for y in 0..h { for x in 0..w {
+        let grain = ((x * 7919 + y * 104_729) % 97) as f32 / 97.0 * 0.03;
+        let red = within(x, y, 0.35, 0.5, 0.2);
+        let c = if within(x, y, 0.35, 0.5, 0.06) { [0.8, 0.7, 0.05] } else if red { [0.6, 0.05, 0.05] } else if within(x, y, 0.8, 0.3, 0.07) { [0.05, 0.1, 0.7] } else { [0.35, 0.35, 0.35] };
+        rgb.push(c.map(|v| v + grain));
+        ball.push(if red { 255 } else { 0 });
+    } }
+    (Picture::new(w, h, rgb).unwrap(), Mask::new(w, h, ball).unwrap())
+}
+
+fn open(w: u32, h: u32) -> (Selecting, Box<dyn Reading>, Mask) {
+    let (p, ball) = balls(w, h);
+    let read = Plain.read(&p).unwrap();
+    (Selecting::new("one", p).unwrap(), read, ball)
+}
+
+#[test]
+fn a_tap_takes_the_thing_then_its_part_then_the_thing_again() {
+    let (mut s, read, ball) = open(600, 400);
+    let tap = || Ask::Point(P(0.35, 0.5));
+    let n = s.ask(&*read, tap(), How::New).unwrap();
+    let whole = s.mask().clone();
+    assert!(whole.overlap(&ball).unwrap() > 0.93, "{}", whole.overlap(&ball).unwrap());
+    assert!(n > 1, "the spot is a part of it");
+    s.ask(&*read, tap(), How::New).unwrap();
+    assert!((s.mask().part() / whole.part()) < 0.2, "the spot alone");
+    for _ in 2..=n { s.ask(&*read, tap(), How::New).unwrap(); }
+    assert_eq!(s.mask(), &whole);
+}
+
+#[test]
+fn a_loose_circle_closes_on_the_thing_and_a_box_takes_each_in_it() {
+    let (mut s, read, ball) = open(600, 400);
+    let round = (0..40).map(|i| { let a = i as f32 / 40.0 * std::f32::consts::TAU; P(0.35 + 0.25 * a.cos(), 0.5 + 0.4 * a.sin()) }).collect();
+    assert_eq!(s.ask(&*read, Ask::Circle(round), How::New).unwrap(), 1);
+    assert!(s.mask().overlap(&ball).unwrap() > 0.9, "{}", s.mask().overlap(&ball).unwrap());
+    s.ask(&*read, Ask::Box(Rect { x: 0.7, y: 0.1, w: 0.25, h: 0.4 }), How::Add).unwrap();
+    assert!(s.mask().at(0.8, 0.3) > 0.9 && s.mask().at(0.35, 0.5) > 0.9 && s.mask().at(0.6, 0.9) < 0.1);
+}
+
+#[test]
+fn hands_need_no_finding_and_every_step_can_be_undone() {
+    struct Nothing;
+    impl Reading for Nothing { fn find(&self, _: &Ask) -> Result<Vec<Found>, Why> { Ok(vec![]) } }
+    let (p, _) = balls(300, 200);
+    let mut s = Selecting::new("one", p).unwrap();
+    assert_eq!(s.ask(&Nothing, Ask::Point(P(0.5, 0.5)), How::New).unwrap(), 0);
+    assert!(!s.undo(), "finding nothing is no step");
+    s.ask(&Nothing, Ask::Outline(vec![P(0.1, 0.1), P(0.9, 0.1), P(0.9, 0.9), P(0.1, 0.9)]), How::New).unwrap();
+    assert!((s.mask().part() - 0.64).abs() < 0.02, "{}", s.mask().part());
+    let square = s.mask().clone();
+    s.ask(&Nothing, Ask::Brush { line: vec![P(0.0, 0.5), P(1.0, 0.5)], size: 0.1 }, How::Take).unwrap();
+    assert!(s.mask().at(0.5, 0.5) < 0.01 && s.mask().at(0.5, 0.3) > 0.99);
+    s.invert().unwrap();
+    assert!(s.mask().at(0.5, 0.5) > 0.99 && s.mask().at(0.5, 0.3) < 0.01);
+    s.grow(0.05).unwrap();
+    assert!(s.mask().at(0.5, 0.64) > 0.99);
+    s.soften(0.04).unwrap();
+    assert!((0.05..0.95).contains(&s.mask().at(0.5, 0.65)), "{}", s.mask().at(0.5, 0.65));
+    for _ in 0..4 { assert!(s.undo()); }
+    assert_eq!(s.mask(), &square);
+    assert!(s.undo() && s.mask().is_empty() && !s.undo());
+}
+
+#[test]
+fn growing_and_shrinking_move_the_edge_by_what_was_asked() {
+    let mut m = Mask::outline(200, 100, &[P(0.25, 0.25), P(0.75, 0.25), P(0.75, 0.75), P(0.25, 0.75)]).unwrap();
+    assert_eq!(m.bounds(), Some((50, 25, 100, 50)));
+    m.grow(0.05);
+    assert_eq!(m.bounds(), Some((40, 15, 120, 70)));
+    m.grow(-0.1);
+    assert_eq!(m.bounds(), Some((60, 35, 80, 30)));
+}
+
+#[test]
+fn a_thin_wire_gets_a_soft_edge_and_a_flat_place_no_haze() {
+    // a bright wire half a pixel wide on dark, marked roughly and too wide
+    let (w, h) = (200u32, 100u32);
+    let rgb = (0..w * h).map(|i| if i % w == 100 { [0.5; 3] } else if i % w == 101 { [0.2; 3] } else { [0.02; 3] }).collect();
+    let p = Picture::new(w, h, rgb).unwrap();
+    let rough = Mask::stroke(w, h, &[P(0.5025, 0.0), P(0.5025, 1.0)], 0.02).unwrap();
+    let m = soften_to(&rough, &p, 0.02).unwrap();
+    let row = |x: usize| m.cover()[50 * w as usize + x];
+    assert!(row(100) > 200, "{}", row(100));
+    assert!(row(101) > 0 && row(101) < row(100), "{}", row(101));
+    assert!((0..90).chain(112..200).all(|x| row(x) == 0));
+    assert!(row(98) < 60 && row(103) < 60, "what is beside the wire is let go: {} {}", row(98), row(103));
+}
+
+// Threat: a selection made for one photo is used on another
+#[test]
+fn a_selection_is_refused_for_another_photo() {
+    let (mut s, read, _) = open(300, 200);
+    s.ask(&*read, Ask::Point(P(0.35, 0.5)), How::New).unwrap();
+    let kept = s.done();
+    assert_eq!(kept.mask("one").unwrap(), s.mask());
+    assert_eq!(kept.mask("two"), Err(Why::OtherPhoto));
+    let (p, _) = balls(300, 200);
+    assert_eq!(Selecting::again(&kept, "two", p.clone()).err(), Some(Why::OtherPhoto));
+    // on its own it goes on from there
+    let mut again = Selecting::again(&kept, "one", p).unwrap();
+    again.invert().unwrap();
+    assert_eq!(again.done().steps().len(), 2);
+}
+
+// Threat: a selection from a program or a damaged file
+#[test]
+fn what_is_kept_reads_back_and_what_is_not_one_is_refused() {
+    let (mut s, read, _) = open(600, 400);
+    s.ask(&*read, Ask::Point(P(0.35, 0.5)), How::New).unwrap();
+    let kept = s.done();
+    kept.check().unwrap();
+    let text = serde_json::to_string(&kept).unwrap();
+    assert!(text.len() < 20_000, "{} bytes", text.len());
+    assert_eq!(serde_json::from_str::<Selection>(&text).unwrap(), kept);
+    let mut v = serde_json::to_value(&kept).unwrap();
+    for (k, bad) in [("w", 601), ("w", 0), ("h", 4_000_000_000u32), ("h", 399), ("h", 401)] {
+        let was = v["mask"][k].clone();
+        v["mask"][k] = bad.into();
+        assert!(serde_json::from_value::<Selection>(v.clone()).is_err(), "{k} {bad}");
+        v["mask"][k] = was;
+    }
+    v["v"] = 2.into();
+    assert!(serde_json::from_value::<Selection>(v).unwrap().check().is_err());
+    let all = |x| Ask::Brush { line: vec![P(x, 0.5)], size: 0.1 };
+    for bad in [Ask::Point(P(f32::NAN, 0.5)), Ask::Point(P(0.5, 1.5)), Ask::Circle(vec![P(0.1, 0.1); 2]), Ask::Outline(vec![P(0.1, 0.1); 20_001]), Ask::Box(Rect { x: 0.5, y: 0.5, w: 0.6, h: 0.1 }),
+        Ask::Box(Rect { x: 0.5, y: 0.5, w: f32::NAN, h: 0.1 }), Ask::Words(" ".into()), Ask::Words("a".repeat(201)), all(-0.1), Ask::Brush { line: vec![], size: 0.1 }, Ask::Brush { line: vec![P(0.5, 0.5)], size: f32::INFINITY }] {
+        assert!(matches!(s.ask(&*read, bad, How::New), Err(Why::Bad(_))));
+    }
+    for by in [f32::NAN, 2.0] { assert!(s.grow(by).is_err() && s.soften(by).is_err()); }
+    assert_eq!(s.done(), kept, "nothing refused was a step");
+}
+
+#[test]
+fn what_needs_a_model_says_so() {
+    let (mut s, read, _) = open(300, 200);
+    for ask in [Ask::Ready(Ready::Subject), Ask::Ready(Ready::People), Ask::Words("the red ball".into())] {
+        assert_eq!(s.ask(&*read, ask, How::New), Err(Why::NeedsModel));
+    }
+    assert!(s.mask().is_empty());
+}
+
+#[test]
+fn pictures_of_one_pixel_or_one_colour_do_no_harm() {
+    for (w, h) in [(1, 1), (1, 500), (700, 1), (64, 64)] {
+        let p = Picture::from_srgb(w, h, &vec![90; (w * h * 3) as usize]).unwrap();
+        let read = Plain.read(&p).unwrap();
+        let mut s = Selecting::new("one", p).unwrap();
+        for ask in [Ask::Point(P(1.0, 1.0)), Ask::Box(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }), Ask::Circle(vec![P(0.0, 0.0), P(1.0, 0.0), P(1.0, 1.0)])] { s.ask(&*read, ask, How::Add).unwrap(); }
+        s.grow(0.5).unwrap();
+        s.soften(1.0).unwrap();
+    }
+}
+
+// Photos.md: a tap answers within 100 ms once the photo has been read. The
+// bound here is a wide one, so a busy computer does not fail it.
+#[test]
+fn a_tap_is_quick_once_the_photo_is_read() {
+    let (p, _) = balls(1600, 1067);
+    let t = std::time::Instant::now();
+    let read = Plain.read(&p).unwrap();
+    let reading = t.elapsed();
+    let mut s = Selecting::new("one", p).unwrap();
+    let t = std::time::Instant::now();
+    s.ask(&*read, Ask::Point(P(0.35, 0.5)), How::New).unwrap();
+    println!("read {reading:?}, tap {:?}", t.elapsed());
+    assert!(t.elapsed().as_secs() < 5);
+}

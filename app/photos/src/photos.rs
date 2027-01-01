@@ -546,9 +546,12 @@ pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Ite
 /// What the edited photo is saved as: a JPEG beside its original
 pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
 
-/// It: when the photo was taken is kept, so it sorts beside the original
+/// It, for the person's own disk and programs they let in: with the photo's
+/// date, place, camera and caption, as the original has them. What others get
+/// says the date alone (commonty_photos_store::copies::drawn)
 pub(crate) fn edited_file(i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
-    Ok(commonty_photos_core::exif::with_taken(&commonty_photos_render::edited(original, r)?, i.taken, i.offset_minutes))
+    let known = commonty_photos_core::exif::Known { taken: i.taken, offset_minutes: i.offset_minutes, place: i.place.as_ref().map(|p| (p.lat, p.lon)), camera: i.camera.as_deref(), caption: i.caption.as_deref() };
+    Ok(commonty_photos_core::exif::with_details(&commonty_photos_render::edited(original, r)?, &known))
 }
 /// Android's own part of the app takes a file to be saved in one piece, in
 /// the little memory it has
@@ -687,6 +690,7 @@ impl PhotosExt for Device {
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
+        crate::photos_saved::alone(self);
     }
 
     /// Files brought into Photos one at a time (photos.md, Import): each
@@ -1005,11 +1009,22 @@ impl PhotosExt for Device {
                 (i, draft)
             };
             let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
+            // the photo it is a copy of, and the albums it is in: where Save saves
+            if let Some(of) = commonty_photos_core::copies::original_of(&i) { d["of"] = json!(hex::encode(of)); }
+            d["albums"] = json!(p.read().albums_shown(shown).into_iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, name, _)| json!({ "id": k, "name": name })).collect::<Vec<_>>());
             match draft {
                 Ok(draft) => d["draft"] = json!(draft),
                 Err(e) => d["unread"] = json!(e),
             }
             return Ok(d);
+        }
+        if what == "copy" {
+            // what the editor made of it, saved as a new photo beside it
+            let (i, r) = (id(action)?, recipe(&action["recipe"])?.ok_or("there is no edit to save")?);
+            let albums = action["albums"].as_array().into_iter().flatten().map(|a| album_id(&json!({ "album": a }))).collect::<Result<Vec<_>, _>>()?;
+            let said = crate::photos_saved::copy(self, &i, &r, &albums, shown)?;
+            if let Err(e) = photos_draft::saved(&p.read(), &i, Some(&r)) { eprintln!("photos: a saved draft stays: {e}"); }
+            return Ok(said);
         }
         if what == "draft" {
             // the editor's work so far, or none of it left: a save on its way
@@ -1097,6 +1112,7 @@ impl PhotosExt for Device {
         if what == "emptyTrash" {
             let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
             if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
+            crate::photos_saved::alone(self);
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;

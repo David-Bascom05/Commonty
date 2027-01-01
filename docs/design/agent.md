@@ -93,7 +93,7 @@ photos.albums
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
-photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
+photos.edit   { id, was?, preview?, to?, another?, <tool>: {...} }  its tools by name, saved as a copy; + the picture with preview
 photos.looks  { change? }                    the looks; or make, import, rename or delete one of the member's own
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app

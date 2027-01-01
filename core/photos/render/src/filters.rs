@@ -28,7 +28,7 @@ pub(crate) fn look(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, 
     if v.is_null() { r.set(LOOK, None); return Ok(Value::Null); }
     only(v, &["name", "strength"])?;
     let l = match (v["name"].as_str(), r.tool(LOOK)) {
-        (Some(n), _) => seen.look(n)?,
+        (Some(n), _) => Look::of(seen.look(n)?.tool(LOOK).ok_or("no such look")?)?,
         (None, Some(t)) if v["name"].is_null() => Look::of(t)?,
         _ => return Err("say which look, by its name".into()),
     };
@@ -57,10 +57,10 @@ mod tests {
     struct One(RgbImage);
     impl Seen for One {
         fn picture(&self) -> Result<&RgbImage, String> { Ok(&self.0) }
-        fn look(&self, name: &str) -> Result<Look, String> {
-            if name == "Sun" { return Ok(Look::new("Sun", [("exposure".to_string(), Tool::new(1, json!({ "amount": 1 })))].into())); }
-            if name == "Later" { return Ok(Look::new("Later", [("later".to_string(), Tool::new(1, json!({})))].into())); }
-            looks::given(name).ok_or_else(|| "no such look".into())
+        fn look(&self, name: &str) -> Result<Recipe, String> {
+            if name == "Sun" { return Ok(Look::new("Sun", [("exposure".to_string(), Tool::new(1, json!({ "amount": 1 })))].into()).edit()); }
+            if name == "Later" { return Ok(Look::new("Later", [("later".to_string(), Tool::new(1, json!({})))].into()).edit()); }
+            looks::given(name).map(|l| l.edit()).ok_or_else(|| "no such look".into())
         }
         fn other(&self, id: &str) -> Result<RgbImage, String> { if id == "b" { Ok(RgbImage::from_pixel(20, 10, Rgb([200, 180, 150]))) } else { Err("no such photo".into()) } }
     }
@@ -84,7 +84,6 @@ mod tests {
         let mut asked = |v: Value| ask(&mut r, json!({ "match": v }).as_object().unwrap(), &seen);
         assert!(asked(json!({ "id": "a" })).unwrap_err().contains("no such photo"));
         assert!(asked(json!({})).is_err() && asked(Value::Null).is_err());
-        // as far as this version can draw what it comes to
-        match asked(json!({ "id": "b", "strength": 50 })) { Ok(m) => assert_eq!(m["match"]["strength"], 50.0), Err(e) => assert!(e.contains("can't draw curves"), "{e}") }
+        assert_eq!(asked(json!({ "id": "b", "strength": 50 })).unwrap()["match"]["strength"], 50.0);
     }
 }

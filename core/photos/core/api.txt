@@ -1,5 +1,7 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod adjust
 crate: pub mod auto
+crate: pub mod copies
 crate: pub mod exif
 crate: pub mod frame
 crate: pub mod guides
@@ -16,12 +18,31 @@ crate: pub mod recipe
 crate: pub mod takeout
 crate: pub mod tools
 crate: pub use commonty_storage_media::fingerprint
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub each: [Curve; 3]
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub light: Curve
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mixer(pub[[f32; 3]; 8])
+crate::adjust: pub const COLOURS: [&str; 8]
+crate::adjust: pub const CURVES: [&str; 4]
+crate::adjust: pub const MOST_POINTS: usize
+crate::adjust: pub fn curves(t: &Tool) -> Result<Curves, String>
+crate::adjust: pub fn mixer(t: &Tool) -> Result<Mixer, String>
+crate::adjust: pub type Curve = Vec<[f32; 2]>
 crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen
 crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub from: (f64, f64)
 crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub length: f64
 crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub to: (f64, f64)
 crate::auto: pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
 crate::auto: pub fn levelled(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8) -> Option<f64>
+crate::copies: pub fn alone(i: &mut Item)
+crate::copies: pub fn copy(of: &Item, id: [u8; 32]) -> Item
+crate::copies: pub fn original_of(i: &Item) -> Option<[u8; 32]>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -46,6 +67,7 @@ crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
+crate::exif: pub fn with_details(jpeg: &[u8], k: &Known) -> Vec<u8>
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
 crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry
 crate::frame: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Geometry :: pub crop: Option<Rect>
@@ -261,11 +283,11 @@ crate::looks: impl Given
 crate::looks: impl Given :: pub fn look(&self) -> Look
 crate::looks: impl Look
 crate::looks: impl Look :: pub fn at_strength(&self) -> Tools
+crate::looks: impl Look :: pub fn edit(&self) -> Recipe
 crate::looks: impl Look :: pub fn new(name: &str, tools: Tools) -> Self
 crate::looks: impl Look :: pub fn of(t: &Tool) -> Result<Self, String>
 crate::looks: impl Look :: pub fn tool(&self) -> Tool
 crate::looks: impl Look :: pub fn unknown(&self) -> Option<String>
-crate::looks: pub const COLOURS: [&str; 8]
 crate::looks: pub const CURVES: &str
 crate::looks: pub const LONGEST_NAME: usize
 crate::looks: pub const LOOK: &str

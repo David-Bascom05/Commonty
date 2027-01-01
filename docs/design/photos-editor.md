@@ -1,0 +1,48 @@
+# Photos: the editor, as built
+
+What [photos.md](photos.md) asks for under Editing, Adjust and Programs and
+services, as far as it is built: how, what was measured, and what is open.
+
+## The places for a tool
+
+- **An edit** (`core/photos/core/src/recipe.rs`) keeps each tool by its name with a
+  version of its own (`tools.rs`, `TOOLS`). What this version does not know is kept as
+  it came, not drawn, and said (`Recipe::newer`). A tool that `hides` something and
+  cannot be drawn keeps the photo from being shown.
+- **Drawing** (`core/photos/render/src/stages.rs`, `STAGES`): every stage works on the whole
+  photo as taken, in linear light, in one order for the preview and the export. What is
+  measured of the photo is measured on `See::small`. `drawn` (`edit.rs`) gives an edit's
+  pixels, for a file, the deep zoom and a collage alike.
+- **The page** (`app/web/screens/photos/tabs.js`, `TABS`): a tab is a file of its own.
+- **Programs** (`core/photos/render/src/ask.rs`, `ASKS`): a tool by its name. `Seen` is what a tool
+  may look at: the photo, a selection in it, a kept look, another photo, each only as far as
+  the program reaches.
+
+## `photos.edit`
+
+`photos.edit { id, was?, preview?, <tool>: {...} }`: `was` is the number of the edit it is made
+on (0: none), `preview` gives the picture and saves nothing. It has a permission of its own,
+"Edit photos", beside "Read" and "Read and add". Each thousand edits of a program is asked
+about. Tools draw on the library as it stood: however long one takes, nothing waits for it.
+
+## Adjust: what each tool holds
+
+| Tool | Kept as |
+|---|---|
+| `exposure` | `{ "v": 1, "amount": n }`, in stops, -5 to 5 |
+| `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation`, `clarity`, `dehaze` | the same, -100 to 100 |
+| `curves` | `{ "v": 1, "light": [[x, y], ...], "red": ..., "green": ..., "blue": ... }`: 2 to 16 points each from 0 to 1, left to right, 0.005 apart or more; one left out is straight |
+| `mixer` | `{ "v": 1, "red": [hue, saturation, lightness], ... }`, each -100 to 100; red, orange, yellow, green, aqua, blue, purple, magenta |
+
+`sharpen` and `noise` are not drawn yet and come under those names, 0 to 100.
+
+Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
+draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
+highlights, shadows and clarity by a place's surroundings; contrast, whites, blacks and the
+curves; the mixer, vibrance and saturation in OKLab.
+
+- **Surroundings** are measured on the whole photo at 512 pixels. Each place takes the mean of
+  the nine windows that hold it, the calm ones counting most, so beside an edge only its own
+  side counts (the idea of Yin, Gong and Qiu's side window filter, 2019).
+- **Dehaze** takes one amount for the whole photo. One for each place made light edges up to 27
+  levels high round what is near.

@@ -1,9 +1,10 @@
 //! Looks (photos.md, Filters: the spec): a set of Adjust's tools with a name
 //! and a strength, and nothing besides. An edit keeps the look whole, tools
 //! and all, so one that is renamed, changed or deleted later changes no photo.
-//! A look may have a look among its tools, as an edit that was saved as one
-//! had: it is drawn in the same order.
+//! No look is in another: an edit that has one and is saved as one becomes one
+//! set of tools.
 use crate::over::{GRAIN, VIGNETTE};
+use crate::recipe::Recipe;
 use crate::tools::{spec, Tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,13 +15,11 @@ pub type Tools = BTreeMap<String, Tool>;
 /// The strength's most, in hundredths: twice the look.
 pub const STRONGEST: f32 = 200.0;
 pub const LONGEST_NAME: usize = 60;
-// a look in a look in a look: an edit saved as a look, and edited again
-const DEEPEST: usize = 4;
 
 /// How a tool is made stronger or weaker.
 enum Part {
-    /// its `amount`, which goes this far
-    Amount(f32),
+    /// its `amount`, from the one to the other
+    Amount(f32, f32),
     /// points on lines that start out straight
     Curves,
     /// hue, saturation and lightness, up to 100 each, for each of eight colours
@@ -29,15 +28,14 @@ enum Part {
 /// Adjust's tools by the names an edit has them under: the one place that
 /// says what a look can hold, a preset can set and a match can use.
 const PARTS: [(&str, Part); 18] = [
-    ("exposure", Part::Amount(5.0)), ("contrast", Part::Amount(100.0)), ("highlights", Part::Amount(100.0)), ("shadows", Part::Amount(100.0)),
-    ("whites", Part::Amount(100.0)), ("blacks", Part::Amount(100.0)), ("temperature", Part::Amount(100.0)), ("tint", Part::Amount(100.0)),
-    ("vibrance", Part::Amount(100.0)), ("saturation", Part::Amount(100.0)), ("sharpen", Part::Amount(100.0)), ("noise", Part::Amount(100.0)),
-    ("clarity", Part::Amount(100.0)), ("dehaze", Part::Amount(100.0)), (CURVES, Part::Curves), (MIXER, Part::Mixer),
-    (VIGNETTE, Part::Amount(100.0)), (GRAIN, Part::Amount(100.0)),
+    ("exposure", Part::Amount(-5.0, 5.0)), ("contrast", Part::Amount(-100.0, 100.0)), ("highlights", Part::Amount(-100.0, 100.0)), ("shadows", Part::Amount(-100.0, 100.0)),
+    ("whites", Part::Amount(-100.0, 100.0)), ("blacks", Part::Amount(-100.0, 100.0)), ("temperature", Part::Amount(-100.0, 100.0)), ("tint", Part::Amount(-100.0, 100.0)),
+    ("vibrance", Part::Amount(-100.0, 100.0)), ("saturation", Part::Amount(-100.0, 100.0)), ("sharpen", Part::Amount(0.0, 100.0)), ("noise", Part::Amount(0.0, 100.0)),
+    ("clarity", Part::Amount(-100.0, 100.0)), ("dehaze", Part::Amount(-100.0, 100.0)), (CURVES, Part::Curves), (MIXER, Part::Mixer),
+    (VIGNETTE, Part::Amount(-100.0, 100.0)), (GRAIN, Part::Amount(0.0, 100.0)),
 ];
 pub const CURVES: &str = "curves";
 pub const MIXER: &str = "mixer";
-pub const COLOURS: [&str; 8] = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Look {
@@ -52,6 +50,8 @@ impl Look {
     /// The one in an edit's tool.
     pub fn of(t: &Tool) -> Result<Self, String> { serde_json::from_value(Value::Object(t.set.clone())).map_err(|_| "a look has a name, a strength and tools".into()) }
     pub fn tool(&self) -> Tool { Tool::new(1, json!(self)) }
+    /// An edit with this look and nothing else.
+    pub fn edit(&self) -> Recipe { let mut r = Recipe::default(); r.set(LOOK, Some(self.tool())); r }
 
     /// Its tools at its strength, as an edit of its own has them.
     pub fn at_strength(&self) -> Tools {
@@ -63,18 +63,16 @@ impl Look {
     /// kept, and not put on a photo: it would not look like itself.
     pub fn unknown(&self) -> Option<String> {
         self.tools.iter().find_map(|(n, t)| match spec(n) {
-            Some(s) if t.v <= s.version => if n == LOOK { Look::of(t).ok()?.unknown() } else { None },
+            Some(s) if t.v <= s.version => None,
             _ => Some(n.clone()),
         })
     }
 
-    fn check(&self, deep: usize) -> Result<(), String> {
+    fn check(&self) -> Result<(), String> {
         name(&self.name)?;
         if !(0.0..=STRONGEST).contains(&self.strength) { return Err("a look's strength is from 0 to 200".into()); }
-        if deep > DEEPEST { return Err("looks are in looks too deep".into()); }
         for (n, t) in &self.tools {
             if t.hides { return Err(format!("{n} is not part of a look")); }
-            if n == LOOK { Look::of(t)?.check(deep + 1)?; continue; }
             if !PARTS.iter().any(|(p, _)| p == n) { return Err(format!("{n} is not part of a look")); }
             // one of a later version is kept, and not drawn
             if let Some(s) = spec(n).filter(|s| t.v <= s.version) { (s.check)(t).map_err(|e| format!("{n} takes {e}"))?; }
@@ -83,7 +81,7 @@ impl Look {
     }
 }
 
-pub fn check(t: &Tool) -> Result<(), String> { Look::of(t)?.check(1) }
+pub fn check(t: &Tool) -> Result<(), String> { Look::of(t)?.check() }
 
 /// A look's name as it is kept.
 pub fn name(s: &str) -> Result<&str, String> {
@@ -91,16 +89,14 @@ pub fn name(s: &str) -> Result<&str, String> {
     if s.is_empty() || s.chars().count() > LONGEST_NAME || s.chars().any(char::is_control) { Err("a look's name is 1 to 60 letters".into()) } else { Ok(s) }
 }
 
-fn scaled(v: &Value, k: f32, most: f32) -> Value { v.as_f64().map_or(v.clone(), |v| json!((v as f32 * k).clamp(-most, most))) }
+fn scaled(v: &Value, k: f32, (least, most): (f32, f32)) -> Value { v.as_f64().map_or(v.clone(), |v| json!((v as f32 * k).clamp(least, most))) }
+fn part(name: &str) -> Option<&'static Part> { PARTS.iter().find(|(p, _)| *p == name).map(|(_, p)| p) }
 
 fn stronger(name: &str, t: &Tool, k: f32) -> Tool {
     let mut set = t.set.clone();
-    if name == LOOK {
-        if let Some(s) = set.get_mut("strength") { *s = json!((s.as_f64().unwrap_or(0.0) as f32 * k).clamp(0.0, STRONGEST)); }
-    }
-    match PARTS.iter().find(|(p, _)| *p == name).map(|(_, p)| p) {
-        Some(Part::Amount(most)) => { if let Some(a) = set.get_mut("amount") { *a = scaled(a, k, *most); } }
-        Some(Part::Mixer) => for c in set.values_mut().filter_map(Value::as_array_mut) { for v in c.iter_mut() { *v = scaled(v, k, 100.0); } },
+    match part(name) {
+        Some(Part::Amount(least, most)) => { if let Some(a) = set.get_mut("amount") { *a = scaled(a, k, (*least, *most)); } }
+        Some(Part::Mixer) => for c in set.values_mut().filter_map(Value::as_array_mut) { for v in c.iter_mut() { *v = scaled(v, k, (-100.0, 100.0)); } },
         // further from the straight line, and never back on itself
         Some(Part::Curves) => for line in set.values_mut().filter_map(Value::as_array_mut) {
             let mut low = 0f64;
@@ -116,9 +112,47 @@ fn stronger(name: &str, t: &Tool, k: f32) -> Tool {
 }
 
 /// What of an edit's tools a look takes: not where pixels go, not what hides,
-/// not what only this photo has.
+/// not what only this photo has. A look it has already is put into the rest.
 pub fn made_of(tools: &Tools) -> Tools {
-    tools.iter().filter(|(n, t)| !t.hides && (*n == LOOK || PARTS.iter().any(|(p, _)| p == n))).map(|(n, t)| (n.clone(), t.clone())).collect()
+    let mut own: Tools = tools.iter().filter(|(n, t)| !t.hides && part(n).is_some()).map(|(n, t)| (n.clone(), t.clone())).collect();
+    for (n, t) in tools.get(LOOK).and_then(|t| Look::of(t).ok()).map(|l| l.at_strength()).unwrap_or_default() {
+        let both = match own.get(&n) { Some(was) => after(&n, was, &t), None => t };
+        own.insert(n, both);
+    }
+    own
+}
+
+// one tool set twice, as one: amounts and the mixer's numbers together, a curve
+// through the other. As near as one pass comes to two
+fn after(name: &str, first: &Tool, then: &Tool) -> Tool {
+    let mut set = first.set.clone();
+    let sum = |a: &Value, b: &Value, (least, most): (f32, f32)| json!(((a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)) as f32).clamp(least, most));
+    match part(name) {
+        Some(Part::Amount(least, most)) => {
+            let amount = sum(&set["amount"], &then.set["amount"], (*least, *most));
+            set.extend(then.set.clone());
+            set.insert("amount".into(), amount);
+        }
+        Some(Part::Mixer) => for (c, b) in &then.set {
+            let to = match (set.get(c).and_then(Value::as_array), b.as_array()) { (Some(a), Some(b)) => a.iter().zip(b).map(|(a, b)| sum(a, b, (-100.0, 100.0))).collect(), _ => b.clone() };
+            set.insert(c.clone(), to);
+        },
+        Some(Part::Curves) => for (c, b) in &then.set {
+            let to = match (set.get(c).and_then(line), line(b)) { (Some(a), Some(b)) => json!((0..16).map(|i| { let x = f64::from(i) / 15.0; [x, along(&b, along(&a, x))] }).collect::<Vec<_>>()), _ => b.clone() };
+            set.insert(c.clone(), to);
+        },
+        None => {}
+    }
+    Tool::new(first.v.max(then.v), rounded(Value::Object(set)))
+}
+fn line(v: &Value) -> Option<Vec<(f64, f64)>> { serde_json::from_value(v.clone()).ok().filter(|l: &Vec<_>| !l.is_empty()) }
+/// A place on a line through points from left to right, level past its ends.
+pub(crate) fn along(l: &[(f64, f64)], x: f64) -> f64 {
+    let i = l.partition_point(|p| p.0 <= x);
+    if i == 0 { return l[0].1; }
+    let Some(b) = l.get(i) else { return l[i - 1].1 };
+    let a = l[i - 1];
+    a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
 }
 
 /// A look the app comes with.
@@ -150,7 +184,7 @@ pub const LOOKS: &[Given] = &[
     Given { group: "Black and white", name: "Sepia", set: &[A("saturation", -100.0), Curve("red", &[(0.0, 0.02), (0.5, 0.55), (1.0, 1.0)]), Curve("green", &[(0.0, 0.01), (0.5, 0.505), (1.0, 0.97)]), Curve("blue", &[(0.0, 0.0), (0.5, 0.43), (1.0, 0.88)])] },
     Given { group: "Food", name: "Fresh", set: &[A("exposure", 0.2), A("vibrance", 20.0), A("clarity", 8.0), Mix("green", [4.0, 10.0, 6.0]), Mix("red", [0.0, 8.0, 0.0])] },
     Given { group: "Food", name: "Cosy", set: &[A("temperature", 12.0), A("exposure", 0.15), A("vibrance", 14.0), A("shadows", 12.0), Mix("orange", [0.0, 6.0, 6.0])] },
-    Given { group: "Night", name: "Night", set: &[A("shadows", 18.0), A("highlights", -28.0), A("blacks", -10.0), A("noise", 20.0), A("vibrance", 12.0)] },
+    Given { group: "Night", name: "Night", set: &[A("shadows", 18.0), A("highlights", -28.0), A("blacks", -10.0), A("vibrance", 12.0)] },
     Given { group: "Night", name: "City", set: &[A("temperature", -10.0), A("contrast", 14.0), A("highlights", -18.0), A("dehaze", 8.0), Mix("blue", [-10.0, 10.0, 0.0]), Mix("orange", [-3.0, 6.0, 0.0])] },
     Given { group: "Portrait", name: "Soft", set: &[A("contrast", -12.0), A("clarity", -14.0), A("shadows", 16.0), A("highlights", -10.0), A("exposure", 0.1), Mix("orange", [0.0, -4.0, 6.0])] },
     Given { group: "Portrait", name: "Glow", set: &[A("exposure", 0.2), A("temperature", 6.0), A("clarity", -10.0), A("highlights", -14.0), A("vibrance", 8.0), Mix("orange", [2.0, 0.0, 8.0]), Mix("red", [3.0, -4.0, 4.0])] },
@@ -196,6 +230,7 @@ mod tests {
         for (i, g) in LOOKS.iter().enumerate() {
             let t = g.look().tool();
             check(&t).unwrap();
+            assert_eq!(g.look().unknown(), None, "{}", g.name);
             assert_eq!(Look::of(&t).unwrap(), g.look(), "{}", g.name);
             assert!(LOOKS[..i].iter().all(|o| !o.name.eq_ignore_ascii_case(g.name) && o.look().tools != g.look().tools), "{}", g.name);
             for (n, part) in &g.look().tools {
@@ -220,8 +255,8 @@ mod tests {
 
     #[test]
     fn only_colour_is_part_of_a_look() {
-        let all = tools(json!({ "exposure": { "v": 1, "amount": 1 }, "perspective": { "v": 1, "vertical": 3, "horizontal": 0, "skew": 0, "lens": 1.44 }, "remove": { "v": 1, "hides": true }, "look": { "v": 1, "name": "a", "strength": 50, "tools": {} } }));
-        assert_eq!(made_of(&all).keys().collect::<Vec<_>>(), ["exposure", "look"]);
+        let all = tools(json!({ "exposure": { "v": 1, "amount": 1 }, "perspective": { "v": 1, "vertical": 3, "horizontal": 0, "skew": 0, "lens": 1.44 }, "remove": { "v": 1, "hides": true } }));
+        assert_eq!(made_of(&all).keys().collect::<Vec<_>>(), ["exposure"]);
         for bad in [json!({ "perspective": { "v": 1 } }), json!({ "exposure": { "v": 1, "amount": 9 } }), json!({ "contrast": { "v": 1, "hides": true, "amount": 1 } })] {
             assert!(check(&Look::new("x", tools(bad.clone())).tool()).is_err(), "{bad}");
         }
@@ -234,15 +269,20 @@ mod tests {
         let at = |v: Value| Look::new("x", tools(v));
         assert_eq!(at(json!({ "exposure": { "v": 1, "amount": 1 }, "grain": { "v": 1, "amount": 3 } })).unknown(), None);
         assert_eq!(at(json!({ "grain": { "v": 2 } })).unknown().as_deref(), Some("grain"));
-        assert_eq!(at(json!({ "look": at(json!({ "later": { "v": 1 } })).tool() })).unknown().as_deref(), Some("later"));
+        assert_eq!(at(json!({ "later": { "v": 1 } })).unknown().as_deref(), Some("later"));
     }
 
     #[test]
-    fn looks_in_looks_end() {
-        let mut l = Look::new("x", Tools::new());
-        for deep in 1..=6 {
-            assert_eq!(check(&l.tool()).is_ok(), deep <= DEEPEST, "{deep}");
-            l = Look { strength: 50.0, ..Look::new("x", [(LOOK.to_string(), l.tool())].into()) };
-        }
+    fn an_edit_with_a_look_is_saved_as_one_set_of_tools() {
+        let look = Look { strength: 50.0, ..Look::new("x", tools(json!({ "exposure": { "v": 1, "amount": 1 }, "tint": { "v": 1, "amount": 10 }, "mixer": { "v": 1, "red": [90, 0, 0] }, "curves": { "v": 1, "red": [[0, 0.2], [1, 1]] } }))) };
+        let mut edit = tools(json!({ "exposure": { "v": 1, "amount": 4.8 }, "mixer": { "v": 1, "red": [80, 4, 0], "blue": [1, 2, 3] }, "curves": { "v": 1, "red": [[0, 0], [0.5, 0.4], [1, 1]] } }));
+        edit.insert(LOOK.into(), look.tool());
+        let m = made_of(&edit);
+        check(&Look::new("y", m.clone()).tool()).unwrap();
+        assert!(m["exposure"].amount() == 5.0 && m["tint"].amount() == 5.0 && json!(m["mixer"].set) == json!({ "red": [100, 4, 0], "blue": [1, 2, 3] }), "{m:?}");
+        let red = line(&m["curves"].set["red"]).unwrap();
+        // 0.1 at black, and there is no look in it
+        assert!((red[0].1 - 0.1).abs() < 1e-4 && (along(&red, 1.0) - 1.0).abs() < 1e-4 && !m.contains_key(LOOK));
+        assert!(check(&Look::new("z", edit).tool()).is_err(), "a look in a look");
     }
 }
