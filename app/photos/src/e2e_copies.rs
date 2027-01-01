@@ -28,7 +28,7 @@ fn a_member_gets_the_drawn_picture_and_nothing_of_the_original() {
     let (w, ann, ravi) = Family::new();
     let ns = parse(&w.album).unwrap();
     let id = adds(&ann, 10);
-    let covers = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.75, "h": 1.0 }, "markup": [{ "kind": "blur", "rect": { "x": 0.45, "y": 0.0, "w": 0.55, "h": 1.0 }, "size": 0.9 }] });
+    let covers = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.75, "h": 1.0 }, "markup": [{ "kind": "blur", "rect": { "x": 0.45, "y": 0.0, "w": 0.55, "h": 1.0 }, "size": 0.2 }] });
     ann.photos(&json!({ "do": "edit", "id": id, "recipe": covers })).unwrap();
 
     // saved to the library alone, no album hears of it
