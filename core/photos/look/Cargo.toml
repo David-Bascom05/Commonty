@@ -1,0 +1,16 @@
+[package]
+name = "commonty-photos-look"
+description = "Finding things in a photo with a model on this device, for Photos' selecting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-ai-engine = { path = "../../ai/engine" }
+commonty-photos-core = { path = "../core" }
+commonty-photos-select = { path = "../select" }
+
+[dev-dependencies]
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
