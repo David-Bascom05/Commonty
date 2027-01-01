@@ -2,6 +2,7 @@
 //! A device makes everything here; boxes only ever hold it sealed.
 pub mod alike;
 pub mod approval;
+pub mod clean;
 pub mod closed;
 pub mod copies;
 pub mod exif;

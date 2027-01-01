@@ -33,6 +33,7 @@ import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
 import { photoEdit } from "./editor.js";
 import { photoCompare, forgetChoices } from "./compare.js";
+import { photoClean, forgetClean } from "./clean.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -48,7 +49,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { forgetChoices(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { forgetChoices(); forgetClean(); letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); sharedViews.clear(); libraries.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -393,13 +394,14 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+export const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
   { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
   { key: "archive", label: "Archive", icon: "archive" },
+  { key: "clean", label: "Clean up", icon: "spark" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
@@ -474,6 +476,7 @@ export function side(at) {
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
+    if (v === "clean") return go("photoClean", {});
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
@@ -1315,4 +1318,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { approval, choosing, differences, placeOf, rows, spared, viewAt } from "./choices.js";
+import { approval, arranged, choosing, differences, freed, offered, placeOf, rows, said as carried, spared, viewAt } from "./choices.js";
 
 const state = (c) => [c.at, c.slots.join(""), c.focused, c.over];
 
@@ -108,9 +108,55 @@ test("an approval holds what was shown, and says where none is kept", () => {
   c.only("a"); c.say("go"); c.say("go"); c.say("go"); c.say("keep");
   const facts = new Map(["a", "b", "c", "d", "e"].map((id) => [id, { stamp: `${id}1` }]));
   assert.deepEqual(approval(c, groups, facts), [
-    { all: [["a", "a1"], ["b", "b1"]], go: ["b"] },
-    { all: [["c", "c1"], ["d", "d1"]], go: ["c", "d"], none: true },
+    { of: 0, all: [["a", "a1"], ["b", "b1"]], go: ["b"] },
+    { of: 1, all: [["c", "c1"], ["d", "d1"]], go: ["c", "d"], none: true },
   ], "the last was never whole on the page");
+});
+
+test("photos only looked through together are each approved for itself", () => {
+  const groups = [{ ids: ["a", "b", "c"], loose: true, go: ["a", "c"] }];
+  const facts = new Map(["a", "b", "c"].map((id) => [id, { stamp: `${id}1`, place: id === "a" }]));
+  const c = choosing(groups, 1);
+  assert.deepEqual(approval(c, groups, facts, [0], true), [{ of: 0, all: [["a", "a1"]], go: ["a"], none: true }, { of: 0, all: [["c", "c1"]], go: ["c"], none: true }]);
+  assert.deepEqual(offered(c, groups, facts, [0]), { places: 0, captions: 0, albums: 0 });
+});
+
+test("the one kept is offered what it lacks, and given it when that is wanted", () => {
+  const groups = [{ ids: ["a", "b", "c"], best: "b", go: ["a", "c"] }];
+  const facts = new Map([["a", { stamp: "1", place: true, albums: ["T", "U"] }], ["b", { stamp: "1", caption: "Tea", albums: ["U"] }], ["c", { stamp: "1", caption: "No", albums: ["T"] }]]);
+  const c = choosing(groups, 1);
+  assert.deepEqual(offered(c, groups, facts, [0]), { places: 1, captions: 0, albums: 1 });
+  assert.equal(approval(c, groups, facts, [0], true)[0].give, "b");
+  assert.equal(approval(c, groups, facts)[0].give, undefined);
+  c.turn("a"); c.turn("b");
+  assert.equal(approval(c, groups, facts, [0], true)[0].give, "a", "the best goes: the first kept");
+  c.turn("a");
+  assert.equal(approval(c, groups, facts, [0], true)[0].give, undefined, "none is kept");
+});
+
+test("an original several photos show comes free with the last of them", () => {
+  const facts = new Map([["a", { bytes: 10, over: ["x", 2] }], ["b", { bytes: 10, over: ["x", 2] }], ["c", { bytes: 3 }]]);
+  assert.deepEqual([freed(["a", "c"], facts), freed(["a", "b", "c", "b"], facts), freed(["z"], facts)], [3, 13, 0]);
+});
+
+test("those it is less sure of come after, out of an approval of all, and what was said stays", () => {
+  const sets = [{ ids: ["a", "b"], best: "a", go: ["b"], sure: false }, { ids: ["c", "d"], best: "c", go: ["d"], sure: true }];
+  const g = arranged(sets, false);
+  assert.deepEqual(g.map((x) => [x.ids[0], x.in]), [["c", true], ["a", false]]);
+  const c = choosing(g, 1);
+  c.turn("b", 1); g[1].in = true;
+  const again = arranged(sets, false, carried(g, c));
+  assert.deepEqual([again[1].in, again[1].go, again[0].go], [true, [], ["d"]]);
+  // a month of many is drawn in pieces, and marked whole in one step
+  const ids = Array.from({ length: 130 }, (_, i) => `p${i}`), loose = arranged([{ ids, go: ["p0", "p129"], sure: true }], true);
+  assert.deepEqual(loose.map((x) => [x.ids.length, x.first, x.go.length]), [[60, true, 1], [60, false, 0], [10, false, 1]]);
+  const l = choosing(loose, 1), all = () => loose.reduce((n, _, i) => n + l.going(i).length, 0);
+  l.turnAll([0, 1, 2], true);
+  assert.equal(all(), 130);
+  l.undo();
+  assert.equal(all(), 2);
+  l.turn("p0", 0);
+  assert.deepEqual(arranged([{ ids, go: ["p0", "p129"], sure: true }], true, carried(loose, l)).map((x) => x.go.length), [0, 0, 1]);
 });
 
 test("a photo gone meanwhile leaves its group", () => {

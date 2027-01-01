@@ -942,6 +942,7 @@ impl PhotosExt for Device {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
         if matches!(what, "series" | "stand") { return crate::photos_series::asked(self, &p, &opened(self)?.looks, what, action, |l, i| l.get(i, false).map(|x| entry(l, &commonty_photos_core::library::entry(x)))); }
+        if what.starts_with("clean") { return crate::photos_clean::asked(self, &p.read(), &opened(self)?.looks, what, action); }
         if what == "similar" { return Ok(crate::photos_similar::groups(&opened(self)?.looks, &p.read())); }
         if what == "refresh" {
             p.refresh(&b)?;

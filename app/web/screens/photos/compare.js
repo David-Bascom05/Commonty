@@ -12,7 +12,8 @@ import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { look, deep, fitted, called, onPixel, swiped, whole, within } from "../../shared/photo/look.js";
 import { ready, picture, fitAhead, deepUrl, editOf, noted, forgetMonths, squarePicture, ownThumbs, tileUrl } from "./photos.js";
-import { approval, choosing, differences, placeOf, spared, viewAt } from "./choices.js";
+import { approve as approved, giving, went } from "./approving.js";
+import { approval, choosing, differences, freed, placeOf, spared, viewAt } from "./choices.js";
 import { groupList } from "./grouplist.js";
 import { addAct } from "./acts.js";
 import { groupsOf } from "./leaves.js";
@@ -52,7 +53,7 @@ export const photoCompare = {
     left = asIs;
     const { groups, facts, sharp, offs } = asIs;
     const narrow = matchMedia("(max-width: 720px)");
-    asIs.choices ??= choosing(groups, groups.every((g) => g.ids.length > 2) && narrow.matches ? 1 : 2);
+    asIs.choices ??= choosing(groups, p.shows ? p.shows : groups.every((g) => g.ids.length > 2) && narrow.matches ? 1 : 2);
     const { choices } = asIs;
     const close = () => go(...(p.back ?? ["photos", {}]));
     this.back = () => { if (listed) { list(false); return true; } close(); return true; };
@@ -437,9 +438,12 @@ export const photoCompare = {
     const grow = (k) => sets[choices.focus]?.eye.by(k);
 
     // ---- what goes, and the approval of it
+    // groups of Clean up of which every photo has its mark are not offered again
+    const kept = (but = []) => groups.flatMap((g, n) => (g.clean && !but.includes(n) && g.ids.every((id) => choices.mark(id, n)) ? [g.ids.filter((id) => choices.mark(id, n) === "keep")] : []));
+    const through = (but) => went(kept(but));
     function finish() {
       const which = choices.decided();
-      if (!which.length) { if (choices.over) toast("All kept"); left = null; close(); return; }
+      if (!which.length) { if (choices.over) toast("All kept"); through().catch(fail); left = null; close(); return; }
       list(true);
     }
     function list(on) {
@@ -458,30 +462,33 @@ export const photoCompare = {
         groups, choices, facts, which: choices.decided(), changed: () => mine.draw(),
         open: (n) => { choices.go(n); list(false); },
       });
+      const gives = giving(), lacking = () => choices.decided().filter((n) => groups[n].clean);
       const mine = {
-        root: el("div", { className: "ph-cmp-list" }, el("div", { className: "ph-cmp-bar" }, act("Back", "back", () => list(false), { key: "Esc", className: "ph-cmp-back" }), head, el("span", { className: "grow" }), again, button), rows.root),
+        root: el("div", { className: "ph-cmp-list" }, el("div", { className: "ph-cmp-bar" }, act("Back", "back", () => list(false), { key: "Esc", className: "ph-cmp-back" }), head, el("span", { className: "grow" }), again, button), gives.root, rows.root),
         draw() {
           const which = choices.decided(), ids = which.flatMap((n) => choices.going(n));
           head.textContent = many(which.length, "group", "groups");
           again.disabled = !choices.marked;
-          button.label = ids.length ? `Move ${ids.length} to Trash · ${bytes(ids.reduce((n, id) => n + (facts.get(id)?.bytes ?? 0), 0))}` : "Nothing to Trash";
+          button.label = ids.length ? `Move ${ids.length} to Trash · ${bytes(freed(ids, facts))}` : "Nothing to Trash";
           button.disabled = !ids.length;
+          gives.draw(choices, groups, facts, lacking());
           rows.draw();
         },
       };
       async function approve() {
-        const which = choices.decided(), said = approval(choices, groups, facts, which);
+        const which = choices.decided(), said = approval(choices, groups, facts, which, gives.wanted);
         button.busy = true;
         try {
-          const r = await ask("compareApprove", { groups: said });
+          const r = await approved(said), all = r.stopped ? [] : kept(r.changed);
+          await went(all);
           forgetMonths();
-          if (r.went.length) toast(`${many(r.went.length, "photo", "photos")} in Trash`, "long", () => ask("compareUndo", { at: r.at, ids: r.went }).then(() => { forgetMonths(); toast("Back from Trash"); if (!gone) close(); }, fail));
+          if (r.went.length) toast(`${many(r.went.length, "photo", "photos")} in Trash`, "long", () => r.undo().then(() => went(all, false)).then(() => { forgetMonths(); toast("Back from Trash"); if (!gone) close(); }, fail));
           if (r.stopped) fail(r.stopped);
           if (!r.changed.length && !r.stopped) { left = null; if (!gone) close(); return; }
           // what is another by now was left as it is: shown again as it is now
           if (r.changed.length) toast(`${many(r.changed.length, "group", "groups")} changed meanwhile. Look again`, "long");
           left = null;
-          const again = r.stopped ? which : r.changed.map((n) => which[n]);
+          const again = r.stopped ? which : r.changed;
           if (!gone) go("photoCompare", { ...p, groups: again.map((n) => ({ ...groups[n], known: false, ids: groups[n].ids.filter((id) => !r.went.includes(id)) })) });
         } catch (e) { fail(e); } finally { button.busy = false; }
       }

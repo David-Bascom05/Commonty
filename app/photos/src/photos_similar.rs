@@ -36,7 +36,10 @@ pub struct Looks {
     // the library and the looks that what shows as one was worked out from;
     // held while it is, so that an older answer never comes after a newer
     closed: Mutex<Option<(u64, u64)>>,
+    // how alike two are, with the stamps of the looks it is of
+    alike: Mutex<Alike>,
 }
+type Alike = HashMap<Pair, (Stamp, Stamp, f32)>;
 #[derive(Default)]
 struct Known { looks: HashMap<Id, (Look, Stamp)>, closer: BTreeMap<Pair, Closer> }
 // of the pack its tile was in: another tile, another look
@@ -69,8 +72,19 @@ fn keep(l: &Locals, k: &Known) -> Result<(), String> {
     l.put(CLOSER, &k.closer.iter().flat_map(|((a, b), is)| a.iter().chain(b).copied().chain([*is as u8]).collect::<Vec<_>>()).collect::<Vec<_>>())
 }
 
-pub(crate) struct Seen<'a>(&'a HashMap<Id, (Look, Stamp)>);
-impl similar::Seen for Seen<'_> { fn look(&self, id: &Id) -> Option<&Look> { self.0.get(id).map(|l| &l.0) } }
+fn left(lib: &Photos, known: &Known) -> usize { lib.grid_packs().values().flat_map(|p| &p.1).filter(|id| !known.looks.contains_key(*id)).count() }
+
+pub(crate) struct Seen<'a> { looks: &'a HashMap<Id, (Look, Stamp)>, alike: &'a Mutex<Alike> }
+impl similar::Seen for Seen<'_> {
+    fn look(&self, id: &Id) -> Option<&Look> { self.looks.get(id).map(|l| &l.0) }
+    fn like(&self, a: &Id, b: &Id) -> f32 {
+        let (Some((x, s)), Some((y, t))) = (self.looks.get(a), self.looks.get(b)) else { return 0.0 };
+        if let Some((_, _, much)) = held(self.alike).get(&(*a, *b)).filter(|k| (k.0, k.1) == (*s, *t)) { return *much; }
+        let much = similar::close(x, y);
+        held(self.alike).insert((*a, *b), (*s, *t, much));
+        much
+    }
+}
 
 /// The groups there are by what is known now.
 pub struct Found {
@@ -89,6 +103,7 @@ impl Looks {
         let there = |id: &Id| lib.library().get(id).is_some_and(|i| !i.hidden && i.trashed.is_none());
         known.looks.retain(|id, _| there(id));
         known.closer.retain(|(a, b), _| there(a) && there(b));
+        held(&self.alike).retain(|(a, b), _| there(a) && there(b));
         if (known.looks.len(), known.closer.len()) != had { self.turn.fetch_add(1, Ordering::SeqCst); }
         if (known.looks.len(), known.closer.len()) == had { Ok(()) } else { keep(&lib.locals(), known) }
     }
@@ -148,7 +163,7 @@ impl Looks {
             let as_was = lib();
             let known = held(&self.of).as_ref().map(|k| (k.looks.clone(), k.closer.clone()));
             let Some((looks, closer)) = known else { return Ok(()) };
-            similar::pairs(as_was.library(), &Seen(&looks)).into_iter().filter(|p| !closer.contains_key(p)).collect::<Vec<_>>()
+            similar::pairs(as_was.library(), &Seen { looks: &looks, alike: &self.alike }).into_iter().filter(|p| !closer.contains_key(p)).collect::<Vec<_>>()
         };
         let mut last: Option<(Id, commonty_photos_core::alike::Grey)> = None;
         for (a, z) in pairs {
@@ -176,9 +191,19 @@ impl Looks {
     pub fn found(&self, lib: &Photos) -> Found {
         let mut known = held(&self.of);
         let known = known.get_or_insert_with(|| read(&lib.locals()));
-        let seen = Seen(&known.looks);
-        let left = lib.grid_packs().values().flat_map(|p| &p.1).filter(|id| !known.looks.contains_key(*id)).count();
+        let seen = Seen { looks: &known.looks, alike: &self.alike };
+        let left = left(lib, known);
         Found { series: similar::series(lib.library(), &seen), copies: similar::copies(lib.library(), &known.closer), left }
+    }
+
+    /// How many photos were not looked at yet.
+    pub(crate) fn found_left(&self, lib: &Photos) -> usize { left(lib, held(&self.of).get_or_insert_with(|| read(&lib.locals()))) }
+
+    /// `f` with what is known now: the looks, and which pairs are one picture.
+    pub(crate) fn known<T>(&self, lib: &Photos, f: impl FnOnce(&Seen, &BTreeMap<Pair, Closer>) -> T) -> T {
+        let mut known = held(&self.of);
+        let known = known.get_or_insert_with(|| read(&lib.locals()));
+        f(&Seen { looks: &known.looks, alike: &self.alike }, &known.closer)
     }
 
     /// `f` once for each library and looks there are, one at a time, while
@@ -189,7 +214,7 @@ impl Looks {
         let now = (p.turn(), self.turn.load(Ordering::SeqCst));
         if *last == Some(now) || !wanted() { return Ok(false); }
         let looks = held(&self.of).get_or_insert_with(|| read(&p.locals())).looks.clone();
-        let did = f(&p, &Seen(&looks))?;
+        let did = f(&p, &Seen { looks: &looks, alike: &self.alike })?;
         *last = Some(now);
         Ok(did)
     }
@@ -201,6 +226,7 @@ impl Looks {
         lib.close(Default::default())?;
         let l = &lib.locals();
         *held(&self.of) = None;
+        held(&self.alike).clear();
         for name in [LOOKS, CLOSER] { if l.get(name)?.is_some_and(|b| !b.is_empty()) { l.put(name, &[])?; } }
         Ok(())
     }
@@ -328,6 +354,21 @@ pub(crate) mod tests {
         let kept = read(&open(w.dir.path()).locals());
         assert!(!kept.looks.contains_key(&w.ids[0]) && !kept.closer.keys().any(|p| p.0 == w.ids[0] || p.1 == w.ids[0]));
         assert_eq!(kept.looks.len(), 4);
+        assert!(!held(&l.alike).is_empty() && !held(&l.alike).keys().any(|p| p.0 == w.ids[0] || p.1 == w.ids[0]));
+    }
+
+    #[test]
+    fn how_alike_two_are_is_worked_out_once_for_the_looks_they_have() {
+        let w = world();
+        let l = Looks::default();
+        w.make(&l);
+        let first = l.found(&w.p.read()).series;
+        // what is kept is what is answered
+        for v in held(&l.alike).values_mut() { v.2 = 0.0; }
+        assert!(l.found(&w.p.read()).series.is_empty());
+        // another look of one of them, and it is worked out again
+        for k in held(&l.of).as_mut().unwrap().looks.values_mut() { k.1 ^= 1; }
+        assert_eq!(l.found(&w.p.read()).series, first);
     }
 
     #[test]

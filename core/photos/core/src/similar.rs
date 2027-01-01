@@ -125,6 +125,9 @@ pub struct Faces { pub open: f32, pub turned: f32, pub cut: bool }
 /// nothing here finds them.
 pub trait Seen {
     fn look(&self, id: &Id) -> Option<&Look>;
+    /// How alike two are (`close`), 0 where one was not looked at. It is most
+    /// of the work of finding series: whoever keeps the looks may keep this.
+    fn like(&self, a: &Id, b: &Id) -> f32 { match (self.look(a), self.look(b)) { (Some(a), Some(b)) => close(a, b), _ => 0.0 } }
     fn faces(&self, _id: &Id) -> Option<Faces> { None }
 }
 impl Seen for HashMap<Id, Look> { fn look(&self, id: &Id) -> Option<&Look> { self.get(id) } }
@@ -166,8 +169,7 @@ pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series> {
         // to the one it is most like, by its last shots: a scene changes as it goes
         let like = |o: &Open| {
             if o.of[0].camera != i.camera || o.of[0].archived() != i.archived() { return 0.0; }
-            let Some(mine) = seen.look(&i.id) else { return 0.0 };
-            o.of.iter().rev().take(3).filter_map(|x| seen.look(&x.id)).map(|l| close(mine, l)).fold(0.0, f32::max)
+            o.of.iter().rev().take(3).map(|x| seen.like(&i.id, &x.id)).fold(0.0, f32::max)
         };
         let best = open.iter_mut().map(|o| (like(o), o)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|(much, _)| *much >= MAYBE);
         match best {
@@ -307,9 +309,10 @@ fn better(a: &Item, b: &Item) -> std::cmp::Ordering {
 }
 
 /// The copies there are: over one stored original, or a pair that was looked
-/// at and is the same (`pairs`, `same`).
+/// at and is the same (`pairs`, `same`). An edited copy is none of its
+/// original: the two are a kind of their own (clean.rs).
 pub fn copies(lib: &Library, looked: &BTreeMap<Pair, Closer>) -> Vec<Copies> {
-    let all: BTreeMap<Id, &Item> = plain(lib).map(|i| (i.id, i)).collect();
+    let all: BTreeMap<Id, &Item> = plain(lib).filter(|i| copy(lib, i).is_none()).map(|i| (i.id, i)).collect();
     let mut by: HashMap<&str, Vec<Id>> = HashMap::new();
     for i in all.values() { by.entry(&i.content).or_default().push(i.id); }
     let mut to: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();

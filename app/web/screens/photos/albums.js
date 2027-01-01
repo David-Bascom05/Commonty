@@ -339,6 +339,7 @@ export const photoAlbum = {
       const stills = entries.filter((e) => e.media !== 1).map((e) => e.id);
       const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
         phone() ? null : { value: "download", label: "Download" },
+        entries.some((e) => e.flags & 8) ? { value: "edited", label: "Edited copies" } : null, // (index.rs, EDITED)
         { value: "delete", label: "Delete album" }].filter(Boolean);
       const share = act("Share", "invite", () => shareAlbum(orgs));
       share.hidden = true;
@@ -353,6 +354,7 @@ export const photoAlbum = {
         share,
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
+          else if (v === "edited") go("photoClean", { kind: "edited", album: id });
           else if (v === "download") saving.save(entries.map((e) => e.id));
           else remove();
         } }));
