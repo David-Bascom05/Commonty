@@ -664,9 +664,8 @@ function developer() {
   devRedraw = draw;
   draw();
   return el("c-sections", { className: "tab developer" },
-    section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
-    services,
-    left, programs);
+    section("This computer", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    left, services, programs);
 }
 
 // redrawn when the agent says something changed

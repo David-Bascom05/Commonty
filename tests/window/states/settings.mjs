@@ -69,6 +69,7 @@ await look({
     tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]] }),
     ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["Everyone in", true], ["When someone leaves", false], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
     ["person", "settings", { tab: "orgs", org: "o", person: "2" }, "", { full: [["a-baker-with-a-long-username", true], ["Role", true]], refused: [["the disk does not answer", true]] }],
+    tab("developer", { full: [["This computer", true], ["kitty", true], ["Stop", true], ["Claim ticket", false]], empty: [["No program has used Commonty yet", true]], refused: [["the disk does not answer", true]] }),
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
   also: async (p, mode, width) => {
