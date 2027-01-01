@@ -65,3 +65,33 @@ white anything but near white, black anything but near black, or a colour far
 outside what eyes see, is not used. Tests: `a_profile_that_lies_is_not_used`,
 `a_picture_too_large_is_refused_before_it_is_read`, and files and profiles damaged
 at random (`tests/fuzz.rs`).
+
+## RAW
+
+`core/photos/types/src/raw.rs`; not joined to the editor yet. `open`
+develops a raw file into the same light: the camera's white balance, its colours by
+the matrices in the file or rawler's list of cameras, the lens corrections a DNG
+asks for. Where a colour was too bright for the sensor it is taken from those that
+were not, so a white sky is not pink. The photo is made as bright as the camera's own
+picture of it, but pushes no more than one pixel in a hundred past white. No curve,
+sharpening or noise reduction: those are the editor's. `open_or_inside` gives the
+camera's picture where the raw data can't be developed, and says why: a camera or a
+way of packing that isn't known, or colours nobody has measured.
+
+Tests: `a_camera_not_known_shows_the_picture_inside`,
+`a_raw_file_past_the_limit_is_not_developed`,
+`a_maker_whose_reader_trusts_the_size_is_refused_as_well`, and raw files damaged at
+random. rawler sets memory aside for the size a file names, and memory that is not
+there ends the whole app, so every size in the file is asked before rawler sees it.
+
+rawler and not LibRaw: both read the cameras tried here; rawler is Rust, so that a
+hostile file is an error, where LibRaw's 0.22.1 of April 2026 mended seven overflows
+a photo could reach. Not read: Nikon's High Efficiency files.
+
+Measured with a photo from each of 12 cameras, on 4 busy cores: 1 to 4 s and 0.3 to
+1 GB for 12 to 36 million pixels; 8 s with the lens corrections of a DJI DNG, 13 s
+for a DNG of 45 million pixels packed as JPEG XL, 21 s for a Fujifilm X-T3, whose
+sensor takes the longest to work out.
+
+Open: a developed photo has less contrast than the camera's picture, as it has no
+curve; a limit on time and memory by the system, as it runs in the app itself.
