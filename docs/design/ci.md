@@ -1336,6 +1336,7 @@ app  linux             every crate's tests and clippy but storage's
 os   checks            the flake's checks but the VM tests, the workflows' own
                        tests, every box's evaluation
      engine            every job here planned by the pinned CI engine
+     friends           two members and the users Worker over a made-up month
      ci-windows        core/ci's Windows crates, checked
 storage tests          storage, transport and network, in both builds
 proofs current, models, code

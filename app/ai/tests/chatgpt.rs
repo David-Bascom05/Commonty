@@ -228,7 +228,7 @@ fn nothing_is_asked_before_the_press_and_the_answer_comes_after_it() {
     assert_eq!(state(&d), json!({ "signedIn": false, "confirm": false, "email": null, "waiting": false, "said": null, "unknown": null, "unconfirmed": false, "removed": false }));
     let refused = handle(&d, &json!({ "do": "send", "text": "x", "pin": { "provider": "chatgpt", "model": "gpt-x" } })).unwrap_err();
     assert_eq!(refused, "Sign in with ChatGPT first");
-    assert!(there().asked.is_empty());
+    assert!(there().asked.is_empty(), "{:?}", there().asked);
     signed_in(&d);
     assert_eq!(ok(&d, json!({ "do": "models", "key": "chatgpt" })), json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } }));
     let r = asked(&d);
@@ -597,6 +597,8 @@ fn monty_asks_whom_the_person_chose_and_nobody_in_its_place() {
     assert_eq!(ask().unwrap_err(), "Your ChatGPT plan is used up for now");
     ok(&d, json!({ "do": "chatgptSignOut" }));
     assert_eq!(ask().unwrap_err(), "Sign in with ChatGPT first");
+    // its token ends behind this: not in the next test
+    until("ended at OpenAI", || paths("/revoke") == 1);
     assert!(by(&d).away());
     // AI off: nobody away is asked, whatever is chosen
     ok(&d, json!({ "do": "set", "on": false }));
