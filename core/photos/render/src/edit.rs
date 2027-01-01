@@ -62,6 +62,22 @@ pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, k
     if recipe.uncovers() { return Err(NEWER.into()); }
     let mut img = source(original)?;
     if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
+    let mut img = framed(img, recipe);
+    adjust(&mut img, recipe);
+    let w = img.width() as f32;
+    crate::put::cover(&mut img, recipe);
+    // the photo is blurred, never the marks on it: under them all
+    for m in &recipe.markup {
+        if let Mark::Blur { rect, size } = m.plain() { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+    }
+    for m in &recipe.markup {
+        match m { Mark::Put(p) => crate::put::draw(&mut img, p, kept)?, m => draw(&mut img, m, w)? }
+    }
+    Ok(img)
+}
+
+/// Flipped, turned, straightened and cropped as the edit says.
+pub(crate) fn framed(mut img: RgbImage, recipe: &Recipe) -> RgbImage {
     if recipe.flip {
         imageops::flip_horizontal_in_place(&mut img);
     }
@@ -76,17 +92,7 @@ pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, k
         let (x, y, w, h) = Recipe { turns: 0, ..recipe.clone() }.frame(img.width(), img.height());
         img = imageops::crop_imm(&img, x, y, w, h).to_image();
     }
-    adjust(&mut img, recipe);
-    let w = img.width() as f32;
-    crate::put::cover(&mut img, recipe);
-    // the photo is blurred, never the marks on it: under them all
-    for m in &recipe.markup {
-        if let Mark::Blur { rect, size } = m.plain() { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
-    }
-    for m in &recipe.markup {
-        match m { Mark::Put(p) => crate::put::draw(&mut img, p, kept)?, m => draw(&mut img, m, w)? }
-    }
-    Ok(img)
+    img
 }
 
 // turned by `deg` clockwise about the middle and drawn larger just enough

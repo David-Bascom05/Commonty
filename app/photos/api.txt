@@ -23,6 +23,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_select
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -187,7 +188,7 @@ crate::photos_collage: pub fn hide(d: &Device)
 crate::photos_collage: pub fn list(d: &Device, open: bool) -> Result<Vec<Value>, String>
 crate::photos_collage: pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String>
 crate::photos_collage: pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), String>
-crate::photos_collage: pub fn own(b: &dyn Blobs) -> Value
+crate::photos_collage: pub fn own(d: &Device, open: bool) -> Value
 crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool) -> Result<[u8; 32], String>
 crate::photos_collage: pub fn sizes() -> Value
 crate::photos_collage: pub fn templates() -> Value
@@ -196,6 +197,10 @@ crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, ki
 crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
 crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
 crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
+crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
+crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
+crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>
+crate::photos_cutout: pub fn window(d: &Device, a: &Value, open: bool) -> Result<Value, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -337,6 +342,22 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Program(String)
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Window
+crate::photos_select: impl OfSitting for Selections
+crate::photos_select: pub fn begin(device: &Device, id: &Key, hidden: bool) -> Result<(), String>
+crate::photos_select: pub fn leave(device: &Device, photo: Option<&Key>)
+crate::photos_select: pub fn model_get(device: &Device) -> Result<(), String>
+crate::photos_select: pub fn model_state(device: &Device) -> Value
+crate::photos_select: pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask), String>
+crate::photos_select: pub fn selected(device: &Device, by: &By, photo: &Key, id: &str) -> Result<Mask, String>
+crate::photos_select::model: pub fn get(_: &Device) -> Result<(), String>
+crate::photos_select::model: pub fn get(d: &Device) -> Result<(), String>
+crate::photos_select::model: pub fn open(_: &Device) -> Option<Arc<dyn Finder>>
+crate::photos_select::model: pub fn open(d: &Device) -> Option<Arc<dyn Finder>>
+crate::photos_select::model: pub fn state(_: &Device) -> Value
+crate::photos_select::model: pub fn state(d: &Device) -> Value
 crate::photos_undo: impl OfSitting for Lately
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>

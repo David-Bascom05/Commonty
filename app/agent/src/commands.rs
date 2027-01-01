@@ -386,6 +386,11 @@ pub const COMMANDS: &[Command] = &[
         ],
         does: Does::Changes, prints: "The collage's id.",
     },
+    Command {
+        group: "photos", verb: "cutout", usage: "<id> <selection> [--outline <colour>]", note: "", about: "Keeps what `select` selected in a photo as one of your stickers, with nothing round it. It looks as the photo does with its edit.",
+        opts: &[opt("outline", "<colour>", "Draws a line round it, as #RRGGBB.")],
+        does: Does::Changes, prints: "The sticker's name, for `edit --sticker` and for collages.",
+    },
     Command { group: "photos", verb: "stickers", usage: "", note: "", about: "Lists the stickers for collages, yours too.", opts: &[], does: Does::Reads, prints: "One sticker a line: the name it has in a collage." },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },

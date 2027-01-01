@@ -12,6 +12,7 @@ pub(crate) fn before(b: &dyn Blobs, Leaving { leaving, shown }: &Leaving) -> Res
     // the entries of those a collage has, as their pictures were kept of them
     let mut of: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     if leaving.is_empty() { return Ok(Checked(BTreeMap::new())); }
+    crate::stickers::leaving(b, &leaving.iter().filter(|i| i.hidden).map(|i| hex::encode(i.id)).collect::<Vec<_>>())?;
     for (id, _) in all(b)? {
         let c = match read(b, &id) {
             Ok(c) => c,

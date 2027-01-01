@@ -354,20 +354,26 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             let width = a["width"].as_u64().filter(|n| (8..=1024).contains(n)).ok_or("no such size")? as u32;
             picture(&collage::draw(&c, page, width, false, &from)?)
         }
-        "stickers" => Ok(own(&b)),
+        "stickers" => Ok(own(d, open)),
+        "stickerCut" => crate::photos_cutout::window(d, a, open),
         "stickerKeep" => {
             let png = B64.decode(a["picture"].as_str().unwrap_or_default()).map_err(|_| "no picture")?;
             Ok(json!(stickers::keep(&b, &png)?))
         }
-        "stickerForget" => { stickers::forget(&b, a["id"].as_str().ok_or("say which")?)?; Ok(own(&b)) }
-        "stickerStyle" => { stickers::keep_style(&b, a["name"].as_str().unwrap_or_default(), &given::<Words>(&a["words"], "a style")?)?; Ok(own(&b)) }
+        "stickerForget" => { stickers::forget(&b, a["id"].as_str().ok_or("say which")?)?; Ok(own(d, open)) }
+        "stickerStyle" => { stickers::keep_style(&b, a["name"].as_str().unwrap_or_default(), &given::<Words>(&a["words"], "a style")?)?; Ok(own(d, open)) }
         _ => Err("no such thing to do".into()),
     }
 }
 
 /// The stickers that come with the app, and the person's own, with their text styles.
-pub fn own(b: &dyn Blobs) -> Value {
-    let k = stickers::read(b);
+/// One cut out of a photo that is Hidden is there only while Hidden is open.
+pub fn own(d: &Device, open: bool) -> Value {
+    let mut k = stickers::read(&Store(d));
+    match library_of(d) {
+        Ok(p) => { let lib = p.read(); k.stickers.retain(|s| open || !crate::photos_cutout::hidden(&lib, s)); }
+        Err(_) => k.stickers.clear(),
+    }
     json!({ "sets": sets().iter().map(|s| json!({ "name": s.name, "set": s.set })).collect::<Vec<_>>(), "own": k.stickers, "styles": k.styles })
 }
 

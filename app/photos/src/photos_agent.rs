@@ -189,7 +189,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
-    fn sticker(&self, of: &str) -> Result<(), String> { commonty_photos_store::stickers::picture(&self.b, of).map(|_| ()).ok_or_else(|| "no such sticker".into()) }
+    fn sticker(&self, of: &str) -> Result<(), String> { crate::photos_cutout::reached(self.b.0, self.lib, self.grant, of) }
     fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.b.0, &self.by, &self.id, id) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
@@ -375,6 +375,10 @@ impl PhotosAgentExt for Device {
             Request::PhotosCollage(ask) => {
                 write_ok(grant)?;
                 Ok(Reply::Json(crate::photos_collage_agent::make(self, grant, &ask)?))
+            }
+            Request::PhotosCutout(ask) => {
+                write_ok(grant)?;
+                Ok(Reply::Json(crate::photos_cutout::program(self, program, grant, &ask)?))
             }
             Request::PhotosStickers => Ok(Reply::Json(crate::photos_collage_agent::stickers(self, grant))),
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {

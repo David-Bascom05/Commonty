@@ -98,6 +98,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("mail", "send") => json!({ "do": "mail.send", "to": "bo", "subject": "s", "body": "b" }),
         ("photos", "list" | "albums") => json!({ "do": format!("photos.{verb}") }),
         ("photos", "collages" | "stickers") => json!({ "do": format!("photos.{verb}") }),
+        ("photos", "cutout") => json!({ "do": "photos.cutout", "id": photo, "selection": "0".repeat(32) }),
         ("photos", "collage") => json!({ "do": "photos.collage", "ids": [photo], "size": "a4" }),
         ("photos", "fonts") => json!({ "do": "fonts.list" }),
         ("photos", "get") => json!({ "do": "photos.get", "id": photo, "what": "original" }),

@@ -1103,6 +1103,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-look" = rec {
+      packageId = "commonty-photos-look";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-look";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-monty" = rec {
       packageId = "commonty-photos-monty";
       build = internal.buildRustCrateWithFeatures {
@@ -1117,6 +1127,16 @@ rec {
       packageId = "commonty-photos-pieces";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-photos-pieces";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-photos-remove" = rec {
+      packageId = "commonty-photos-remove";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-remove";
       };
 
       # Debug support which might change between releases.
@@ -8909,6 +8929,11 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8941,12 +8966,21 @@ rec {
             packageId = "commonty-photos-import";
           }
           {
+            name = "commonty-photos-look";
+            packageId = "commonty-photos-look";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
+          }
+          {
             name = "commonty-photos-pieces";
             packageId = "commonty-photos-pieces";
           }
           {
             name = "commonty-photos-render";
             packageId = "commonty-photos-render";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
           }
           {
             name = "commonty-photos-store";
@@ -12506,6 +12540,40 @@ rec {
         ];
 
       };
+      "commonty-photos-look" = rec {
+        crateName = "commonty-photos-look";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/look; };
+        libName = "commonty_photos_look";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+
+      };
       "commonty-photos-monty" = rec {
         crateName = "commonty-photos-monty";
         version = "0.1.0";
@@ -12563,6 +12631,43 @@ rec {
         ];
 
       };
+      "commonty-photos-remove" = rec {
+        crateName = "commonty-photos-remove";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/remove; };
+        libName = "commonty_photos_remove";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-photos-render" = rec {
         crateName = "commonty-photos-render";
         version = "0.1.0";
@@ -12587,6 +12692,10 @@ rec {
             packageId = "commonty-photos-pieces";
           }
           {
+            name = "commonty-photos-remove";
+            packageId = "commonty-photos-remove";
+          }
+          {
             name = "commonty-photos-select";
             packageId = "commonty-photos-select";
           }
@@ -12607,6 +12716,11 @@ rec {
           {
             name = "rustybuzz";
             packageId = "rustybuzz";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
           {
             name = "serde_json";

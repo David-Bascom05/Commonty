@@ -23,6 +23,7 @@ adopt("ph-pieces", `
 .pc-style { width: 272px; } .pc-style .pc-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font: 600 var(--t-sm) var(--sans); }
 .pc-style .pc-line > span:first-child { flex: 1; }
 @media (max-width: 720px) { .pc-style { max-height: 42vh; overflow-y: auto; } .pc-style > *, .pc-style c-tabs { flex: none; } } /* the words are seen while they change */
+.pc-cut { display: flex; flex-direction: column; gap: 12px; width: 220px; } .pc-cut-look { display: grid; place-items: center; height: 180px; } .pc-cut-look img { max-width: 100%; max-height: 180px; } .pc-cut > c-button { align-self: end; } .pc-cut .pc-line { display: flex; align-items: center; justify-content: space-between; font: 600 var(--t-sm) var(--sans); }
 .pc-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 300px; }
 .pc-styles button, .pc-stickers button { position: relative; display: grid; place-items: center; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); cursor: pointer; overflow: hidden; }
 .pc-styles button { height: 64px; } .pc-styles img { max-width: 100%; max-height: 52px; }
@@ -186,7 +187,12 @@ export function stickerStrip({ put, wrong }) {
       pieceDrawn({ id: "x", kind: "sticker", at: { x: 0, y: 0, w: 1 / Math.max(1, what.tall) }, ...what }, Math.round(46 * devicePixelRatio)).then((d) => b.append(el("img", { src: d.src, alt: "" })), () => b.remove()); // one whose picture is not on this device is not offered
       return b;
     };
-    const all = [...k.own].reverse().slice(0, 40).map((s) => one("Yours", { of: s.id, tall: s.tall }));
+    const all = k.own.slice(0, 40).map((s) => {
+      const b = one("Yours", { of: s.id, tall: s.tall });
+      // what has it already keeps it
+      import("../../kit/menu.js").then((m) => m.contextMenu(b, () => [{ label: "Remove from stickers", icon: "trash", onclick: () => ask({ do: "stickerForget", id: s.id }).then((to) => { mine = to; draw(); }, wrong) }]), wrong);
+      return b;
+    });
     if (all.length) all.unshift(el("h3", { text: "Yours" }));
     let set = "";
     for (const s of k.sets) {

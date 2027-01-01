@@ -20,6 +20,7 @@ commonty photos edit <id> --exposure 0.5
 commonty photos edit <id> --cover 0.1,0.2,0.3,0.05
 commonty photos select <id> --point 0.4,0.6 --preview selected.jpg
 commonty photos edit <id> --remove <selection>
+commonty photos cutout <id> <selection> --outline "#FFFFFF"
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -35,6 +36,7 @@ commonty photos hide <id>
 - `favourite --off` takes photos out of Favourites.
 - `edit` changes only what you name, and never the original. `--cover` hides a part: how far from the left and the top it starts, how wide and how high it is, each from 0 to 1. `--text` and `--sticker` put something on, `--at` says where. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first.
+- `cutout` keeps what you selected as a sticker, and prints its name.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` undoes the last thing taken out.
 
 `list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

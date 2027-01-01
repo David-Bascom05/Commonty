@@ -333,6 +333,8 @@ crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deseriali
 crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub stickers: Vec<Own>
 crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub styles: Vec<Style>
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub from: Option<String>
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub hidden: bool
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub id: String
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub tall: f32
 crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style
@@ -344,6 +346,7 @@ crate::stickers: impl commonty_photos_pieces::Shelf for On<'_>
 crate::stickers: pub const MOST: usize
 crate::stickers: pub fn forget(b: &dyn Blobs, id: &str) -> Result<Kept, String>
 crate::stickers: pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String>
+crate::stickers: pub fn keep_of(b: &dyn Blobs, picture: &[u8], from: Option<String>) -> Result<Own, String>
 crate::stickers: pub fn keep_style(b: &dyn Blobs, name: &str, words: &Words) -> Result<Kept, String>
 crate::stickers: pub fn picture(b: &dyn Blobs, of: &str) -> Option<Vec<u8>>
 crate::stickers: pub fn read(b: &dyn Blobs) -> Kept

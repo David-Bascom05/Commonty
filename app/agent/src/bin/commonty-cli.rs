@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{PhotosCollage, PhotosEdit, PhotosSelect, Request, Service};
+use commonty_agent::proto::{PhotosCollage, PhotosCutout, PhotosEdit, PhotosSelect, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -1012,6 +1012,13 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = c.call(&req)?;
             take_to(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))
+        }
+        "cutout" => {
+            let [id, selection] = &plain[..] else { return Err("which photo, and which selection?".into()) };
+            let req = Request::PhotosCutout(PhotosCutout { id: id.clone(), selection: selection.clone(), outline: named.get("outline").cloned() });
+            req.check()?;
+            say!("{}", safe(Client::connect(Service::Photos)?.call(&req)?["id"].as_str().unwrap_or("")));
+            Ok(())
         }
         "stickers" => {
             let v = Client::connect(Service::Photos)?.call(&Request::PhotosStickers)?;

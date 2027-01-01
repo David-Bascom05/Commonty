@@ -23,9 +23,11 @@ crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
+crate: pub use cutout::
 crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use image::RgbImage
+crate: pub use remove::
 crate: pub use stages::Photo
 crate: pub use text::
 crate::ask: pub const ASKS: &[Ask]
@@ -39,6 +41,10 @@ crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, Str
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::ask: pub trait Seen :: fn sticker(&self, _of: &str) -> Result<(), String>
+crate::cutout: pub const MOST_SIDE: u32
+crate::cutout: pub const NOTHING: &str
+crate::cutout: pub fn cut(img: &RgbImage, cover: &GrayImage, line: Option<([u8; 4], f32)>) -> RgbaImage
+crate::cutout: pub fn cutout(picture: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, mask: &Mask, outline: Option<&str>, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn edited_with(original: &[u8], recipe: &Recipe, kept: &dyn commonty_photos_pieces::Kept) -> Result<Deep, String>
@@ -70,6 +76,10 @@ crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::put: pub fn piece(p: &Put) -> Result<Piece, String>
+crate::remove: pub const WORKED_ON: u32
+crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask) -> Result<Vec<u8>, String>
+crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>

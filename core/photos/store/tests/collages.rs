@@ -189,6 +189,21 @@ fn the_picture_kept_has_what_was_put_on_the_photo() {
 }
 
 #[test]
+fn what_was_cut_out_of_a_hidden_photo_stays_hidden_once_that_is_gone() {
+    use commonty_photos_store::stickers;
+    let w = world(2);
+    let png = |shade| { let mut out = std::io::Cursor::new(Vec::new()); image::RgbaImage::from_pixel(8, 8, image::Rgba([shade, 0, 0, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap(); out.into_inner() };
+    let of = |i: usize| stickers::keep_of(&w.b, &png(i as u8), Some(hex::encode(w.photos[i]))).unwrap().id;
+    let (secret, other) = (of(0), of(1));
+    w.hide(&w.photos[0]);
+    for p in &w.photos { w.trash(p); }
+    w.p.purge(&w.b, T + 90, true, true).unwrap();
+    assert!(w.p.read().library().get(&w.photos[0]).is_none());
+    let hidden = |id: &str| stickers::read(&w.b).stickers.iter().find(|s| s.id == id).unwrap().hidden;
+    assert!(hidden(&secret) && !hidden(&other));
+}
+
+#[test]
 fn a_hidden_photo_leaves_no_picture_in_a_collage_that_is_shown() {
     let w = world(2);
     let c = collage(&w.photos);

@@ -2,7 +2,7 @@
 //! `photos.collage`, `photos.stickers`): made of the photos a program
 //! reaches, and every part of one set after. One with a photo it does not
 //! reach is not there for it, as a Hidden one is for nobody.
-use crate::photos::{library_of, Store};
+use crate::photos::library_of;
 use crate::photos_collage::{self as one, From};
 use commonty_agent::proto::{Grant, PhotosCollage};
 use commonty_app_device::device::{now, Device};
@@ -92,15 +92,18 @@ fn given(d: &Device, grant: &Grant, was: &Collage, to: &Collage) -> Result<(), S
         let reached = kept.is_none() && fingerprint::parse(photo).is_some_and(|k| crate::photos_agent::reached(&lib, grant, &k).is_some());
         if !reached { return Err("no such photo".into()); }
     }
-    // a sticker may be cut out of any photo
-    if grant.albums.is_some() && own(to).difference(&own(was)).next().is_some() { return Err("no such sticker".into()); }
+    for of in own(to).difference(&own(was)) { crate::photos_cutout::reached(d, &lib, grant, of)?; }
     Ok(())
 }
 
-/// The stickers there are; the person's own, which are cut out of any photo,
-/// only for a program that reaches every photo.
+/// The stickers there are; of the person's own, those this program reaches.
 pub fn stickers(d: &Device, grant: &Grant) -> Value {
-    let mut all = one::own(&Store(d));
-    if grant.albums.is_some() { all["own"] = json!([]); }
+    let mut all = one::own(d, false);
+    if let (Ok(p), Some(own)) = (library_of(d), all["own"].as_array_mut()) {
+        let lib = p.read();
+        own.retain(|s| s["id"].as_str().is_some_and(|of| crate::photos_cutout::reached(d, &lib, grant, of).is_ok()));
+        // which photo is between the person and the app
+        for s in own.iter_mut().filter_map(Value::as_object_mut) { s.remove("from"); }
+    }
     all
 }
