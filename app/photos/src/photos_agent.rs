@@ -17,6 +17,7 @@ use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::{Upload, BIG};
 use crate::photos::Bring;
 use crate::photos_many::{self, What};
+use crate::photos_select::{select, By};
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -179,9 +180,9 @@ fn edit_ok(grant: &Grant) -> Result<(), String> {
 fn edit_of(i: &Item) -> i64 { crate::photos::shown_as(i).unwrap_or(0) }
 
 // what a tool may look at: the screen's picture, read once it is asked for
-pub(crate) struct Screen<'a> { lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
+pub(crate) struct Screen<'a> { by: By, lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
 impl<'a> Screen<'a> {
-    pub(crate) fn of(lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key) -> Self { Self { lib, b, grant, id, picture: std::cell::OnceCell::new() } }
+    pub(crate) fn of(lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key) -> Self { Self { by: By::Program(String::new()), lib, b, grant, id, picture: std::cell::OnceCell::new() } }
     fn bytes(&self) -> Result<Vec<u8>, String> { self.lib.image(&self.b, Size::Screen, &self.id, false) }
 }
 impl commonty_photos_render::ask::Seen for Screen<'_> {
@@ -189,11 +190,24 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
     fn sticker(&self, of: &str) -> Result<(), String> { commonty_photos_store::stickers::picture(&self.b, of).map(|_| ()).ok_or_else(|| "no such sticker".into()) }
+    fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.b.0, &self.by, &self.id, id) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
         commonty_photos_render::drawn_with(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)), &commonty_photos_store::stickers::On { b: &self.b, shelf: self.b.0 })
     }
+}
+
+// the editor's: the same tools on the edit it is at, its selections its own
+pub(crate) fn ask_window(device: &Device, id: &Key, hidden: bool, r: &mut commonty_photos_core::recipe::Recipe, tools: &serde_json::Map<String, Value>) -> Result<serde_json::Map<String, Value>, String> {
+    struct Window<'a> { device: &'a Device, id: Key, picture: commonty_photos_render::RgbImage }
+    impl commonty_photos_render::ask::Seen for Window<'_> {
+        fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { Ok(&self.picture) }
+        fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.device, &By::Window, &self.id, id) }
+    }
+    let bytes = library_of(device)?.read().image(&Store(device), Size::Screen, id, hidden)?;
+    let w = Window { device, id: *id, picture: commonty_photos_render::source(&bytes)? };
+    commonty_photos_render::ask::ask(r, tools, &w)
 }
 
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
@@ -416,6 +430,17 @@ impl PhotosAgentExt for Device {
                 crate::photos::tidied(self, what, &p);
                 done(did)
             }
+            Request::PhotosSelect(a) => {
+                let i = id_of(&a.id)?;
+                let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).ok_or("no such photo") };
+                may()?;
+                // the library is not held while the photo is looked at
+                let (mut said, mask) = select(self, &By::Program(program.into()), &i, false, a.selection.as_deref(), a.how.as_deref(), &a.ask)?;
+                let bytes = { may()?; p.read().image(&b, Size::Screen, &i, false)? };
+                let bytes = commonty_photos_render::marked(&commonty_photos_render::source(&bytes)?, &mask)?;
+                said["size"] = bytes.len().into();
+                Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
+            }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;
                 let i = id_of(&e.id)?;
@@ -429,7 +454,7 @@ impl PhotosAgentExt for Device {
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = commonty_photos_store::marks::read(&b, &item)?;
                     let mut to = was.edits.clone().unwrap_or_default();
-                    let screen = Screen::of(&lib, Store(self), grant, i);
+                    let screen = Screen { by: By::Program(program.into()), ..Screen::of(&lib, Store(self), grant, i) };
                     let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
                     if e.preview {
                         let bytes = crate::photos::edited_here(self, &screen.bytes()?, &to, Some((item.width, item.height)))?;

@@ -13,11 +13,13 @@ mod deep;
 mod edit;
 pub mod light;
 pub mod put;
+mod remove;
 pub mod stages;
 mod text;
 pub use deep::Deep;
 pub use edit::{drawn, drawn_with, edited, edited_of, edited_with, source};
 pub use image::RgbImage;
+pub use remove::{marked, worked_on, WORKED_ON};
 pub use stages::Photo;
 pub use text::{layer, Layer};
 

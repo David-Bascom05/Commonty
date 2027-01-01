@@ -49,6 +49,7 @@ impl RequestSet {
             ("photos.favourite", Change),
             ("photos.hide", Risky),
             ("photos.edit", Change),
+            ("photos.select", Read),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),

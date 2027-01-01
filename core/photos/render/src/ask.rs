@@ -30,6 +30,7 @@ pub struct Ask {
 
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
+    Ask { name: "remove", apply: crate::remove::ask },
     Ask { name: "adjust", apply: adjust },
     Ask { name: "marks", apply: crate::put::ask },
 ];

@@ -23,6 +23,7 @@ commonty-photos-pieces = { path = "../../core/photos/pieces" }
 commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-import = { path = "../../core/photos/import" }
 commonty-photos-render = { path = "../../core/photos/render" }
+commonty-photos-select = { path = "../../core/photos/select" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-storage = { path = "../../core/storage/store" }
 commonty-storage-net = { path = "../../core/storage/net" }
@@ -36,6 +37,11 @@ ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
+
+# the model that finds things in a photo: on computers, where the engine is
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
+commonty-photos-look = { path = "../../core/photos/look" }
 
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }

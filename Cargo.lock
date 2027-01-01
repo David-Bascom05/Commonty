@@ -2143,6 +2143,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
@@ -2153,8 +2154,10 @@ dependencies = [
  "commonty-photos-collage",
  "commonty-photos-core",
  "commonty-photos-import",
+ "commonty-photos-look",
  "commonty-photos-pieces",
  "commonty-photos-render",
+ "commonty-photos-select",
  "commonty-photos-store",
  "commonty-shared-take",
  "commonty-storage",
@@ -3168,6 +3171,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-look"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-photos-monty"
 version = "0.1.0"
 dependencies = [
@@ -3188,6 +3202,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-remove"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -3195,12 +3221,14 @@ dependencies = [
  "commonty-fonts",
  "commonty-photos-core",
  "commonty-photos-pieces",
+ "commonty-photos-remove",
  "commonty-photos-select",
  "fast_image_resize",
  "hex",
  "image",
  "jpeg-encoder",
  "rustybuzz",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
 ]

@@ -1,5 +1,6 @@
 //! A selection as it is made, step by step, and as the edit keeps it.
 use crate::{Ask, Mask, Picture, Reading, Why};
+use commonty_photos_core::recipe::Point;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,14 +62,17 @@ pub struct Selecting {
     past: Vec<(Mask, Vec<Step>)>,
     // the last tap: where, which of what was found there is shown, and the
     // mask before it
-    tapped: Option<(commonty_photos_core::recipe::Point, usize, Mask)>,
+    tapped: Option<(Point, usize, Mask)>,
+    // the taps since the one that began it, each in the thing or not; empty
+    // once anything but a tap was done
+    places: Vec<(Point, bool)>,
 }
 
 impl Selecting {
     /// `picture`: the same that the finder read.
     pub fn new(photo: &str, picture: Picture) -> Result<Selecting, Why> {
         let mask = Mask::none(picture.w, picture.h)?;
-        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, vec![])], tapped: None })
+        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, vec![])], tapped: None, places: vec![] })
     }
 
     /// Goes on with one that was kept.
@@ -76,7 +80,7 @@ impl Selecting {
         kept.check()?;
         let mask = kept.mask(photo)?.clone();
         if mask.size() != (picture.w, picture.h) { return Err(Why::Bad("mask's size")); }
-        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, kept.steps.clone())], tapped: None })
+        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, kept.steps.clone())], tapped: None, places: vec![] })
     }
 
     fn now(&self) -> &(Mask, Vec<Step>) { &self.past[self.past.len() - 1] }
@@ -93,7 +97,8 @@ impl Selecting {
     /// Selects what is asked for; how many things that was, and for a tap how
     /// many it goes through: the whole and its parts. None found leaves all
     /// as it was. A tap where the last one was takes the thing's next
-    /// part, and after the last part the whole again.
+    /// part, and after the last part the whole again. A tap that adds or
+    /// takes away first puts right what the taps before it found.
     pub fn ask(&mut self, reading: &dyn Reading, ask: Ask, how: How) -> Result<usize, Why> {
         ask.check()?;
         let (w, h) = self.mask().size();
@@ -102,6 +107,20 @@ impl Selecting {
             Ask::Brush { line, size } => Some(Mask::stroke(w, h, line, *size)?),
             _ => None,
         };
+        let again = |p: &Point, q: &Point| (p.x - q.x).hypot(p.y - q.y) <= NEAR;
+        if let (Ask::Point(p), true) = (&ask, how != How::New && !self.places.is_empty()) {
+            if self.tapped.as_ref().is_none_or(|(q, ..)| !again(p, q)) {
+                let mut places = self.places.clone();
+                places.push((*p, how == How::Add));
+                if let Some(m) = reading.mend(self.mask(), &places)?.filter(|m| mends(self.mask(), m, *p, how)) {
+                    let m = soft(m, &self.picture)?;
+                    self.push(m, Step::Ask { ask, how })?;
+                    (self.tapped, self.places) = (None, places);
+                    return Ok(1);
+                }
+            }
+        }
+        let places = match &ask { Ask::Point(p) if how == How::New => vec![(*p, true)], _ => vec![] };
         let mut tapped = None;
         let (found, n) = if let Some(m) = by_hand { (m, 1) } else {
             let all = reading.find(&ask)?;
@@ -111,7 +130,7 @@ impl Selecting {
             if let Ask::Point(p) = &ask {
                 // the next part takes the last one's place
                 let (which, before) = match &self.tapped {
-                    Some((q, k, before)) if (p.x - q.x).hypot(p.y - q.y) <= NEAR => ((k + 1) % n, before.clone()),
+                    Some((q, k, before)) if again(p, q) => ((k + 1) % n, before.clone()),
                     _ => (0, self.mask().clone()),
                 };
                 tapped = Some((*p, which, before));
@@ -128,6 +147,8 @@ impl Selecting {
             How::Take => mask.take(&found)?,
         }
         self.push(mask, Step::Ask { ask, how })?;
+        // the taps tell of the thing shown first, no longer of one of its parts
+        self.places = if tapped.as_ref().is_some_and(|(_, k, _)| *k == 0) { places } else { vec![] };
         self.tapped = tapped;
         Ok(n)
     }
@@ -144,13 +165,13 @@ impl Selecting {
             Step::Soften(by) if (0.0..=1.0).contains(&by) => m.soften(by),
             _ => return Err(Why::Bad("selection")),
         }
-        self.tapped = None;
+        (self.tapped, self.places) = (None, vec![]);
         self.push(m, step)
     }
 
     /// One step back; false when there is none.
     pub fn undo(&mut self) -> bool {
-        self.tapped = None;
+        (self.tapped, self.places) = (None, vec![]);
         self.past.len() > 1 && self.past.pop().is_some()
     }
 
@@ -160,5 +181,21 @@ impl Selecting {
         Selection { v: 1, photo: self.photo.clone(), mask, steps }
     }
 }
+
+// whether `to` is `now` put right at `p`, and not another thing: it has what was
+// asked there, and lost (or won) little else
+fn mends(now: &Mask, to: &Mask, p: Point, how: How) -> bool {
+    if to.size() != now.size() { return false; }
+    let whole = |m: &Mask| m.cover().iter().map(|&v| u64::from(v)).sum::<u64>();
+    let both: u64 = now.cover().iter().zip(to.cover()).map(|(&a, &b)| u64::from(a.min(b))).sum();
+    let kept = |of: u64| both as f32 >= KEPT * of as f32;
+    match how {
+        How::Add => to.at(p.x, p.y) >= 0.5 && kept(whole(now)),
+        How::Take => to.at(p.x, p.y) < 0.5 && both > 0 && kept(whole(to)),
+        How::New => false,
+    }
+}
+/// How much of what is right already a further tap must leave as it is.
+const KEPT: f32 = 0.9;
 
 fn soft(m: Mask, picture: &Picture) -> Result<Mask, Why> { crate::soften_to(&m, picture, EDGE) }

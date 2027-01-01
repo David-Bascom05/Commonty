@@ -52,6 +52,7 @@ mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_select;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;

@@ -100,6 +100,7 @@ photos.trash  { ids }                        asks every time
 photos.restore { ids }                       only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }
 photos.hide   { ids }                        asks every time
+photos.select { id, selection?, how?, <what> }  something in a photo selected; + its picture
 photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
