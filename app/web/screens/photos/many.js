@@ -46,7 +46,7 @@ export async function many(what, ids, { on = true, told = () => {}, undoing = ()
 }
 
 // Undo beside the words; where it stopped half way it is there for the rest
-function offer(said, word, to) {
+export function offer(said, word, to) {
   toast(said, "", async () => {
     let back;
     to.undoing();

@@ -8,7 +8,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
 import { TABS } from "./tabs.js";
-import { askName, askPhoto, askPreset } from "./looks.js";
+import { SIDE, askName, askPhoto, askPreset, lookTiles, readSheet } from "./looks.js";
 
 // What filters were before looks, for an edit that has one: steps of CSS
 // filter functions at a strength, after the adjustments. The device draws the
@@ -41,9 +41,6 @@ const OVER = {
   grain: [["Grain", "amount", 0, 0], ["Size", "size", 0, 25]],
 };
 let open = null; // whose sliders are shown instead of the look's
-
-const SIDE = 56; // a small picture's, on the page
-const ACROSS = 16; // and how many stand side by side on the device's sheet
 
 // the edit without its look: what the small pictures are made of
 const under = (r) => { const { look: _, ...tools } = r.tools ?? {}; return { ...r, filter: null, markup: [], tools }; };
@@ -81,22 +78,10 @@ export function filters(ed, invoke) {
   const strong = el("c-slider", { label: "Strength", min: 0, max: 200, reset: 100, format: (v) => `${v} %`,
     oninput: (e) => { const l = now(); if (l) { const { v, ...rest } = l; ed.use("look", { ...rest, strength: e.detail }, v); } else if (ed.recipe.filter) ed.set({ filter: { ...ed.recipe.filter, strength: Math.min(1, e.detail / 100) } }); }, onchange: () => ed.done() });
 
-  // one button a look: none, one the edit has that is in no list, the
-  // person's own, the app's
   function tiles() {
     const s = had.said;
     if (!s) return;
-    const all = [{ name: "" }, ...(s.at ? [{ name: s.at }] : []), ...s.own, ...s.looks];
-    row.replaceChildren(...all.map((l, i) => {
-      const at = el("canvas", { width: px, height: px });
-      // kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page
-      if (had.sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(had.sheet, (i % ACROSS) * had.px, Math.floor(i / ACROSS) * had.px, had.px, had.px, 0, 0, px, px);
-      const b = iconButton(l.name || "No look", "photos", () => pick(l.name), { className: "ph-look" });
-      b.value = l.name;
-      b.disabled = l.draws === false;
-      b.replaceChildren(at, el("span", { text: l.name || "None" }));
-      return b;
-    }));
+    row.replaceChildren(...lookTiles(s, had.sheet, had.px, px, pick));
     row.scrollLeft = had.left;
     show();
     // the one it has is seen, wherever it came to stand
@@ -112,7 +97,7 @@ export function filters(ed, invoke) {
     try {
       if (!had.said) { had.said = await ask({}); tiles(); }
       const { sheet, ...said } = await ask({ id: ed.id, recipe: ed.recipe, side: px });
-      const bits = await createImageBitmap(new Blob([Uint8Array.from(atob(sheet), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
+      const bits = await readSheet(sheet);
       if (key !== had.key) return;
       Object.assign(had, { said, sheet: bits, px });
       tiles();

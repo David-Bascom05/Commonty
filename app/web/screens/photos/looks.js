@@ -5,9 +5,29 @@
 import "../../kit/button.js";
 import "../../kit/field.js";
 import { el } from "../../kit/dom.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { popup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
 import { month, tileUrl } from "./photos.js";
+
+export const SIDE = 56; // a look's small picture, on the page
+const ACROSS = 16; // and how many stand side by side on the device's sheet
+// The sheet the device answers (photos_filters.rs), to draw from
+export const readSheet = (jpeg) => createImageBitmap(new Blob([Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
+// One button a look: none, one the edit has that is in no list (`at`), the
+// person's own, the app's. `sheet` has them `of` pixels a side, or is not there yet
+export function lookTiles(said, sheet, of, px, pick) {
+  return [{ name: "" }, ...(said.at ? [{ name: said.at }] : []), ...said.own, ...said.looks].map((l, i) => {
+    const at = el("canvas", { width: px, height: px });
+    // kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page
+    if (sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(sheet, (i % ACROSS) * of, Math.floor(i / ACROSS) * of, of, of, 0, 0, px, px);
+    const b = iconButton(l.name || "No look", "photos", () => pick(l.name, b), { className: "ph-look" });
+    b.value = l.name;
+    b.disabled = l.draws === false;
+    b.replaceChildren(at, el("span", { text: l.name || "None" }));
+    return b;
+  });
+}
 
 const LONGEST = 60; // photos-core, looks.rs
 const PRESET = 1 << 20; // and preset.rs

@@ -122,6 +122,21 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       told();
       return { was };
     },
+    // the editor's looks: a few, each small picture in a colour of its own; one
+    // look on many photos makes a copy of each
+    filters: async (a) => {
+      const looks = ["Clear", "Bright", "Warm", "Cool", "Land", "Film", "Faded", "Golden", "Teal", "Slide", "Mono", "Noir"].map((name) => ({ name, draws: true })), said = { own: [{ id: "l1", name: "Beach day", draws: true }], looks };
+      if (a.side) {
+        const c = new OffscreenCanvas(14 * a.side, a.side), g = c.getContext("2d");
+        for (let i = 0; i < 14; i++) { g.filter = `hue-rotate(${i * 25}deg)`; g.drawImage(drawn(a.side, a.side, 3), i * a.side, 0); }
+        const bytes = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg" })).arrayBuffer());
+        return { ...said, at: null, sheet: btoa(String.fromCharCode(...bytes)) };
+      }
+      if (!a.many) return said;
+      const made = a.many.map((i) => { const e = { ...byId.get(i), id: i.slice(0, 24) + hex(all.length, 40), look: a.look }; all.push(e); byId.set(e.id, e); return e.id; }), word = a.with ?? `w${++words}`;
+      undos.set(word, { back: ["trash"], ids: [...(undos.get(word)?.ids ?? []), ...made] });
+      return changed({ changed: made, error: null, undo: word });
+    },
     places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };

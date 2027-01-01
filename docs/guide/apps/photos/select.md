@@ -18,4 +18,6 @@ Press Escape to stop.
 
 Click **Add to album**, **Favourite**, **Download**, **Hide** or **Move to Trash**. In **Trash** you can **Restore**, in **Hidden** you can **Unhide**.
 
+To give them all a look, click **More**, then **Look**. Pick one, set its **Strength** and save. Each is saved as a copy, and **Undo** moves those copies to Trash. [Edit a photo](edit-a-photo.md) says more of looks.
+
 Click **Undo** in the message to take it back. It takes back only what was just done.

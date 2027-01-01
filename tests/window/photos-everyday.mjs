@@ -190,10 +190,10 @@ parts.heart = async () => {
 };
 
 // many photos at once: the ring, a run, a drag, all; then what is done to them
+const spot = (p, n, dx = .5, dy = .5) => p.run(`(() => { const r = document.querySelectorAll('.ph-tile')[${n}].getBoundingClientRect(); return [r.left + ${dx <= 1 ? `r.width * ${dx}` : dx}, r.top + ${dy <= 1 ? `r.height * ${dy}` : dy}]; })()`);
 parts.many = async () => {
   const toast = (t) => `[...document.querySelectorAll('.c-toast')].at(-1)?.textContent.includes(${JSON.stringify(t)})`;
   const said = (n) => `document.querySelector('.ph-many:not([hidden]) h2')?.textContent === '${n} selected'`;
-  const spot = (p, n, dx = .5, dy = .5) => p.run(`(() => { const r = document.querySelectorAll('.ph-tile')[${n}].getBoundingClientRect(); return [r.left + ${dx <= 1 ? `r.width * ${dx}` : dx}, r.top + ${dy <= 1 ? `r.height * ${dy}` : dy}]; })()`);
   const mouse = (p, type, [x, y], more = {}) => p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: type === "mouseMoved" ? 0 : 1, ...more });
   const drag = async (p, from, to) => { await mouse(p, "mousePressed", from); for (let i = 1; i <= 6; i++) await mouse(p, "mouseMoved", [from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6]); await mouse(p, "mouseReleased", to); };
   const count = (p, what) => p.run(`window.__dev.all.filter((e) => e.${what}).length`);
@@ -725,6 +725,32 @@ parts.archive = async () => {
   await p.key("Escape");
   await p.settles(`document.querySelectorAll('.ph-sq').length === ${many}`, "and in the album");
   await p.close();
+};
+
+// one look on many photos (manylooks.js): chosen on small pictures, saved as
+// copies, and one Undo takes all of them back
+parts.looks = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1 });
+    const there = "window.__dev.all.filter((e) => !e.trashed && !e.hidden).length", was = await p.run(there);
+    await p.press("Select");
+    for (const n of [0, 1, 2, 3, 4, 5]) if (size === PHONE) await p.tap(...await spot(p, n)); else await p.click(...await spot(p, n));
+    await p.run("[...document.querySelectorAll('.ph-many-acts button')].find((b) => b.ariaLabel === 'More').click()");
+    await p.settles("[...document.querySelectorAll('.c-menu button')].some((b) => b.textContent.trim() === 'Look')", "Look is under More");
+    await p.run("[...document.querySelectorAll('.c-menu button')].find((b) => b.textContent.trim() === 'Look').click()");
+    await p.settles("document.querySelectorAll('.c-popup .ph-look').length === 13", "the looks");
+    const save = "[...document.querySelectorAll('.c-popup c-button')].find((b) => /^Save/.test(b.label))";
+    hold(await p.run(`${save}.label === "Save 6 copies" && ${save}.disabled`), "nothing is saved before a look is picked");
+    await p.run("document.querySelector('.c-popup .ph-look[aria-label=Film]').click()");
+    await p.picture("many-look");
+    await p.run(`${save}.querySelector('button').click()`);
+    await p.settles(`!document.querySelector('.c-popup') && ${there} === ${was + 6} && document.querySelector('.c-toast')?.textContent.includes('6 copies saved')`, "six copies, and it is said");
+    hold(await p.run("window.__dev.all.slice(-6).every((e) => e.look.name === 'Film' && e.look.strength === 100) && window.__dev.asked.filter((a) => a.many).length === 2"), "each with that look, a few at a time");
+    await p.settles("document.querySelectorAll('.ph-tile canvas').length > 3 && document.querySelector('.ph-many').hidden", "back in the grid, nothing selected");
+    await p.press("Undo");
+    await p.settles(`${there} === ${was}`, "one Undo takes all six back");
+    await p.close();
+  }
 };
 
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);

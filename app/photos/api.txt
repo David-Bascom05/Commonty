@@ -27,6 +27,7 @@ crate: pub mod photos_locked
 crate: pub mod photos_look
 crate: pub mod photos_many
 crate: pub mod photos_memories
+crate: pub mod photos_many
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
@@ -373,6 +374,12 @@ crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, l
 crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
 crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_look: impl crate::photos_parts::Part for Looks
+crate::photos_look: #[derive(Default)] pub struct Looks
+crate::photos_look: impl Looks
+crate::photos_look: impl Looks :: pub fn clear(&self)
+crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
+crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
+crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Archive(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)
@@ -403,6 +410,7 @@ crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Me
 crate::photos_memories: pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String>
 crate::photos_memories: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
+crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
