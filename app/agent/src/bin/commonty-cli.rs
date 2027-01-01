@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{PhotosEdit, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -804,6 +804,22 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, where it has the same name
+// how a Live Photo's film plays; none of it where nothing is said
+fn motion(effect: Option<&str>, trim: Option<&str>, sound: Option<&str>) -> Result<Option<Value>, String> {
+    let mut m = serde_json::Map::new();
+    if let Some(e) = effect { m.insert("effect".into(), match e { "none" => Value::Null, e => json!(e) }); }
+    if let Some(t) = trim {
+        let ms = |s: &str| s.trim().parse::<f64>().ok().filter(|s| (0.0..=60.0).contains(s)).map(|s| (s * 1000.0).round() as u64);
+        m.insert("trim".into(), if t == "none" { Value::Null } else { json!(t.split_once('-').and_then(|(a, b)| Some([ms(a)?, ms(b)?])).ok_or("a trim is its first and last second, as 0.5-2")?) });
+    }
+    if let Some(s) = sound { m.insert("sound".into(), json!(match s { "on" => true, "off" => false, _ => return Err("sound is on or off".into()) })); }
+    Ok((!m.is_empty()).then_some(Value::Object(m)))
+}
+
+const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -834,7 +850,7 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let id = plain.first().ok_or("which photo?")?.clone();
-            let kind = ["edited", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
+            let kind = ["edited", "still", "film", "quiet", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
             let req = Request::PhotosGet { id, what: kind.into() };
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
@@ -929,11 +945,48 @@ fn photos(args: &[String]) -> Result<(), String> {
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
         }
+        "edit" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut tools = serde_json::Map::new();
+            for (option, tool) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+            }
+            if let Some(m) = motion(named.get("effect").map(AsRef::as_ref), named.get("trim").map(AsRef::as_ref), named.get("sound").map(AsRef::as_ref))? { tools.insert("motion".into(), m); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            let size = v["size"].as_u64().unwrap_or(0);
+            if dest == "-" {
+                let mut out = Bytes::new();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "restore" | "favourite" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),

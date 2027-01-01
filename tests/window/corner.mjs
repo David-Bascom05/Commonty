@@ -37,7 +37,7 @@ export async function serve(web, script = "") {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
       const bytes = await readFile(join(web, path));
-      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; object-src 'none'` });
+      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; media-src blob:; object-src 'none'` });
       res.end(bytes);
     } catch { res.writeHead(404); res.end(); }
   });

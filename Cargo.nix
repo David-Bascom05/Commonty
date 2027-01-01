@@ -1103,6 +1103,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-select" = rec {
+      packageId = "commonty-photos-select";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-select";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-store" = rec {
       packageId = "commonty-photos-store";
       build = internal.buildRustCrateWithFeatures {
@@ -8963,6 +8973,12 @@ rec {
             name = "tempfile";
             packageId = "tempfile";
           }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
         ];
 
       };
@@ -12317,6 +12333,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "chacha20";
             packageId = "chacha20 0.9.1";
           }
@@ -12325,12 +12345,20 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "crc32fast";
+            packageId = "crc32fast";
+          }
+          {
             name = "crypto_secretbox";
             packageId = "crypto_secretbox";
           }
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.9.1";
           }
           {
             name = "poly1305";
@@ -12350,8 +12378,19 @@ rec {
             packageId = "sha2 0.10.9";
           }
           {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
           {
             name = "zstd";
@@ -12407,6 +12446,10 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+          {
             name = "fast_image_resize";
             packageId = "fast_image_resize";
           }
@@ -12423,6 +12466,10 @@ rec {
           {
             name = "rustybuzz";
             packageId = "rustybuzz";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
         devDependencies = [
@@ -12441,12 +12488,41 @@ rec {
             packageId = "jpeg-encoder";
           }
           {
-            name = "serde_json";
-            packageId = "serde_json";
-          }
-          {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+        ];
+
+      };
+      "commonty-photos-select" = rec {
+        crateName = "commonty-photos-select";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/select; };
+        libName = "commonty_photos_select";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 
