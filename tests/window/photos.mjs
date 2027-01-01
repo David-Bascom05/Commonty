@@ -124,7 +124,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
     })`));
   }
   console.log(`${where}: shown in ${tiles.join(", ")} ms`);
-  hold(Math.min(...tiles) < 100, `${where}: shown in ${tiles.join(", ")} ms, never under 100`);
+  hold(Math.min(...tiles) < 60, `${where}: shown in ${tiles.join(", ")} ms, never under 60 (the device has the other 40)`);
   const at = () => p.run(`(() => { const s = [...document.querySelectorAll(".ph-sq")], r = s.map((x) => x.getBoundingClientRect()); return { n: s.length, high: document.querySelector(".ph-sq-grid").getBoundingClientRect().height, first: Number("0x" + s[0].dataset.id.slice(32)), last: Number("0x" + s.at(-1).dataset.id.slice(32)), seen: r.filter((x) => x.bottom > 0 && x.top < innerHeight).length, row: r[0].height, cols: r.filter((x) => x.top === r[0].top).length }; })()`);
   const top = await at();
   hold(top.first === 1 && top.n < 200 && top.seen > 5, `${where}: ${top.n} in the page, ${top.seen} seen, from ${top.first}`);

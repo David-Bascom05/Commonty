@@ -6,8 +6,10 @@ use crate::prelude::*;
 use serde_json::{json, Value};
 use std::time::Instant;
 
-// what the device may take of the 100 ms; the window has the rest
+// what the device may take of the 100 ms for the album and the counts on its
+// photos; the window has the rest. What comes behind them has longer
 const MOST_MS: f64 = 40.0;
+const BEHIND_MS: f64 = 100.0;
 
 #[test]
 fn an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_device() {
@@ -39,8 +41,7 @@ fn an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_devic
     assert_eq!(said.as_object().unwrap().values().map(|n| n[1].as_u64().unwrap()).sum::<u64>(), 2000);
     assert_eq!((new["photos"].as_array().unwrap().len(), new["comments"].as_array().unwrap().len()), (5000, 2000));
     assert_eq!(talk["lines"].as_array().unwrap().len(), 1);
-    assert!(open < MOST_MS, "the album took {open:.1} ms");
-    assert!(counts < MOST_MS, "its likes and comments took {counts:.1} ms");
-    assert!(fresh < MOST_MS, "what is new took {fresh:.1} ms");
-    assert!(one < MOST_MS, "one photo's took {one:.1} ms");
+    assert!(open + counts < MOST_MS, "the album took {open:.1} ms, its likes and comments {counts:.1}");
+    assert!(fresh < BEHIND_MS, "what is new took {fresh:.1} ms");
+    assert!(one < BEHIND_MS, "one photo's took {one:.1} ms");
 }

@@ -865,8 +865,8 @@ holds. The code is screens/photos/squares.js.
 
 | Held to | Tested |
 | --- | --- |
-| The window: first photos and counts within 100 ms, under 200 squares in the page, the last photo at its end, back at the photo one came from | tests/window/photos.mjs |
-| The device: each answer within 40 ms | `an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_device` |
+| The window: first photos and counts within 60 ms of the answers, under 200 squares in the page, the last photo at its end, back at the photo one came from | tests/window/photos.mjs |
+| The device: the album and the counts on its photos within 40 ms | `an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_device` |
 
 ### A person's own albums
 
