@@ -54,7 +54,6 @@ export const home = {
     const org = inOrg();
     const words = "Search";
     const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: !matchMedia("(pointer: coarse)").matches, // an iPhone would open its keyboard over the apps
-     
       onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
     const count = el("span", { className: "count", hidden: true });
     const app = (key, name, label, tile, to, ...extra) => {
