@@ -13,7 +13,7 @@ pub struct ListRef {
 }
 
 /// Lists longer than this leave the signed object.
-pub const INLINE_LIMIT: usize = 1 << 20;
+pub const INLINE_LIMIT: usize = 8 << 10;
 static INLINE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(INLINE_LIMIT);
 /// Tests only: lower the inline limit so small fixtures take the chunked path.
 #[doc(hidden)]
@@ -32,16 +32,25 @@ pub fn fits_inline<T: Serialize>(items: &[T]) -> bool {
     crate::recovery::bounded_json(&items, INLINE.load(std::sync::atomic::Ordering::Relaxed)).is_ok()
 }
 
-/// Deterministic greedy packing into JSON arrays of at most METADATA_CHUNK
-/// bytes. Equal lists always give equal chunks, so any party holding the list
-/// can recreate and check the exact chunk objects.
-pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> { split_iter(items.iter(), sink) }
-
-/// The same packing from any ordered sequence, never held whole.
-pub fn split_iter<T: Serialize>(items: impl IntoIterator<Item = T>, sink: Sink) -> Result<ListRef, Error> {
-    let mut splitter = Splitter::new(sink);
-    for item in items { splitter.push(&item)?; }
+/// Packing into JSON arrays of at most METADATA_CHUNK bytes. A chunk ends at
+/// the first item whose own hash says so, about every 16 KiB, or 64 KiB in a
+/// list past 8 MiB (its index would grow too long): equal lists always give equal chunks, so any party holding
+/// the list can recreate and check them, and a list that changed in one place
+/// gives the same chunks but one or two.
+pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> {
+    let mut total = 0usize;
+    for item in items { total = total.saturating_add(item_len(item)?); }
+    let mut splitter = Splitter::new(total, sink);
+    for item in items { splitter.push(item)?; }
     splitter.finish()
+}
+
+const CUT_ABOUT: usize = 16 << 10;
+const LONG_LIST: usize = 8 << 20;
+
+/// An item's bytes in a list: what `Splitter::new`'s total adds up.
+pub fn item_len<T: Serialize>(item: &T) -> Result<usize, Error> {
+    Ok(serde_json::to_vec(item).map_err(|_| Error::Corrupt("recovery list item"))?.len())
 }
 
 /// `split` one item at a time, for sequences produced by a callback.
@@ -50,9 +59,13 @@ pub struct Splitter<'a> {
     chunks: Vec<MetadataChunk>,
     count: u64,
     buf: Vec<u8>,
+    about: usize,
 }
 impl<'a> Splitter<'a> {
-    pub fn new(sink: Sink<'a>) -> Self { Self { sink, chunks: Vec::new(), count: 0, buf: b"[".to_vec() } }
+    /// `total`: the items' `item_len`s together, which decides the cutting.
+    pub fn new(total: usize, sink: Sink<'a>) -> Self {
+        Self { sink, chunks: Vec::new(), count: 0, buf: b"[".to_vec(), about: if total > LONG_LIST { CUT_ABOUT * 4 } else { CUT_ABOUT } }
+    }
     fn emit(&mut self) -> Result<(), Error> {
         self.buf.push(b']');
         let part = MetadataChunk { digest: *blake3::hash(&self.buf).as_bytes(), len: self.buf.len() as u32 };
@@ -69,7 +82,10 @@ impl<'a> Splitter<'a> {
         if json.len() + 2 > METADATA_CHUNK { return Err(Error::Refused("recovery list item exceeds its chunk".into())); }
         if self.buf.len() > 1 && self.buf.len() + 1 + json.len() + 1 > METADATA_CHUNK { self.emit()?; }
         if self.buf.len() > 1 { self.buf.push(b','); }
+        // the chance in proportion to the item's size
+        let ends = u64::from_le_bytes(blake3::hash(&json).as_bytes()[..8].try_into().unwrap()) % (self.about as u64) < json.len() as u64;
         self.buf.extend(json);
+        if ends && self.buf.len() >= self.about / 4 { self.emit()?; }
         Ok(())
     }
     pub fn finish(mut self) -> Result<ListRef, Error> {

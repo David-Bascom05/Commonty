@@ -61,19 +61,19 @@ impl Receipt {
     pub fn issue_streamed(owner:[u8;32],commit:[u8;32],assignment_epoch:u64,pins:ReplayPins<'_>,key:&SigningKey)->Result<Self,Error> {
         let limit=recovery_list::inline_limit();
         let mut hash=blake3::Hasher::new();hash.update(b"[");
-        let (mut inline,mut bytes,mut first,mut last)=(Some(Vec::new()),1usize,true,None::<(String,[u8;32])>);
+        let (mut inline,mut bytes,mut first,mut last,mut total)=(Some(Vec::new()),1usize,true,None::<(String,[u8;32])>,0usize);
         pins(&mut |pin|{
             if last.as_ref().is_some_and(|l|*l>=pin){return Err(Error::Corrupt("receipt pins out of order"));}
             let json=serde_json::to_vec(&pin).map_err(|_|Error::Corrupt("recovery receipt pin"))?;
             if !first{hash.update(b",");}hash.update(&json);
-            bytes=bytes.saturating_add(json.len()+usize::from(!first));first=false;
+            total=total.saturating_add(json.len());bytes=bytes.saturating_add(json.len()+usize::from(!first));first=false;
             if bytes+1>limit{inline=None;}else if let Some(v)=inline.as_mut(){v.push(pin.clone());}
             last=Some(pin);Ok(())
         })?;
         hash.update(b"]");let manifest=*hash.finalize().as_bytes();
         let (dependencies,dependency_list)=match inline {
             Some(v)=>(v,None),
-            None=>{let mut sink=|_:&str,_:&[u8]|Ok(());let mut splitter=recovery_list::Splitter::new(&mut sink);pins(&mut |pin|splitter.push(&pin))?;(Vec::new(),Some(splitter.finish()?))},
+            None=>{let mut sink=|_:&str,_:&[u8]|Ok(());let mut splitter=recovery_list::Splitter::new(total,&mut sink);pins(&mut |pin|splitter.push(&pin))?;(Vec::new(),Some(splitter.finish()?))},
         };
         let mut receipt=Self{schema:1,owner,commit,authority:key.public(),assignment_epoch,manifest,dependencies,dependency_list,signature:Vec::new()};
         receipt.signature=key.sign(&message(RECEIPT,&receipt)?).to_vec();

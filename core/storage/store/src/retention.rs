@@ -382,6 +382,15 @@ impl Dependencies<'_> {
     }
 }
 
+// a version retained under its name and digest: the authority made the link
+// when it had the bytes, and takes it away only when the version retires
+fn kept(root:&Path,dep:&crate::pin_ledger::Dep)->io::Result<bool> {
+    let path=format!("{DIRECTORY}/names/{}/{}",blake3::hash(dep.0.as_bytes()).to_hex(),hex::encode(dep.1));
+    Ok(crate::nofollow::exists(checked(root,&path)?).unwrap_or(false))
+}
+// how many of the commits before a new one are looked through
+const LOOKED_BEFORE:usize=4;
+
 pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut dependencies: Dependencies<'_>) -> io::Result<()> {
     use crate::pin_ledger::{self as ledgers, Dep, Stored};
     let root = store.root();
@@ -389,9 +398,11 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
     commit_shape(root, name, bytes)?;
     let mut required=std::collections::BTreeSet::new();
     let mut shared_namespace=None;
+    let predecessors;
     if name.starts_with("s/") {
         let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
         shared_namespace=Some(format!("{}pieces/",envelope.namespace));
+        predecessors=envelope.predecessors.clone();
         crate::shared_authority::admit(store,bytes,&envelope)?;
     } else {
         let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
@@ -404,6 +415,7 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
                 if old.iter().any(|anchor|!envelope.bootstrap_anchors.iter().any(|a|a.same_box(anchor))){return Err(io::Error::new(io::ErrorKind::PermissionDenied,"bootstrap anchors cannot be dropped"));}
             },Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
         }
+        predecessors=envelope.predecessors.iter().map(|p|format!("{prefix}{p}")).collect::<Vec<_>>();
         observe_account(root, &account, true)?;
         atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
         sync_parents(root,root.join(path).parent().unwrap())?;
@@ -421,9 +433,23 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut depen
         let generation=hex::encode(crate::crypto::random_bytes::<16>().map_err(|_|io::Error::other("no generation randomness"))?);
         let mut pages=crate::paged::PageDir::new(ledgers::pages_dir(root,&generation_key).join(&generation),store.faults.as_deref());
         let mut builder=crate::paged::Builder::new(&mut pages);
+        let mut earlier=Vec::new();
+        for predecessor in &predecessors {
+            if earlier.len()==LOOKED_BEFORE {break;}
+            if let Ok(Some(Stored::Paged{ledger,pages,..}))=ledgers::open(root,&checked(root,&pin_path(predecessor))?) {earlier.push((ledger.dependencies,crate::paged::PageDir::new(pages,None)));}
+        }
+        let mut earlier:Vec<_>=earlier.iter().filter_map(|(tree,src)|Some(crate::paged::Cursor::start(src,tree).ok()?.peekable())).collect();
         let mut check=|dep:Dep|->io::Result<()>{
             if let Some(scope)=&shared_namespace { if !dep.0.starts_with(scope.as_str()) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared dependency outside its namespace"));} }
-            let valid = store.get(&dep.0).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == &dep.1)
+            // what a commit before this one pins was read when it was admitted
+            // and cannot have gone since: only what is new is read, so a save
+            // does not have the box read the whole library. Rot is the scrub's
+            let pinned=earlier.iter_mut().any(|ledger|{
+                while ledger.peek().is_some_and(|p|p.as_ref().is_ok_and(|p|*p<dep)) {ledger.next();}
+                ledger.peek().is_some_and(|p|p.as_ref().is_ok_and(|p|*p==dep))
+            });
+            let valid = pinned && kept(root,&dep)?
+                || store.get(&dep.0).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == &dep.1)
                 || store.read_retained(&dep.0, &hex::encode(dep.1)).is_ok();
             if !valid { return Err(io::Error::new(io::ErrorKind::NotFound, format!("recovery dependency is absent or corrupt: {}",dep.0))); }
             required.remove(&dep);
