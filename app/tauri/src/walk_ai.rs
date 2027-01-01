@@ -9,6 +9,8 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 struct World {
+    dropped: u8,
+    stopped: u8,
     settings: Value,
     monty: Value,
     visited: Value,
@@ -57,6 +59,8 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         let prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 12, "output": 40 }, "units": 0, "used": [], "leftOut": [] });
         let c1 = hex(1);
         *w = Some(World {
+            dropped: 0,
+            stopped: 0,
             visited: Value::Null,
             monty: json!({ "pin": null, "known": true }),
             settings: json!({ "on": false, "where": "anywhere", "services": {}, "at": 1 }),
@@ -389,6 +393,15 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("readFile") => {
             commonty_app_ai::files::read(action)
         }
+        // two files dropped on the window, one after the other
+        Some("dropped") => {
+            w.dropped = (w.dropped + 1) % 3;
+            Ok(match w.dropped {
+                1 => json!({ "name": "wall.txt", "data": "VGhlIHdhbGwgaXMgdHdvIG1ldHJlcyB3aWRlLg==" }),
+                2 => json!({ "name": "Shelves", "error": "it is not a file" }),
+                _ => Value::Null,
+            })
+        }
         Some("keep") => Ok(json!({ "name": action["name"] })),
         Some(what @ ("shareSee" | "share")) => {
             let c = w.chats.iter_mut().find(|c| c["id"] == action["chat"]).ok_or("no such chat")?;
@@ -401,7 +414,10 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "seen": "seen", "name": "Packing list.md", "state": if had { "update" } else { "new" }, "same": false, "at": had.then_some(1_797_300_000),
                 "holds": { "messages": 2, "files": ["costs.txt"], "pictures": 1, "from": ["mail"], "projects": [{ "id": "none", "name": "Living room shelf", "told": true, "files": true }] }, "readers": ["david", "ann", "sam"], "change": ["david", "ann"] }))
         }
-        Some("stop") | Some("voice") => Ok(json!({ "ok": true })),
+        Some("stop") => { w.stopped += 1; Ok(json!({ "ok": true })) }
+        // how often an answer was stopped: the walk's own question
+        Some("walkStopped") => Ok(json!(w.stopped)),
+        Some("voice") => Ok(json!({ "ok": true })),
         Some("send") => {
             let chat = action["chat"].as_str().map(String::from).unwrap_or_else(next);
             let q = if action["regenerate"] == true { action["parent"].as_str().unwrap_or("").to_string() } else { next() };

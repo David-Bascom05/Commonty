@@ -609,7 +609,8 @@ asked to have remembered, for every chat.
 ### Files in a chat
 
 The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
-code of any kind, up to 32 MB each and ten a message; and pictures, below. Built
+code of any kind, up to 32 MB each and ten a message; and pictures, below. Files
+dropped on the window go the same way. Built
 (`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
 
 - **Read on this device.** Only the words of a file go on, never the file:
@@ -1502,6 +1503,15 @@ connectors to other services.
 What holds for all of them: nobody is taken to have a graphics card; no large
 download is the way in; nothing uses a member's Claude sign-in before David
 decides it.
+
+### The chat's page
+
+- The chats stand at the side by day, and are looked for by their titles. In a
+  narrow window the list is put away behind a button and has the page when open.
+- A program says its language and is coloured (`app/web/shared/editor/code.js`,
+  as in Pages), once it is all there.
+- Enter sends, Shift+Enter begins a line, Escape stops the answer being written.
+- A question of the person's can be copied, edited and, with the memory on, kept.
 
 ### An answer beside the chat
 

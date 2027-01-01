@@ -317,7 +317,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a chat of AI's, its files.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -328,6 +328,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     movies::dropped(&device, paths.clone());
                     commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    commonty_app_ai::files::dropped(&device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
                 }

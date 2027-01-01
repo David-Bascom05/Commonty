@@ -9,6 +9,8 @@ use quick_xml::events::{BytesStart, Event};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
+use std::path::PathBuf;
+use std::time::Instant;
 
 /// The largest file read
 pub const MOST_FILE: usize = 32 * 1024 * 1024;
@@ -45,6 +47,48 @@ impl Words {
         }
         true
     }
+}
+
+#[derive(Default)]
+struct Dropped(std::collections::VecDeque<PathBuf>, Option<Instant>);
+
+impl commonty_app_device::sitting::OfSitting for Dropped {
+    const APP: &'static str = "ai";
+}
+
+/// Files dropped on the window, for the page to take while they are fresh: another app's page may have been meant
+pub fn dropped(d: &Device, paths: Vec<PathBuf>) {
+    if let Some(s) = d.this_sitting() {
+        s.memory(|w: &mut Dropped| *w = Dropped(paths.into(), Some(Instant::now())));
+    }
+}
+
+/// The next of them, with its bytes; null when there is none left
+pub(crate) fn take(d: &Device) -> Result<Value, String> {
+    let next = d.this_sitting().and_then(|s| {
+        s.memory(|w: &mut Dropped| {
+            let fresh = w.1.is_some_and(|at| at.elapsed().as_secs() < 60);
+            w.1 = Some(Instant::now());
+            if fresh { w.0.pop_front() } else { w.0.clear(); None }
+        })
+    });
+    let Some(path) = next.flatten() else { return Ok(Value::Null) };
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let read = || -> Result<Vec<u8>, String> {
+        let is = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !is.is_file() {
+            return Err("it is not a file".into());
+        }
+        if is.len() > MOST_FILE as u64 {
+            return Err(format!("it is larger than {} MB", MOST_FILE / 1024 / 1024));
+        }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    };
+    use base64::Engine;
+    Ok(match read() {
+        Ok(bytes) => json!({ "name": name, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }),
+        Err(e) => json!({ "name": name, "error": e }),
+    })
 }
 
 const NO_WORDS: &str = "it has no text in it, only pictures of pages. A provider's model can look at them";
