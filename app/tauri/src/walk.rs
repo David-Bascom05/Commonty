@@ -521,6 +521,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "emoji" => true,
+        "fonts" => what != "get",
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
         // its chats and settings are records on the device; an answer is not
@@ -643,6 +644,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
+        // the list as it is, with none of the large ones here
+        "fonts" => Ok(json!({ "fonts": commonty_app_device::fonts::listed(|f| matches!(f.at, commonty_fonts::Where::Here(_))) })),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
@@ -711,7 +714,7 @@ fn agent(action: &Value) -> Value {
         Some("answer") if ph.0 => {
             ph.0 = false;
             if action["allow"] == true {
-                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true,
+                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true, edit: action["edit"] == true,
                     albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
             }
         }
@@ -3030,7 +3033,7 @@ fn desktop() -> Vec<Step> {
         // line in two and takes the blur whole, and each is one step to undo
         s("PhotoMarkupMore", "(async () => { window.__more = null; const wait = () => new Promise((done) => setTimeout(done, 60)); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); const drag = async (tool, ...at) => { __w.click(`.ph-mk [aria-label=${tool}]`); to('pointerdown', ...at[0]); for (const p of at.slice(1)) to('pointermove', ...p); to('pointerup', ...at.at(-1)); await wait(); }; const inked = (x, y) => { const c = document.querySelector('.ph-mark'), b = c.getBoundingClientRect(); return c.getContext('2d').getImageData(Math.round((r.left + r.width * x - b.left) * devicePixelRatio), Math.round((r.top + r.height * y - b.top) * devicePixelRatio), 1, 1).data[3] > 0; }; const panes = () => document.querySelectorAll('.ph-blur').length, said = []; await drag('Line', [0.1, 0.3], [0.9, 0.3]); said.push(inked(0.2, 0.3), inked(0.5, 0.3)); await drag('Blur', [0.4, 0.5], [0.6, 0.8]); const p = document.querySelector('.ph-blur').getBoundingClientRect(); said.push(Math.abs(p.left - r.left - r.width * 0.4) < 2 && Math.abs(p.width - r.width * 0.2) < 2 && Math.abs(p.height - r.height * 0.3) < 2, /blur\\([\\d.]+px\\)/.test(document.querySelector('.ph-blur > div').style.filter), document.querySelector('.ph-chip').disabled); await drag('Eraser', [0.5, 0.2], [0.5, 0.6]); said.push(inked(0.2, 0.3), inked(0.5, 0.3), inked(0.8, 0.3), panes()); __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.5, 0.3), panes()); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.2, 0.3), panes()); __w.click('.ph-mk [aria-label=Pen]'); window.__more = said.join(' '); })()", "=(window.__note = window.__more) === 'true true true true true true false true 0 true 1 false 0' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // the eyedropper stands beside the colour, to be seen without opening it
-        s("PhotoMarkupTools", "", "=[...document.querySelectorAll('.ph-mk .ph-act')].map((b) => b.ariaLabel).join() === 'Select,Pen,Highlighter,Arrow,Line,Rectangle,Ellipse,Text,Blur,Eraser,Pick a colour from the photo,Delete' && document.querySelector('.ph-chip').nextElementSibling.ariaLabel === 'Pick a colour from the photo' && !document.querySelector('.c-col-numbers')"),
+        s("PhotoMarkupTools", "", "=[...document.querySelectorAll('.ph-mk .ph-act')].map((b) => b.ariaLabel).join() === 'Select,Pen,Highlighter,Arrow,Line,Rectangle,Ellipse,Text,Sticker,Cover,Blur,Eraser,Pick a colour from the photo,Delete' && document.querySelector('.ph-chip').nextElementSibling.ariaLabel === 'Pick a colour from the photo' && !document.querySelector('.c-col-numbers')"),
         // the editor at every size of window, tab by tab: nothing stands in
         // Monty's corner or on another control, nothing is squashed or cut,
         // and the photo keeps a place to be seen. Looked at as the window
@@ -3170,7 +3173,7 @@ fn desktop() -> Vec<Step> {
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
-        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
+        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && document.querySelector('.ph-act[aria-label=Favourite]').ariaPressed === 'true'"),
         // Back is to the library; the map is opened again for the steps after
         s("PhotoMapBack", "(() => { window.__back = false; document.querySelector('.ph-act[aria-label=Back]').click(); setTimeout(() => { window.__back = Boolean(document.querySelector('.ph-nav button')) && !document.querySelector('.ph-viewer'); __w.click('.ph-nav button', 'Map'); }, 400); })()", "=window.__back && document.querySelector('.ph-map canvas') && document.querySelector('.ph-map-zoom button')"),
         // the way back to it: the same map, where it was left
@@ -6410,7 +6413,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
-        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "many" if action["what"] == "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "changed": action["ids"], "undo": "1" })) }
         "open" | "month" if action["view"] == "hiddenTrash" => {
             let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
             if action["do"] == "month" { return Ok(there); }
