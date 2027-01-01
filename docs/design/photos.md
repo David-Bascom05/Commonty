@@ -1191,7 +1191,7 @@ How it is kept (core/photos/core/src/dates.rs, the one place that reads and writ
 
 - An entry's `taken`, `offset_minutes` and `place` are the ones shown, so the timeline, the
   map, search, Files and albums need not know of corrections. What was said is beside them
-  in one field, `dates`: the date and the place said, when, and how sure; what the file
+  in one of the photo's facts (facts.rs), `dates`: the date and the place said, when, and how sure; what the file
   says; and every earlier correction. The three shown are worked out from it.
 - Two devices that correct one photo apart: the later correction is shown on both, the other
   is kept among the earlier ones. A date corrected on one and a place on the other both hold.

@@ -1,10 +1,13 @@
 //! Small facts of a photo that came after the entry's first form (photos.md,
-//! Facts): who is on it, archived, and which photo it goes with. They are read
+//! Facts): who is on it, archived, which photo it goes with, and its corrected
+//! date and place (dates.rs). They are read
 //! and written here alone, `Item::facts` and `Item::set_facts`, so that where
 //! they are kept can change without anyone else knowing; each is a field of
 //! its own there, so two devices that change different ones both win.
+use crate::dates::{self, Dates};
 use crate::fingerprint;
 use crate::library::{Item, Library};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// What a file is to the photo it goes with. One file is always one entry,
@@ -19,7 +22,7 @@ pub enum As {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct With { pub of: [u8; 32], pub part: As }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     /// the names of those on it
     pub people: Vec<String>,
@@ -28,6 +31,8 @@ pub struct Facts {
     pub with: Option<With>,
     /// what its source kept of it (its date among them) did not come with it
     pub bare: bool,
+    /// what was said of when and where it was taken, and what its file says
+    pub dates: Dates,
 }
 
 /// The longest a video is that is taken for a photo's moving half
@@ -43,12 +48,22 @@ impl Item {
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
 
+    /// Of its facts the dates alone: a timeline asks it of every photo
+    pub fn dates(&self) -> Dates { self.other.get("dates").and_then(|d| Dates::deserialize(d).ok()).unwrap_or_default() }
+
+    /// Its date and place are shown by them from then on
+    pub fn set_dates(&mut self, d: &Dates) {
+        if d.is_empty() { self.other.remove("dates"); } else { self.other.insert("dates".into(), json!(d)); }
+        dates::settle(self);
+    }
+
     pub fn facts(&self) -> Facts {
         Facts {
             people: self.people().map(str::to_string).collect(),
             archived: self.other.get("archived") == Some(&Value::Bool(true)),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
+            dates: self.dates(),
         }
     }
 
@@ -58,6 +73,7 @@ impl Item {
         put("archived", f.archived.then_some(json!(true)));
         put("bare", f.bare.then_some(json!(true)));
         put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
+        self.set_dates(&f.dates);
     }
 }
 
@@ -87,7 +103,7 @@ mod tests {
         let mut i = item(1, 5);
         i.other.insert("later".into(), json!([1]));
         assert_eq!(i.facts(), Facts::default());
-        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true };
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, dates: Dates { file_only: true, ..Default::default() } };
         i.set_facts(&f);
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
