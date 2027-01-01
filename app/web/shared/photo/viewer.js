@@ -37,6 +37,12 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom, foot?.el);
   const root = el("div", { className: "ph-viewer" }, left, info);
   back.hidden = on.hidden = true;
+  // the strip once the first photo is on the screen, or its video plays; or
+  // after a second, where neither comes
+  let waiting = 0;
+  const begins = (ms) => { if (!foot) return; clearTimeout(waiting); waiting = setTimeout(() => foot.begin(), ms); };
+  begins(1000);
+  stage.addEventListener("playing", () => begins(200), { capture: true, once: true });
 
   // the picture there now: { id, box, img, layer, sharp }
   let shown = null;
@@ -197,6 +203,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     ends(before, after) { back.hidden = !before; on.hidden = !after; foot?.draw(); },
     // a decoded picture; `size` its original's, where it is known
     show(id, img, size) {
+      if (!shown) begins(200);
       if (shown?.img === img) {
         if (size && !shown.size && !shown.sharp) { shown.size = size; eye.known(size); }
         return;
@@ -218,7 +225,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
     empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
-    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); foot?.leave(); gone(); shown = null; },
+    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); clearTimeout(waiting); foot?.leave(); gone(); shown = null; },
   };
   return api;
 }

@@ -26,12 +26,10 @@ export function strip({ beside, go }) {
   box.append(row);
   let off = 0, finger = null, run = 0, turned = 0, gone = false;
 
-  // drawn first once the photo itself has been: it waits for nothing here
+  // it waits for who shows the photo to say that it is there (`begin`): till
+  // then the device has nothing else to do than that
   let begun = false;
-  function draw() {
-    if (begun) { drawn(); return; }
-    requestAnimationFrame(() => setTimeout(() => { if (!begun) { begun = true; drawn(); } }));
-  }
+  const draw = () => { if (begun) drawn(); };
   function drawn() {
     if (gone) return;
     const k = sides(innerWidth), seen = new Set();
@@ -122,5 +120,5 @@ export function strip({ beside, go }) {
     clearTimeout(calm);
     calm = setTimeout(rest, 160);
   }, { passive: false });
-  return { el: box, draw, get busy() { return Boolean(finger || run); }, leave() { begun = true; gone = true; cancelAnimationFrame(run); clearTimeout(calm); finger = null; here.clear(); } };
+  return { el: box, draw, begin() { if (begun || gone) return; begun = true; drawn(); }, get busy() { return Boolean(finger || run); }, leave() { begun = true; gone = true; cancelAnimationFrame(run); clearTimeout(calm); finger = null; here.clear(); } };
 }
