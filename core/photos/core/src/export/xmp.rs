@@ -33,7 +33,12 @@ fn degrees(v: f64, ahead: char, behind: char) -> String {
 pub fn of(p: &Photo) -> Vec<u8> {
     let mut one = String::new();
     let mut set = |k: &str, v: &str| one.push_str(&format!("\n    {k}=\"{}\"", text(v)));
-    for k in ["xmp:CreateDate", "photoshop:DateCreated", "exif:DateTimeOriginal"] { set(k, &p.taken); }
+    // the clock of where it was, and its zone in a field of its own: digiKam
+    // takes a clock with the zone on it over to the zone of the computer
+    let (clock, zone) = p.taken.split_at_checked(p.taken.len().saturating_sub(6)).unwrap_or((&p.taken, ""));
+    for k in ["xmp:CreateDate", "exif:DateTimeOriginal"] { set(k, clock); }
+    set("exif:OffsetTimeOriginal", zone);
+    set("photoshop:DateCreated", &p.taken);
     if let Some(at) = p.place.as_ref().filter(|x| x.lat.abs() <= 90.0 && x.lon.abs() <= 180.0) {
         set("exif:GPSVersionID", "2.3.0.0");
         set("exif:GPSMapDatum", "WGS-84");
