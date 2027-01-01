@@ -4,7 +4,7 @@
 //! day stands together whatever clocks it was taken by.
 use commonty_photos_core::dates::{rank, Sure};
 use commonty_photos_core::index::{civil, Entry};
-use commonty_photos_core::library::{entry, View};
+use commonty_photos_core::library::{entry, View, DAY};
 use commonty_photos_store::library::Photos;
 use std::cmp::Ordering;
 
@@ -61,10 +61,24 @@ pub fn month(lib: &Photos, view: View, month: u32, open: bool) -> Vec<Entry> {
     out
 }
 
+/// How many days Trash still has a photo, a day begun counted whole. It only
+/// says it: when one goes is the store's to decide.
+pub fn left(trashed: i64, keeps: u32, now: i64) -> i64 {
+    let ends = trashed.saturating_add(i64::from(keeps) * DAY);
+    ends.saturating_sub(now).max(0).saturating_add(DAY - 1) / DAY
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use commonty_photos_core::index::Media;
+
+    #[test]
+    fn trash_says_the_days_that_are_left() {
+        let day = 86_400;
+        for (now, days) in [(0, 30), (1, 30), (day, 29), (30 * day - 1, 1), (30 * day, 0), (90 * day, 0)] { assert_eq!(left(0, 30, now), days, "{now}"); }
+        assert_eq!(left(i64::MAX, 30, 0), i64::MAX / day, "a clock that was wrong");
+    }
 
     #[test]
     fn days_are_counted_newest_first_within_their_months() {

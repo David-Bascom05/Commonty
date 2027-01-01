@@ -237,6 +237,7 @@ crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days
 crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub count: u32
 crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub days: Vec<(u8, u32)>
 crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub month: u32
+crate::photos_days: pub fn left(trashed: i64, keeps: u32, now: i64) -> i64
 crate::photos_days: pub fn month(lib: &Photos, view: View, month: u32, open: bool) -> Vec<Entry>
 crate::photos_days: pub fn months(stand: impl Iterator<Item = Stands>) -> Vec<Days>
 crate::photos_days: pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entry>, Vec<Days>)

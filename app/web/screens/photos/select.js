@@ -13,6 +13,7 @@ import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
 import { stays } from "./archive.js";
+import { share, shares } from "./share.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -42,7 +43,9 @@ adopt("photos-select", `
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  /* in the place of the sections, which are out of reach meanwhile */
+  .ph-page:has(.ph-many:not([hidden])) .ph-nav { visibility: hidden; }
+  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 4px; } /* the page ends above the sections' bar, 4 px lower than this one */
 }
 `);
 
@@ -114,7 +117,9 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
     const narrow = innerWidth <= 720; // no room for them all
-    return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
+    const add = () => chooseAlbum(ids(), () => start(false)), these = () => ({ ids: ids(), entries: [...chosen.values()] });
+    return [narrow ? act("Add to album", "plus", add) : el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: add }),
+      ...(shares(these()) ? [act("Share", "invite", () => share(these(), () => start(false)))] : []),
       act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 

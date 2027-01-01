@@ -10,15 +10,16 @@ import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
+import { chooseAlbum } from "./pick.js";
+import { share, shares } from "./share.js";
 import { day, full } from "./said.js";
-import { addFact, drawAgain, rows, shows as tell } from "./one.js";
+import { addFact, addViewAct, drawAgain, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
-import { ARCHIVED } from "./archive.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -103,6 +104,8 @@ addFact({ name: "Place", at: 40, shows: (d, one) => place(d) || (one.readOnly ? 
 addFact({ name: "People", at: 50, shows: (d) => d.people?.join(", ") });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
 
+addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
+
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
 // an album's photos as its page has them, for the way on and back in it
@@ -156,16 +159,6 @@ export const photo = {
       if (left) again(); else if (line.now) show(); else back({ view, at: photos.lastScroll });
     };
     // out of the timeline or back: gone from those two, else it stays here
-    const archive = async () => {
-      const e = line.now, to = !(e.flags & ARCHIVED);
-      if (!from && (view === "timeline" || view === "archive")) { away("archive", to); return; }
-      const now = (on) => { e.flags = on ? e.flags | ARCHIVED : e.flags & ~ARCHIVED; forgetMonths(); drawArchive(); };
-      now(to);
-      const did = await many("archive", [e.id], { on: to, undone: (ids) => { if (ids.length) now(!to); } });
-      if (!did.length) now(!to);
-    };
-    const archiver = act("Archive", "archive", archive);
-    const drawArchive = () => { archiver.ariaLabel = archiver.title = line.now.flags & ARCHIVED ? "Put back in the timeline" : "Archive"; archiver.ariaPressed = String(Boolean(line.now.flags & ARCHIVED)); };
     const press = presses(async (e, on) => {
       await invoke("photos", { action: { do: "favourite", id: e.id, on } });
       e.flags = on ? e.flags | 1 : e.flags & ~1;
@@ -174,7 +167,7 @@ export const photo = {
     const heart = act("Favourite", "heart", () => { drawHeart(heart.ariaPressed !== "true"); press(line.now, Boolean(line.now.flags & 1)); }, { key: "f" });
     const drawHeart = (on = Boolean(line.now?.flags & 1)) => { heart.ariaPressed = String(on); heart.replaceChildren(icon(on ? "heart-full" : "heart", 20)); };
     drawHeart();
-    drawArchive();
+   
     const close = p.readOnly ? () => go("files", { ...p.from, sel: line.now.id }) : () => back({ view, at: photos.lastScroll, see: line.place() });
     this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
@@ -204,11 +197,15 @@ export const photo = {
     const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
-    const own = innerWidth > 720 ? adds.filter((a) => a.bar) : [], rest = adds.filter((a) => !own.includes(a));
+    const narrow = innerWidth <= 720; // no room for them all: Download and Hide are under More
+    const own = narrow ? [] : adds.filter((a) => a.bar), rest = adds.filter((a) => !own.includes(a));
+    const sends = !p.readOnly && !hidden && !trashed && shares({ ids: [p.id], entries: [first] }) ? () => share({ ids: [line.now.id], entries: [line.now] }) : null;
+    const hides = () => away("hide", !hidden);
+    const less = narrow && !p.readOnly ? [{ label: "Download", icon: "download", onpick: () => save(more) }, { label: hidden ? "Unhide" : "Hide", icon: "lock", onpick: hides }] : [];
     const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key })]);
     const more = act("More", "more", () => {
       const now = one();
-      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) })), { label: "More" }), fail);
+      import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, [...less, ...rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) }))], { label: "More" }), fail);
     });
     const drawAdded = () => {
       const now = one();
@@ -218,7 +215,7 @@ export const photo = {
         b.replaceChildren(icon(said(a.icon, [now.entry]), 20));
         if (a.on) b.ariaPressed = String(Boolean(a.on(now)));
       }
-      more.hidden = !rest.some((a) => a.has(now));
+      more.hidden = !less.length && !rest.some((a) => a.has(now));
     };
     const eye = viewer({
       close,
@@ -226,19 +223,19 @@ export const photo = {
       actions: p.readOnly ? [act("Back", "back", close, { key: "Esc" }), el("span", { className: "grow" }), "details"] : [
         act("Back", "back", close, { key: "Esc" }),
         el("span", { className: "grow" }),
+        ...(sends ? [act("Share", "invite", sends, { key: "s" })] : []),
         "details",
         heart,
         act("Edit", "pen", edit, { key: "e" }),
         ...(hidden || trashed ? [] : [keeper]),
-        act("Download", "download", (e) => save(e.currentTarget)),
-        ...(hidden || trashed ? [] : [archiver]),
+        ...(narrow ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
         ...added.map(([, b]) => b),
-        act(hidden ? "Unhide" : "Hide", "lock", () => away("hide", !hidden)),
+        ...(narrow ? [] : [act(hidden ? "Unhide" : "Hide", "lock", hides)]),
         trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
         more,
       ],
       // what is in Trash has nowhere further to go by a key
-      keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), e: edit, ...(trashed ? {} : { Delete: out }) },
+      keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) show(); },
       again: picture,
       original: (id) => {
@@ -267,7 +264,7 @@ export const photo = {
       line.more().catch(fail);
       drawKept();
       drawHeart();
-      drawArchive();
+     
       drawAdded();
       tell(one(), redraw);
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }

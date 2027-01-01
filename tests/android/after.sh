@@ -105,32 +105,29 @@ $adb shell content call --uri content://media --method scan_volume --arg externa
 most=60 until_ok "the phone's gallery listing them" in_gallery walk-screen.png
 sums() { $adb shell 'cd /sdcard && md5sum DCIM/Camera/* Pictures/Screenshots/*'; }
 before=$(sums)
-# a thing by its words, of whatever kind; the menu's row is dragged to it
+# a thing by its words, of whatever kind
 by_words() {
   dump | grep -F -- "\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
     awk '$3 > $1 && $4 > $2 && $3 < 1080 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }' | head -1
 }
-menu_to() {
-  local at row end
-  end=$(( $(date +%s) + 60 ))
-  while :; do
-    # the row's height, by whichever of its words is on the screen
-    row=$(by_words Albums | cut -d' ' -f2)
-    [ -n "$row" ] || row=$(by_words Trash | cut -d' ' -f2)
-    at=$(by_words "$1")
-    [ -n "$at" ] && [ "${at#* }" = "$row" ] && break
-    if [ "$(date +%s)" -ge "$end" ]; then say "photos: no $1 in the menu"; dump >&2; return 1; fi
-    if [ -n "$row" ]; then $adb shell input swipe 900 "$row" 300 "$row" 300; fi
-    sleep 0.5
-  done
+# one of the bar's at the foot, or of what is under its More
+foot_to() {
+  local at
+  most=60 until_ok "the bar's More" there_is More || { dump >&2; return 1; }
+  at=$(by_words More)
+  # shellcheck disable=SC2086
+  $adb shell input tap $at
+  most=30 until_ok "$1 under More" there_is "$1" || { dump >&2; return 1; }
+  at=$(by_words "$1")
   # shellcheck disable=SC2086
   $adb shell input tap $at
 }
+there_is() { [ -n "$(by_words "$1")" ]; }
 open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 1
   # shellcheck disable=SC2086
   $adb shell input tap $at; says '"Albums"'; }
 most=60 until_ok "Photos opened" open_photos || { dump >&2; log >&2; exit 1; }
-menu_to 'Settings'
+foot_to 'Settings'
 expect "Backup from this phone" "the backup's page" 30
 # a WebView of before 2024 calls a switch a toggle button
 switch() { local kind=Switch; [ -z "$(middle ToggleButton "\"$1\"")" ] || kind=ToggleButton; touch_at $kind "\"$1\""; }
@@ -138,7 +135,7 @@ switch 'Back up new photos and videos'
 asked() { local f; f=$(focus); grep -qF GrantPermissions <<<"$f"; }
 most=30 until_ok "Android asking for the photos" asked || { dump >&2; log >&2; exit 1; }
 touch_at Button 'permission_allow_button'
-in_photos() { expect "Everything is in Photos" "$1" 90 || {
+in_photos() { expect "All backed up" "$1" 90 || {
   $adb shell "date +%s; content query --uri content://media/external/images/media --projection relative_path:_size:date_modified:is_pending" >&2
   log | grep -F "photos:" >&2; exit 1; }; }
 in_photos "the camera's photos are up"
