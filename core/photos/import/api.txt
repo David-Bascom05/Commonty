@@ -1,5 +1,7 @@
 # commonty-photos-import: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod ente
+crate: pub mod export
+crate: pub mod packed
 crate: pub mod plan
 crate: pub mod secretstream
 crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
@@ -21,20 +23,97 @@ crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub taken: 
 crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub title: String
 crate::ente: pub fn manifest(jsonl: &[u8]) -> Result<BTreeMap<String, Record>, String>
 crate::ente: pub fn open(dump: &[u8], owner: &str, master_key: &[u8]) -> Result<Opened, String>
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub albums: Vec<String>
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub caption: Option<String>
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub favourite: bool
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub from: String
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub modified: i64
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub name: String
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub path: PathBuf
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub place: Option<(f64, f64)>
-crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub taken: Option<i64>
+crate::export: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Choose
+crate::export: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Choose :: pub partner: bool
+crate::export: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Choose :: pub trash: bool
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub bare: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub broken: Vec<(String, String)>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub copies: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub elsewhere: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub failed: Vec<(String, String)>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub files: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub missing: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub no_file: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub no_file_names: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub partner: usize
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub trash: usize
+crate::export: #[derive(Default)] pub struct Export
+crate::export: #[derive(Default)] pub struct Export :: pub found: Vec<Found>
+crate::export: #[derive(Default)] pub struct Export :: pub report: Report
+crate::export: pub const FROM: &str
+crate::export: pub fn hash(f: &Found, parts: &Parts) -> Result<[u8; 32], String>
+crate::export: pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64) -> i16, told: &dyn Fn(usize) -> bool) -> Result<Export, String>
+crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How
+crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Deflated
+crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Stored
+crate::packed: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Tgz
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub archive: PathBuf
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub archive_size: u64
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub archive_time: i64
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub at: String
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub crc: Option<u32>
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub how: How
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub len: u64
+crate::packed: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Inside :: pub start: u64
+crate::packed: #[derive(Clone, Default)] pub struct Parts(Arc<Mutex<Streams>>)
+crate::packed: #[derive(Default)] pub struct Index
+crate::packed: #[derive(Default)] pub struct Index :: pub broken: Option<&'static str>
+crate::packed: #[derive(Default)] pub struct Index :: pub entries: Vec<Entry>
+crate::packed: #[derive(Default)] pub struct Index :: pub unread: Vec<(String, &'static str)>
+crate::packed: impl Drop for Reader
+crate::packed: impl Inflate
+crate::packed: impl Inside
+crate::packed: impl Inside :: pub fn unchanged(&self) -> bool
+crate::packed: impl Parts
+crate::packed: impl Parts :: pub fn hash(&self, i: &Inside) -> io::Result<[u8; 32]>
+crate::packed: impl Parts :: pub fn index(&self, archive: &Path, going: &dyn Fn() -> bool) -> Result<Index, String>
+crate::packed: impl Parts :: pub fn open(&self, i: &Inside) -> io::Result<Reader>
+crate::packed: impl Parts :: pub fn whole(&self, i: &Inside) -> io::Result<Vec<u8>>
+crate::packed: impl Read for Inflate
+crate::packed: impl Read for Reader
+crate::packed: impl Seek for Reader
+crate::packed: impl Stream
+crate::packed: pub const CUT_OFF: &str
+crate::packed: pub const DAMAGED: &str
+crate::packed: pub const HEAD: usize
+crate::packed: pub fn picture(at: &str) -> bool
+crate::packed: pub struct Entry
+crate::packed: pub struct Entry :: pub details: Option<Details>
+crate::packed: pub struct Entry :: pub hash: Option<[u8; 32]>
+crate::packed: pub struct Entry :: pub inside: Inside
+crate::packed: pub struct Entry :: pub json: Option<Vec<u8>>
+crate::packed: pub struct Entry :: pub modified: i64
+crate::packed: pub struct Reader
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub albums: Vec<String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub archived: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub bare: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub caption: Option<String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub export: String
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub favourite: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub from: String
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub hash: Option<[u8; 32]>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub hidden: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub inside: Option<crate::packed::Inside>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub modified: i64
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub name: String
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub offset: Option<i16>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub once: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub path: PathBuf
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub people: Vec<String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub place: Option<(f64, f64)>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub size: u64
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub still: Option<Box<Found>>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub taken: Option<i64>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub trashed: bool
 crate::plan: pub fn ente(dirs: &[PathBuf], records: &BTreeMap<String, Record>, opened: Option<&Opened>) -> Result<Vec<Found>, String>
 crate::plan: pub fn files(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String>
 crate::plan: pub fn sha256(p: &Path) -> Result<String, String>
 crate::plan: pub fn takeout(dir: &Path) -> Result<Vec<Found>, String>
+crate::plan::as_hex: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<[u8; 32]>, D::Error>
+crate::plan::as_hex: pub fn serialize<S: Serializer>(h: &Option<[u8; 32]>, s: S) -> Result<S::Ok, S::Error>
 crate::secretstream: impl Pull
 crate::secretstream: impl Pull :: pub fn new(key: &[u8; 32], header: &[u8]) -> Result<Pull, String>
 crate::secretstream: impl Pull :: pub fn pull(&mut self, sealed: &[u8], ad: &[u8]) -> Result<(Vec<u8>, u8), String>

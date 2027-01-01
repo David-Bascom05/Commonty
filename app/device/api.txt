@@ -42,6 +42,7 @@ crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recovery_test
 crate: pub mod saves
+crate: pub mod second
 crate: pub mod send
 crate: pub mod shared
 crate: pub mod shelf
@@ -1085,6 +1086,7 @@ crate::saves: pub struct Folder
 crate::saves: pub struct Saves
 crate::saves: pub type Outcome = Receiver<Result<(), NotSaved>>
 crate::second: impl Device
+crate::second: pub fn minutes_from_utc(time: i64) -> i16
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device
