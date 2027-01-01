@@ -73,6 +73,8 @@ export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 // with its edits, those named; as it was taken for the editor
 export const deepUrl = (id, level, c, r, edit) => `${base}d/${level}/${c}-${r}/${id}${edit ? `.${edit}` : ""}`;
+// the editor's photo through its tools, the one drawn last (looked.js)
+export const lookUrl = (id, n) => `${base}l/${n}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;

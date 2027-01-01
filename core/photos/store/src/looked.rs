@@ -5,7 +5,6 @@
 //! apart is joined as both.
 use crate::Blobs;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 // a mark's length, and how many that are gone from the album are kept
@@ -17,9 +16,6 @@ pub(crate) struct Looked {
     // the marks one after the other, in order
     #[serde(default)]
     pub seen: String,
-    // what a later version keeps here
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 fn name(album: &str) -> String { format!("photos/looked/{}", &blake3::hash(album.as_bytes()).to_hex()[..32]) }
@@ -32,12 +28,7 @@ pub(crate) fn marks(l: &Looked) -> BTreeSet<String> {
 /// record that is there and does not come or read is an error, so that what
 /// was seen is not called new
 pub fn read(b: &dyn Blobs, album: &str) -> Result<Option<BTreeSet<String>>, String> {
-    let name = name(album);
-    match b.get(&name) {
-        Ok(x) => serde_json::from_slice(&x).map(|l| Some(marks(&l))).map_err(|e| format!("what was looked at does not read: {e}")),
-        Err(_) if !b.list(&name)?.iter().any(|f| f.0 == name) => Ok(None),
-        Err(e) => Err(e),
-    }
+    crate::giving::now(b, &name(album), join)?.map(|x| serde_json::from_slice(&x).map(|l| marks(&l)).map_err(|e| format!("what was looked at does not read: {e}"))).transpose()
 }
 
 /// The person saw these too. `there`: all that the album has now. What is
@@ -62,38 +53,32 @@ pub fn add(b: &dyn Blobs, album: &str, new: &BTreeSet<String>, there: &BTreeSet<
 
 pub(crate) fn join(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let read = |x: &[u8]| serde_json::from_slice::<Looked>(x).ok();
-    let (a, b) = (read(a)?, read(b)?);
-    let seen = marks(&a).union(&marks(&b)).cloned().collect();
-    // one order, whichever way round
-    let text = |l: &Looked| serde_json::to_string(&l.more).unwrap_or_default();
-    let (first, second) = if text(&a) >= text(&b) { (a, b) } else { (b, a) };
-    let mut more = second.more;
-    more.extend(first.more);
-    serde_json::to_vec(&Looked { seen, more }).ok()
+    let seen = marks(&read(a)?).union(&marks(&read(b)?)).cloned().collect();
+    serde_json::to_vec(&Looked { seen }).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn one(seen: &[&str], more: &str) -> Vec<u8> { format!(r#"{{"seen":"{}"{more}}}"#, seen.concat()).into_bytes() }
+    fn one(seen: &[&str]) -> Vec<u8> { format!(r#"{{"seen":"{}"}}"#, seen.concat()).into_bytes() }
     const A: &str = "aaaaaaaaaaaa";
     const B: &str = "bbbbbbbbbbbb";
 
     #[test]
     fn what_two_devices_saw_apart_is_both_either_way_round() {
-        let (a, b) = (one(&[A], r#","x":1"#), one(&[B], r#","y":2"#));
+        let (a, b) = (one(&[A]), one(&[B]));
         let ab = join(None, &a, &b).unwrap();
         assert_eq!(ab, join(None, &b, &a).unwrap());
         let l: Looked = serde_json::from_slice(&ab).unwrap();
-        assert_eq!((marks(&l), l.more.len()), ([A.to_string(), B.to_string()].into(), 2));
+        assert_eq!(marks(&l), [A.to_string(), B.to_string()].into());
     }
 
     #[test]
     fn a_damaged_record_is_never_taken_for_an_empty_one() {
-        assert!(join(None, b"not it", &one(&[A], "")).is_none());
+        assert!(join(None, b"not it", &one(&[A])).is_none());
         // a mark cut short names nothing
-        let l: Looked = serde_json::from_slice(&one(&[A, "bbbb"], "")).unwrap();
+        let l: Looked = serde_json::from_slice(&one(&[A, "bbbb"])).unwrap();
         assert_eq!(marks(&l), [A.to_string()].into());
     }
 

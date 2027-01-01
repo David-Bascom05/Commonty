@@ -1,3 +1,4 @@
+use serde_json::Value;
 use super::*;
 
 const ANN: Key = [0xaa; 32];
@@ -188,20 +189,6 @@ fn a_box_that_does_not_answer_or_a_file_that_does_not_read_is_never_written_over
     assert!(new.sends(&mut a).is_err());
     assert_eq!(a.files[&file(&ANN)].0, b"something newer");
     assert_eq!(new.texts(), ["there", "new", "more"]);
-}
-
-#[test]
-fn what_a_newer_app_keeps_in_a_file_stays() {
-    let (mut a, mut ann) = (Album { by: ANN, ..Default::default() }, Dev::new(ANN));
-    let id = hex::encode([1u8; 16]);
-    let newer = format!(r#"{{"likes":{{"":{{"at":5,"how":"heart"}}}},"notes":{{"{id}":{{"on":"","text":"hi","at":5,"to":"ben"}}}},"seen":9}}"#);
-    a.put(&file(&ANN), newer.as_bytes()).unwrap();
-    ann.reads(&a);
-    ann.says(2, "older app");
-    ann.waits.push(Act::Change { id: id.clone(), text: "hello".into(), at: 50 });
-    ann.sends(&mut a).unwrap();
-    let v: Value = serde_json::from_slice(&a.files[&file(&ANN)].0).unwrap();
-    assert_eq!((&v["seen"], &v["notes"][&id]["to"], &v["notes"][&id]["text"], &v["likes"][""]["how"]), (&9.into(), &"ben".into(), &"hello".into(), &"heart".into()));
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::Blobs;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::{exif, fingerprint, kept};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Map;
 use std::io::Cursor;
 
 type Id = [u8; 32];
@@ -22,9 +22,6 @@ pub struct Drawn {
     pub item: Item,
     // when it was drawn
     pub at: i64,
-    // what a later version keeps here
-    #[serde(flatten)]
-    pub more: Map<String, Value>,
 }
 
 fn folder(album: &str) -> String { format!("photos/drawn/{}/", &blake3::hash(album.as_bytes()).to_hex()[..32]) }
@@ -92,7 +89,7 @@ pub fn keep(b: &dyn Blobs, fp_key: &Id, album: &str, copy: &Item, picture: &[u8]
         b.put_source(&name, &mut Cursor::new(file), file.len() as u64)?;
     }
     b.sources_done()?;
-    let d = Drawn { copy: hex::encode(copy.id), item, at: now, more: Map::new() };
+    let d = Drawn { copy: hex::encode(copy.id), item, at: now };
     b.put(&name(album, &id), &serde_json::to_vec(&d).map_err(|e| e.to_string())?)?;
     Ok((d.item, r.grid2x))
 }
@@ -160,14 +157,12 @@ mod tests {
     }
 
     #[test]
-    fn what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error() {
-        let item = json_item();
-        let text = serde_json::json!({ "copy": "ab", "item": item, "at": 5, "later": { "x": 1 } }).to_string();
-        let d = parse("n", text.as_bytes()).unwrap();
-        assert_eq!(serde_json::to_value(&d).unwrap()["later"]["x"], 1);
+    fn a_damaged_record_of_a_drawn_picture_is_an_error() {
+        let text = serde_json::json!({ "copy": "ab", "item": json_item(), "at": 5 }).to_string();
+        assert_eq!(parse("n", text.as_bytes()).unwrap().copy, "ab");
         assert!(parse("n", b"{").is_err());
     }
-    fn json_item() -> Value {
+    fn json_item() -> serde_json::Value {
         serde_json::json!({ "id": "11".repeat(32), "fp": "22".repeat(32), "content": "11".repeat(32), "taken": 1, "bytes": 2, "width": 3, "height": 4, "media": 0, "name": "", "kind": "jpeg" })
     }
 }

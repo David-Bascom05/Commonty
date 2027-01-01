@@ -191,3 +191,135 @@ fn an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+// From the editor's Save to what the other member gets: asked where, saved
+// there, drawn by the one way there is; and "Only in my library" is that, also
+// once the copy's original is gone and it is a file of its own
+#[test]
+fn from_save_to_what_the_other_member_gets() {
+    let (w, ann, ravi) = Family::new();
+    let id = adds(&ann, 50);
+    let edits = |id: &str| ann.photos(&json!({ "do": "edits", "id": id })).unwrap();
+    assert_eq!(edits(&id)["albums"], json!([]), "in no album nothing is asked");
+    ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [id] })).unwrap();
+    ann.photos(&json!({ "do": "sharedRefresh" })).unwrap();
+    assert_eq!(edits(&id)["albums"], json!([{ "id": w.album, "name": "Lake, with family", "shared": true }]));
+
+    let recipe = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0 } });
+    let saves = |of: &str, albums: Value| {
+        let said = ann.photos(&json!({ "do": "copy", "id": of, "recipe": recipe, "albums": albums })).unwrap();
+        assert!(said["unfiled"].is_null(), "{said}");
+        said["id"].as_str().unwrap().to_string()
+    };
+    // in the library alone: nobody hears of it
+    let before = entries(&ravi, &w.album);
+    let quiet = saves(&id, json!([]));
+    assert_eq!(entries(&ravi, &w.album), before);
+
+    // in the album: beside the original, as it was drawn
+    let copy = saves(&id, json!([w.album]));
+    let there = entries(&ravi, &w.album);
+    let new: Vec<&String> = there.iter().filter(|e| !before.contains(e)).collect();
+    assert_eq!((there.len(), new.len()), (before.len() + 1, 1), "nothing is replaced");
+    let (_, got) = ravi.shared_original(&w.album, new[0]).unwrap();
+    assert_eq!(image::load_from_memory(&got).unwrap().to_rgb8().dimensions(), (320, 480));
+    assert!(!red(&got), "what the crop took away is there");
+    assert!(red(&ravi.shared_original(&w.album, &id).unwrap().1), "the original is as it was");
+    assert_eq!(edits(&copy)["albums"][0]["id"], json!(w.album), "a copy's picture there counts as the copy");
+
+    // one that is not theirs to write to: the copy is in the library, and why
+    // it is not in the album is said
+    let said = ann.photos(&json!({ "do": "copy", "id": id, "recipe": recipe, "albums": ["cd".repeat(64)] })).unwrap();
+    assert!(said["id"].is_string() && said["unfiled"].is_string(), "{said}");
+
+    // the quiet one's original goes for good; the copy is a file of its own
+    // then, and still goes into no family library by itself
+    for i in [&copy, said["id"].as_str().unwrap()] { ann.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
+    ann.photos(&json!({ "do": "trash", "id": id })).unwrap();
+    ann.photos(&json!({ "do": "emptyTrash" })).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !edits(&quiet)["of"].is_null() {
+        assert!(std::time::Instant::now() < until, "it is still a copy of what is gone");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let family = ann.photos(&json!({ "do": "sharedFamily", "org": w.family })).unwrap()["album"].as_str().unwrap().to_string();
+    assert_eq!(ann.photos(&json!({ "do": "sharedGivingWould", "album": family, "since": 1_700_000_400 })).unwrap(), json!({ "count": 0, "edited": 1 }));
+    // (and the member still has the picture of the copy that is gone)
+    assert_eq!(ravi.shared_original(&w.album, new[0]).unwrap().1, got);
+}
+
+// another device of the same person that has not heard of a drawn picture
+// changes the album: it names what members may open without it
+#[test]
+fn edited_photos_a_device_that_was_behind_left_out_open_again_by_themselves() {
+    use crate::photos_copies::open_again;
+    use commonty_photos_store::album;
+    let (w, ann, ravi) = Family::new();
+    let ns = parse(&w.album).unwrap();
+    let (id, plain) = (adds(&ann, 70), adds(&ann, 71));
+    ann.photos(&json!({ "do": "edit", "id": id, "recipe": { "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0 } } })).unwrap();
+    let said = ann.photos(&json!({ "do": "sharedAdd", "album": w.album, "ids": [id] })).unwrap();
+    let entry = said["copies"][0]["id"].as_str().unwrap().to_string();
+    ann.sync_now().unwrap().unwrap();
+    entries(&ravi, &w.album);
+    ravi.shared_original(&w.album, &entry).unwrap();
+
+    let library = |i: &[u8; 32]| crate::photos::library_of(&ann).unwrap().read().library().get(i).filter(|i| !i.hidden).cloned();
+    let item = library(&key(&plain)).unwrap();
+    for f in album::files(&item) {
+        let mut sent = std::collections::HashSet::new();
+        while let Some(up) = ann.with_client(|c| c.own_keys(&f, &mut sent).map_err(|e| e.to_string())).unwrap() { crate::photos::send(&ann, up).unwrap(); }
+    }
+    let adds_it = || crate::photos_albums::in_space(&ann, &ns, |s, of| album::add(s, &library, &[&item], &|_| None, of)).unwrap();
+    let takes_it = || crate::photos_albums::in_space(&ann, &ns, |s, of| album::remove(s, &library, &[item.id], of)).unwrap();
+    // asked of the users service, as a box asks: a box remembers for ten seconds
+    let (e, _) = ravi.shared_entry(&ns, &key(&entry)).unwrap();
+    let named = |files: [String; 3]| {
+        let bundles: Vec<_> = files.iter().flat_map(|n| ann.with_client_mut(|c| c.shared_file(n).map_err(|e| e.to_string())).unwrap().chunks).map(|c| c.stripe.bundle).collect();
+        bundles.iter().filter(|b| ann.users().unwrap().content_granted(&ns, &e.storage, b).unwrap()).count() == bundles.len()
+    };
+    let drawn = || named(album::files(&commonty_photos_store::drawn::all(&crate::photos::Store(&ann), &w.album).unwrap()[0].item));
+    let mine = || {
+        let mut all = Vec::new();
+        crate::photos_albums::in_space(&ann, &ns, |s, _| { all = album::entries(s); Ok(()) }).unwrap();
+        all
+    };
+    assert!(drawn() && !open_again(&ann, &ns, &mine()).unwrap(), "nothing is missing, and nothing done");
+
+    for (what, change) in [("added", &adds_it as &dyn Fn()), ("taken out", &takes_it)] {
+        change();
+        assert!(!drawn(), "{what}: the device that is behind names no drawn picture");
+        // a member's device can do nothing about it, and does nothing
+        entries(&ravi, &w.album);
+        assert!(!drawn());
+        // the device that knows of it opens the album, and no more
+        entries(&ann, &w.album);
+        let start = std::time::Instant::now();
+        while !drawn() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "{what}: members still cannot open it");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!open_again(&ann, &ns, &mine()).unwrap(), "{what}: once is enough");
+        let original = library(&key(&id)).unwrap();
+        assert!(!named(album::files(&original)), "{what}: and nothing of the original is named");
+    }
+    let start = std::time::Instant::now();
+    while let Err(e) = ravi.shared_original(&w.album, &entry) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(20), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // hidden since: it is not opened to anybody again
+    ann.photos(&json!({ "do": "hide", "id": id, "on": true })).unwrap();
+    adds_it();
+    assert!(!open_again(&ann, &ns, &mine()).unwrap() && !drawn());
+
+    // an album of 5,000: what is asked about is found from what was read
+    let one = mine().into_iter().find(|e| e.id == key(&w.photo)).unwrap();
+    let many: Vec<_> = (0..5000u32).map(|n| { let mut e = one.clone(); e.id[..4].copy_from_slice(&n.to_be_bytes()); e }).chain(mine()).collect();
+    ann.photos_open_hidden(&Some(zeroize::Zeroizing::new(commonty_app_device::testing::PIN.into()))).unwrap();
+    ann.photos(&json!({ "do": "hide", "id": id, "on": false })).unwrap();
+    let start = std::time::Instant::now();
+    assert!(open_again(&ann, &ns, &many).unwrap() && drawn());
+    eprintln!("5,000 photos looked at and the album opened again in {:?}", start.elapsed());
+}

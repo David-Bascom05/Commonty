@@ -16,7 +16,7 @@ type Key = [u8; 32];
 // how many go in at once: between two such steps a change of mind is heard
 const STEP: usize = 50;
 // what another device hid or took out must be known here before one goes in
-const FRESH: u64 = 3600;
+pub(crate) const FRESH: u64 = 3600;
 
 fn id(v: &Value) -> Option<Key> { v.as_str().and_then(commonty_photos_core::fingerprint::parse) }
 // the person's own photos in a library, as it was last read or is now
@@ -81,12 +81,12 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
     note(mine(&now), &mut given)?;
     // an edited copy has its original's date and may be the person's alone:
     // it goes only when they say so (photos-shared-albums.md, An edited photo in an album)
-    let ids: Vec<Key> = { let all = goes(&given); let l = lib.read(); all.into_iter().filter(|i| l.get(i, false).is_some_and(|i| i.edits.is_none())).collect() };
+    let ids = by_itself(d, goes(&given))?;
     for step in ids.chunks(STEP) {
         d.photos_unlocked()?;
         // the person may have thought better of it, or hidden one
         if giving::choice(&b, &c.album)?.as_ref() != Some(c) { break; }
-        let still: BTreeSet<Key> = { let l = lib.read(); giving::lets(l.library(), c).into_iter().filter(|i| l.get(i, false).is_some_and(|i| i.edits.is_none())).collect() };
+        let still: BTreeSet<Key> = by_itself(d, { let l = lib.read(); giving::lets(l.library(), c) })?.into_iter().collect();
         let step: Vec<Key> = step.iter().filter(|i| still.contains(*i)).copied().collect();
         if step.is_empty() { continue; }
         d.shared_change(&ns, true, &step)?;
@@ -94,6 +94,22 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
     }
     if !ids.is_empty() { d.shared_sync(&ns)?; }
     Ok(())
+}
+
+/// A copy was saved: it goes into no library by itself, also once it is a file
+/// of its own and nothing shows that it was one. Where this fails it is marked
+/// before it becomes one (copies.rs, `write_out`)
+pub(crate) fn stays(d: &Device, copy: &Key) {
+    if let Err(e) = giving::gave(&Store(d), giving::COPIES, &[*copy]) { eprintln!("photos: a copy is marked later: {e}"); }
+}
+
+// Those of them that may go in by themselves at all: no edited photo, and no
+// copy of one, whether it still shows or is marked. Only asked, nothing is written
+fn by_itself(d: &Device, ids: Vec<Key>) -> Result<Vec<Key>, String> {
+    let copies = giving::given(&Store(d), giving::COPIES)?;
+    let lib = library_of(d)?;
+    let l = lib.read();
+    Ok(ids.into_iter().filter(|i| !copies.contains(&giving::marked(i)) && l.get(i, false).is_some_and(|x| x.edits.is_none() && commonty_photos_core::copies::original_of(x).is_none())).collect())
 }
 
 /// The person takes these out of a family library: none goes in by itself again
@@ -109,7 +125,7 @@ fn chosen(d: &Device, album: &str, action: &Value) -> Result<Choice, String> {
     let since = action["since"].as_i64();
     let there = { let lib = library_of(d)?; let l = lib.read(); albums.iter().all(|a| l.library().albums.contains_key(a)) };
     if !there || (since.is_none() && albums.is_empty()) || (since.is_some() && !albums.is_empty()) { return Err("say which photos".into()); }
-    Ok(Choice { album: album.to_string(), on: true, since, albums, at: millis(), more: Default::default() })
+    Ok(Choice { album: album.to_string(), on: true, since, albums, at: millis() })
 }
 
 /// The window's requests (giving.js)
@@ -129,10 +145,9 @@ pub(crate) fn asked(d: &Device, action: &Value) -> Result<Value, String> {
             let c = chosen(d, &album, action)?;
             let (given, there) = (giving::given(&b, &album)?, mine(&kept(d, &album)));
             let lib = library_of(d)?;
-            let l = lib.read();
-            let ids: Vec<Key> = giving::lets(l.library(), &c).into_iter().filter(|i| !there.contains(i) && !given.contains(&giving::marked(i))).collect();
-            let edited = ids.iter().filter(|i| l.get(i, false).is_none_or(|i| i.edits.is_some())).count();
-            Ok(json!({ "count": ids.len() - edited, "edited": edited }))
+            let ids: Vec<Key> = { let l = lib.read(); giving::lets(l.library(), &c) }.into_iter().filter(|i| !there.contains(i) && !given.contains(&giving::marked(i))).collect();
+            let (all, count) = (ids.len(), by_itself(d, ids)?.len());
+            Ok(json!({ "count": count, "edited": all - count }))
         }
         "sharedGivingSet" => {
             let c = if action["on"] == true { chosen(d, &album, action)? } else {

@@ -91,6 +91,28 @@ pub(crate) fn parse(album: &str) -> Result<Namespace, String> {
     ns.parsed().map_err(|e| e.message())?;
     Ok(ns)
 }
+// what of this account's an album's entries may be made from, and its readers
+// granted: its photos that are not hidden, and what it drew for this album
+fn granting(d: &Device, ns: &Namespace) -> Result<HashMap<Key, Item>, String> {
+    let drawn = crate::photos_copies::of_album(d, ns)?;
+    let lib = crate::photos::library_of(d)?;
+    let l = lib.read();
+    Ok(l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).chain(drawn).collect())
+}
+/// What the album's members may open of this account's, named anew from its
+/// entries, its library and what it drew for the album
+pub(crate) fn grant_again(d: &Device, ns: &Namespace) -> Result<(), String> {
+    let mine = granting(d, ns)?;
+    in_space(d, ns, |space, shared_of| album::refresh(space, &|id| mine.get(id).cloned(), shared_of))
+}
+/// The album to write, and this account's stored files as it shares them
+pub(crate) fn in_space(d: &Device, ns: &Namespace, run: impl FnOnce(&mut dyn album::Space, album::SharedOf) -> Result<(), String>) -> Result<(), String> {
+    let (account, users, kept) = (d.account_key()?, d.users()?, Entries::load(d, &named(ns)));
+    d.with_shared_client(ns.clone(), true, |c, client, device| {
+        let way = Speak(device.as_ref());
+        run(&mut Space { c, users: &users, account, way: &way, kept: &kept }, &mut |n| client.shared_file(n).map_err(|e| e.to_string()))
+    })
+}
 /// An organisation's family library: one per record, the same for everyone
 /// in it, so nobody has to list namespaces to find it.
 pub fn family(record: &str) -> Result<Namespace, String> {
@@ -441,6 +463,7 @@ impl PhotosAlbumsExt for Device {
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
         crate::photos_looked::count(self, &album);
+        if v["canAdd"] == true { crate::photos_copies::heard(self, ns, &account, &entries); }
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
         s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
         Ok(v)
@@ -472,11 +495,7 @@ impl PhotosAlbumsExt for Device {
         };
         // this account's own photos and what it drew for this album, as the
         // grant is worked out from them
-        let drawn = crate::photos_copies::of_album(self, ns)?;
-        let mine: HashMap<Key, Item> = {
-            let l = lib.read();
-            l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).chain(drawn).collect()
-        };
+        let mine = granting(self, ns)?;
         let library = |id: &Key| mine.get(id).cloned();
         // files from before chunk keys get them first, the client held only
         // between the steps, one change of an album at a time; a photo without
