@@ -4,7 +4,7 @@
 //!
 //! Everything it keeps is in COMMONTY_PREVIEW_HOME, a folder of its own, and
 //! every address it has is a port nothing listens on: it reaches no service
-//! and no box but two folders in there. What it shows is read from `world` in
+//! and no box but three folders in there. What it shows is read from `world` in
 //! that folder (tests/photos/preview/world.py makes it), once.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
@@ -89,7 +89,7 @@ pub fn device(dir: &Path) -> Device {
     if !made.exists() {
         let keys = commonty_storage::keys::Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
         let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
-        for (i, b) in ["box1", "box2"].iter().enumerate() {
+        for (i, b) in ["box1", "box2", "box3"].iter().enumerate() {
             c.add_box(&dir.join(b), &format!("r{i}"), &format!("h{i}"), b).unwrap_or_else(|e| fail(format!("a box: {e}")));
         }
         c.save().unwrap_or_else(|e| fail(format!("storage: {e}")));
