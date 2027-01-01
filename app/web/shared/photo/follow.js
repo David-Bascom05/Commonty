@@ -62,7 +62,7 @@ export function follow({ stage, root, beside, step, close, details }) {
     const a = stage.animate([{ transform: from }, { transform: to }], { duration: TIME, easing: "cubic-bezier(.2, .7, .3, 1)", fill: "forwards" });
     const done = () => { if (ending !== done) return; ending = null; a.cancel(); then(); };
     ending = done;
-    a.onfinish = done;
+    a.finished.then(done, () => {}); // a finger had it there already
   }
   const now = () => stage.style.transform || "none";
   return {

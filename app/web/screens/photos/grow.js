@@ -39,7 +39,7 @@ export function closes(img, at, id) {
     const tile = tileAt(id);
     if (!tile && --frames > 0) { requestAnimationFrame(look); return; }
     const a = fly.animate(tile ? [WHOLE, asTile(at, tile)] : [{ opacity: 1 }, { opacity: 0 }], { duration: TIME, easing: EASE, fill: "forwards" });
-    a.onfinish = a.oncancel = () => fly.remove();
+    a.finished.catch(() => {}).then(() => fly.remove()); // taken away by the page's end, it is gone too
   };
   look();
 }
