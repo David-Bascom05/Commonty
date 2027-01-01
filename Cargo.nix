@@ -1113,6 +1113,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-types" = rec {
+      packageId = "commonty-photos-types";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-types";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-power" = rec {
       packageId = "commonty-power";
       build = internal.buildRustCrateWithFeatures {
@@ -12407,6 +12417,10 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-types";
+            packageId = "commonty-photos-types";
+          }
+          {
             name = "fast_image_resize";
             packageId = "fast_image_resize";
           }
@@ -12546,6 +12560,38 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-photos-types" = rec {
+        crateName = "commonty-photos-types";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/types; };
+        libName = "commonty_photos_types";
+        dependencies = [
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" "webp" "gif" ];
+          }
+          {
+            name = "jpeg-encoder";
+            packageId = "jpeg-encoder";
+          }
+          {
+            name = "moxcms";
+            packageId = "moxcms";
+          }
+          {
+            name = "png";
+            packageId = "png";
           }
         ];
 
