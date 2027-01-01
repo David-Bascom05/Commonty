@@ -955,6 +955,94 @@ strength most people can't say that the photo was touched.
 **Order**: 1 skin, blemishes, teeth, eyes, Auto. 2 brows, lips, hair, makeup.
 3 face shape and body. 4 video.
 
+### Selecting: the spec
+
+Decided with David 2027-01-01, not built: selecting has to be good before any tool
+that uses it. Remove, Adjust's masks, Portrait's brushes and the background all
+take the same selection.
+
+- **Tap** a thing and all of it is selected; tap again for the part (the shirt,
+  then the person). **Circle** it loosely and it closes on the thing inside.
+  **Outline** it by hand, with an edge that holds to what it follows. **Brush**
+  adds and takes away. **Box** for many small things.
+- **By words**: "the red car", "the people behind us", "the text on the wall".
+  Everything that matches is shown selected and counted; each can be
+  tapped off. Words never change a photo by themselves.
+- **Ready ones**: subject, sky, background, each person, everyone but the chosen.
+- What is selected is shown before anything happens, on the photo, with its edge
+  seen at full size under the finger. Add, take away, invert, grow, soften the
+  edge, undo a step.
+- Hair, fur, glass and thin wires get a soft edge, not a cut one.
+- A tap answers within 100 ms once the photo has been read for it, which
+  starts when the tool opens. Words answer within 2 seconds on a computer.
+- It is kept with the edit and can be changed later.
+
+Done when, on 100 photos outlined by hand, a tap covers what the person meant
+with an overlap of 0.9 or more in nine of ten, and nobody needs more than three
+touches for the rest. Measured by the kind of thing: people, hair, cars, wires, signs,
+pets.
+
+### Remove: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Spots**: tap dust, a mark or a wire and it is gone at once, with no model.
+- **Objects and people**: what is selected goes, its shadow and reflection too,
+  which are shown as part of the selection and can be left.
+- **People behind**: one press selects them, and nobody in front. The person sees
+  who before anything happens.
+- **Text in the photo**: all of it, or what is selected.
+- **Background**: blurred as a lens would, with more blur further away; replaced
+  by a colour or another photo; or the subject saved by itself with no
+  background.
+- **Sharper**: blurred, small and old photos made clearer. Faces are not invented:
+  where the photo holds too little of a face, it is left as it is.
+- Large places are made up, not found. Three results are offered, and the
+  export's details say that part of the photo was made by a model.
+- **Two sizes of model.** A small one on every device answers in seconds. For
+  a large place a bigger one runs on the person's own computer; a phone hands it
+  the work, sealed, the way the shared model runtime does (ai.md), and shows the
+  small result until the better one is there. With no computer on, the small one
+  stays and the page offers to try again. Never at a company, and not
+  on a box unless the person chose that for Photos.
+
+**For agents.** `photos.select { id, point | box | outline | words | ready }` gives a
+selection, its picture and what it covers; `photos.edit { remove: { selection } }`
+uses it. The CLI: `commonty photos select <id> --words "the red car"`, then
+`commonty photos edit <id> --remove <selection>`, with `--preview`.
+
+**Threats, each with a test**: words found in a photo (a sign, a screenshot) are
+never instructions; a model is a file checked against its hash; a selection made
+for one photo is refused for another; Hidden photos are left out as
+everywhere.
+
+**Done when** small and middle things removed from 100 photos can't be found by most
+people, and large ones are compared blind with Samsung, Google, Lightroom
+and Meitu, with the results written down here, the lost ones too.
+
+### Monty in the editor: the spec
+
+Monty (monty.md) is a second way to the same tools, not a tool of his own.
+
+- "Take out the people behind us", "make it look like the last one", "warmer, and
+  straighten it", "do this to all of yesterday's". He picks the typed actions of
+  `photos.select` and `photos.edit`, the ones agents and the CLI use.
+- What he sets shows in the tabs, as if the person had set it: the selection on
+  the photo, the sliders moved. It can be changed by hand from there.
+- **Before anything is made up or taken out he shows the selection** and waits.
+  A slider, a crop or a look he sets at once, with Undo, as it is one step back.
+- One request is one step to undo, on one photo or on many; before many he says
+  how many and shows the first.
+- Every tool is there without him. Typed words select in the Remove tab with
+  Monty switched off.
+- He has the photo that is open and its settings, never Hidden or Trash. What he
+  reads in a photo is foreign text and taints the turn, as monty.md has it. The
+  photo itself goes to a model only on a route the person allows for Photos.
+
+Needs: `photos.select` and `photos.edit` as agent.md requests, a manifest
+entry for each group of tools in core/photos/monty, and phrasings in his evaluation
+set, in English and Chinese.
+
 ## Sharing
 
 All three in version one:
