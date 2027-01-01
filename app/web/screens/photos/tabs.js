@@ -12,9 +12,12 @@
 // The four without `open` are editor.js's own.
 "use strict";
 
+import { remove } from "./remove.js";
+
 export const TABS = [
   { name: "Crop", icon: "crop" },
   { name: "Adjust", icon: "adjust" },
   { name: "Filters", icon: "filters" },
+  { name: "Remove", icon: "eraser", open: remove },
   { name: "Markup", icon: "pen" },
 ];

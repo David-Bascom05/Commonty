@@ -42,6 +42,7 @@ impl RequestSet {
             ("photos.albumRemove", Change),
             ("photos.trash", Risky),
             ("photos.edit", Change),
+            ("photos.select", Read),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),

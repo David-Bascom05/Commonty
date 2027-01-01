@@ -8891,6 +8891,11 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8915,8 +8920,17 @@ rec {
             packageId = "commonty-photos-import";
           }
           {
+            name = "commonty-photos-look";
+            packageId = "commonty-photos-look";
+            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
+          }
+          {
             name = "commonty-photos-render";
             packageId = "commonty-photos-render";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
           }
           {
             name = "commonty-photos-store";
@@ -12508,6 +12522,14 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-remove";
+            packageId = "commonty-photos-remove";
+          }
+          {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+          {
             name = "fast_image_resize";
             packageId = "fast_image_resize";
           }
@@ -12524,6 +12546,11 @@ rec {
           {
             name = "rustybuzz";
             packageId = "rustybuzz";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
           {
             name = "serde_json";

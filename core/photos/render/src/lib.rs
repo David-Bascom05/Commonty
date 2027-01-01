@@ -12,11 +12,13 @@ pub mod ask;
 mod deep;
 mod edit;
 pub mod light;
+mod remove;
 pub mod stages;
 mod text;
 pub use deep::Deep;
 pub use edit::{edited, edited_of, source};
 pub use image::RgbImage;
+pub use remove::{marked, worked_on, WORKED_ON};
 pub use stages::Photo;
 pub use text::{layer, Layer};
 

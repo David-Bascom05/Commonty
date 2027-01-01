@@ -21,6 +21,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_select
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -297,6 +298,22 @@ crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Program(String)
+crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Window
+crate::photos_select: impl OfSitting for Selections
+crate::photos_select: pub fn begin(device: &Device, id: &Key, hidden: bool) -> Result<(), String>
+crate::photos_select: pub fn leave(device: &Device, photo: Option<&Key>)
+crate::photos_select: pub fn model_get(device: &Device) -> Result<(), String>
+crate::photos_select: pub fn model_state(device: &Device) -> Value
+crate::photos_select: pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask), String>
+crate::photos_select: pub fn selected(device: &Device, by: &By, photo: &Key, id: &str) -> Result<Mask, String>
+crate::photos_select::model: pub fn get(_: &Device) -> Result<(), String>
+crate::photos_select::model: pub fn get(d: &Device) -> Result<(), String>
+crate::photos_select::model: pub fn open(_: &Device) -> Option<Arc<dyn Finder>>
+crate::photos_select::model: pub fn open(d: &Device) -> Option<Arc<dyn Finder>>
+crate::photos_select::model: pub fn state(_: &Device) -> Value
+crate::photos_select::model: pub fn state(d: &Device) -> Value
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
