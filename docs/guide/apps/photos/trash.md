@@ -19,4 +19,4 @@ description: Move photos to Trash, restore them, or empty it.
 2. Click **Empty Trash**.
 3. Click **Empty Trash** again to remove everything in it for good.
 
-Photos leave Trash by themselves after 30 days. To change that, open **Settings** in Photos and set **Keep photos in Trash for**. Photos in Trash still count against your storage.
+Photos leave Trash by themselves after 30 days. To change that, open **Backup and Trash** and set **Keep photos in Trash for**. Photos in Trash still count against your storage.
