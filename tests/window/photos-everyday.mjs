@@ -130,6 +130,7 @@ parts.many = async () => {
   await mouse(p, "mousePressed", await spot(p, 5), { modifiers: 8 });
   await mouse(p, "mouseReleased", await spot(p, 5), { modifiers: 8 });
   await p.settles(said(5), "shift takes the run");
+  hold(await p.run("document.querySelector('.ph-many').getBoundingClientRect().right < innerWidth"), "the bar ends inside the window");
   await p.picture("many-five");
   await p.key("Escape");
   await p.settles("document.querySelector('.ph-many').hidden && !document.querySelector('.ph-tile.picked')", "Escape ends it");

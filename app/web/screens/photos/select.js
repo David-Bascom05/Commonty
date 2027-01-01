@@ -19,7 +19,7 @@ import { onPhone } from "./phone.js";
 
 adopt("photos-select", `
 /* as high as the head it stands in for: the grid stays where it is */
-.ph-many { position: relative; margin: -6px 0; padding: 4px 6px 4px 8px; border-radius: var(--r-md); background: var(--navy); }
+.ph-many { position: relative; margin: -6px 28px -6px 0; padding: 4px 6px 4px 8px; border-radius: var(--r-md); background: var(--navy); }
 .ph-main .ph-many .ph-act { color: #fff; } .ph-main .ph-many .ph-act:hover { background: rgba(255, 255, 255, .12); }
 .ph-many h2 { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ph-many-acts { display: flex; align-items: center; gap: 4px; }
@@ -29,6 +29,7 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked { background: var(--picked); }
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
+  .ph-many { margin-right: 0; }
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
