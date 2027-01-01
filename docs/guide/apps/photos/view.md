@@ -25,6 +25,12 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 A video plays when you open it.
 
+## Play a Live Photo
+
+A Live Photo or motion photo is one photo with a ring on its corner. Rest the mouse on it, or open it and hold your finger on it: it plays without sound. In the open photo, **Play** plays it and **Sound** turns its sound on.
+
+Turn off **Live Photos play by themselves** in Photos' **Settings** to have them play only with **Play**. One you have edited stays still.
+
 ## Correct a date
 
 1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **More**, then **Change date**.

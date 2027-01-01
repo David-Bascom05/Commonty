@@ -84,13 +84,12 @@ fn google(file: &[u8]) -> Option<Range<usize>> {
         at += 2 + n;
     };
     let said = |s: &str, name: &str| -> Option<usize> {
-        let v = s.split_once(name)?.1.trim_start().strip_prefix('=')?.trim_start();
-        v[1..].split(['"', '\'']).next()?.parse().ok()
+        s.split_once(name)?.1.trim_start().strip_prefix('=')?.trim_start().strip_prefix(['"', '\''])?.split(['"', '\'']).next()?.parse().ok()
     };
     // the list of what is in the file, each with its length; the film is one
     let item = xmp.match_indices("Semantic").find_map(|(i, _)| {
         let of = xmp[i..].split_once('=')?.1.trim_start();
-        if !of[1.min(of.len())..].starts_with("MotionPhoto") { return None; }
+        if !of.strip_prefix(['"', '\''])?.starts_with("MotionPhoto") { return None; }
         // the rest of this one item, from its tag's beginning to its end
         let from = xmp[..i].rfind('<')?;
         said(&xmp[from..i + xmp[i..].find('>')?], "Item:Length")
