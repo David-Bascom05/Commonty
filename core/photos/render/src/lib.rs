@@ -8,6 +8,7 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::DynamicImage;
 
 pub mod ask;
+mod copy;
 mod deep;
 mod edit;
 mod hdr;
@@ -15,6 +16,7 @@ pub mod light;
 pub mod stages;
 mod taken;
 mod text;
+pub use copy::{copy, format, Copy};
 pub use deep::Deep;
 pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;

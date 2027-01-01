@@ -28,7 +28,7 @@ mod tiff;
 mod write;
 
 pub use gain::{gain, Gain};
-pub use open::{open, open_or_inside, Photo};
+pub use open::{open, open_inside, open_or_inside, Photo};
 pub use profile::{Said, Space};
 pub use write::{write, Format};
 

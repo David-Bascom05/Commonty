@@ -341,9 +341,12 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Reads, prints: "One a line: its id, when it was taken, `photo` or `video`, and its name. `(more: narrow it, or raise --limit)` on standard error when there are more.",
     },
     Command {
-        group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --screen | --grid] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
+        group: "photos", verb: "get", usage: "<id> [<file> | -] [--edited | --developed | --screen | --grid] [--format <type>] [--size <pixels>] [--force]", note: "(never over a file unless --force)", about: "Saves one photo: its original, under its own name, as `<file>`, or to standard output with `-`.",
         opts: &[
             flag("edited", "As you edited it."),
+            flag("developed", "A camera's raw file, developed from its sensor's data. A JPEG, unless you name a format."),
+            opt("format", "<type>", "Saves a copy as `jpeg`, `png`, `tiff` (16 bits a colour) or `avif`."),
+            opt("size", "<pixels>", "Saves a copy whose longer side is at most this."),
             flag("screen", "A picture the size of a screen."),
             flag("grid", "The small picture the grid shows."),
             flag("force", "Replace a file already there."),
@@ -355,7 +358,7 @@ pub const COMMANDS: &[Command] = &[
         opts: &[opt("album", "<id>", "Put them in this album too.")], does: Does::Changes, prints: "How many were added and how many were already there. A file that failed is named on standard error, and the command then ends with 1.",
     },
     Command {
-        group: "photos", verb: "export", usage: "<folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited]", note: "", about: "Saves many photos into a folder, which it makes. A name already taken gets a number, so nothing is replaced.",
+        group: "photos", verb: "export", usage: "<folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited | --developed] [--format <type>] [--size <pixels>]", note: "", about: "Saves many photos into a folder, which it makes. A name already taken gets a number, so nothing is replaced.",
         opts: &[
             opt("album", "<id>", "This album."),
             opt("from", "<date>", "Taken on this day or later, as YYYY-MM-DD."),
@@ -363,6 +366,9 @@ pub const COMMANDS: &[Command] = &[
             opt("search", "<text>", "Those with these words in their details."),
             flag("all", "The whole library. The app asks first."),
             flag("edited", "As you edited them, not the originals."),
+            flag("developed", "Cameras' raw files developed from their sensors' data; other photos as they were taken."),
+            opt("format", "<type>", "Saves copies as `jpeg`, `png`, `tiff` (16 bits a colour) or `avif`. Videos stay as they are."),
+            opt("size", "<pixels>", "Saves copies whose longer side is at most this."),
         ],
         does: Does::Reads, prints: "How many were exported, and where to.",
     },
