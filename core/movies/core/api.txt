@@ -51,6 +51,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub kind: Kind
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub main: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub still: Option<String>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub tmdb: Option<u64>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub trashed: Option<i64>
@@ -65,6 +66,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub episode: Option<u32>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub id: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub parsed: Parsed
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub season: Option<u32>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub size: u64
@@ -194,10 +196,11 @@ crate::progress: impl Place :: pub fn new(at: u32, of: Option<u32>, when: i64, d
 crate::progress: impl Place :: pub fn resume_from(&self, resume: bool) -> u32
 crate::progress: impl Place :: pub fn started(&self) -> bool
 crate::progress: impl Record
+crate::progress: impl Record :: pub fn list(&mut self, on: bool, when: i64)
 crate::progress: impl Record :: pub fn merge(&self, other: &Record) -> Record
 crate::progress: impl Record :: pub fn newest(&self) -> Option<(&str, &Place)>
 crate::progress: impl Record :: pub fn rate(&mut self, stars: Option<u8>, when: i64) -> Result<(), String>
-crate::progress: impl Record :: pub fn set_place(&mut self, video: &str, p: Place)
+crate::progress: impl Record :: pub fn set_place(&mut self, video: &str, mut p: Place)
 crate::progress: pub const DONE_LEFT: u32
 crate::progress: pub const DONE_PERMILLE: u64
 crate::progress: pub const SAVE_EVERY: i64
@@ -218,9 +221,14 @@ crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack ::
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub language: String
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub number: u64
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub unread: Option<String>
+crate::subtitles: impl TextTrack
 crate::subtitles: pub const MOST_FILE: usize
+crate::subtitles: pub const UNREACHED: &str
 crate::subtitles: pub fn is_image(codec: &str) -> bool
 crate::subtitles: pub fn is_text(codec: &str) -> bool
 crate::subtitles: pub fn mkv_text(f: &dyn At) -> Vec<TextTrack>
+crate::subtitles: pub fn mkv_text_by_index(f: &dyn At) -> Vec<TextTrack>
+crate::subtitles: pub fn mp4_text(f: &dyn At) -> Vec<TextTrack>
 crate::subtitles: pub fn parse_text(bytes: &[u8]) -> Vec<Cue>
+crate::subtitles: pub fn texts(container: &str, f: &dyn At) -> Vec<TextTrack>
 crate::subtitles: pub fn vtt(cues: &[Cue]) -> String

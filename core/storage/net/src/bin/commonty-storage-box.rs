@@ -731,7 +731,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // owner's places as the first disk's repair sees them
                 let convert: Option<commonty_storage_net::link::Other> = match (&cfg.convert_socket, &first) {
                     (Some(sock), Some(first)) => {
-                        let first = first.clone();
+                        let (first, peers) = (first.clone(), first.clone());
                         let stores: commonty_storage_net::convert::Stores = Arc::new(move |owner: &[u8; 32]| {
                             let f = first.fleet();
                             f.places
@@ -742,7 +742,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                                 })
                                 .collect()
                         });
-                        let c = commonty_storage_net::convert::Convert::new(me.0, sock.clone(), disk_servers.clone(), stores);
+                        let others: commonty_storage_net::convert::Others = Arc::new(move |signer| peers.others_as(signer));
+                        let c = commonty_storage_net::convert::Convert::new(me.0, sock.clone(), disk_servers.clone(), stores, others);
                         eprintln!("converting videos through {}", sock.display());
                         Some(Arc::new(move |conn| Box::pin(c.clone().answer(conn))))
                     }

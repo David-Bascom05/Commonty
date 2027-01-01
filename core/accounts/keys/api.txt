@@ -42,6 +42,7 @@ crate::content: impl Prepared
 crate::content: impl Prepared :: pub fn reader(&self) -> &Zeroizing<Key>
 crate::content: impl Read for ContentReader<'_, '_>
 crate::content: impl SharedFile
+crate::content: impl SharedFile :: pub fn for_a_box(&self) -> Result<commonty_storage::space_file::SpaceFile, String>
 crate::content: impl SharedFile :: pub fn openers(&self) -> Vec<Opener>
 crate::content: impl SharedFile :: pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn size(&self) -> u64

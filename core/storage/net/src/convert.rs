@@ -9,14 +9,22 @@
 // written to disk. The device chooses only boxes whose owners can already
 // see the library (placement::choose); the box takes orders only from
 // devices of the owner whose file it is.
+//
+// A family library's film (movies.md, A family library on a box) is in a
+// shared space: the order carries that film's chunk keys and the space's
+// reader key (space_file.rs), and every piece is asked of the boxes with the
+// reader key, of this one's own disks too, so each asks the users Worker's
+// gate as it does for any reader.
 use crate::server::PieceServer;
-use crate::wire::Key;
+use crate::wire::{Answer, Key, Op, Request, Status};
 use commonty_storage_convert::{self as order, Kind, Order, Start};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::keys::{FileDeviceKey, KeySigner};
 use commonty_storage::shared::{self, RefReader};
+use commonty_storage::space_file::{Ask, SpaceFile};
 use commonty_transport::{Conn, Kind as PeerKind};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -37,11 +45,30 @@ const QUEUE: usize = 8;
 // the owner's places, each its store scoped to the owner's space
 pub type Stores = Arc<dyn Fn(&Key) -> HashMap<u64, Arc<dyn PieceStore>> + Send + Sync>;
 
+// every other box, each asked with what this key signs
+pub type Others = Arc<dyn Fn(Arc<dyn KeySigner>) -> Vec<(Key, Arc<dyn PieceStore>)> + Send + Sync>;
+
+// This box's own disk as another reader finds it: through its gate
+fn gated(server: Arc<PieceServer>, me: Key, reader: Key) -> Ask {
+    Arc::new(move |name, most| {
+        let gate = server.shared_gate().ok_or(ErrorKind::PermissionDenied)?;
+        let now = crate::wire::now();
+        let req = Request { op: Op::Range, disk: 0, name: name.into(), a: 0, b: most, to: me, from: reader, time: now, nonce: [0; 16], body: Vec::new() };
+        let Answer { status, body } = gate.answer(&req, server.store.as_ref(), now);
+        match status {
+            Status::Ok => Ok(body),
+            Status::NotFound => Err(ErrorKind::NotFound.into()),
+            _ => Err(std::io::Error::new(ErrorKind::PermissionDenied, String::from_utf8_lossy(&body).into_owned())),
+        }
+    })
+}
+
 pub struct Convert {
     pub me: Key,
     pub socket: PathBuf,
     pub servers: Vec<Arc<PieceServer>>,
     pub stores: Stores,
+    others: Others,
     running: Mutex<BTreeMap<Key, usize>>,
     // nonces taken, with their order's time, for FRESH
     seen: Mutex<BTreeMap<[u8; 16], u64>>,
@@ -49,8 +76,8 @@ pub struct Convert {
 }
 
 impl Convert {
-    pub fn new(me: Key, socket: PathBuf, servers: Vec<Arc<PieceServer>>, stores: Stores) -> Arc<Convert> {
-        Arc::new(Convert { me, socket, servers, stores, running: Mutex::new(BTreeMap::new()), seen: Mutex::new(BTreeMap::new()), reading: Arc::new(tokio::sync::Semaphore::new(READING)) })
+    pub fn new(me: Key, socket: PathBuf, servers: Vec<Arc<PieceServer>>, stores: Stores, others: Others) -> Arc<Convert> {
+        Arc::new(Convert { me, socket, servers, stores, others, running: Mutex::new(BTreeMap::new()), seen: Mutex::new(BTreeMap::new()), reading: Arc::new(tokio::sync::Semaphore::new(READING)) })
     }
 
     // What an order's head names, checked before the rest is read: this
@@ -171,20 +198,41 @@ impl Convert {
         self.run(o, tx)
     }
 
-    // the conversion itself, on a plain thread: ranges asked by the converter
-    // read from the stripes, pieces passed on until End or Fail
-    fn run(&self, o: Order, tx: &tokio::sync::mpsc::Sender<(Kind, Vec<u8>)>) -> Result<(), String> {
+    // the owner's own file: its chunks' lengths, and how one is read
+    fn own_film(&self, o: &Order) -> Result<(Vec<u64>, ChunkRead), String> {
         let file = shared::decode(&o.file).map_err(|e| e.to_string())?;
         if file.signers.owner != o.owner {
             return Err("another owner's file".into());
         }
-        let stored = shared::length(&file).map_err(|e| e.to_string())?;
+        shared::length(&file).map_err(|e| e.to_string())?;
+        let lens = file.chunks.iter().map(|c| c.len).collect();
+        let reader = RefReader::new(o.owner, (self.stores)(&o.owner));
+        Ok((lens, Arc::new(move |i| reader.chunk_keyed(&file, i).map_err(|e| e.to_string()))))
+    }
+
+    // a shared space's file, read as any member reads it
+    fn space_film(&self, o: &Order) -> Result<(Vec<u64>, ChunkRead), String> {
+        let file = SpaceFile::decode(&o.file).map_err(|e| e.to_string())?;
+        let signer = Arc::new(FileDeviceKey::from_secret(*file.reader));
+        let mut boxes: Vec<(Key, Ask)> = Vec::new();
+        // shared pieces go to a box's first disk
+        if let Some(s) = self.servers.first() {
+            boxes.push((self.me, gated(s.clone(), self.me, signer.public())));
+        }
+        boxes.extend((self.others)(signer).into_iter().map(|(k, s)| (k, Arc::new(move |name: &str, most| s.get_range(name, 0, most)) as Ask)));
+        let lens = file.chunks.iter().map(|c| u64::from(c.size)).collect();
+        Ok((lens, Arc::new(move |i| file.read(i, &boxes))))
+    }
+
+    // the conversion itself, on a plain thread: ranges asked by the converter
+    // read from the stripes, pieces passed on until End or Fail
+    fn run(&self, o: Order, tx: &tokio::sync::mpsc::Sender<(Kind, Vec<u8>)>) -> Result<(), String> {
+        let (lens, read): (Vec<u64>, ChunkRead) = if o.space { self.space_film(&o)? } else { self.own_film(&o)? };
+        let stored = lens.iter().try_fold(0u64, |a, b| a.checked_add(*b)).ok_or("a file too long")?;
         if o.total == 0 || o.skip.checked_add(o.total).is_none_or(|end| end > stored) {
             return Err("a video longer than its file".into());
         }
-        let lens = file.chunks.iter().map(|c| c.len).collect();
-        let reader = RefReader::new(o.owner, (self.stores)(&o.owner));
-        let film = Film::new(lens, Arc::new(move |i| reader.chunk_keyed(&file, i).map_err(|e| e.to_string())));
+        let film = Film::new(lens, read);
         let sock = std::os::unix::net::UnixStream::connect(&self.socket).map_err(|e| format!("the converter: {e}"))?;
         let mut w = BufWriter::new(sock.try_clone().map_err(|e| e.to_string())?);
         let mut r = BufReader::new(sock);

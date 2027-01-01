@@ -912,6 +912,19 @@ impl SharedFile {
             size: c.size, sealed: c.sealed, piece_len: c.piece_len, pieces: c.pieces.clone().try_into().ok()?, reader: *self.reader,
         })).collect()
     }
+    /// This one file for a box of a member's own to read (space_file.rs): its
+    /// chunks with their keys and boxes, and the reader key.
+    pub fn for_a_box(&self) -> Result<commonty_storage::space_file::SpaceFile, String> {
+        use commonty_storage::space_file as sf;
+        let key = |h: &String| -> Result<Key, String> { hex::decode(h).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| "not a piece's hash".into()) };
+        let size = |n: usize| u32::try_from(n).map_err(|_| "a chunk too large");
+        let chunks = self.chunks.iter().map(|(id, k, c, _)| {
+            let pieces = c.pieces.iter().map(key).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| "not three pieces")?;
+            Ok(sf::Chunk { id: *id, key: k.clone(), size: size(c.size)?, sealed: size(c.sealed)?, piece_len: size(c.piece_len)?,
+                pieces, at: c.disks.clone().try_into().map_err(|_| "not three boxes")? })
+        }).collect::<Result<_, String>>()?;
+        Ok(sf::SpaceFile { prefix: self.prefix.clone(), salt: self.salt, reader: self.reader.clone(), chunks })
+    }
     /// `len` bytes from `at`, fewer only at the end.
     pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
         let end = at.saturating_add(len).min(self.size);

@@ -61,6 +61,7 @@ crate: pub mod retention_rpc
 crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
+crate: pub mod space_file
 crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
@@ -2317,6 +2318,27 @@ crate::shared_recovery: pub const PREFIX_SUFFIX:&str
 crate::shared_recovery: pub fn expired_commit(name:&str, proofs:Vec<Vec<u8>>, policy:&crate::time_evidence::Policy, allow_bootstrap:bool, read:&dyn Fn(&str) -> Vec<Vec<u8>>) -> bool
 crate::shared_recovery: pub fn name(bytes:&[u8]) -> Result<String, Error>
 crate::shared_recovery: pub fn owner(namespace:&str) -> [u8;32]
+crate::space_file: #[derive(Clone)] pub struct Chunk
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub at: [Key; 3]
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub id: Key
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub key: Zeroizing<Key>
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub piece_len: u32
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub pieces: [Key; 3]
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub sealed: u32
+crate::space_file: #[derive(Clone)] pub struct Chunk :: pub size: u32
+crate::space_file: #[derive(Clone)] pub struct SpaceFile
+crate::space_file: #[derive(Clone)] pub struct SpaceFile :: pub chunks: Vec<Chunk>
+crate::space_file: #[derive(Clone)] pub struct SpaceFile :: pub prefix: String
+crate::space_file: #[derive(Clone)] pub struct SpaceFile :: pub reader: Zeroizing<Key>
+crate::space_file: #[derive(Clone)] pub struct SpaceFile :: pub salt: Key
+crate::space_file: impl SpaceFile
+crate::space_file: impl SpaceFile :: pub fn decode(bytes: &[u8]) -> Result<SpaceFile, Error>
+crate::space_file: impl SpaceFile :: pub fn encode(&self) -> Result<Vec<u8>, Error>
+crate::space_file: impl SpaceFile :: pub fn is_empty(&self) -> bool
+crate::space_file: impl SpaceFile :: pub fn len(&self) -> u64
+crate::space_file: impl SpaceFile :: pub fn read(&self, i: usize, boxes: &[(Key, Ask)]) -> Result<Vec<u8>, String>
+crate::space_file: pub const MOST_CHUNK: u32
+crate::space_file: pub type Ask = Arc<dyn Fn(&str, u64) -> std::io::Result<Vec<u8>> + Send + Sync>
 crate::spot: pub fn answer(store: &dyn PieceStore, st: &Stripe, index: u32, leaf: u64) -> Option<Answer>
 crate::spot: pub fn blocks_in(st: &Stripe) -> u64
 crate::spot: pub fn challenge(store: &dyn PieceStore, st: &Stripe, index: u32, random: u64) -> bool

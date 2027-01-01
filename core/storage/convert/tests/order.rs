@@ -3,7 +3,7 @@ use commonty_storage_convert::{read_frame, write_frame, Kind, Order, MOST_FRAME}
 #[test]
 fn an_order_round_trips_and_refuses_damage() {
     let o = Order { to: [1; 32], owner: [2; 32], device: [3; 32], at: 1_700_000_000, nonce: [4; 16], container: "mkv".into(),
-        from_ms: 61_500, height: 720, kbps: 2500, copy: 3, burn: 2, skip: 64, total: 1 << 30, file: vec![9; 1000] };
+        from_ms: 61_500, height: 720, kbps: 2500, copy: 3, burn: 2, skip: 64, total: 1 << 30, space: false, file: vec![9; 1000] };
     let wire = o.encode(&[7; 64]);
     let (back, sig) = Order::decode(&wire).unwrap();
     assert_eq!((back, sig), (o.clone(), [7; 64]));
