@@ -234,7 +234,7 @@ impl Blobs for Read<'_> {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.b.put(name, bytes)?; self.wrote(name, Some(bytes)); Ok(()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.b.delete(name)?; self.wrote(name, None); Ok(()) }
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { let stamp = self.b.put_stamped(name, bytes)?; self.wrote(name, Some(bytes)); Ok(stamp) }
-    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.b.change(name, join, seen, before, mine) }
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> { self.b.change(name, join, seen, before, mine, person) }
     fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.b.update_here(name, join, change) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.open()?; self.b.update(name, join, change) }
     fn age(&self) -> Option<i64> { self.b.age() }

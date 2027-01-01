@@ -53,6 +53,10 @@ impl<T> Deref for Alone<T> {
 impl<T> DerefMut for Alone<T> {
     fn deref_mut(&mut self) -> &mut T { &mut self.it }
 }
+impl<T> Alone<T> {
+    /// What ends it, in the same turn
+    pub(crate) fn end(self, how: impl FnOnce(T)) { how(self.it) }
+}
 fn with_turn<T>(make: impl FnOnce() -> T) -> Alone<T> {
     let turn = Turn::take();
     Alone { it: make(), _turn: turn }
@@ -73,19 +77,21 @@ pub(crate) fn with_slow_box(dir: &Path) -> (Alone<Device>, std::sync::Arc<Slow>)
 pub(crate) fn with_parts(dir: &Path, keys: Box<commonty_app_keystore::FileStore>, config: commonty_app_device::signin::Config) -> Alone<Device> {
     with_turn(|| Device::with_parts(dir, keys, config, None, None))
 }
-/// The shared tests that make devices of their own
-#[cfg(unix)]
-pub(crate) fn a_copy_stays_beside_a_write(name: &str, other: &str, put: testing::Put, get: testing::Get) {
-    let _turn = Turn::take();
-    testing::a_copy_stays_beside_a_write("music", name, other, put, get);
-}
+/// The device's own two tests of an app's writes, which make their devices themselves
 #[cfg(unix)]
 pub(crate) fn ended_at_every_step(before: &dyn Fn(&Device), change: testing::Change, shows: &(dyn Fn(&Device) -> String + Sync)) {
     let _turn = Turn::take();
     testing::ended_at_every_step(before, change, shows);
 }
+#[cfg(unix)]
+pub(crate) fn a_copy_stays_beside_a_write(name: &str, other: &str, put: testing::Put, get: testing::Get) {
+    let _turn = Turn::take();
+    testing::a_copy_stays_beside_a_write("music", name, other, put, get);
+}
 /// Several devices of one account
 pub(crate) fn world(make: impl FnOnce() -> World) -> Alone<World> { with_turn(make) }
+/// A member's two devices and the door that opens their links
+pub(crate) fn world_of_links() -> Alone<links::LinkWorld> { with_turn(links::world) }
 
 #[test]
 fn only_this_file_makes_the_tests_devices() {

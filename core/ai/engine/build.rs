@@ -19,15 +19,8 @@ fn find_libs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn main() {
-    println!("cargo:rerun-if-changed=native");
-    println!("cargo:rerun-if-changed=vendor");
-    let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
-    let (os, windows_ms) = (target("OS"), target("ENV") == "msvc");
-    // the phone's app has no engine: Dictation's Android part is not built yet (lib.rs, `native!`)
-    if os == "android" {
-        return;
-    }
+/// The engine built with CMake in this crate's own build folder; where its libraries are
+fn built(os: &str) -> PathBuf {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
     let mut configure = Command::new("cmake");
@@ -39,7 +32,7 @@ fn main() {
         .arg("-DCMAKE_POLICY_VERSION_MINIMUM=3.5");
     if os == "macos" {
         // the processor this app is for, which may be the other Mac's
-        configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if target("ARCH") == "aarch64" { "arm64" } else { "x86_64" }));
+        configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "aarch64") { "arm64" } else { "x86_64" }));
     }
     run(&mut configure);
     let mut build = Command::new("cmake");
@@ -51,6 +44,24 @@ fn main() {
         _ => { build.args(["-j", &std::env::var("NUM_JOBS").unwrap_or_else(|_| "2".into())]); }
     }
     run(&mut build);
+    out
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=vendor");
+    println!("cargo:rerun-if-env-changed=COMMONTY_ENGINE_BUILT");
+    let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
+    let (os, windows_ms) = (target("OS"), target("ENV") == "msvc");
+    // the phone's app has no engine: Dictation's Android part is not built yet (lib.rs, `native!`)
+    if os == "android" {
+        return;
+    }
+    // Nix builds it once for every build of this crate (core/rust.nix, `engine`), without the GPU
+    let out = match std::env::var_os("COMMONTY_ENGINE_BUILT") {
+        Some(dir) if std::env::var_os("CARGO_FEATURE_VULKAN").is_none() => PathBuf::from(dir),
+        _ => built(&os),
+    };
 
     let mut libs = Vec::new();
     find_libs(&out, &mut libs);

@@ -23,6 +23,7 @@ globalThis.page = {
   el: (_, props, ...children) => node(props, ...children),
   library: () => library,
   invoke: async (_, { action }) => (action.do === "places" ? [["a", 52, 5, 1]] : {}),
+  watchSizes: () => ({ observe() {}, disconnect() {} }),
   go() {}, fail: (e) => { throw e; }, ready: async () => {}, side: () => node(), tileBase: () => "", land: (s) => s, layers: () => ({ over: [], words: [{ id: "names" }] }),
 };
 globalThis.window = globalThis;
@@ -31,7 +32,6 @@ const heard = new Set();
 const person = () => { for (const f of [...heard]) f(); };
 globalThis.document = { addEventListener: (_, f) => heard.add(f), removeEventListener: (_, f) => heard.delete(f), createElement: () => ({ getContext() { contexts++; return null; } }), head: { appendChild: (x) => x }, body: node(), querySelector: () => node() };
 globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
 globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });

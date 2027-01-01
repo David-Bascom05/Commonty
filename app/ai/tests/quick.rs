@@ -150,6 +150,18 @@ fn a_file_given_to_a_chat_is_told_to_the_provider_and_kept_with_its_question() {
     let next = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
     assert!(next.len() == 3 && next[0] == first[0] && next[2].contains("and the lamp?"), "{next:?}");
     done(&r["chat"]);
+    // a picture goes itself, to who answers, and with later questions
+    let pic = json!({ "mime": "image/jpeg", "data": "QUJD" });
+    let r = ok(json!({ "do": "send", "text": "what is it?", "images": [pic], "pin": pin }));
+    let first = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert!(first[0].contains("data:image/jpeg;base64,QUJD"), "{first:?}");
+    done(&r["chat"]);
+    ok(json!({ "do": "send", "chat": r["chat"], "parent": r["answer"], "text": "and beside it?", "pin": pin }));
+    let next = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert_eq!(next[0], first[0]);
+    done(&r["chat"]);
+    let pics: Vec<Value> = (0..21).map(|_| pic.clone()).collect();
+    assert!(handle(&d, &json!({ "do": "send", "text": "x", "images": pics, "pin": pin })).unwrap_err().contains("at most 20"));
     let many: Vec<Value> = (0..11).map(|_| file.clone()).collect();
     assert!(handle(&d, &json!({ "do": "send", "text": "x", "files": many, "pin": pin })).unwrap_err().contains("at most 10"));
     d.lock(Why::Asked);

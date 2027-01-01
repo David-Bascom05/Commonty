@@ -251,7 +251,7 @@ impl Take for Backup<'_> {
     fn take(&self, n: New) -> Result<(), String> {
         let name = n.file.name.clone();
         let one = crate::photos::to_bring(n.file, "Backed up from this phone").map_err(|e| format!("{name}: {e}"))?;
-        match self.device.photos_bring_with(vec![one], true)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+        match self.device.photos_bring_with(vec![one], false, true)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
     fn keep(&self, known: &Watched) {
         // for a locked phone too, which needs no unlock to be told

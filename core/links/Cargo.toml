@@ -1,0 +1,27 @@
+[package]
+name = "commonty-links"
+description = "Links for people without Commonty: what the link carries, the seals a browser opens, and what a box answers a stranger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# a stored chunk as a box reads it, and the check of its bytes
+commonty-buckets = { path = "../buckets" }
+# already in the workspace, and in every browser: AES-256-GCM, HKDF and PBKDF2
+aes-gcm = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+# already in the workspace, and in every browser: ECDH, for what is added
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "std"] }
+hex = "0.4"
+base64 = "0.22"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"

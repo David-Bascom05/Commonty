@@ -197,8 +197,19 @@ pub fn iso(ms: i64) -> String {
 /// The milliseconds of a date the apps sent (fractions of any length, `Z`
 /// or no zone meaning UTC); None for anything else
 pub fn parse_iso(s: &str) -> Option<i64> {
-    let s = s.strip_suffix('Z').unwrap_or(s);
-    let (date, time) = s.split_once('T')?;
+    let (date, time) = s.strip_suffix('Z').unwrap_or(s).split_once('T')?;
+    // or its own distance from UTC, as the command line client writes it: +00:00
+    let (time, away) = match time.find(['+', '-']) {
+        Some(at) => {
+            let (h, m) = time[at + 1..].split_once(':')?;
+            let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+            if h > 23 || m > 59 {
+                return None;
+            }
+            (&time[..at], (h * 60 + m) * if time[at..].starts_with('-') { -1 } else { 1 })
+        }
+        None => (time, 0),
+    };
     let mut d = date.split('-');
     let (y, mo, da): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
     let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
@@ -208,7 +219,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
         return None;
     }
     let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
-    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms)
+    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi - away) * 60_000 + se * 1000 + ms)
 }
 
 /// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
@@ -245,6 +256,54 @@ pub(crate) fn file_name(item: &str, att: &str) -> String {
 pub fn attachment_of(name: &str) -> Option<(&str, &str)> {
     let (item, att) = name.strip_prefix("files/")?.split_once('/')?;
     (valid_id(item) && valid_attachment_id(att)).then_some((item, att))
+}
+
+/// The Send a file of `files/sends/` belongs to
+pub fn file_of_send(name: &str) -> Option<&str> {
+    let id = name.strip_prefix("files/sends/")?;
+    Some(id.strip_suffix(".pub").unwrap_or(id)).filter(|id| valid_id(id))
+}
+
+// two clocks are never quite one
+const NEAR: i64 = 5 * 60 * 1000;
+
+// The day a Send's maker set for it to go. One ten years back is of a clock
+// that had stopped: nobody chose it
+fn day_of(send: &Value, now: i64) -> Option<i64> {
+    const NO_DAY: i64 = 10 * 365 * 86_400_000;
+    send["deletionDate"].as_str().and_then(parse_iso).filter(|at| now.saturating_sub(*at) < NO_DAY)
+}
+
+// How long it was to stay when it was saved, in milliseconds: both dates are of one
+// clock, right or wrong. When they do not say, the most there is to choose
+fn days_of(send: &Value) -> i64 {
+    const MOST: i64 = 31 * 86_400_000;
+    let date = |k: &str| send[k].as_str().and_then(parse_iso);
+    (date("deletionDate").zip(date("revisionDate"))).map(|(goes, saved)| goes.saturating_sub(saved)).filter(|d| *d > 0).unwrap_or(MOST)
+}
+
+// a note is of a Send as it was saved then: any change since begins its days again
+fn is_of_send(note: &Value, r: &Value) -> bool {
+    r["revisionDate"].is_string() && note["send"] == r["id"] && note["revisionDate"] == r["revisionDate"]
+}
+
+// What one look saw for the first time, in a new file, and the files of notes that
+// are of nothing any more gone
+fn write_notes(store: &dyn Store, kind: &str, seen: &mut BTreeMap<String, Vec<Value>>, new: Vec<Value>, over: Vec<String>) -> Result<(), VaultError> {
+    let mut changes: Vec<(String, Option<Vec<u8>>)> = over.iter().map(|file| (format!("{kind}/{file}.json"), None)).collect();
+    let file = crate::keys::uuid();
+    if !new.is_empty() {
+        changes.push((format!("{kind}/{file}.json"), Some(json!({ "id": file, "seen": new }).to_string().into_bytes())));
+    }
+    if changes.is_empty() {
+        return Ok(());
+    }
+    store.apply(&changes).map_err(VaultError::Storage)?;
+    seen.retain(|file, _| !over.contains(file));
+    if !new.is_empty() {
+        seen.insert(file, new);
+    }
+    Ok(())
 }
 
 /// Whether an entry's file, read from storage, names the attachment; None
@@ -337,6 +396,10 @@ pub struct Vault {
     // when a version that empties Trash first saw an entry there
     // (`trash/<id>.json`, one file for what one look found), by the file's id
     seen: BTreeMap<String, Vec<Value>>,
+    // the other version of a Send two devices changed: with the later day it keeps it
+    send_copies: Vec<Value>,
+    // when a Send was first seen at a confirmed time (`sends-seen/<id>.json`, as `trash/`)
+    sends_seen: BTreeMap<String, Vec<Value>>,
     /// files that were not records (reported, never shown)
     pub skipped: Vec<String>,
     /// records whose newest version is not on this device yet, by their file.
@@ -401,7 +464,14 @@ impl Vault {
                     }
                     None => v.skipped.push(s.name.clone()),
                 },
-                ("sends", Some(_)) => {}
+                ("sends", Some(_)) => v.send_copies.extend(parse_record(&s, "sends")),
+                ("sends-seen", None) => match parse_record(&s, "sends-seen") {
+                    Some(r) => {
+                        v.sends_seen.insert(r["id"].as_str().unwrap_or_default().to_string(), r["seen"].as_array().cloned().unwrap_or_default());
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("sends-seen", Some(_)) => {}
                 ("emergency", None) => match parse_record(&s, "emergency") {
                     Some(r) => {
                         v.grants.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
@@ -427,7 +497,7 @@ impl Vault {
 
     /// Whether `other` was read from the very same versions
     pub fn same_versions(&self, other: &Vault) -> bool {
-        self.versions == other.versions && self.seen == other.seen && self.copies.keys().eq(other.copies.keys()) && self.away == other.away
+        self.versions == other.versions && self.seen == other.seen && self.sends_seen == other.sends_seen && self.send_copies == other.send_copies && self.copies.keys().eq(other.copies.keys()) && self.away == other.away
     }
 
     /// Read again: what is away now and was in `self` stays as it was, so that
@@ -452,6 +522,7 @@ impl Vault {
                 "sends" => keep(&self.sends, &mut fresh.sends, &id),
                 "emergency" => keep(&self.grants, &mut fresh.grants, &id),
                 "trash" => keep(&self.seen, &mut fresh.seen, &id),
+                "sends-seen" => keep(&self.sends_seen, &mut fresh.sends_seen, &id),
                 _ => {}
             }
         }
@@ -729,11 +800,12 @@ impl Vault {
         self.save_item(store, r)
     }
 
-    /// The files the entries name, Trash and conflict copies too
+    /// The files the entries name, Trash and conflict copies too, and those of the Sends
     pub fn files_named(&self) -> Vec<String> {
         let copies = self.copies.values().filter_map(|c| Some((c.of.strip_prefix("items/")?.strip_suffix(".json")?, &c.record)));
         (self.items.iter().map(|(id, r)| (id.as_str(), r)).chain(copies))
             .flat_map(|(id, r)| attachments(r).into_iter().filter_map(|a| a["id"].as_str().filter(|a| valid_attachment_id(a)).map(|a| file_name(id, a))).collect::<Vec<_>>())
+            .chain(self.every_send().filter(|r| r["type"] == 1).filter_map(|r| r["id"].as_str().filter(|id| valid_id(id)).map(|id| format!("files/sends/{id}"))))
             .collect()
     }
 
@@ -769,9 +841,8 @@ impl Vault {
     // later than `now`, is none (five minutes: two clocks are never quite one)
     fn first_seen(&self, id: &str, now: i64) -> Option<i64> {
         let made = self.items.get(id)?["creationDate"].as_str().and_then(parse_iso).filter(|t| *t <= now);
-        let near = 5 * 60 * 1000;
         (self.seen.values().flatten().filter(|n| self.is_of(n, id)).filter_map(|n| n["at"].as_i64()))
-            .filter(|at| *at <= now.saturating_add(near) && made.is_none_or(|t| *at >= t.saturating_sub(near)))
+            .filter(|at| *at <= now.saturating_add(NEAR) && made.is_none_or(|t| *at >= t.saturating_sub(NEAR)))
             .min()
     }
 
@@ -806,20 +877,47 @@ impl Vault {
             .filter(|(_, notes)| !notes.iter().any(|n| n["item"].as_str().is_some_and(|id| self.trashed_at(id).is_some() && self.is_of(n, id))))
             .map(|(file, _)| file.clone())
             .collect();
-        let mut changes: Vec<(String, Option<Vec<u8>>)> = over.iter().map(|file| (format!("trash/{file}.json"), None)).collect();
-        let file = crate::keys::uuid();
-        if !new.is_empty() {
-            changes.push((format!("trash/{file}.json"), Some(json!({ "id": file, "seen": new }).to_string().into_bytes())));
-        }
-        if changes.is_empty() {
-            return Ok(());
-        }
-        store.apply(&changes).map_err(VaultError::Storage)?;
-        self.seen.retain(|file, _| !over.contains(file));
-        if !new.is_empty() {
-            self.seen.insert(file, new);
-        }
-        Ok(())
+        write_notes(store, "trash", &mut self.seen, new, over)
+    }
+
+    fn every_send(&self) -> impl Iterator<Item = &Value> {
+        self.sends.values().chain(&self.send_copies)
+    }
+
+    fn send_seen(&self, r: &Value, now: i64) -> Option<i64> {
+        (self.sends_seen.values().flatten().filter(|n| is_of_send(n, r)).filter_map(|n| n["at"].as_i64())).filter(|at| *at <= now.saturating_add(NEAR)).min()
+    }
+
+    // When a Send goes, in milliseconds since 1970: on the day chosen for it, and
+    // never before as many days as were chosen have passed since it was first seen
+    // at a confirmed time. The day itself was set by the clock of whoever made it.
+    // None: not seen so yet, or it has no day
+    fn send_goes_at(&self, r: &Value, now: i64) -> Option<i64> {
+        Some(day_of(r, now)?.max(self.send_seen(r, now)?.saturating_add(days_of(r))))
+    }
+
+    /// Whether a Send there is was never seen at a confirmed time
+    pub fn new_sends(&self, now: i64) -> bool {
+        self.every_send().any(|r| day_of(r, now).is_some() && self.send_seen(r, now).is_none())
+    }
+
+    /// Whether a Send's time is over
+    pub fn past_sends(&self, now: i64) -> bool {
+        self.sends.values().any(|r| self.send_goes_at(r, now).is_some_and(|t| t < now))
+    }
+
+    /// Notes the Sends seen for the first time, as `note_trash` does for Trash.
+    /// `now`: a confirmed time
+    pub fn note_sends(&mut self, store: &dyn Store, now: i64) -> Result<(), VaultError> {
+        let new: Vec<Value> = (self.every_send())
+            .filter(|r| r["revisionDate"].is_string() && day_of(r, now).is_some() && self.send_seen(r, now).is_none())
+            .map(|r| json!({ "send": r["id"], "revisionDate": r["revisionDate"], "at": now }))
+            .collect();
+        let over: Vec<String> = (self.sends_seen.iter())
+            .filter(|(_, notes)| !notes.iter().any(|n| self.every_send().any(|r| is_of_send(n, r))))
+            .map(|(file, _)| file.clone())
+            .collect();
+        write_notes(store, "sends-seen", &mut self.sends_seen, new, over)
     }
 
     pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError> {
@@ -893,6 +991,41 @@ impl Vault {
         self.sends.remove(id);
         self.touch();
         Ok(gone)
+    }
+
+    /// The Sends whose time is over (`send_goes_at`) deleted, but for those of `open`, whose
+    /// link still opens; true when any went. Each is read again first: one that
+    /// any device gave a later day stays, and only the versions that were read
+    /// go. Its sealed file goes later, by itself (app/passwords, `let_files_go`).
+    /// `now`: a confirmed time, never only this device's clock
+    pub fn delete_past_sends(&mut self, store: &dyn Store, now: i64, open: &dyn Fn(&str) -> bool) -> Result<bool, VaultError> {
+        let past: Vec<String> = self.sends.iter().filter(|(id, r)| self.send_goes_at(r, now).is_some_and(|t| t < now) && !open(id)).map(|(id, _)| id.clone()).collect();
+        if past.is_empty() {
+            return Ok(false);
+        }
+        let stored = store.load().map_err(VaultError::Storage)?;
+        let mut any = false;
+        for id in past {
+            let name = format!("sends/{id}.json");
+            let there: Vec<&Stored> = stored.iter().filter(|s| s.name == name).collect();
+            if there.is_empty() || !there.iter().all(|s| parse_record(s, "sends").is_some_and(|r| self.send_goes_at(&r, now).is_some_and(|t| t < now))) {
+                continue;
+            }
+            let mut gone = true;
+            for s in there {
+                gone &= match &s.version {
+                    Some(v) => store.delete_version(&name, v),
+                    None => store.delete(&name).map(|()| true),
+                }
+                .map_err(VaultError::Storage)?;
+            }
+            if gone {
+                self.sends.remove(&id);
+                self.touch();
+                any = true;
+            }
+        }
+        Ok(any)
     }
 
     /// Every item, conflict copies included (marked not editable)
@@ -1104,6 +1237,10 @@ mod tests {
         }
         assert_eq!(parse_iso("2026-12-25T17:28:32Z"), Some(1_798_219_712_000));
         assert_eq!(parse_iso("2026-12-25T17:28:32.1234567Z"), Some(1_798_219_712_123));
+        for same in ["2026-12-25T17:28:32.123+00:00", "2026-12-25T19:28:32.123+02:00", "2026-12-25T11:58:32.123-05:30"] {
+            assert_eq!(parse_iso(same), Some(1_798_219_712_123), "{same}");
+        }
+        assert!(["2026-12-25T17:28:32+", "2026-12-25T17:28:32+0000", "2026-12-25T17:28:32+24:00"].iter().all(|bad| parse_iso(bad).is_none()));
         for bad in ["", "2026-13-01T00:00:00Z", "2026-12-25 17:28:32", "2026-12-25T17:28:32.x1Z"] {
             assert!(parse_iso(bad).is_none(), "{bad}");
         }

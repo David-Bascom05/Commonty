@@ -137,13 +137,14 @@ Photos picked with "Add photos" on a computer are listed until they are in,
 sealed beside the library: what a lock or a stop left goes in after the next
 unlock, and the page then names what is missing (photos_adding.rs).
 
-A photo a person adds is in whether a box answers or not. It goes straight to
-the boxes; where they do not take it, it is sealed on this device as any other
-save is, shows at once, and goes with the next sync. For a minute after a send
-that no box took, and while the services do not answer, the next ones are saved
-here without a try. Such a photo is compared with none already there, as that
-may read the boxes. A test adds pictures and a film with the box away, starts
-the app again, and reads them on another device
+A photo a person adds is in whether a box answers or not, and whatever a sync
+does: it is kept on this device first, sealed as any other save is, shows at
+once, and goes to the boxes with the next sync. Only where this device's disk
+is nearly full does it go straight to the boxes and wait for them, and the
+window says so. With the services out of reach, or where the photo like it is
+only on a box that does not answer, it is compared with none already there. A
+test adds pictures and a film with the box away, starts the app again, and
+reads them on another device
 (`a_photo_added_with_no_box_is_in_at_once_and_sent_later`).
 An import and a watched folder wait for the boxes as before: a copy of all they
 bring would fill the disk.
@@ -686,9 +687,9 @@ All three in version one:
   library". The device keeps the entries it has read, sealed, each with the
   version of its file, and asks the boxes only for new and changed ones.
 - Links for people without Commonty: "anyone with the link can view", with
-  one photo's file key, or the album's epoch key, in the part of the link
-  that never reaches a server (after `#`), and optionally an expiry date and
-  a password.
+  the key in the part of the link that never reaches a server (after `#`),
+  and optionally an expiry date and a password. A link shows a sealed copy
+  and never gives a photo's own key or an album's ([links.md](links.md)).
 - Removing a photo from a shared album does not delete it from anyone's
   library. Only the photo's owner deletes it everywhere; while an album
   still references a photo, freeing it waits for the reference to go
@@ -916,6 +917,9 @@ Built:
   where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
+- Links for people without Commonty: a photo, one's own album, or an
+  organisation's album by whoever manages it (links.md).
+
 Not yet, set against what people have in other photo apps (2026-12-26):
 
 | Gap | Today | State |
@@ -927,7 +931,6 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Faces (Search) | Nothing. | After the family library |
 | Search by what is in a picture (Search) | Nothing. | With faces |
 | Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
-| Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
 | Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
 | iPhone | Nothing. | Later (Open) |
 

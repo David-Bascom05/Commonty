@@ -1,0 +1,7 @@
+/* What is seen from the first answer on, while the rest is still on its way:
+   only that something comes. kit.css and page.css say all of it again */
+body { display: flex; flex-direction: column; min-height: 100vh; margin: 0; }
+html { background: #EEF1F5; } /* kit.css's --ground, which is not here yet */
+#view, .lk-mid { flex: 1; display: grid; place-items: center; }
+.c-spin { width: 14px; height: 14px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: c-spin .8s linear infinite; }
+@keyframes c-spin { to { transform: rotate(360deg); } }

@@ -137,7 +137,7 @@ fn photos_an_upload_filed_in_by_two_devices_at_once_is_one_photo() {
     let add = |d: &Device| {
         let given = Given { id: Some(crate::photos_filing::photo_id(&w)), ..Given::default() };
         let up = Upload { name: "IMG_1.jpg".into(), bytes: jpeg(10), from: None, modified: 1_700_000_000, given };
-        assert!(matches!(d.photos_bring_with(vec![Bring::Whole(up)], true).unwrap().0[0].0, Added::Entry { shared: false, .. }));
+        assert!(matches!(d.photos_bring_with(vec![Bring::Whole(up)], false, true).unwrap().0[0].0, Added::Entry { shared: false, .. }));
     };
     add(&t.other);
     add(&t.laptop);

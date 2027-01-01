@@ -36,7 +36,7 @@ impl Blobs for Device {
     fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         merged::update_here(&mut self.client(), n, join, change)
     }
-    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], _person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let seen = seen.and_then(|s| s.split_once('.')).map(|(d, n)| VersionId { device: d.parse().unwrap(), seq: n.parse().unwrap() });
         merged::change_on(&mut self.client(), n, join, seen, before, mine).map(|(id, now)| (Some(stamp(id)), now))
     }
@@ -202,7 +202,7 @@ impl Blobs for Apart<'_> {
     fn age(&self) -> Option<i64> { Some(0) }
     fn update(&self, _: &str, _: merged::Join, _: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Err("no box answers".into()) }
     fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update_here(n, join, change) }
-    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.0.change(n, join, seen, before, mine) }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> { self.0.change(n, join, seen, before, mine, person) }
     fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.0.put_stamped(n, b) }
 }
 

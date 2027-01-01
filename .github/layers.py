@@ -44,6 +44,8 @@ LAYERS = {
     "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
+    # links for people outside, for every app that shares: a box serves them
+    "core/links": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,
@@ -86,6 +88,8 @@ LAYERS = {
     "core/backup/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
+    "core/sim": TESTS,
+    "core/storage/sim": TESTS,
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
@@ -98,6 +102,7 @@ LAYERS = {
     "core/games": "games",
     "core/git": "git",
     "core/mail": "mail",
+    "core/drive": "files",
     "core/monty": "monty",
     "core/movies": "movies",
     "core/music": "music",

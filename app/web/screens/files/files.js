@@ -17,6 +17,7 @@ import * as here from "../../here.js";
 import * as store from "./store.js";
 import { smallPictures } from "./small.js";
 import { base, parent, join, within } from "./store.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 
 export { file } from "./view.js";
 export { filesSettings } from "./settings.js";
@@ -37,6 +38,8 @@ const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/
 let copied = []; // for Ctrl+V, in any folder
 addEventListener("commonty-locked", () => { copied = []; });
 const look = { grid: false, by: "name", down: false, details: false, set: false };
+// whether links are to be had here (docs/design/links.md)
+let linking = { on: false, any: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
 // what is read for a name: an app's own folder by the app's
 const called = (name, view) => (view === "apps" && catalog.find((a) => a.key === name)?.name) || base(name);
@@ -349,9 +352,11 @@ export const files = {
     // what is not sent yet is here anyway, and what a space does not open is no use here
     const stays = (l) => l.every((t) => t.folder || (t.namespace && !t.unsent && t.size <= OPENS));
     const keepItem = (l) => (l.some((t) => { const k = keptBy(t); return t.fresh || t.twin || (k && k.id !== keeps([t])[0].id); }) ? null : here.item(keeps(l)));
+    const copyLink = (l) => { linksWith({ invoke, fail, size, when, go }); return linkPopup("files", l.map((t) => (t.folder ? `${t.name}/` : t.name))); };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       mine && l.length === 1 && !l[0].app && transcribes(l[0]) ? { label: "Transcribe", icon: "mic", onpick: () => transcribe(l[0]) } : null,
+      linking.on && mine && !l.some((t) => t.app) ? { label: "Copy link", icon: "link", onpick: () => copyLink(l) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-", keepItem(l),
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }] : []),
@@ -491,7 +496,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: read(x, i), title: read(x, i) }) : up(read(x, i), parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? (adds ? [act("Put back", "recovery", putBack)] : []) : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : key && !l.some((t) => t.up || t.fresh) ? [...(moves(l) ? [act("Move", "folder", move)] : []), ...(deletes() ? [act("Delete", "trash", remove)] : [])] : []),
+        ...(view === "trash" ? (adds ? [act("Put back", "recovery", putBack)] : []) : mine && !l.some((t) => t.app) ? [...(linking.on ? [act("Copy link", "link", () => copyLink(pickedThings()))] : []), act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : key && !l.some((t) => t.up || t.fresh) ? [...(moves(l) ? [act("Move", "folder", move)] : []), ...(deletes() ? [act("Delete", "trash", remove)] : [])] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -645,7 +650,8 @@ export const files = {
       Object.assign(bar, { top: newB, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" }, ...(key ? [] : [{ key: "starred", label: "Starred", icon: "star" }]),
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
-          { key: "buckets", label: "Buckets", icon: "box", gap: true },
+          ...(linking.on || linking.any ? [{ key: "links", label: "Links", icon: "link", gap: true }] : []),
+          { key: "buckets", label: "Buckets", icon: "box", gap: !linking.on && !linking.any },
           ...(appsOn() && !key ? [{ key: "apps", label: "Apps' folders", icon: "all" }] : []),
           ...(key && !store.list()?.bins ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
     };
@@ -874,7 +880,7 @@ export const files = {
 
     bar.addEventListener("change", (e) => {
       const k = e.detail;
-      if (k === "buckets") go("buckets");
+      if (k === "buckets" || k === "links") go(k);
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
       // a space has a Trash of its own
       else if (key && k !== "trash") pickSpace(null).then(() => go("files", { view: k }));
@@ -882,6 +888,12 @@ export const files = {
     });
     parts().catch(fail);
     lookInside(0);
+    linksWith({ invoke, fail, size, when, go });
+    offered().then((now) => {
+      const other = now.on !== linking.on || now.any !== linking.any;
+      linking = now;
+      if (other && page.isConnected) { drawTop(); drawBar(); }
+    });
     draw();
     store.read();
     readNamed();

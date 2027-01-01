@@ -97,7 +97,7 @@ function entries(list, after, withIssue) {
     el("td", { text: x.shortDate(e.date) }), el("td", {}, el("span", { className: "pj-who" }, face(e.name), e.name)),
     withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
     el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
-    el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 14)) : null));
+    el("td", {}, e.mine ? el("c-iconbutton", { icon: "trash", label: "Remove entry", size: "small", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }) : null));
   const body = el("tbody");
   const more = el("c-button", { variant: "secondary", size: "small", onclick: () => grow() });
   let shown = 0;
@@ -216,7 +216,7 @@ function money(p, ans) {
     el("div", { className: "pj-tile" }, el("h3", {}, "Other costs", projects.length ? plus("New cost", cost) : null),
       el("table", { className: "pj-table" }, el("tbody", {}, ...ans.costs.map((c) => el("tr", {}, el("td", { text: x.shortDate(c.date) }), el("td", { text: projects.find((q) => q.id === c.project)?.name ?? "" }),
         el("td", { className: "note", text: c.what, title: c.what }), el("td", { className: "num", text: c.amount.toFixed(2) }),
-        el("td", {}, el("button", { type: "button", className: "pj-x", ariaLabel: "Remove cost", onclick: () => set({ do: "deleteCost", team: p.team, id: c.id }, () => { ans.costs = ans.costs.filter((y) => y !== c); }) }, icon("trash", 14))))))))),
+        el("td", {}, el("c-iconbutton", { icon: "trash", label: "Remove cost", size: "small", onclick: () => set({ do: "deleteCost", team: p.team, id: c.id }, () => { ans.costs = ans.costs.filter((y) => y !== c); }) })))))))),
     el("div", { className: "pj-grid" }, el("div", { className: "pj-tile" }, el("h3", { text: "By project" }), reportView(ans.report, { bare: true }))));
 }
 

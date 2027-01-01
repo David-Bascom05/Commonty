@@ -5,7 +5,7 @@ use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Utterance, Voice};
 use commonty_app_translate::{Host, Translate};
 use commonty_translate::pack::{File, Part};
-use commonty_translate::{Engine, Lang};
+use commonty_translate::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
@@ -19,6 +19,8 @@ use std::time::Duration;
 static MIC: AtomicU64 = AtomicU64::new(0);
 // the network the files come over: fine, gone, or cut off half way
 static NET: AtomicU8 = AtomicU8::new(0);
+// the line the voice was asked for again
+static AGAIN: Mutex<String> = Mutex::new(String::new());
 // the talk it was opened for last
 static TALK: AtomicU64 = AtomicU64::new(0);
 // whether the person refuses the microphone
@@ -31,9 +33,16 @@ const SOUND: usize = 3840;
 
 struct Phone;
 
+/// the walk's place is as loud as its voices
+static LOUD: AtomicBool = AtomicBool::new(false);
+static BATTERY: AtomicU8 = AtomicU8::new(80);
+
 impl Host for Phone {
     fn memory(&self) -> Option<u64> {
         Some(12_000_000_000)
+    }
+    fn battery(&self) -> Option<u8> {
+        Some(BATTERY.load(Ordering::SeqCst))
     }
     fn metered(&self) -> bool {
         false
@@ -60,7 +69,7 @@ impl Host for Phone {
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
                 if let Some(t) = now() {
-                    t.hear(&[0; SOUND]);
+                    t.hear(&[if LOUD.load(Ordering::SeqCst) { 1500 } else { 0 }; SOUND]);
                 }
                 std::thread::sleep(Duration::from_millis(60));
             }
@@ -80,13 +89,16 @@ impl Voice for Phone {
     fn can(&self) -> bool {
         true
     }
-    fn missing(&self, lang: Lang) -> bool {
-        lang == Lang::Zh
+    fn missing(&self, lang: &'static str) -> bool {
+        lang == "zh"
     }
     fn earbuds(&self) -> bool {
         false
     }
     fn say(&self, u: &Utterance) {
+        if u.again {
+            *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = u.text.clone();
+        }
         let id = u.id;
         std::thread::spawn(move || {
             if let Some(t) = now() {
@@ -176,12 +188,27 @@ pub fn translate(action: &Value) -> Result<Value, String> {
         REFUSED.store(refused, Ordering::SeqCst);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
+    if action["again"] == true {
+        return Ok(serde_json::json!({ "again": *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) }));
+    }
+    if let Some(left) = action["battery"].as_u64() {
+        BATTERY.store(left as u8, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
+    if let Some(on) = action["loud"].as_bool() {
+        LOUD.store(on, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
+    if let Some(on) = action["speaking"].as_bool() {
+        translator().playing(commonty_app_translate::voice::Out::Speaker, on);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
     if let Some(held) = action["held"].as_bool() {
         translator().held(TALK.load(Ordering::SeqCst), held);
         return translator().handle(&serde_json::json!({ "do": "state" }));
     }
     if action["do"] == "save" {
-        return translator().save(action["when"].as_str().unwrap_or_default(), |_, _| Ok(()));
+        return translator().save(action["when"].as_str().unwrap_or_default(), action["called"].as_str().unwrap_or_default(), |_, _| Ok(()));
     }
     translator().handle(action)
 }

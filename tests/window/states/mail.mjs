@@ -30,9 +30,13 @@ const APP = `(() => {
       openedSize: { size: full() ? 48.3e6 : 0 },
       rules: some(window.__rules ??= [{ id: "r1", from: "@a-shop-with-a-long-name.example.org", to: "shopping.ab2c", subject: null, words: "order", file: true, folder: "Work/Clients with a rather long name", label: "garden", archive: false, read: true, notSpam: true, trash: false }]),
       ruleSave: a.do === "ruleSave" && (window.__rules = [...window.__rules.filter((r) => r.id !== a.id), { id: a.id ?? "r2", ...a.rule }], { id: a.id ?? "r2" }),
+      groups: a.do === "groups" && (window.__groups ??= full() ? [{ id: "g1", name: "Book club", people: ["bob", "carol", "dan"] }, { id: "g2", name: "A group whose name is as long as one may be, sixty of them", people: Array.from({ length: 50 }, (_, i) => "person" + i + "@elsewhere.example") }] : []),
+      groupSave: a.do === "groupSave" && (window.__groups = [...window.__groups.filter((g) => g.id !== a.id), { id: a.id ?? "g9", name: a.name, people: a.people }], { ok: true }),
+      groupDelete: a.do === "groupDelete" && (window.__groups = window.__groups.filter((g) => g.id !== a.id), { ok: true }),
       ruleRemove: a.do === "ruleRemove" && (window.__rules = window.__rules.filter((r) => r.id !== a.id), { ok: true }),
       ruleLook: a.do === "ruleLook" && { count: a.rule.from === "bob" ? 1234 : 0, unsure: a.rule.words ? 3 : 0, entries: a.rule.from === "bob" ? all.slice(0, 5) : [] },
-      ruleRun: { count: 1234 },
+      ruleRun: { count: 1234, run: 7 },
+      ruleUndo: { count: 1234 },
       oldState: window.__old ?? { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, error: full() ? "All mail Including Spam and Trash.mbox is not an mbox file" : null },
       bringOld: a.do === "bringOld" && (window.__old = { running: true, noRoom: false, percent: 12, new: 3400, had: 0, leftOut: 12, notRead: 0, stopped: false, error: null }),
       // the first word of its password is what comes of it
@@ -66,6 +70,8 @@ const APP = `(() => {
   answers.mail = ((was) => (a) => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
+      // a search finds what is out of the inbox too
+      if (a.filter.text && !a.filter.archived && !a.filter.folder && !a.filter.spam && !a.filter.trash) l.entries = [...l.entries, ...was({ ...a, filter: { ...a.filter, archived: true } }).entries.filter((e) => !l.entries.some((x) => x.id === e.id))];
       window.__listed = true;
       // on a row, a star is its whole conversation's
       const lit = (e) => [e, ...older.filter((o) => e.conversation?.includes(o.id))].some((x) => x.starred);
@@ -168,16 +174,53 @@ await look({
       }
     }
     if (mode === "full") {
+      if (width === 390) {
+        // the phone's keyboard is up: room to write, and what is typed is seen
+        await p.run(`import("./app.js").then((m) => m.go("compose"))`);
+        await p.until(`document.querySelector(".compose-form textarea")`);
+        await p.resize(390, 380);
+        const room = () => p.run(`(() => { const f = document.querySelector(".compose-form"), t = f.querySelector("textarea"), a = f.getBoundingClientRect(), b = t.getBoundingClientRect(); return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); })()`);
+        await p.run(`(() => { const t = document.querySelector(".compose-form textarea"); t.focus(); t.setSelectionRange(0, 0); })()`);
+        if (await room() < 110) found.push(`with the keyboard up ${await room()} px are left to write in`);
+        await p.send("Input.insertText", { text: Array.from({ length: 14 }, (_, i) => `Line ${i}`).join("\n") });
+        await p.settled();
+        if (await room() < 180) found.push(`with the keyboard up ${await room()} px of a longer mail are seen`);
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/keyboard.png`, await p.shot());
+        if (await p.run(`(() => { const b = document.querySelector("#monty .m-btn"); return b && b.checkVisibility({ visibilityProperty: true }); })()`)) found.push("Monty's button is on the words while the keyboard is up");
+        if (await p.run(`[...document.querySelectorAll("#compose-to, #compose-cc, #compose-bcc")].some((i) => i.inputMode !== "email" || i.autocapitalize !== "none")`)) found.push("the keyboard is not told that names are typed");
+        await p.resize(390, 844);
+        await p.run(`[...document.querySelectorAll(".compose-bar c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
+        await p.until(`!document.querySelector(".compose-form")`);
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
+        // the same for a reply, which stands low in the message it answers
+        await mail();
+        await p.until(`document.querySelector(".items .msg")`);
+        await p.run(`document.querySelector(".items .msg").click()`);
+        await p.until(`document.querySelector(".phone-acts")`);
+        await p.run(`[...document.querySelectorAll(".phone-acts button")].find((b) => b.textContent.trim() === "Reply").click()`);
+        await p.until(`document.activeElement?.closest(".reply")`);
+        await p.settled();
+        await p.resize(390, 380);
+        await p.settled();
+        const inSight = await p.run(`(() => { const r = document.querySelector(".reply textarea").getBoundingClientRect(); return Math.min(innerHeight, r.bottom) - Math.max(56, r.top); })()`);
+        if (inSight < 110) found.push(`with the keyboard up ${inSight} px of a reply are seen`);
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/keyboard-reply.png`, await p.shot());
+        await p.resize(390, 844);
+        await p.run(`[...document.querySelectorAll(".reply c-button")].find((b) => b.label === "Discard").querySelector("button").click()`);
+        await p.until(`!document.querySelector(".reply")`);
+        await mail();
+        await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.__mail.length = 0;`);
+      }
       const see = async (is, words) => { for (const end = Date.now() + 5000; Date.now() < end; await p.run("new Promise(requestAnimationFrame)")) if (await p.run(is)) return; found.push(words); };
       const pause = () => p.settled();
-      const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+      const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "${name}").click()`);
       const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
       const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
       await mail();
       if (!await expect(list, "the list is not there")) return found;
       await row("3");
       await see(shows("What Ann wrote", "3"), "a sent message does not open");
-      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
       // an act on one message, answered once another is open, leaves that one open
       for (const [act, name] of [["markAll", "Spam"], ["label", null]]) {
         await row("1");
@@ -185,7 +228,7 @@ await look({
         await pause();
         await p.run(`window.__held = "${act}"`);
         if (name) await cmd(name);
-        else await p.run(`(() => { [...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "Label").click(); const i = document.querySelector(".label-field input"); i.value = "work"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        else await p.run(`(() => { [...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "Label").click(); const i = document.querySelector(".label-field input"); i.value = "work"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
         await p.run("window.__held = null");
         await row("2");
         await see(shows("A subject that", "2"), "the second message does not open");
@@ -195,7 +238,7 @@ await look({
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
       const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
-      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.querySelector(".words").textContent.trim() === "${name}")?.click()`);
       const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
       // a conversation: one row with its count; the others stand around the
       // message, unread ones open, and an archive takes all of it
@@ -269,11 +312,11 @@ await look({
         if (!await p.run(folders)) found.push("no folders in a large window");
         await p.resize(800, 600);
         await see(`!${folders}`, "a small window has the folders beside a narrow message");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         await see(folders, "the folders do not come when asked for");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         if (await p.run(folders)) found.push("the folders do not go when asked to");
-        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.run(`document.querySelector('.cmdbar button[aria-label="Show or hide folders"]').click()`);
         await p.resize(1280, 720);
         // and at the size the app opens at, a search's heading is whole
         await p.resize(960, 680);
@@ -298,7 +341,7 @@ await look({
       const dropped = `window.__mail.filter((a) => a.do === "attachDropped").length`;
       await drops(`"dropped"`);
       if (await p.run(dropped)) found.push("files dropped with nothing being written are taken");
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
       await see(`document.querySelector(".reply textarea")`, "no answer to drop files into");
       await drops("true");
       if (!await p.run(`document.querySelector(".reply").matches(".over")`)) found.push("files held over an answer do not show where they go");
@@ -455,7 +498,7 @@ await look({
         await see(`document.querySelector(".mail .msg")`, "a new email does not close");
         if (await p.run(saves) !== before) found.push("a new email with a signature alone is kept as a draft");
         await p.run(`import("./app.js").then((m) => { m.go("mailSettings"); })`);
-        const act = (name) => p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(4) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector("c-settings .sect:nth-child(4)")?.innerText`;
+        const act = (name) => p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(5) c-row button")].find((b) => b.textContent.trim() === "${name}")?.click()`), says = `document.querySelector("c-settings .sect:nth-child(5)")?.innerText`;
         await see(`${says}?.includes("Ann Bell, Garden 4") && ${says}.includes("From another device")`, "the settings do not show the signature and the other");
         await act("Use");
         await see(`${says}?.includes("From another device") && window.__signed.text.startsWith("A. Bell") && window.__signed.copies[0].text.startsWith("Ann Bell")`, "the other signature is not taken");
@@ -471,6 +514,27 @@ await look({
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
       const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
       const undoes = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
+      // a part of the column is folded away and stays so; on a phone the menu has
+      // the Archive and the Trash before the folders, and what is unread in these
+      if (width > 720) {
+        const part = (name) => `[...document.querySelectorAll(".folders .fold")].find((b) => b.textContent.startsWith("${name}"))`;
+        const shown = `[...document.querySelectorAll(".folders .folder-line .folder[data-to]")].map((f) => f.dataset.to).join()`;
+        const all = await p.run(shown);
+        await p.run(`${part("Folders")}.click()`);
+        await see(`${shown} === "" && ${part("Folders")}.ariaExpanded === "false" && ${part("Folders")}.textContent === "Folders1,234" && document.activeElement === ${part("Folders")}`, "the folders are not folded away");
+        await p.run(`import("./app.js").then((m) => m.go("home"))`);
+        await mail();
+        await see(`${shown} === "" && localStorage.getItem("mail.folded") === '["Folders"]'`, "the folders do not stay folded away");
+        await p.run(`${part("Folders")}.click()`);
+        await see(`${shown} === ${JSON.stringify(all)} && ${JSON.stringify(all)} !== ""`, "the folders do not come back");
+      } else {
+        await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+        await see(`document.querySelector(".c-menu")`, "the menu over the list does not open");
+        await see(`(() => { const all = [...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()), at = (x) => all.indexOf(x); return at("Archive") >= 0 && at("Archive") < at("Trash") && at("Trash") < at("Trips") && at("Work1,234 unread") > at("Trips"); })()`, "the phone's menu has the folders first, or not what is unread in them");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/menu-${width}.png`, await p.shot());
+        await p.run(`document.querySelector(".c-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+        await see(`!document.querySelector(".c-menu")`, "Esc does not close the menu over the list");
+      }
       const inFolder = async (name) => {
         if (width > 720) await p.run(`document.querySelector('.folder[data-to="${name}"]').click()`);
         else { await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "the menu over the list does not open"); await picksIn(name.replaceAll("/", " / ")); }
@@ -480,13 +544,59 @@ await look({
       await see(there("1"), "the first message is not listed");
       await row("1");
       await see(shows("About the boiler", "1"), "the first message does not open");
-      if (width > 720) await cmd("Move");
-      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
-      await see(`[...document.querySelectorAll(".c-menu .words")].map((w) => w.textContent).join() === "Archive,Trips,Work,Work / Clients with a rather long name,New folder,Always, for mail like this"`, "Move does not offer the folders");
-      await picksIn("Work");
+      const opensMove = async () => {
+        if (width > 720) await cmd("Move");
+        else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
+        await see(`document.querySelector(".c-picker")`, "Move does not open");
+      };
+      await opensMove();
+      const to = `[...document.querySelectorAll(".c-picker .pick-line .pick-words")].map((w) => w.textContent).join()`;
+      const picksTo = (name) => p.run(`[...document.querySelectorAll(".c-picker .pick-line")].find((l) => l.querySelector(".pick-words").textContent === "${name}")?.click()`);
+      const narrows = (text) => p.run(`(() => { const i = document.querySelector(".c-picker input"); i.value = "${text}"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const enters = () => p.run(`document.querySelector(".c-picker input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))`);
+      await see(`${to} === "Archive,Trips,Work,Work / Clients with a rather long name,New folder,Always, for mail like this"`, "Move does not offer the folders");
+      // typed into: the folders that say so, and one there is not yet
+      await narrows("rather");
+      await see(`${to} === "Work / Clients with a rather long name,New: rather"`, "Move is not narrowed by what is typed");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/move-${width}.png`, await p.shot());
+      await narrows("Tax papers");
+      await see(`${to} === "New: Tax papers"`, "Move does not offer to make a folder that is typed");
+      await enters();
+      await see(`!${there("1")} && ${tells("Moved to Tax papers")}`, "a folder that is typed is not made, or the message not moved there");
+      await undoes();
+      await p.run(`import("./app.js").then((m) => m.invoke("mail", { action: { do: "folderRemove", folder: "Tax papers" } }))`);
+      await mail();
+      await see(there("1"), "Undo does not bring back what went to a new folder");
+      await row("1");
+      await see(shows("About the boiler", "1"), "the message does not open again after Undo");
+      await opensMove();
+      await narrows("work");
+      await enters();
       await see(`!${there("1")} && ${tells("Moved to Work")}`, "a message moved to a folder stays in the inbox");
       await inFolder("Work");
       await see(`${here} === "1"`, "a message moved to a folder is not in it");
+      // searched from there: all mail, each saying where it stands, or that folder alone
+      const search = (text) => p.run(`(() => { window.__mail = window.__mail.filter((a) => a.do !== "list"); document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "${text}" })); })()`);
+      const last = (is) => `(({ filter: f }) => ${is})(window.__mail.findLast((a) => a.do === "list") ?? { filter: {} })`;
+      const only = (words) => `[...document.querySelectorAll(".pick-rest button")].filter((b) => b.checkVisibility() && b.textContent === "${words}")`;
+      await search("boiler");
+      await see(`${last("f.text === 'boiler' && !f.folder")} && ${only("Only in Work")}.length === 1`, "a search from a folder does not offer that folder alone");
+      await see(`document.querySelector('.msg[data-id="1"] .stands-in')?.textContent === "Work"`, "a message found does not say which folder it is in");
+      if (await p.run(`(() => { const r = document.querySelector('.msg[data-id="1"]'), b = r.querySelector(".stands-in").getBoundingClientRect(); return b.width < 10 || b.right > r.getBoundingClientRect().right; })()`)) found.push("the folder of a message found is cut off");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/found-${width}.png`, await p.shot());
+      await p.run(`${only("Only in Work")}[0].click()`);
+      await see(`${last("f.text === 'boiler' && f.folder === 'Work'")} && ${only("In all mail")}.length === 1 && ${here} === "1" && !document.querySelector(".stands-in")`, "a search is not of the folder alone");
+      // of what is found, what has a file
+      const showing = (what) => p.run(`(() => { const i = document.querySelector(".list-head c-select select"); i.value = "${what}"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      await showing("files");
+      await see(last("f.text === 'boiler has:attachment'"), "a search is not narrowed to mail with files");
+      await showing("all");
+      await search("boiler loud");
+      await see(last("f.text === 'boiler loud' && f.folder === 'Work'"), "a search typed on leaves its folder");
+      await p.run(`${only("In all mail")}[0].click()`);
+      await see(last("f.text === 'boiler loud' && !f.folder"), "a search does not go back to all mail");
+      await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
+      await see(`${last("!f.text && f.folder === 'Work'")} && ${here} === "1" && document.querySelector(".list-head h1").textContent === "Work" && !${only("Only in Work")}.length && ![...document.querySelectorAll(".list-head option")].some((o) => o.value === "files")`, "a search that ends does not go back to its folder");
       await row("1");
       await see(shows("About the boiler", "1"), "a message in a folder does not open");
       if (await p.run(`document.querySelector(".reader .tags")?.innerText.includes("Work")`)) found.push("a folder's name stands at its mail as a label");
@@ -497,17 +607,17 @@ await look({
       // always for mail like it: a filter from the open message, with the mail it takes
       await row("1");
       await see(shows("About the boiler", "1"), "the first message does not open again");
-      if (width > 720) await cmd("Move");
-      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
-      await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "Always, for mail like this")`, "Move offers no filter");
-      await picksIn("Always, for mail like this");
+      await opensMove();
+      await see(`${to}.endsWith("Always, for mail like this")`, "Move offers no filter");
+      await picksTo("Always, for mail like this");
       await see(`document.querySelector(".filter-form")`, "the filter does not open");
       await see(`document.querySelector(".filter-count")?.textContent === "1,234 emails here match" && document.querySelectorAll(".filter-hit").length > 2`, "a filter does not show the mail it takes");
-      const put = (label, value) => p.run(`(() => { const f = [...document.querySelectorAll(".filter-form c-select, .filter-form c-field, .filter-form c-check")].find((x) => x.textContent.startsWith(${JSON.stringify(label)})), i = f.querySelector("select, input"); if (i.type === "checkbox") return i.click(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event(i.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
+      const put = (label, value) => p.run(`(() => { const f = [...document.querySelectorAll(".filter-form c-select, .filter-form c-field, .filter-form c-check, .filter-here")].find((x) => x.textContent.startsWith(${JSON.stringify(label)})), i = f.querySelector("select, input"); if (i.type === "checkbox") return i.click(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event(i.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
       const wide = await p.run(`(() => { const b = document.querySelector(".c-popup-body"), r = document.querySelector(".c-popup").getBoundingClientRect(); return b.scrollWidth > b.clientWidth || r.right > innerWidth || r.bottom > innerHeight; })()`);
       if (wide) found.push("the filter is wider than its window");
       const pic = process.argv[4];
       if (pic) writeFileSync(`${pic}/filter-${width}.png`, await p.shot());
+      if (!await p.run(`(() => { const r = document.querySelector(".filter-here").getBoundingClientRect(), f = document.querySelector(".c-popup-foot").getBoundingClientRect(); return r.height > 0 && r.top >= f.top && r.bottom <= Math.min(f.bottom, innerHeight); })()`)) found.push("the choice for the mail already here is out of sight");
       const saves = () => p.run(`[...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent.trim() === "Save").click()`);
       await saves();
       await pause();
@@ -523,14 +633,30 @@ await look({
       await p.key("Enter", 13, "\r");
       await see(`!document.querySelector(".c-popup") && ${tells("Filter saved, done with 1,234 emails")}`, "a filter is not saved");
       if (await p.run(`(() => { const r = window.__rules.at(-1); return r.from !== "bob" || r.folder !== "Bob" || r.trash || r.archive || r.read; })()`)) found.push("a filter is not saved as it was made");
+      await undoes();
+      await see(`window.__mail.at(-1).do !== "ruleRun" && window.__mail.filter((a) => a.do === "ruleUndo" && a.run === 7).length === 1 && ${tells("The mail is back as it was")} && !${tells("done with 1,234")}`, "what a filter did is not taken back, or not once");
       // in the settings: changed, deleted and back
       await p.run(`import("./app.js").then((m) => m.go("mailSettings"))`);
-      const listed = (n) => `[...document.querySelectorAll("c-settings c-row")].filter((r) => r.textContent.includes("Change")).length === ${n}`;
+      const rowsOf = (title) => `[...[...document.querySelectorAll("c-settings .sect")].find((s) => s.querySelector("h2, h3")?.textContent.trim() === "${title}").querySelectorAll("c-row")]`;
+      const listed = (n, title = "Filters") => `${rowsOf(title)}.filter((r) => r.textContent.includes("Change")).length === ${n}`;
       await see(listed(2), "the filters are not listed");
       await p.run(`[...document.querySelectorAll("c-settings .sect:nth-child(3) c-row button")].findLast((b) => b.textContent === "Delete").click()`);
       await see(listed(1), "a filter is not deleted");
       await undoes();
       await see(listed(2), "Undo does not bring a filter back");
+      // groups: a new one out of another program's list, changed, deleted and back
+      const inGroups = (name) => p.run(`${rowsOf("Groups")}.flatMap((r) => [...r.querySelectorAll("button")]).findLast((b) => b.textContent === "${name}").click()`);
+      await see(listed(2, "Groups"), "the groups are not listed");
+      await inGroups("New group");
+      await see(`document.querySelector(".group-form textarea")`, "a new group does not open");
+      await p.run(`(() => { const t = document.querySelector(".group-form textarea"), d = new DataTransfer(); d.setData("text/plain", "Eve Hill <eve@elsewhere.example>, fay@elsewhere.example"); document.querySelector(".group-form input").value = "Garden"; t.focus(); t.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/group-${width}.png`, await p.shot());
+      await p.run(`document.querySelector(".group-form").requestSubmit()`);
+      await see(`!document.querySelector(".c-popup") && ${listed(3, "Groups")} && window.__groups.at(-1).people.join() === "eve@elsewhere.example,fay@elsewhere.example"`, "a group is not saved as it was pasted");
+      await inGroups("Delete");
+      await see(listed(2, "Groups"), "a group is not deleted");
+      await undoes();
+      await see(listed(3, "Groups"), "Undo does not bring a group back");
       // old mail out of a file, and stopped
       const press1 = (name) => p.run(`[...document.querySelectorAll("c-settings c-row button")].find((b) => b.textContent === "${name}").click()`);
       await press1("Choose files");
@@ -560,9 +686,22 @@ await look({
       await p.run(`import("./app.js").then((m) => m.go("mail"))`);
       await mail();
       await see(there("1"), "the list does not come back after the settings");
+      // many folders and a label under them: the column scrolls, never the window under it
+      if (width > 720) {
+        const forty = (act) => p.run(`(async () => { for (let i = 0; i < 40; i++) await window.__TAURI__.core.invoke("mail", { action: ${act} }); })()`);
+        await p.run(`window.__before = window.__labels; window.__labels = ["house"]`);
+        await forty('{ do: "folderMake", name: "Many " + i, within: null }');
+        await mail();
+        await see(`document.querySelectorAll(".folder-line").length > 40`, "forty folders are not listed");
+        if (await p.run(`(() => { const v = document.querySelector("#view"), f = document.querySelector(".folders"); return v.scrollHeight > v.clientHeight || f.scrollHeight <= f.clientHeight; })()`)) found.push("with many folders the window scrolls, or their column does not");
+        await p.run("window.__labels = window.__before");
+        await forty('{ do: "folderRemove", folder: "Many " + i }');
+        await mail();
+        await see(`document.querySelectorAll(".folder-line").length < 10`, "the forty folders stay");
+      }
+      const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
       if (width > 720) {
         // dragged by the mouse: onto a folder, and let go beside one it stays
-        const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
         await drags("1", '.folder[data-to="Trips"]');
         await see(`window.__drag.join() === "About the boiler,Trips" && !${there("1")} && !document.querySelector(".mail-drag")`, "a message is not dragged into a folder");
         await undoes();
@@ -575,7 +714,7 @@ await look({
         const named = async (name, yes) => { await see(`document.querySelector(".c-popup input")`, "no name is asked for"); await p.run(`(() => { const i = document.querySelector(".c-popup input"); i.value = "${name}"; i.dispatchEvent(new Event("input", { bubbles: true })); [...document.querySelectorAll(".c-popup button")].find((b) => b.textContent.trim() === "${yes}").click(); })()`); };
         const lines = `[...document.querySelectorAll(".folder-line .folder")].map((f) => f.dataset.to).join("|")`;
         const menuOf = async (name, what) => { await p.run(`document.querySelector('.folder[data-to="${name}"]').parentElement.querySelector("c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "a folder's menu does not open"); await picksIn(what); };
-        await p.run(`document.querySelector(".head-row button").click()`);
+        await p.run(`document.querySelector(".head-row c-iconbutton button").click()`);
         await named("Bills", "Create");
         await see(`${lines}.startsWith("Bills|") && document.querySelector(".list-head h1").textContent === "Bills"`, "a folder made does not open");
         await menuOf("Bills", "Rename");
@@ -597,12 +736,12 @@ await look({
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
       const open1 = async () => { await see(there("1"), "the first message is not listed"); await row("1"); await see(shows("About the boiler", "1"), "the first message does not open"); };
       await open1();
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
       await see(`!${there("1")} && !document.querySelector(".reader h2")`, "an archived message stays in the inbox");
       await undo();
       await see(there("1"), "Undo does not bring an archived message back");
       await open1();
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
       await see(`!${there("1")}`, "an archived message stays in the inbox");
       if (width >= 720) {
         await press("Archive");
@@ -848,13 +987,25 @@ await look({
       if (width >= 720) await press("Trash");
       else { await opens(".phone-tabs"); await choose("Trash"); }
       await see(`${there("1")} && ${there("2")} && !${there("30")} && document.querySelector(".list-head h1").textContent === "Trash"`, "the Trash does not hold what was deleted");
+      if (width >= 720) {
+        // dragged out of it into a folder, and back in it by Undo; dropped on the Trash it stays
+        await drags("1", '.folder[data-to=" trash"]');
+        await pause();
+        if (!await p.run(there("1"))) found.push("a message in the Trash dropped on the Trash is put back");
+        await p.run(`window.__mail = []`);
+        await drags("1", '.folder[data-to="Trips"]');
+        await see(`!${there("1")} && ${toast("to Trips")}`, "a message is not dragged out of the Trash");
+        if (!await p.run(`(() => { const did = window.__mail.filter((a) => a.do === "move" || (a.do === "markAll" && a.trashed !== undefined)); return did.length === 2 && did[0].trashed === false && did[1].moves[0].to === "Trips"; })()`)) found.push("a message dragged out of the Trash is not in its folder");
+        await undoes();
+        await see(there("1"), "Undo does not bring a message back into the Trash");
+      }
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       await row("2");
       await see(shows("A subject that", "2"), "a message in the Trash does not open");
-      const offers = await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.textContent.trim()).join("|")`);
+      const offers = await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts > c-button button")].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.textContent.trim()).join("|")`);
       if (!offers.includes("Put back") || /Archive|Spam|Delete/.test(offers)) found.push(`a message in the Trash is offered ${offers}`);
       if (await p.run(`document.querySelector(".tags").textContent.includes("trash")`)) found.push("the Trash is shown as a label");
-      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Put back").click()`);
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts > c-button button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Put back").click()`);
       await see(`!${there("2")} && ${toast("Put back")}`, "a message is not put back");
       await p.run(`document.querySelector('.msg[data-id="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
       await see(`${said} === "1 selected"`, "a message in the Trash is not picked");
@@ -870,7 +1021,7 @@ await look({
         await see(shows("A subject that", "2"), "message 2 does not open");
         const unread = `document.querySelector('.msg[data-id="2"]')?.classList.contains("unread")`, tagged = `[...document.querySelectorAll(".tags .chip")].some((c) => c.textContent.includes("bills"))`;
         await p.run(`window.__held = "markAll"`);
-        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+        const press = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].find((b) => b.textContent.trim() === "${name}").click()`);
         await press("Mark unread");
         await see(unread, "Mark unread waits for the save");
         await p.run(`window.__held = null; window.__answer("the disk is full")`);
@@ -981,7 +1132,7 @@ await look({
       // a reply is written under its message, which stays; another message takes
       // it to Drafts, and sending leaves the message open
       const writes = (words) => p.run(`(() => { const b = document.querySelector(".reply textarea"); b.value = ${JSON.stringify(words)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-      const answer = () => p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply")?.click()`);
+      const answer = () => p.run(`[...document.querySelectorAll(".cmdbar .cmd button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply")?.click()`);
       const saved = (words) => `window.__mail.some((a) => a.do === "draftSave" && a.text.body === ${JSON.stringify(words)} && a.text.to === "bob" && a.text.subject === "Re: About the boiler")`;
       await mail();
       await open1();
@@ -1053,6 +1204,8 @@ await look({
       await see(`${tells("Sending")} && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
       await p.run(`[...${tells("Sending")}?.querySelectorAll("button") ?? []].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "the whole answer" && !${tells("Sending")}`, "Undo does not bring back what was sent");
+      // kept at once, for an app that ends within its Undo, and no more after it
+      await see(`window.__mail.filter((a) => a.do === "sendSoon").slice(-2).map((a) => JSON.stringify(a.confirm)).join() === "{},null"`, "that Send was pressed is not kept, or still is after Undo");
       await p.run("new Promise((r) => setTimeout(r, 2000))");
       if (await p.run(gone)) found.push("a mail taken back is sent");
       // its time passes, and it goes; one refused then is told, with its draft
@@ -1105,7 +1258,7 @@ await look({
       await mail();
       await p.run(`window.__held = "open"; document.querySelector('.items .msg[data-id="2"]').click()`);
       await see(`document.querySelector(".reader [aria-busy] h2")?.textContent.startsWith("A subject that") && document.querySelector(".reader").innerText.includes("Opening")`, "a message on its way shows nothing");
-      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => /Archive|Spam|Forward/u.test(b.textContent) && !b.disabled)`)) found.push("a message on its way can be acted on");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd button")].some((b) => /Archive|Spam|Forward/u.test(b.textContent) && !b.disabled)`)) found.push("a message on its way can be acted on");
       await p.run("window.__held = null; window.__answer()");
       await see(shows("A subject that", "2"), "a message that was on its way does not open");
       // Forward opens at once, and its files come while it is written
@@ -1366,13 +1519,14 @@ await look({
       await see(`document.querySelector(".compose").textContent.includes("Who is it to?")`, "Ctrl+Enter does not send");
       // an outside address is refused here, and the mail service not asked
       // To offers those written with; a name taken goes in whole
-      const listsNames = (is) => `[...document.querySelectorAll(".mail-names .name")].map((n) => n.textContent).join() === "${is}"`;
+      // `then`: the first of the groups below them
+      const listsNames = (is, then = "") => `(() => { const all = [...document.querySelectorAll(".mail-names .name")], of = (g) => all.filter((n) => Boolean(n.querySelector(".many")) === g).map((n) => n.firstChild.textContent); return of(false).join() === "${is}" && (of(true)[0] ?? "").startsWith("${then}") && !(of(true).length && !"${then}"); })()`;
       const fillsTo = (t) => p.run(`(() => { const t = document.querySelector("#compose-to"); t.focus(); t.value = "${t}"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await fillsTo("ob");
       await see(listsNames("bob,jacob"), "To does not offer those written with");
       if (width < 600) { const r = await p.run(`(() => { const r = document.querySelector(".mail-names").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`); if (!r) found.push("the names are out of the window"); }
       await fillsTo("b");
-      await see(listsNames("bob,jacob"), "To does not offer the name that begins so first");
+      await see(listsNames("bob,jacob", "Book club"), "To does not offer the name that begins so first");
       const pressesIn = (k) => p.run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
       await pressesIn("Tab");
       if (await p.run(`document.querySelector("#compose-to").value !== "b"`)) found.push("Tab puts another name in than was typed");
@@ -1384,6 +1538,17 @@ await look({
       await see(listsNames("carol"), "To does not offer a name again");
       await pressesIn("Escape");
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
+      // a group is offered by a word of its name, and who stands there already is not put in twice
+      await fillsTo("carol, club");
+      await see(`document.querySelector(".mail-names .name")?.textContent === "Book club3 people"`, "To does not offer a group");
+      if (process.argv[4]) writeFileSync(`${process.argv[4]}/group-to-${width}.png`, await p.shot());
+      await pressesIn("ArrowDown");
+      await pressesIn("Enter");
+      await see(`document.querySelector("#compose-to").value === "carol, bob, dan"`, "a group's people are not put in");
+      await fillsTo("Book cl");
+      await see(`document.querySelector(".mail-names .name")?.textContent === "Book club3 people"`, "two words of a group's name do not find it");
+      await p.run(`document.querySelector(".mail-names .name").click()`);
+      await see(`document.querySelector("#compose-to").value === "bob, carol, dan"`, "the group's name stays beside its people");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.trim() === "Send").click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
       // it speaks of a file and has none: asked once, and not once there is one or it speaks of none
@@ -1429,7 +1594,7 @@ await look({
       await see(`document.querySelector("#compose-to")?.value === "friend@elsewhere.example"`, "a mail to somebody outside is not taken back again");
       // several people: a name after a comma is offered too, one there already is not
       await fillsTo("bob, o");
-      await see(listsNames("carol,jacob"), "To does not offer a second name");
+      await see(listsNames("carol,jacob", "A group"), "To does not offer a second name");
       await pressesIn("ArrowDown");
       await pressesIn("Enter");
       await see(`document.querySelector("#compose-to").value === "bob, carol"`, "a second name does not stand beside the first");

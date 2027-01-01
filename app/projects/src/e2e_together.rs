@@ -122,6 +122,8 @@ fn people(role: &str) -> People {
     let family = id(org(&ann, json!({ "do": "found", "name": "family", "kind": "family" })));
     if !role.is_empty() {
         org(&ann, json!({ "do": "add", "id": family, "username": "ravi", "role": role, "pin": PIN }));
+        commonty_app_org::testing::agree(&ravi, family.as_str());
+        org(&ann, json!({ "do": "read", "id": family }));
     }
     // as the app does by itself: from then on he can be given a namespace's keys
     ravi.shared_maintenance().unwrap();
@@ -239,6 +241,36 @@ fn two_people_change_one_issue_of_a_shared_team_and_both_changes_stay() {
 }
 
 #[test]
+fn a_moved_issue_takes_the_pictures_of_its_texts_along_and_no_others() {
+    let p = people("member");
+    let new = |name: &str, prefix: &str, space: Value| id(ask(&p.ann, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": space })));
+    let (house, garden, own) = (new("House", "HM", json!(p.family)), new("Garden", "GD", json!(p.family)), new("Mine", "MI", Value::Null));
+    let door = id(ask(&p.ann, json!({ "do": "create", "team": house, "title": "Paint the door" })));
+    let hers = pictured(&p.ann, &house, &door, "green");
+    let note = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Diary" })));
+    let private = pictured(&p.ann, &own, &note, "secret");
+    round(&p.ann);
+    round(&p.ravi);
+    let his = pictured(&p.ravi, &house, &door, "red");
+    // he names one she shows nobody, in a comment and in the description
+    ask(&p.ravi, json!({ "do": "comment", "id": door, "text": format!("![give]({private})") }));
+    ask(&p.ravi, json!({ "do": "set", "id": door, "field": "description", "value": format!("![it]({his}) ![give]({private})") }));
+    round(&p.ravi);
+    round(&p.ann);
+    let moved = id(ask(&p.ann, json!({ "do": "moveIssue", "id": door, "team": garden })));
+    for d in [&p.ann, &p.ravi, &p.ann, &p.ravi] {
+        round(d);
+    }
+    let v = ask(&p.ravi, json!({ "do": "issue", "id": door }));
+    assert_eq!(v["issue"]["id"], json!(moved));
+    let there = super::together::pictures_of(&p.ravi, &garden);
+    assert!(there.contains(&hers) && there.contains(&his), "{there:?}");
+    assert!(!there.contains(&private));
+    assert_eq!((seen(&p.ravi, &hers), seen(&p.ann, &his)), (Ok(b"green".to_vec()), Ok(b"red".to_vec())));
+    assert!(seen(&p.ravi, &private).is_err());
+}
+
+#[test]
 fn a_member_sets_no_status_of_anothers_team_and_a_guest_sees_none_until_added() {
     let p = people("guest");
     let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
@@ -312,8 +344,9 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": hinge })).to_string().contains("Olive"));
     assert_eq!(issue(&p.ravi, &squeak)["key"], issue(&p.ann, &squeak)["key"]);
 
-    // once, and never to who gave it
-    assert_eq!(to_ann.try_recv().ok(), None);
+    // once, and never to who gave it, who hears of his answers
+    let told: Vec<_> = to_ann.try_iter().map(|n| (n.title, n.text)).collect();
+    assert_eq!(told, [("ravi commented on HM-1", "Picture"), ("ravi commented on HM-1", "Which oil?")].map(|(a, b)| (a.to_string(), b.to_string())));
     assert!(!to_ravi.try_iter().any(|n| n.title.contains("shared")));
 
     // taken out again: what comes after does not reach him
@@ -400,4 +433,88 @@ fn the_inbox_and_a_notice_say_what_came_since_the_last_sitting() {
     let told = to_ravi.recv_timeout(std::time::Duration::from_secs(20)).expect("nobody told him of it");
     assert_eq!((told.title.as_str(), told.text.as_str()), ("ann assigned you HM-1", "Paint the door"));
     assert_eq!(inbox(&p.ravi), ["assigned Paint the door"]);
+}
+
+// a round behind the window begins with the first and ends after the second
+#[test]
+fn teams_made_one_after_the_other_all_reach_the_others() {
+    let p = people("member");
+    let names = ["House", "Garden", "Boat", "Shed"];
+    for (name, prefix) in names.iter().zip(["HM", "GD", "BT", "SH"]) {
+        ask(&p.ann, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": p.family }));
+    }
+    for d in [&p.ann, &p.ravi, &p.ann, &p.ravi] {
+        round(d);
+    }
+    let there: Vec<Value> = teams(&p.ravi).iter().map(|t| t["name"].clone()).collect();
+    assert!(names.iter().all(|n| there.contains(&json!(n))), "{there:?}");
+}
+
+// as a round that ended after the team was made once left it: made, kept in the
+// person's storage, and gone from the device's list before it was carried
+fn dropped(d: &Device, name: &str, prefix: &str, space: &str) -> String {
+    round(d);
+    let s = d.this_sitting().unwrap();
+    let list = d.saves(crate::APP);
+    let before = list.read_here(".commonty/projects/shared").unwrap().unwrap_or_else(|| b"{}".to_vec());
+    s.memory(|o: &mut crate::Open| o.carrying = true).unwrap();
+    let team = id(ask(d, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": space })));
+    ask(d, json!({ "do": "create", "team": team, "title": format!("{name}'s first") }));
+    list.keep_here(".commonty/projects/shared", &before).unwrap();
+    s.memory(|o: &mut crate::Open| (o.carrying, o.again) = (false, false)).unwrap();
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    round(d);
+    team
+}
+
+#[test]
+fn a_team_that_fell_out_of_the_list_comes_back_when_its_maker_asks() {
+    let p = people("member");
+    let names = |d: &Device| teams(d).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let aside = |d: &Device| ask(d, json!({ "do": "aside" }))["teams"].clone();
+    ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family }));
+    assert_eq!(aside(&p.ann), json!([]));
+    let boat = dropped(&p.ann, "Boat", "BT", &p.family);
+    round(&p.ravi);
+    assert_eq!((names(&p.ann), names(&p.ravi)), (vec!["House".to_string()], vec!["House".to_string()]));
+    // offered to whoever made it, and to nobody else; nothing goes by itself
+    assert_eq!(aside(&p.ann), json!([{ "id": boat, "name": "Boat", "space": p.family }]));
+    assert_eq!(aside(&p.ravi), json!([]));
+    assert!(handle(&p.ravi, &json!({ "do": "putBack", "team": boat })).is_err());
+    ask(&p.ann, json!({ "do": "putBack", "team": boat }));
+    assert_eq!((names(&p.ann).len(), aside(&p.ann)), (2, json!([])));
+    for d in [&p.ann, &p.ravi] {
+        round(d);
+    }
+    assert!(names(&p.ravi).contains(&"Boat".to_string()));
+    let all = ask(&p.ravi, json!({ "do": "list", "team": boat, "scope": "" }));
+    assert_eq!(all["rows"].as_object().unwrap().values().map(|r| r["title"].clone()).collect::<Vec<_>>(), ["Boat's first"]);
+    // still there after a lock
+    p.ann.lock(Why::Asked);
+    p.ann.unlock(Some(PIN)).unwrap();
+    assert_eq!(names(&p.ann).len(), 2);
+}
+
+#[test]
+fn a_team_of_a_family_the_person_left_does_not_come_back() {
+    let p = people("member");
+    // (the family's first team brings him its keys)
+    ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family }));
+    round(&p.ann);
+    round(&p.ravi);
+    let shed = id(ask(&p.ravi, json!({ "do": "newTeam", "name": "Shed", "prefix": "SH", "space": p.family })));
+    round(&p.ravi);
+    round(&p.ann);
+    assert!(teams(&p.ann).iter().any(|t| t["name"] == "Shed"));
+    let boat = dropped(&p.ravi, "Boat", "BT", &p.family);
+    assert_eq!(ask(&p.ravi, json!({ "do": "aside" }))["teams"].as_array().unwrap().len(), 1);
+    org(&p.ann, json!({ "do": "remove", "id": p.family, "person": hex::encode(p.ravi.account_key().unwrap()), "pin": PIN }));
+    round(&p.ravi);
+    p.ravi.lock(Why::Asked);
+    p.ravi.unlock(Some(PIN)).unwrap();
+    assert_eq!(ask(&p.ravi, json!({ "do": "aside" }))["teams"], json!([]));
+    for team in [shed, boat] {
+        assert!(handle(&p.ravi, &json!({ "do": "putBack", "team": team })).is_err());
+    }
 }

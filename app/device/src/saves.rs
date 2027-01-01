@@ -40,7 +40,8 @@ use commonty_storage::kept;
 use commonty_storage::{inbox, Error, VersionId};
 use commonty_storage::merged::{self, Change, Join, Mergeable, Rules};
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, BTreeMap, BTreeSet, HashMap};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -203,12 +204,13 @@ enum Kind {
 // Which rules a text goes by
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum How {
-    // the person's own: typed on, it outlives a removal on another device
+    // the person's own: typed on, or changed by their hand in a record
+    // (`Saves::change_on`), it outlives a removal on another device
     Typed,
     // never changed once sent (`Saves::grow`)
     Grows,
-    // one every device changes (`Saves::update`): a change to one that was
-    // removed meanwhile brings nothing back
+    // one every device changes (`Saves::update`): a change an app makes by
+    // itself to one that was removed meanwhile brings nothing back
     Record,
 }
 
@@ -227,7 +229,8 @@ struct Kept {
     base: Option<VersionId>,
     // the last save given to storage, and the version it became
     given: Option<(u64, VersionId)>,
-    // versions to delete
+    // versions to delete. In one that is `Sent`, those its text took the
+    // place of, for `wait_again` alone (`standing`)
     gone: Vec<VersionId>,
     gen: u64,
     sealed: Vec<u8>,
@@ -252,6 +255,15 @@ impl Kept {
     // nothing saved here yet
     fn none(app: &str) -> Kept {
         Kept { kind: Kind::Done, how: How::Typed, app: app.into(), at: 0, since: 0, size: 0, base: None, given: None, gone: vec![], gen: 0, sealed: vec![] }
+    }
+
+    // as it counts while its folder is in use: storage was told of all that
+    // one it took in let go
+    fn standing(mut self) -> Kept {
+        if self.kind == Kind::Sent {
+            self.gone.clear();
+        }
+        self
     }
 
     // without the text
@@ -485,7 +497,7 @@ impl Held {
         }
         self.odd.remove(file);
         let of = self.apps.entry(k.app.clone()).or_default();
-        if let Some(was) = of.files.insert(file.into(), Arc::new(k.head())) {
+        if let Some(was) = of.files.insert(file.into(), Arc::new(k.head().standing())) {
             of.uncount(&was);
         }
         of.count(k);
@@ -539,6 +551,8 @@ pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
 /// trying all
 pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(), String> {
     let text = |e: Error| e.to_string();
+    // where a save is written before it has its name (`wait_again`)
+    let _ = std::fs::remove_dir(old.join(FOLDER).join("tmp"));
     let rd = match std::fs::read_dir(old.join(FOLDER)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         other => other.map_err(|e| e.to_string())?,
@@ -555,10 +569,15 @@ pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(),
             if text_here || k.kind == Kind::Removed {
                 let (name, bytes) = k.open(c.ring()).map_err(text)?;
                 let _held = live.free(&name).ok_or("one typed since goes first")?;
-                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
-                for v in &k.gone {
+                let put = |c: &mut Client| text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text);
+                // another device's with the same bytes is the text's too, and
+                // stays, though it was let go
+                let version = put(c)?;
+                for v in k.gone.iter().filter(|v| Some(**v) != version) {
                     c.delete_version(&name, *v).map_err(text)?;
                 }
+                // the same one, unless what was let go was made from it
+                let version = version.map(|_| put(c)).transpose()?.flatten();
                 c.save().map_err(text)?;
                 if let Some(v) = version {
                     let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
@@ -657,14 +676,14 @@ impl Folder {
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
-        kept::read(&self.dir.join(file))?.map(|b| Kept::decode(&b)).transpose()
+        kept::read(&self.dir.join(file))?.map(|b| Kept::decode(&b).map(Kept::standing)).transpose()
     }
 
     // What the boxes do not have: the folder looked through once, and what
     // could not be read then looked for again each time. A damaged file is
     // said and left; one long done with goes
     fn held<'a>(&self, s: &'a mut State) -> &'a mut Held {
-        let held = &mut s.held;
+        let (held, turns) = (&mut s.held, &s.turns);
         if held.unread.as_ref().is_some_and(BTreeSet::is_empty) {
             return held;
         }
@@ -698,7 +717,10 @@ impl Folder {
                     }
                 }
                 Ok(Ok(Some(k))) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
-                    let _ = std::fs::remove_file(path);
+                    // a name being saved is left alone
+                    if turns.get(&file).is_none_or(|t| !t.busy) {
+                        let _ = std::fs::remove_file(path);
+                    }
                 }
                 Ok(Ok(_)) => {}
                 Ok(Err(why)) => {
@@ -1389,13 +1411,15 @@ impl Folder {
         let changed = c.changed_in.clone();
         // the apps with a text on its way, and whether the boxes have all
         let mut there: HashMap<String, bool> = HashMap::new();
-        // what is due first, then what is on its way to the boxes
-        let mut heads = self.heads(None);
-        heads.retain(|(_, k)| which(k));
-        heads.sort_by_key(|(_, k)| k.kind == Kind::Sent);
+        let heads: Vec<(Arc<str>, Arc<Kept>)> = self.held(&mut guard(&self.state)).apps.values().flat_map(|of| &of.files).filter(|(_, k)| which(k)).map(|(f, k)| (f.clone(), k.clone())).collect();
+        // what is due first, then what is on its way to the boxes, the oldest
+        // of each before the others. One round gives few of many: they are
+        // put in order only as far as it gets
+        let mut order: BinaryHeap<_> = heads.iter().enumerate().map(|(i, (_, k))| Reverse((k.kind == Kind::Sent, k.at, i))).collect();
         // the list of many takes a while itself
         let began = Instant::now();
-        for (file, seen) in heads {
+        while let Some(Reverse((.., i))) = order.pop() {
+            let (file, seen) = &heads[i];
             if began.elapsed() > self.round && (!out.is_empty() || seen.kind == Kind::Sent) {
                 break;
             }
@@ -1403,9 +1427,9 @@ impl Folder {
             if seen.kind == Kind::Sent && seen.given.is_some_and(|g| !c.heard_of(g.1)) {
                 continue;
             }
-            let Some(busy) = self.busy_now(&file) else { continue };
+            let Some(busy) = self.busy_now(file) else { continue };
             // as it is now, no save between
-            let k = match self.kept(&file) {
+            let k = match self.kept(file) {
                 Ok(Some(k)) => k,
                 Ok(None) => continue,
                 Err(e) => {
@@ -1419,9 +1443,9 @@ impl Folder {
                 Kind::Sent if k.given.is_some_and(|g| !c.heard_of(g.1)) => Ok(()),
                 Kind::Sent => {
                     let all = *there.entry(seen.app.clone()).or_insert_with_key(|app| c.on_boxes(&format!("{app}/")) && c.on_boxes(&format!("{}{app}/", commonty_app_core::apps::FOLDER)));
-                    self.sent(c, &file, k, all)
+                    self.sent(c, file, k, all)
                 }
-                _ => self.give_one(c, &file, k).map(|(name, k)| out.push((busy, name, k))),
+                _ => self.give_one(c, file, k).map(|(name, k)| out.push((busy, name, k))),
             };
             if let Err(e) = done {
                 eprintln!("a save waits: {e}");
@@ -1464,13 +1488,21 @@ impl Folder {
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
         let on = made_from(c, &name, &k);
+        let let_go = k.gone.clone();
         k.gone.retain(|v| live.contains(v));
         if k.kind == Kind::Text {
             // one commit: a record's history says what it was joined from, and
             // what it was typed over goes with it
             k.gone.append(&mut unsaid);
-            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &std::mem::take(&mut k.gone)).map_err(text)?;
+            let id = c.put_saved_for(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }, &k.gone).map_err(text)?;
             k.given = Some((k.at, id));
+            // what it let go stays in its file, for this device set up again
+            // before the boxes have it (`wait_again`)
+            k.gone.extend(let_go);
+            k.gone.retain(|v| *v != id);
+            k.gone.sort();
+            k.gone.dedup();
+            return Ok((name, k));
         }
         for v in std::mem::take(&mut k.gone) {
             c.delete_version(&name, v).map_err(text)?;
@@ -1483,7 +1515,8 @@ impl Folder {
     // Whether there may be more to give
     fn given(&self, round: Given, carried: &mut Vec<(String, VersionId)>) -> bool {
         let any = !round.0.is_empty();
-        for (busy, name, mut k) in round.0 {
+        let mut left = round.0.into_iter();
+        while let Some((busy, name, mut k)) = left.next() {
             let done = match k.kind {
                 Kind::Text => {
                     (k.kind, k.since) = (Kind::Sent, 0);
@@ -1493,7 +1526,9 @@ impl Folder {
             };
             if let Err(e) = done {
                 eprintln!("a save goes to storage again: {e}");
-                self.held(&mut guard(&self.state)).cut.insert(busy.1.clone());
+                // nor are those after it marked, and storage has them too:
+                // each is looked for there before it goes in again
+                self.held(&mut guard(&self.state)).cut.extend([&busy].into_iter().chain(left.as_slice().iter().map(|l| &l.0)).map(|b| b.1.clone()));
                 return false;
             }
         }
@@ -1563,6 +1598,11 @@ impl Folder {
         Ok((c, name, stamp, here))
     }
 
+    // the files of what `app` has waiting
+    fn waiting_names(&self, app: &str) -> BTreeSet<Arc<str>> {
+        self.heads(Some(app)).into_iter().filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Removed)).map(|(f, _)| f).collect()
+    }
+
     // A whole file in the place of the one its name reads, as storage writes
     // it (`put`): every other version of the name stays, for whoever has not
     // read it yet
@@ -1589,7 +1629,7 @@ impl Folder {
     // with, in the place of them all; a version nobody has seen here stays
     // beside it. That text may be in storage by now. None, and nothing done,
     // if another is the newest here
-    fn goes_on<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, seen: &Mark, mine: &[u8]) -> Result<Option<Mark>, String> {
+    fn goes_on<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, how: How, seen: &Mark, mine: &[u8]) -> Result<Option<Mark>, String> {
         let file = file_of(name);
         self.write_next(&file);
         let _busy = self.busy(&file);
@@ -1614,12 +1654,13 @@ impl Folder {
         old.gone.sort();
         old.gone.dedup();
         let at = guard(&self.state).stamp(old.at + 1);
-        self.keep(&file, app, name, mine, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
+        let how = if (old.kind, old.how) == (Kind::Text, How::Typed) { How::Typed } else { how };
+        self.keep(&file, app, name, mine, at, base, how, Some(old)).map_err(|e| e.to_string())?;
         Ok(Some(Mark { at, on }))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
+    fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, how: How, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
@@ -1692,12 +1733,14 @@ impl Folder {
             return Ok(Some(new));
         }
         let at = guard(&self.state).stamp(old.as_ref().map_or(0, |k| k.at + 1));
+        // what the person changed stays theirs, whatever the app adds to it
+        let how = if old.as_ref().is_some_and(|k| (k.kind, k.how) == (Kind::Text, How::Typed)) { How::Typed } else { how };
         let mut old = old.unwrap_or_else(|| Kept::none(app));
         old.gone.extend(over);
         old.gone.retain(|v| Some(*v) != base);
         old.gone.sort();
         old.gone.dedup();
-        self.keep(&file, app, name, &bytes, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
+        self.keep(&file, app, name, &bytes, at, base, how, Some(old)).map_err(|e| e.to_string())?;
         *read = Some((Stamp { at, base }, new.clone()));
         Ok(Some(new))
     }
@@ -1735,6 +1778,17 @@ fn in_place(c: &Client, name: &str, k: Option<&Kept>) -> (Option<Stamp>, Vec<Sta
         .collect();
     let top = here.or_else(|| (!heads.is_empty()).then(|| heads.remove(0)));
     (top, heads)
+}
+
+// a version as `overlay`'s lists say it
+fn mark(v: VersionId) -> String {
+    format!("{}.{}", v.device, v.seq)
+}
+
+// where a copy's name leaves its path: before the ending
+fn stem_of(name: &str) -> usize {
+    let folder = name.rfind('/').map_or(0, |i| i + 1);
+    name[folder..].rfind('.').map_or(name.len(), |i| folder + i)
 }
 
 // the path of a listed name: its own, or that of the file it is a copy of
@@ -1789,6 +1843,15 @@ type Read<T> = Option<(Stamp, Arc<T>)>;
 // the typed records an app used in this sitting, by name
 #[derive(Default)]
 struct Records(BTreeMap<String, (Stamp, Arc<dyn Any + Send + Sync>)>);
+
+impl Saves {
+    pub(crate) fn device(&self) -> &Device {
+        &self.device
+    }
+    pub(crate) fn app(&self) -> &'static str {
+        self.app
+    }
+}
 
 /// An app's own saves: names under its folder (`<app>/`, or `.commonty/<app>/`), no other
 pub struct Saves {
@@ -1977,7 +2040,7 @@ impl Saves {
         self.known().map_err(|e| e.to_string())?;
         let s = self.device.this_sitting().ok_or("locked")?;
         let mut read = s.memory_of(self.app, |r: &mut Records| r.0.get(name).cloned()).flatten().and_then(|(of, v)| Some((of, v.downcast().ok()?)));
-        let done = self.change(name, &Rules::typed(), &mut read, change);
+        let done = self.change(name, How::Record, &Rules::typed(), &mut read, change);
         s.memory_of(self.app, |r: &mut Records| match read {
             Some((of, v)) => drop(r.0.insert(name.into(), (of, v))),
             None => drop(r.0.remove(name)),
@@ -2015,7 +2078,7 @@ impl Saves {
     /// `update` for a record known by its bytes and their `join`
     pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
         self.known().map_err(|e| e.to_string())?;
-        let new = self.change(name, &Rules::joined(join), &mut None, |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))?;
+        let new = self.change(name, How::Record, &Rules::joined(join), &mut None, |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))?;
         Ok(new.map(Arc::unwrap_or_clone))
     }
 
@@ -2023,15 +2086,20 @@ impl Saves {
     /// (`merged::stamp`; none when not known), joined with what is there: kept
     /// as `update_joined` keeps it. No box is asked: where another device's
     /// version is not on this one, it is put beside it (`merged::change_on`).
-    /// The record's stamp in storage, or `overlay`'s mark of it; none while it
-    /// waits here and was joined with what is there. And the record
-    pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+    /// Made from `overlay`'s mark of what waits here, it goes over all that was
+    /// read. Deleted on another device meanwhile, it is not dropped: it stands,
+    /// and `outlived` has it. Not so with `person` false, where the app made the
+    /// change by itself.
+    /// The record's stamp in storage, or its mark while it waits here; none
+    /// while it waits and was joined with what is there. And the record
+    pub fn change_on(&self, name: &str, join: Join, seen: Option<&str>, before: &[u8], mine: &[u8], person: bool) -> Result<(Option<String>, Vec<u8>), String> {
         let on = seen.and_then(merged::of_stamp);
+        let how = if person { How::Typed } else { How::Record };
         if !self.reads_here(name, on)? {
             // made from what waits here and was read joined with the others
             if let Some(mark) = seen.and_then(Mark::of) {
                 self.known().map_err(|e| e.to_string())?;
-                if let Some(mark) = self.told(name, self.folder().goes_on(|| self.device.read_copy(), self.app, name, &mark, mine))? {
+                if let Some(mark) = self.told(name, self.folder().goes_on(|| self.device.read_copy(), self.app, name, how, &mark, mine))? {
                     return Ok((Some(mark.to_string()), mine.to_vec()));
                 }
             }
@@ -2040,7 +2108,7 @@ impl Saves {
         let gone = "another device removed it";
         // what it was made from is known, and not read again
         let mut read = on.map(|v| (Stamp::stored(v), Arc::new(before.to_vec())));
-        let now = self.change(name, &Rules::joined(join), &mut read, |now| {
+        let now = self.change(name, how, &Rules::joined(join), &mut read, |now| {
             join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
         })?;
         let stored = read.and_then(|(s, _)| s.version().filter(|_| !s.waits()));
@@ -2054,6 +2122,26 @@ impl Saves {
             return self.device.by(self.app).update_here(name, join, change);
         }
         self.update_joined(name, join, change)
+    }
+
+    /// The records under `prefix` that stand though another device deleted them
+    /// (`merged::outlived`), but for those with something still waiting here
+    pub fn outlived(&self, prefix: &str) -> Result<Vec<merged::Outlived>, String> {
+        self.known().map_err(|e| e.to_string())?;
+        if !under(self.app, &format!("{prefix}x")) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        let waiting = self.folder().waiting_names(self.app);
+        let mut all = merged::outlived(&*self.device.read_copy()?, prefix);
+        all.retain(|o| !waiting.contains(file_of(&o.name).as_str()));
+        Ok(all)
+    }
+
+    /// Such a record is to stay (`merged::stands`). False, and nothing done,
+    /// while the client is not free: `outlived` still has it
+    pub fn stands(&self, name: &str) -> Result<bool, String> {
+        self.owns(name)?;
+        self.at_once(name, |c| merged::stands(c, name))
     }
 
     /// `write` of a new file, and its stamp once storage has it: none while it
@@ -2073,10 +2161,10 @@ impl Saves {
         Ok((heads.len() == 1 && Some(heads[0].id) == seen) || merged::here(&c, name))
     }
 
-    fn change<T: Clone>(&self, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
+    fn change<T: Clone>(&self, name: &str, how: How, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String> {
         let mut new = false;
         let seen = |now: Option<&T>| change(now).inspect(|c| new = c.is_some());
-        let done = self.folder().update(|| self.device.read_copy(), self.app, name, rules, read, seen, |put| self.device.if_home(put));
+        let done = self.folder().update(|| self.device.read_copy(), self.app, name, how, rules, read, seen, |put| self.device.if_home(put));
         if new { self.told(name, done) } else { done }
     }
 
@@ -2087,7 +2175,7 @@ impl Saves {
     }
 
     // whether `write` and `delete` may touch it, storage free or not
-    fn owns(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn owns(&self, name: &str) -> Result<(), String> {
         self.known().map_err(|e| e.to_string())?;
         under(self.app, name).then_some(()).ok_or_else(|| format!("not a name of {}'s", self.app))
     }
@@ -2125,6 +2213,10 @@ impl Saves {
     /// storage after. That version alone: one beside it takes its place
     pub fn delete(&self, name: &str) -> Result<(), String> {
         self.owns(name)?;
+        // a file on its way into storage (held.rs)
+        if self.held_let_go(name)? && self.device.read_copy()?.resolve(name).is_err() {
+            return Ok(());
+        }
         if self.at_once(name, |c| c.delete(name).map(drop))? {
             return Ok(());
         }
@@ -2153,6 +2245,9 @@ impl Saves {
     /// here, at once while a sync has the client, else as any file of
     /// storage's (plans.rs). For what `write` and `delete` keep
     pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        if let Some(held) = self.held_range(name, offset, len)? {
+            return Ok(held);
+        }
         let Some(kept) = self.kept(name)? else { return crate::plans::read(&self.device, name, offset, len) };
         let mut all = kept.ok_or_else(|| format!("{name} is not there"))?;
         let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(all.len());
@@ -2166,24 +2261,31 @@ impl Saves {
     /// device left of a file that waits here is listed beside it once storage
     /// has both
     pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {
-        if !self.waits() {
+        self.held_into(prefix, list)?;
+        let f = self.folder();
+        // storage took these, perhaps after the list was made
+        let listed: BTreeSet<String> = list.iter().map(|l| l.1.clone()).collect();
+        let taken = |here: &[(Arc<str>, Arc<Kept>)]| -> Vec<VersionId> {
+            here.iter().filter(|(_, k)| k.kind == Kind::Sent).filter_map(|(_, k)| Some(k.given?.1)).filter(|v| !listed.contains(&mark(*v))).collect()
+        };
+        if !self.waits() && taken(&f.heads(Some(self.app))).is_empty() {
             return Ok(());
         }
         if !under(self.app, &format!("{prefix}x")) {
             return Err(format!("not a name of {}'s", self.app));
         }
-        let f = self.folder();
         f.write_all_next();
         // what is here first: a text given to storage meanwhile is in the copy
         let here = f.heads(Some(self.app));
         let c = self.device.read_copy()?;
         let mut all: BTreeMap<String, String> = std::mem::take(list).into_iter().collect();
+        for name in taken(&here).into_iter().filter_map(|v| Some(String::from_utf8_lossy(&c.version(v)?.path).into_owned())).filter(|n| n.starts_with(prefix)) {
+            all.remove(&name);
+            all.extend(c.list_under(&name[..stem_of(&name)]).into_iter().filter(|l| l.path == name).map(|l| (l.name, mark(l.version))));
+        }
         for (file, _) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
             let Some(name) = f.name_in(c.ring(), file) else { continue };
-            // a copy's name leaves its path before the ending
-            let folder = name.rfind('/').map_or(0, |i| i + 1);
-            let stem = name[folder..].rfind('.').map_or(name.len(), |i| folder + i);
-            let listed: Vec<_> = c.list_under(&name[..stem]).into_iter().filter(|l| l.path == name).collect();
+            let listed: Vec<_> = c.list_under(&name[..stem_of(&name)]).into_iter().filter(|l| l.path == name).collect();
             let k = f.stands(&c, &name)?;
             let (top, beside) = in_place(&c, &name, k.as_ref());
             all.remove(&name);
@@ -2595,7 +2697,7 @@ mod tests {
                 assert_eq!(record(&a).as_deref(), copy.then_some("phone"), "let go (later {later})");
                 let again = String::from_utf8(t.bytes).unwrap();
                 let whole = if copy { format!("{again} phone") } else { again.clone() };
-                let made = at(&a).update(|| Ok(&a), "photos", R, &Rules::joined(join), &mut None, |_| Ok(Some(whole.clone().into_bytes())), |_| false).unwrap();
+                let made = at(&a).update(|| Ok(&a), "photos", R, How::Record, &Rules::joined(join), &mut None, |_| Ok(Some(whole.clone().into_bytes())), |_| false).unwrap();
                 assert_eq!(made.unwrap().to_vec(), whole.as_bytes());
                 assert_eq!(record(&a).as_ref(), Some(&whole));
                 assert!(f.waits(None), "nothing sent yet");
@@ -2672,6 +2774,26 @@ mod tests {
         assert_eq!(f.give(&mut a, true), 3);
         assert_eq!(a.get("mail/drafts/2").unwrap(), b"typed");
         assert!(!f.waits(None));
+    }
+
+    #[test]
+    fn a_round_without_time_gives_the_oldest_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = Folder { round: Duration::ZERO, ..Folder::new(a.dir()) };
+        let names: Vec<String> = (0..5).map(|i| format!("mail/drafts/{}", 9 - i)).collect();
+        for name in &names {
+            let before = now_ms();
+            f.save("mail", name, b"typed", None).unwrap();
+            while now_ms() == before {
+                std::thread::yield_now();
+            }
+        }
+        for name in &names {
+            let round = f.give_round(&mut a, |_| true);
+            assert_eq!(round.0.iter().map(|(_, n, _)| n).collect::<Vec<_>>(), [name]);
+            f.given(round, &mut vec![]);
+        }
     }
 
     // the name's file held as a write under way holds it
@@ -2865,7 +2987,7 @@ mod tests {
 
     fn change(c: &Client, on: &str, off: &str) -> String {
         let now = at(c)
-            .update(|| Ok(c), "photos", "photos/marks", &Rules::joined(join), &mut None, |was| {
+            .update(|| Ok(c), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |was| {
                 let now = String::from_utf8(was.cloned().unwrap_or_default()).unwrap();
                 let mut all: BTreeSet<&str> = now.split_whitespace().filter(|w| *w != off).collect();
                 all.extend(Some(on).filter(|w| !w.is_empty()));
@@ -2876,7 +2998,7 @@ mod tests {
     }
 
     fn record(c: &Client) -> Option<String> {
-        let now = at(c).update(|| Ok(c), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(None), |_| false).unwrap();
+        let now = at(c).update(|| Ok(c), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |_| Ok(None), |_| false).unwrap();
         now.map(|b| String::from_utf8(b.to_vec()).unwrap())
     }
 
@@ -2939,14 +3061,127 @@ mod tests {
                 a.sync().unwrap();
             }
             // the phone's word taken off, then one more
-            let next = at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &seen, b"laptop two").unwrap().expect("made from it");
-            assert!(at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &seen, b"old").unwrap().is_none(), "an older one than waits");
-            at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", &next, b"last laptop two").unwrap().expect("made from the last");
+            let next = at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", How::Record, &seen, b"laptop two").unwrap().expect("made from it");
+            assert!(at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", How::Record, &seen, b"old").unwrap().is_none(), "an older one than waits");
+            at(&a).goes_on(|| Ok(&a), "photos", "photos/marks", How::Record, &next, b"last laptop two").unwrap().expect("made from the last");
             sent(&mut a);
             b.sync().unwrap();
             let want = if unseen { "laptop last new two" } else { "laptop last two" };
             let words = |c: &Client| { let mut w: Vec<String> = record(c).unwrap().split(' ').map(String::from).collect(); w.sort(); w.join(" ") };
             assert_eq!((words(&b), words(&a)), (want.into(), want.into()), "given {given}, unseen {unseen}");
+        }
+    }
+
+    const M: &str = "photos/marks";
+
+    // Given to a storage that never sent it, and this device is set up again:
+    // the text waits once more, and still says what it took the place of.
+    // Either of the two texts can have the name in storage, by the devices'
+    // numbers, which are drawn: gone through until both were seen
+    #[test]
+    fn a_text_that_waits_again_keeps_out_what_was_taken_out() {
+        let mut seen = BTreeSet::new();
+        for _ in 0..64 {
+            seen.insert(waits_again());
+            if seen.len() == 2 {
+                return;
+            }
+        }
+        panic!("one of the two texts always had the name");
+    }
+
+    // whether the phone's text had the name
+    fn waits_again() -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        change(&a, "house", "");
+        sent(&mut a);
+        b.sync().unwrap();
+        let v = b.heads_of(M)[0].id;
+        change(&a, "dog", "");
+        at(&a).give(&mut a, true);
+        let theirs = b.put_on(M, b"house tree", Some(v)).unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let named = a.heads_of(M)[0].id == theirs;
+        assert_eq!(change(&a, "", "tree"), "dog house");
+        at(&a).give(&mut a, true);
+        wait_again(a.dir()).unwrap();
+        // the phone stands for the storage that takes the other's place
+        give_left(a.dir(), &at(&b), &mut b).unwrap();
+        assert_eq!(record(&b).as_deref(), Some("dog house"), "the phone's had the name: {named}");
+        assert_eq!(b.heads_of(M).len(), 1);
+        named
+    }
+
+    // Two devices saved the same text, the person let the other's copy go, and
+    // this device is set up again before the boxes have its own: the storage
+    // it gets knows the other's alone. `more`: that one was typed on, and what
+    // it became was let go. `given`: this device's storage had the text already
+    fn the_same_text_twice(given: bool, more: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let first = save(&a, "first", None).unwrap();
+        sent(&mut a);
+        b.sync().unwrap();
+        let on = b.heads_of(N)[0].id;
+        let mut theirs = b.put_on(N, b"same", Some(on)).unwrap();
+        if more {
+            theirs = b.put_on(N, b"same, and more", Some(theirs)).unwrap();
+        }
+        b.sync().unwrap();
+        save(&a, "same", Some(first)).unwrap();
+        a.sync().unwrap();
+        at(&a).remove("mail", N, Stamp::stored(theirs)).unwrap();
+        assert_eq!(written(&a), ["same"]);
+        if given {
+            at(&a).give(&mut a, true);
+            assert_eq!(written(&a), ["same"]);
+        }
+        wait_again(a.dir()).unwrap();
+        let left = at(&a).kept(&file_of(N)).unwrap().unwrap();
+        assert_eq!((left.kind, left.gone), (Kind::Text, vec![theirs]));
+        // the phone stands for the storage that takes the other's place
+        give_left(a.dir(), &at(&b), &mut b).unwrap();
+        assert_eq!(written(&b), ["same"]);
+        assert_eq!(b.heads_of(N).len(), 1);
+    }
+
+    #[test]
+    fn a_text_that_waits_is_not_let_go_with_a_copy_that_says_the_same() {
+        the_same_text_twice(false, false);
+    }
+
+    #[test]
+    fn a_text_given_is_not_let_go_with_a_copy_that_says_the_same() {
+        the_same_text_twice(true, false);
+    }
+
+    #[test]
+    fn a_text_is_not_let_go_with_what_a_copy_of_it_became() {
+        the_same_text_twice(false, true);
+        the_same_text_twice(true, true);
+    }
+
+    // What a sent text took the place of is no list that grows with each save
+    #[test]
+    fn what_a_sent_text_replaced_is_not_carried_into_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        change(&a, "house", "");
+        sent(&mut a);
+        b.sync().unwrap();
+        let v = b.heads_of(M)[0].id;
+        change(&a, "dog", "");
+        at(&a).give(&mut a, true);
+        b.put_on(M, b"house tree", Some(v)).unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        change(&a, "", "tree");
+        for w in ["x", "y", "z"] {
+            change(&a, w, "");
+            sent(&mut a);
+            assert_eq!(at(&a).kept(&file_of(M)).unwrap().map(|k| k.gone), Some(vec![]));
         }
     }
 
@@ -2970,6 +3205,36 @@ mod tests {
         assert_eq!(change(&a, "three", ""), "one three");
         sent(&mut a);
         assert_eq!(a.heads_of("photos/marks").len(), 1);
+    }
+
+    // A person's change, still waiting here when the removal comes: it is not
+    // dropped, also with one an app made by itself before or after it
+    #[test]
+    fn a_persons_change_to_a_record_removed_elsewhere_stands() {
+        const R: &str = "photos/marks";
+        for apps in [None, Some(false), Some(true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            let f = at(&a);
+            change(&a, "one", "");
+            sent(&mut a);
+            b.sync().unwrap();
+            if apps == Some(false) { change(&a, "app", ""); }
+            f.update(|| Ok(&a), "photos", R, How::Typed, &Rules::joined(join), &mut None, |was| Ok(Some([was.unwrap(), &b" mine"[..]].concat())), |_| false).unwrap();
+            if apps == Some(true) { change(&a, "app", ""); }
+            b.delete(R).unwrap();
+            b.sync().unwrap();
+            a.sync().unwrap();
+            let there = f.names(&a, "photos", "photos/").unwrap();
+            assert_eq!(there.into_iter().collect::<Vec<_>>(), [R], "{apps:?}");
+            sent(&mut a);
+            b.sync().unwrap();
+            for c in [&a, &b] {
+                let text = String::from_utf8(c.get(R).unwrap()).unwrap();
+                assert!(text.contains("mine") && text.contains("one"), "{apps:?}: {text}");
+                assert_eq!(merged::outlived(c, "photos/").len(), 1, "{apps:?}");
+            }
+        }
     }
 
     #[test]
@@ -3009,6 +3274,50 @@ mod tests {
         let (_, told) = f.later("mail", N, b"one two three four".to_vec(), Some(on)).unwrap();
         assert_eq!(told.recv().unwrap(), Ok(()));
         assert_eq!(f.read(&a, "mail", N).unwrap().unwrap().bytes, b"one two three four");
+    }
+
+    // Storage took three in and the disk has no room as they are marked so, at
+    // each step of it: every one not marked may be in storage already, and goes
+    // in once, also typed on since
+    #[test]
+    fn a_full_disk_as_they_are_marked_makes_none_of_them_two() {
+        let names = ["mail/drafts/a", "mail/drafts/b", "mail/drafts/c"];
+        for typed in [false, true] {
+            let mut whole = false;
+            for steps in 0.. {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, _b) = two_devices(tmp.path());
+                // time for all three in one round, however slow the disk
+                let f = Folder { round: Duration::from_secs(600), ..Folder::new(a.dir()) };
+                for n in names {
+                    f.save("mail", n, b"one", None).unwrap();
+                }
+                let round = f.give_round(&mut a, |_| true);
+                assert_eq!(round.0.len(), 3);
+                let full = f.faults.get_or_init(Default::default);
+                full.full_after(steps);
+                whole = f.given(round, &mut vec![]);
+                full.disarm();
+                for n in names {
+                    assert!(f.read(&a, "mail", n).unwrap().unwrap().others.is_empty(), "{n} shows twice, full after {steps} steps");
+                }
+                let text: &[u8] = if typed { b"one two" } else { b"one" };
+                for n in names.iter().filter(|_| typed) {
+                    let on = f.stamp(&a, "mail", n).unwrap();
+                    f.save("mail", n, text, on).unwrap();
+                }
+                f.give(&mut a, true);
+                for n in names {
+                    let stand: Vec<_> = a.heads_of(n).iter().map(|v| a.read_version(v).unwrap()).collect();
+                    assert_eq!(stand, [text], "{n}, full after {steps} steps, typed on: {typed}");
+                }
+                if whole {
+                    assert!(steps > 6, "each mark was cut");
+                    break;
+                }
+            }
+            assert!(whole);
+        }
     }
 
     #[test]
@@ -3333,7 +3642,7 @@ mod tests {
             let (mut a, _b) = two_devices(tmp.path());
             let made = |a: &mut Client, to: &str| {
                 let (copy, to) = (a.read_copy(), to.as_bytes().to_vec());
-                at(&copy).update(|| Ok(&copy), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(Some(to)), |put| put(a)).unwrap();
+                at(&copy).update(|| Ok(&copy), "photos", "photos/marks", How::Record, &Rules::joined(join), &mut None, |_| Ok(Some(to)), |put| put(a)).unwrap();
             };
             let f = at(&a);
             f.save("photos", "photos/marks", b"one", None).unwrap();
@@ -3400,6 +3709,40 @@ mod tests {
         }
         assert_eq!(d.saves_waiting(), []);
         assert_eq!(d.with_client(|c| Ok(c.list().into_iter().map(|l| (c.get(&l.name).unwrap(), l.name)).collect::<Vec<_>>())).unwrap(), [(b"theirs".to_vec(), theirs.to_string())]);
+    }
+
+    // storage's list is made, then storage takes what waited, then the list
+    // is asked to be as it is with what waits
+    #[cfg(unix)]
+    #[test]
+    fn a_file_given_after_the_list_was_made_is_in_it() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let m = d.saves("mail");
+        let list = |of: &str| d.with_client(|c| Ok(c.list_under(of).into_iter().map(|l| (l.name, mark(l.version))).collect::<Vec<_>>())).unwrap();
+        let give = || d.with_client_mut(|c| Ok(folder(&d.storage_dir()).give(c, true))).unwrap();
+        let sync = crate::testing::hold_client(&d);
+        m.write("mail/t/new.json", b"new").unwrap();
+        m.write("mail/other.json", b"other").unwrap();
+        drop(sync);
+        let mut all = list("mail/t/");
+        assert_eq!(all, []);
+        give();
+        assert!(!m.waits());
+        m.overlay("mail/t/", &mut all).unwrap();
+        assert_eq!(all, list("mail/t/"));
+        assert_eq!(all.len(), 1);
+        // written again: once, by its newest mark
+        let sync = crate::testing::hold_client(&d);
+        m.write("mail/t/new.json", b"newer").unwrap();
+        drop(sync);
+        let mut all = list("mail/t/");
+        give();
+        m.overlay("mail/t/", &mut all).unwrap();
+        assert_eq!(all, list("mail/t/"));
+        assert_eq!(all.len(), 1);
     }
 
     // Files written and deleted whole, in every order, some with versions other
@@ -3534,7 +3877,7 @@ mod tests {
                     let of = Words([format!("k{i}")].into());
                     let rules = Rules::typed();
                     let more = |now: Option<&Words>| Ok(Some(Words(now.unwrap_or(&of).0.union(&of.0).cloned().collect())));
-                    m.folder().update(|| d.read_copy(), "mail", name, &rules, &mut None, more, |_| false).unwrap();
+                    m.folder().update(|| d.read_copy(), "mail", name, How::Record, &rules, &mut None, more, |_| false).unwrap();
                 }
                 3 => drop(d.give_saves()),
                 4 => d.with_client_mut(|c| {
@@ -3547,7 +3890,7 @@ mod tests {
                 _ => {}
             }
             let kept = m.record::<Words>(name).unwrap();
-            let read = m.folder().update(|| d.read_copy(), "mail", name, &Rules::typed(), &mut None, |_| Ok(None), |_| false).unwrap();
+            let read = m.folder().update(|| d.read_copy(), "mail", name, How::Record, &Rules::typed(), &mut None, |_| Ok(None), |_| false).unwrap();
             assert_eq!(kept, read, "after step {i}");
             let again = m.record::<Words>(name).unwrap();
             from_memory += u32::from(kept.zip(again).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b)));
@@ -3676,6 +4019,38 @@ mod tests {
             assert!(text.parse::<u64>().unwrap() >= said, "kept {said}, found {text}");
             at(&a).remove("mail", N, t.stamp).unwrap();
         }
+    }
+
+    // Saved again and again while the folder is tidied: each save is in its file
+    #[cfg(unix)]
+    #[test]
+    fn tidying_leaves_a_name_alone_while_it_is_being_saved() {
+        let tmp = crate::testing::in_memory();
+        let (a, _) = Client::init(tmp.path(), "laptop").unwrap();
+        let (f, file) = (at(&a), file_of(N));
+        let (gen, sealed) = f.seal(N, 0, None, b"").unwrap();
+        let done = Kept { gen, sealed, at: 1, since: 1, ..Kept::none("mail") }.encode();
+        // (its folder is there from the first save on)
+        f.save("mail", N, b"new", None).unwrap();
+        let (over, began) = (std::sync::atomic::AtomicBool::new(false), Instant::now());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !over.load(std::sync::atomic::Ordering::SeqCst) && began.elapsed() < Duration::from_secs(60) {
+                    f.look_again();
+                    f.waits(None);
+                    // the one that saves gets its turn
+                    std::thread::sleep(Duration::from_micros(20));
+                }
+            });
+            let there = (0..2000).filter(|_| {
+                std::fs::write(a.dir().join(&file), &done).unwrap();
+                f.save("mail", N, b"new", None).unwrap();
+                a.dir().join(&file).exists()
+            });
+            let there = there.count();
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(there, 2000);
+        });
     }
 
     // Home's order and which apps are on: kept at once, and there after

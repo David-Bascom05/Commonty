@@ -43,7 +43,7 @@ function warning(v) {
 port.onMessage.addListener((v) => {
   if (v.of || v.out !== undefined) at.replaceChildren(...warning(v));
   else if (v.done) at.replaceChildren(note("Saved in Commonty"));
-  else if (v.ok?.state === "same") at.replaceChildren(note("Already saved in Commonty"));
+  else if (v.ok?.state === "same") at.replaceChildren(note(v.user ? "There is a login for this user name already. Look at it in Commonty" : "Already saved in Commonty"));
   else if (v.ok) at.replaceChildren(...question(v));
   else {
     const [words, button, m] = STATES[v.why] ?? [v.error ?? "Something went wrong"];

@@ -26,8 +26,8 @@ pub const BUILT_IN: &str = include_str!("../../../fleet/fleet.json");
 /// Every address in it of a live service or box, and what only serves to
 /// reach one: users, storage, control, mail, push, alerts, the Git site and
 /// where updates are looked for. Its keys and names are not addresses
-const PINNED: [&str; 13] = [
-    "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl",
+const PINNED: [&str; 14] = [
+    "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl", "linksUrl",
     "transportRelays", "fcm", "mailPushVapid", "releaseSources", "releaseCaches",
 ];
 
@@ -50,10 +50,15 @@ pub fn use_pinned() {
 /// The local stand-ins a test names in a pinned address's place
 static STAND_INS: std::sync::Mutex<Vec<(&str, &str)>> = std::sync::Mutex::new(Vec::new());
 
-/// For a process given no pinned address: `address` (on this machine) is
-/// what `name` says
-pub fn stand_in(name: &'static str, address: &'static str) {
-    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, address));
+fn on_this_machine(address: &str) -> bool {
+    address.strip_prefix("http://127.0.0.1:").is_some_and(|port| port.parse::<u16>().is_ok())
+}
+
+/// For a process given no pinned address: `said` is what `name` says. An
+/// address must be on this machine; a key or a name may be any
+pub fn stand_in(name: &'static str, said: &'static str) {
+    assert!(!PINNED.contains(&name) || on_this_machine(said), "{name}: a test asks this machine only");
+    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, said));
 }
 
 pub fn refused() -> bool {
@@ -412,6 +417,12 @@ pub fn device_name() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[should_panic(expected = "linksUrl: a test asks this machine only")]
+    fn a_stand_in_for_an_address_is_on_this_machine() {
+        super::stand_in("linksUrl", "https://links.commonty.org");
+    }
+
     // a made-up device in a test, with no address set for it: every address
     // fleet.json pins is refused before anything is opened
     #[test]
@@ -426,7 +437,8 @@ mod tests {
             }
         }
         for name in super::PINNED {
-            assert!(may[name].is_null(), "{name}");
+            // but what a test beside this one put in its place, on this machine
+            assert!(may[name].is_null() || may[name].as_str().is_some_and(on_this_machine), "{name}");
         }
         let c = super::Config::from_fleet();
         assert!(c.users_url.is_none() && c.storage_url.is_none() && c.mail_url.is_none());

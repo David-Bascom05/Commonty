@@ -139,8 +139,25 @@ mod tests {
             assert_eq!((&at[0]["type"], &at[0]["synced"]), (&json!("synced"), &json!(format!("{}/{}", rules.as_str().unwrap(), of[0]["id"].as_str().unwrap()))));
             assert!(at.iter().any(|b| b["text"] == "theirs too"), "{at:?}");
             let c = p.handle(&json!({ "do": "comment_list", "page": rules })).unwrap()["threads"][0].clone();
-            assert_eq!((&c["words"], &c["at"], &c["block"], c["replies"].as_array().unwrap().len()), (&json!("kind"), &json!([7, 11]), &of[1]["id"], 2), "{c}");
+            assert_eq!((&c["words"], &c["at"], &c["block"], c["replies"].as_array().unwrap().len()), (&json!("kind"), &json!([7, 11]), &of[1]["id"], 3), "{c}");
+            // one changed says so, though the older app wrote the thread anew; what was deleted is gone
+            let said: Vec<(&Value, bool)> = c["replies"].as_array().unwrap().iter().map(|r| (&r["text"], r["edited"].is_u64())).collect();
+            assert_eq!(said, [(&json!("Or calm?"), true), (&json!("Hm"), false), (&json!("Both"), false)], "{c}");
+            let kept = p.comments_doc(rules.as_str().unwrap()).unwrap();
+            assert!(!json!([kept.entries("threads"), kept.entries("entries")]).to_string().contains("Quiet"));
+            // two columns as wide as they were, and a link to one line, after words written before it
+            let two = lines(&mut p, &page(&t, "Wide"));
+            assert_eq!((&two[0]["text"], &two[0]["column"], &two[0]["colwidth"]), (&json!("Left, theirs"), &json!(1), &json!(70)), "{two:?}");
+            assert_eq!((&two[1]["column"], &two[1]["colwidth"]), (&json!(2), &json!(30)));
+            let to = two[1]["spans"].as_array().unwrap().iter().find(|s| s["page"].is_string()).unwrap();
+            assert_eq!((&two[1]["text"], &to["text"], &to["page"], &to["line"]), (&json!("So: see Rules "), &json!("Rules"), &rules, &of[1]["id"]));
         }
+    }
+
+    fn first_named(p: &mut Pages, title: &str) -> (String, String) {
+        let (page, b) = first(p);
+        edit(p, &page, json!([{ "do": "set_title", "title": title }]));
+        (page, b)
     }
 
     #[test]
@@ -161,7 +178,18 @@ mod tests {
         let (rules, b) = first(&mut p);
         edit(&mut p, &rules, json!([{ "do": "set_title", "title": "Rules" }, { "do": "set_prop", "block": b, "key": "synced", "value": "" }, { "do": "add_block", "after": b, "new": "r", "type": "text" },
             { "do": "set_text", "block": "r", "text": "Be kind always" }, { "do": "set_prop", "block": "r", "key": "depth", "value": 1 }]));
-        p.handle(&json!({ "do": "comment_add", "page": rules, "block": "r", "from": 3, "to": 7, "text": "Or calm?" })).unwrap();
+        p.handle(&json!({ "do": "comment_add", "page": rules, "block": "r", "from": 3, "to": 7, "text": "Quiet?" })).unwrap();
+        let said = |p: &mut Pages, i: usize| { let t = p.handle(&json!({ "do": "comment_list", "page": rules })).unwrap()["threads"][0].clone(); (t["id"].clone(), t["replies"][i]["name"].clone()) };
+        let (t, one) = said(&mut p, 0);
+        p.handle(&json!({ "do": "comment_edit", "page": rules, "thread": t, "reply": one, "text": "Or calm?" })).unwrap();
+        for x in ["Quiet too", "Hm"] { p.handle(&json!({ "do": "comment_reply", "page": rules, "thread": t, "text": x })).unwrap(); }
+        let gone = said(&mut p, 1).1;
+        p.handle(&json!({ "do": "comment_delete", "page": rules, "thread": t, "reply": gone })).unwrap();
+        let line = p.handle(&json!({ "do": "line_name", "page": rules, "block": "r" })).unwrap()["line"].clone();
+        let (wide, c) = first_named(&mut p, "Wide");
+        edit(&mut p, &wide, json!([{ "do": "set_text", "block": c, "text": "Left" }, { "do": "set_prop", "block": c, "key": "column", "value": 1 }, { "do": "set_prop", "block": c, "key": "colwidth", "value": 70 },
+            { "do": "add_block", "after": c, "new": "right", "type": "text" }, { "do": "set_text", "block": "right", "text": "see " }, { "do": "link", "block": "right", "start": 4, "end": 4, "page": rules, "line": line },
+            { "do": "set_prop", "block": "right", "key": "column", "value": 2 }, { "do": "set_prop", "block": "right", "key": "colwidth", "value": 30 }]));
         let (shows, l) = first(&mut p);
         edit(&mut p, &shows, json!([{ "do": "set_title", "title": "Shows" }, { "do": "set_prop", "block": l, "key": "synced", "value": format!("{rules}/{b}") }]));
         p.push(&mut ma).unwrap();

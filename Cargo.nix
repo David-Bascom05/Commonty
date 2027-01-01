@@ -633,6 +633,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-drive" = rec {
+      packageId = "commonty-drive";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-drive";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -757,6 +767,26 @@ rec {
       packageId = "commonty-held";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-held";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-links" = rec {
+      packageId = "commonty-links";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-links";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-links-boxes" = rec {
+      packageId = "commonty-links-boxes";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-links-boxes";
       };
 
       # Debug support which might change between releases.
@@ -1253,6 +1283,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sim" = rec {
+      packageId = "commonty-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -1307,6 +1347,16 @@ rec {
       packageId = "commonty-storage-net";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-storage-net";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-storage-sim" = rec {
+      packageId = "commonty-storage-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-storage-sim";
       };
 
       # Debug support which might change between releases.
@@ -6871,6 +6921,14 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-ai";
             packageId = "commonty-ai";
           }
@@ -6890,6 +6948,10 @@ rec {
           {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-shared-pdf";
+            packageId = "commonty-shared-pdf";
           }
           {
             name = "commonty-storage";
@@ -7335,6 +7397,14 @@ rec {
             packageId = "commonty-held";
           }
           {
+            name = "commonty-links";
+            packageId = "commonty-links";
+          }
+          {
+            name = "commonty-links-boxes";
+            packageId = "commonty-links-boxes";
+          }
+          {
             name = "commonty-network";
             packageId = "commonty-network";
           }
@@ -7345,7 +7415,6 @@ rec {
           {
             name = "commonty-shared-take";
             packageId = "commonty-shared-take";
-            target = { target, features }: ("android" == target."os" or null);
           }
           {
             name = "commonty-storage";
@@ -7554,6 +7623,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/files; };
         libName = "commonty_app_files";
         dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "blake3";
             packageId = "blake3";
@@ -8391,6 +8464,11 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -8504,7 +8582,9 @@ rec {
             packageId = "tempfile";
           }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "testing" ];
       };
       "commonty-app-pages" = rec {
         crateName = "commonty-app-pages";
@@ -8556,6 +8636,10 @@ rec {
           {
             name = "commonty-pages-engine";
             packageId = "commonty-pages-engine";
+          }
+          {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
           }
           {
             name = "commonty-storage";
@@ -8614,6 +8698,11 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
+          }
+          {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
           }
@@ -8640,6 +8729,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/passwords; };
         libName = "commonty_app_passwords";
         dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
           {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
@@ -8705,6 +8798,11 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
             features = [ "testing" ];
           }
           {
@@ -8909,10 +9007,6 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
-          }
-          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -8952,6 +9046,15 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "image";
@@ -9058,6 +9161,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+            features = [ "testing" ];
           }
           {
             name = "commonty-storage-net";
@@ -10279,6 +10387,55 @@ rec {
         ];
 
       };
+      "commonty-drive" = rec {
+        crateName = "commonty-drive";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/drive; };
+        libName = "commonty_drive";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-feed" = rec {
         crateName = "commonty-feed";
         version = "0.1.0";
@@ -10996,6 +11153,182 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/held; };
         libName = "commonty_held";
+
+      };
+      "commonty-links" = rec {
+        crateName = "commonty-links";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/links; };
+        libName = "commonty_links";
+        dependencies = [
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            features = [ "ecdh" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-links-boxes" = rec {
+        crateName = "commonty-links-boxes";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-links-door";
+            path = "src/bin/commonty-links-door.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/links/boxes; };
+        libName = "commonty_links_boxes";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-buckets-files";
+            packageId = "commonty-buckets-files";
+          }
+          {
+            name = "commonty-links";
+            packageId = "commonty-links";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+          }
+        ];
 
       };
       "commonty-loopback" = rec {
@@ -12935,6 +13268,14 @@ rec {
         ];
 
       };
+      "commonty-sim" = rec {
+        crateName = "commonty-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sim; };
+        libName = "commonty_sim";
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -13330,6 +13671,44 @@ rec {
         };
         resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
+      "commonty-storage-sim" = rec {
+        crateName = "commonty-storage-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/sim; };
+        libName = "commonty_storage_sim";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
+            name = "commonty-sim";
+            packageId = "commonty-sim";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-translate" = rec {
         crateName = "commonty-translate";
         version = "0.1.0";
@@ -13648,6 +14027,14 @@ rec {
         libName = "commonty_voice_portal";
         dependencies = [
           {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
             name = "serde";
             packageId = "serde";
           }
@@ -13773,7 +14160,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_System_Com" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_System_Variant" "Win32_UI_Accessibility" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
           }
         ];
 

@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 
 export const cells = (b) => b.table?.rows.flatMap((r) => r.cells) ?? [];
 // every line of a page that can be written in, those in a table too
@@ -170,7 +171,7 @@ export function tableEl(b, { line, act, turn, remove, become, menu, sides = true
   };
   const stand = (r, c) => { if (byRow.busy() || byCol.busy()) return; at = { r, c }; whole.classList.add("on"); beside(); };
   scroll.onscroll = beside;
-  new ResizeObserver(beside).observe(scroll);
+  watchSizes(beside).observe(scroll);
   scroll.append(el("table", {}, el("tbody", {}, ...t.rows.map((x, r) => el("tr", { dataset: { id: x.id } }, ...x.cells.map((cell, c) => {
     const td = el((t.header && r === 0) || (t.side && c === 0) ? "th" : "td", cell.id ? { dataset: { id: cell.id } } : {});
     td.addEventListener("pointermove", (e) => {

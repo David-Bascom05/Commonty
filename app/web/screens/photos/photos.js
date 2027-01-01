@@ -9,7 +9,9 @@
 import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
+import { watchSizes } from "../../kit/sizes.js";
 import { confirmPopup } from "../../kit/popup.js";
+import { section } from "../appsettings.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
@@ -23,6 +25,7 @@ import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { librarySelect, addShared } from "./pick.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
@@ -433,7 +436,7 @@ function veil(count) {
 }
 
 function hiddenAsk(nav) {
-  const show = el("button", { type: "button", className: "ph-btn primary", text: "Unlock", onclick: async () => {
+  const show = el("c-button", { full: true, label: "Unlock", onclick: async () => {
     show.disabled = true;
     try {
       await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
@@ -445,7 +448,7 @@ function hiddenAsk(nav) {
     el("span", { className: "ph-ask-lock" }, icon("lock", 22)),
     el("h2", { id: "hidden-title", text: "Hidden photos" }),
     el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
-  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
+  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.button.click(); });
   // a device whose check needs no PIN typed here opens at once
   invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
   setTimeout(() => ask.querySelector("c-pin")?.focus(), 0);
@@ -496,10 +499,16 @@ export const photos = {
     const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
     const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
       onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
-    const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
+    const add = el("c-button", { size: "small", label: "Add photos", onclick: async () => {
+      // with no room to keep them here, they wait for the boxes: said while they do
+      const NO_ROOM = "This device’s disk is nearly full, so adding waits for your boxes";
+      const look = setInterval(() => invoke("photos", { action: { do: "importState" } }).then((s) => {
+        if (s.noRoom) note.textContent = NO_ROOM; else if (note.textContent === NO_ROOM) note.textContent = "";
+      }, () => {}), 2000); // the adding goes on, and it is asked again in two seconds
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
+      finally { clearInterval(look); if (note.textContent === NO_ROOM) note.textContent = ""; }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
+    const empty = view === "trash" ? el("c-button", { variant: "secondary", size: "small", label: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
         text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
         onyes: async () => {
@@ -832,8 +841,8 @@ export const photos = {
     // and what is on screen made ready again: another size of window is
     // another viewer, and maybe other photos on screen (the first open after
     // a resize found its picture neither fitted nor decoded, 2026-12-20)
-    const ro = new ResizeObserver(() => {
-      if (sizer.clientWidth === builtFor) drawSoon(); else build();
+    const ro = watchSizes(() => {
+      if (sizer.clientWidth === builtFor) draw(); else build();
       window.__photos.resizedAt = performance.now();
       clearTimeout(settle);
       settle = setTimeout(onScreen, 80);
@@ -981,6 +990,16 @@ const sharedViews = new Map();
 // each space's family library, by the space's id
 const libraries = new Map();
 
+// whether a link made now would open (shared/links.js), as last heard; `then`
+// is told when it is another answer, and which
+let linking = false;
+export function linkable(then) {
+  linksWith({ invoke, fail, size: bytes, when, go });
+  offered().then(({ on }) => { if (on !== linking) { linking = on; then?.(on); } });
+  return linking;
+}
+export const copyLink = (from) => { linksWith({ invoke, fail, size: bytes, when, go }); return linkPopup("photos", from); };
+
 // One shared album: its photos, who sees it, adding and taking out photos.
 // Shown at once from what this device kept, read again behind.
 export const photoShared = {
@@ -1003,7 +1022,7 @@ export const photoShared = {
     let at = -1;
     // the stop of the video playing now, if one is
     let stopVideo = null;
-    const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
+    const act = (label, onclick, primary = false) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
@@ -1035,7 +1054,8 @@ export const photoShared = {
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
-        // a space's people are managed in Settings
+        // a space's library is no album of anyone's: no link to it, and its people are managed in Settings
+        v?.canManage && !space && entries.length && !selecting && linking ? act("Copy link", () => copyLink([`shared/${album}`])) : null,
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
       // the first photos' screen pictures readied now, any other's on hover
@@ -1058,7 +1078,7 @@ export const photoShared = {
       if (space) body.replaceChildren(...byMonth(entries).map(({ label, from, to }) => el("section", { className: "ph-family-month" },
         el("h2", { text: label }), el("div", { className: "ph-sq-grid" }, ...tiles.slice(from, to)))));
       else body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...tiles));
-      drawGrid.tools = () => { tools.firstChild.textContent = removeText(); };
+      drawGrid.tools = () => { tools.firstChild.label = removeText(); };
     }
 
     // one photo, its screen picture, or a video playing as the viewer
@@ -1117,8 +1137,8 @@ export const photoShared = {
       };
       const invite = () => {
         if (!m.canManage || !m.others.length) return null;
-        const who = el("select", { className: "ph-select", ariaLabel: "Person" }, ...m.others.map((o) => el("option", { value: o.key, text: o.username })));
-        const rung = el("select", { className: "ph-select", ariaLabel: "What they may do" }, el("option", { value: "read", text: "Can view" }), el("option", { value: "write", text: "Can add photos" }));
+        const who = el("c-select", { bare: true, size: "small", label: "Person", options: m.others.map((o) => ({ value: o.key, label: o.username })) });
+        const rung = el("c-select", { bare: true, size: "small", label: "What they may do", options: [{ value: "read", label: "Can view" }, { value: "write", label: "Can add photos" }] });
         return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), el("div", { className: "ph-line" }, who, rung,
           ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
@@ -1153,6 +1173,7 @@ export const photoShared = {
     const onKey = (e) => photoShared.key?.(e.key);
     addEventListener("keydown", onKey);
     photoShared.leave = () => { stopVideo?.(); removeEventListener("keydown", onKey); };
+    linkable(() => { if (v && mode === "grid") draw(); });
     ready().then(async () => {
       if (space && !album) {
         const kept = await invoke("photos", { action: { do: "sharedFamily", org: space.id } });
@@ -1171,7 +1192,7 @@ export const photoShared = {
     }).catch(fail);
     return el("div", { className: "ph-page" }, side(space ? "timeline" : "albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" },
-        space ? null : el("button", { type: "button", className: "ph-act", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20)),
+        space ? null : el("c-iconbutton", { icon: "back", label: "Albums", size: "large", onclick: () => go("photoAlbums") }),
         title, meta, el("span", { className: "grow" }), tools),
       body));
   },
@@ -1183,36 +1204,30 @@ export const photoSettings = {
   render() {
     // nothing is chosen until this device has said what is set
     let kept = 0;
-    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+    const days = el("c-select", { id: "trash-days", label: "Keep photos in Trash for", bare: true, size: "small", disabled: true, options: [], onchange: async () => {
       try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
     } });
     ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
       kept = k.days;
-      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
-      days.disabled = false;
+      days.update({ options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })), value: String(kept), disabled: false });
     }).catch(fail);
-    const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
-    const ask = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
-    const folders = onPhone() ? phoneBackup({ fail, ask: (what, more) => invoke("photos", { action: { do: what, ...more } }) }) : watched({ look: "ph", when, fail,
-      button: (text, onclick, { primary, ariaLabel }) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text, onclick, ariaLabel }),
-      stopping: (name) => `Stop backing up ${name}`,
-      ask: (what, more) => invoke("photos", { action: { do: ask[what], ...more } }) });
+    const does = { view: "backupView", add: "backupAdd", remove: "backupRemove", now: "backupNow" };
+    const phone = onPhone();
+    const folders = phone ? phoneBackup({ fail, ask: (what, more) => invoke("photos", { action: { do: what, ...more } }) })
+      : watched({ title: "Backup from this computer", when, fail, stopping: (name) => `Stop backing up ${name}`,
+        ask: (what, more) => invoke("photos", { action: { do: does[what], ...more } }) });
     ready().then(folders.start);
     photoSettings.leave = folders.leave;
-    const backup = card(onPhone() ? "Backup from this phone" : "Backup from this computer", ...folders.parts);
-    backup.classList.add("wide");
+    const backup = phone ? section("Backup from this phone", ...folders.parts) : folders.section;
     backup.dataset.monty = "photos.backup-panel";
-    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
-      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
-    onDevice.classList.add("wide");
-    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main ph-set" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
-      el("div", { className: "ph-cards backup" }, backup,
-        onDevice,
-        card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
-          el("p", { text: "Photos in Trash count against your storage until they leave it." })),
-        card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
+      el("c-sections", {}, backup,
+        section("On this device", ...[["timeline", "All photos", "photos", "Opens without a connection. New photos come by themselves"], ["favourites", "Favourites", "star"]].map(([id, title, sign, meta]) =>
+          el("c-row", { icon: sign, title, meta, end: here.button([{ app: "photos", id, title }]) }))),
+        section("Trash", el("c-row", { icon: "trash", title: "Keep photos in Trash for", meta: "They count against your storage until they leave it", end: days })),
+        section("Hidden", el("c-row", { icon: "lock", title: "Hidden photos", meta: "They stay out of the timeline and open with this device's PIN or fingerprint" })))));
   },
 };
 
@@ -1255,7 +1270,7 @@ export const photoImport = {
       ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
     };
     const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
-    const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
+    const btn = (label, onclick, primary) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);

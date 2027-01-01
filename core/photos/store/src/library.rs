@@ -544,6 +544,16 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     })
 }
 
+/// Stored uploads named in storage, with no library held as that can wait for
+/// a sync, then given to `commit`
+pub fn finish(b: &dyn Blobs, ready: Vec<Ready>, commit: impl FnOnce(Vec<Ready>) -> Result<Vec<Added>, String>) -> Result<Vec<Added>, String> {
+    if ready.is_empty() { return Ok(Vec::new()); }
+    if let Err(e) = b.sources_done() {
+        return Ok(ready.iter().map(|r| Added::Failed(format!("{}: {e}", r.name))).collect());
+    }
+    commit(ready)
+}
+
 /// A placed upload's original (when it is a new copy) and screen pictures
 /// sent, with no library held; what its entry needs comes back.
 pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
@@ -896,7 +906,8 @@ impl Photos {
         let json = |v: &T| serde_json::to_vec(v).map_err(|e| e.to_string());
         let (before, mine) = (json(before)?, json(mine)?);
         let seen = self.stamps.get(name).cloned();
-        let (stamp, bytes) = match b.change(name, join, seen.as_deref(), &before, &mine) {
+        // one another device deleted for good has no original: no change brings it back
+        let (stamp, bytes) = match b.change(name, join, seen.as_deref(), &before, &mine, false) {
             Ok(v) => v,
             // it cannot be read now, but is what this device last read: `mine` is made from it
             Err(e) => {
@@ -1119,7 +1130,7 @@ impl Photos {
             // there since; no box is asked, for the library is held
             let wrote = match seen {
                 Some(stamp) => b.get(&name).and_then(|before| match with(pack::tiles(&before)?) {
-                    Some(mine) => b.change(&name, joined::pack, Some(stamp), &before, &mine).map(|(_, now)| now),
+                    Some(mine) => b.change(&name, joined::pack, Some(stamp), &before, &mine, false).map(|(_, now)| now),
                     None => Ok(before),
                 }),
                 // what is told of a new one was emptied from Trash: not taken up again

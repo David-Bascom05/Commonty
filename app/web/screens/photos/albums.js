@@ -9,7 +9,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
-import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, linkable, copyLink } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
@@ -363,12 +363,15 @@ export const photoAlbum = {
       const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
         phone() ? null : { value: "download", label: "Download" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
-      const share = act("Share", "invite", () => shareAlbum(orgs));
-      share.hidden = true;
-      let orgs = [];
+      // with a family or organisation, or with anyone by a link (shared/links.js)
+      const share = act("Share", "invite", () => (orgs.length ? shareAlbum(orgs, links) : copyLink([`album/${id}`])));
+      let orgs = [], links = false;
+      const shares = () => { share.hidden = !orgs.length && !links; };
+      const linked = (on) => { links = on; shares(); };
+      linked(linkable(linked));
       invoke("org", { action: { do: "list" } }).then((l) => {
         orgs = l.filter((o) => !o.error && o.sections?.includes("photos"));
-        share.hidden = !orgs.length;
+        shares();
       }, () => {}); // no organisation to share with: nothing is offered
       tools = el("div", { className: "ph-head ph-album-bar" }, back, el("span", { className: "grow" }),
         button("Add photos", drawPick, { icon: "plus" }),
@@ -396,7 +399,7 @@ export const photoAlbum = {
     // Shared from here: the album moves to the family's or organisation's,
     // and only once every photo is in it is the person's own one deleted
     let theirs = null;
-    function shareAlbum(orgs) {
+    function shareAlbum(orgs, links) {
       const to = async (org) => {
         p2.close();
         try {
@@ -415,7 +418,8 @@ export const photoAlbum = {
         } catch (e) { fail(e); }
       };
       const p2 = popup({ title: "Share with", className: "small",
-        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) }))) });
+        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) })),
+          links ? el("c-button", { label: "Anyone with a link", icon: "link", variant: "quiet", full: true, onclick: () => { p2.close(); copyLink([`album/${id}`]); } }) : null) });
     }
 
     // By hand: a photo is dragged where it goes (a held finger on a phone)

@@ -1,28 +1,70 @@
 //! Sends (passwords.md, Sends): a secret or a file shared by link with anyone.
-//! A Send is a Commonty sharing link: its content is sealed under a key that
-//! rides only in the link's `#` part, and the public link page opens it. A
-//! Send made in a Bitwarden app is turned into one: the app's own key opens
-//! what it sent, the record is kept here (`sends/`), and the sealed content
-//! is handed to the link service (`Links`), which serves it, counts opens
-//! and deletes it at its end. The record keeps what the member needs to list
-//! it, copy its link again or delete it; nothing of the content but its
-//! name and size
+//! A Send is a link for people without Commonty (links.md), made here or in a
+//! Bitwarden app. The app's own key opens what it sent, and the record is kept
+//! here (`sends/`). The links service (`Links`) seals what `given` says under a
+//! key of the link's own, serves it, counts openings and ends it. So the link
+//! the app itself shows, with the Send's key, opens nothing: the screen shows
+//! the one that does
 
-use crate::crypto::{Kdf, SymKey};
+use crate::crypto::{EncString, SymKey};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
-/// The link service: Commonty's public link page and the boxes behind it
-/// (the public site and box serving are built by other parts of the project;
-/// this is the shape they are held to, and what tests stand in for)
+/// The member's links for people without Commonty (app/device/src/links.rs)
 pub trait Links: Send + Sync {
-    /// Serves `blob` at the link `access_id`, until `expires` (ms) or `max_opens`
-    fn publish(&self, access_id: &str, blob: &[u8], expires: Option<i64>, max_opens: Option<u32>) -> Result<(), String>;
-    /// The link's file deleted
-    fn withdraw(&self, access_id: &str) -> Result<(), String>;
-    /// The address a member shares: the public page, the id, the key after `#`
-    fn link(&self, access_id: &str, secret_b64: &str) -> String;
+    /// The Send's link made, or changed to what the Send is now: the service
+    /// asks for that afterwards (`Api::send_given`). `until`: ms. `password`:
+    /// None leaves it as it is, "" takes it off
+    fn put(&self, send: &str, until: i64, opens: Option<u32>, password: Option<&str>) -> Result<(), String>;
+    /// The Send's link ended for everyone
+    fn end(&self, send: &str) -> Result<(), String>;
+    /// How the Sends' links stand, by Send: one that ended is not there
+    fn all(&self) -> Result<BTreeMap<String, Stands>, String>;
+    /// A Bitwarden app made one: the person is shown the link that opens it
+    fn made(&self, send: &str);
 }
+
+/// A Send's link that still opens
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stands {
+    /// The links service's name for it
+    pub link: String,
+    pub address: String,
+    /// ms
+    pub until: i64,
+    pub password: bool,
+}
+
+/// What whoever opens the link is given, and no more: never the notes, which
+/// are the member's own
+pub enum Given {
+    /// The text, and whether it is hidden until it is asked for
+    Text(String, bool),
+    /// The file's name, and what it holds
+    File(String, Zeroizing<Vec<u8>>),
+}
+
+/// What an app asked of a Send that a link here does not do: refused, never
+/// left out, for the person would believe it is so
+pub fn refused(body: &Value) -> Option<&'static str> {
+    let said = |k: &str| body[k].as_str().is_some_and(|s| !s.is_empty());
+    if said("password") {
+        // the app gives only a hash of it, which whoever opens the link does not type
+        return Some("Make this Send without a password. Commonty then shows its link, where you can set one.");
+    }
+    if said("emails") || body["emails"].as_array().is_some_and(|e| !e.is_empty()) || body["authType"] == 0 {
+        return Some("Commonty can't limit a Send to e-mail addresses. Choose that anyone with the link can view it.");
+    }
+    if body["maxAccessCount"].as_u64().is_some_and(|n| n > u64::from(MOST_OPENS)) {
+        return Some("Commonty counts up to 10 views of a Send. Choose 10 or fewer, or no limit.");
+    }
+    None
+}
+
+/// Openings a link counts (`commonty_links::opens::MOST_OPENS`)
+pub const MOST_OPENS: u32 = 10;
 
 /// Most a Send's text may be, and a file
 pub const MOST_TEXT: usize = 1 << 20;
@@ -57,7 +99,6 @@ pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, S
         "expirationDate": body["expirationDate"].as_str().and_then(crate::vault::parse_iso).map(crate::vault::iso),
         "deletionDate": body["deletionDate"].as_str().and_then(crate::vault::parse_iso).map(crate::vault::iso),
         "disabled": body["disabled"].as_bool().unwrap_or(false), "hideEmail": body["hideEmail"].as_bool().unwrap_or(false),
-        "hasPassword": body["password"].as_str().map(|p| !p.is_empty()).or_else(|| old.and_then(|o| o["hasPassword"].as_bool())).unwrap_or(false),
     });
     if kind == 0 {
         let t = text(&k, &body["text"]["text"])?.ok_or("a text Send has its text")?;
@@ -79,11 +120,17 @@ pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, S
     Ok(r)
 }
 
-/// A Send as an app lists it: the content under the Send's key, the key under the user's
-pub fn response(r: &Value, user: &SymKey) -> Result<Value, String> {
+/// The Send's own key, which its app made
+fn key_of(r: &Value) -> Result<([u8; 16], SymKey), String> {
     let secret: Vec<u8> = B64URL.decode(r["secret"].as_str().ok_or("a Send has its key")?).map_err(|_| "the Send's key".to_string())?;
     let secret = <[u8; 16]>::try_from(secret.as_slice()).map_err(|_| "the Send's key".to_string())?;
-    let k = SymKey::send(&secret);
+    Ok((secret, SymKey::send(&secret)))
+}
+
+/// A Send as an app lists it: the content under the Send's key, the key under the user's.
+/// `password`: whether its link asks for one
+pub fn response(r: &Value, user: &SymKey, password: bool) -> Result<Value, String> {
+    let (secret, k) = key_of(r)?;
     let mut out = json!({
         "object": "send", "id": r["id"], "accessId": r["accessId"], "type": r["type"],
         "name": k.encrypt_text(r["name"].as_str().unwrap_or("")),
@@ -92,7 +139,9 @@ pub fn response(r: &Value, user: &SymKey) -> Result<Value, String> {
         "maxAccessCount": r["maxAccessCount"], "accessCount": r["accessCount"],
         "revisionDate": r["revisionDate"], "expirationDate": r["expirationDate"], "deletionDate": r["deletionDate"],
         // an app asks only whether there is one
-        "password": if r["hasPassword"] == true { Value::from("set") } else { Value::Null },
+        "password": if password { Value::from("set") } else { Value::Null },
+        // its kinds: 1 a password, 2 anyone with the link
+        "authType": if password { 1 } else { 2 },
         "disabled": r["disabled"], "hideEmail": r["hideEmail"],
         "text": Value::Null, "file": Value::Null,
     });
@@ -105,31 +154,19 @@ pub fn response(r: &Value, user: &SymKey) -> Result<Value, String> {
     Ok(out)
 }
 
-/// What the link serves: the Send under its own key (so the app's own link opens
-/// it), with a file's sealed bytes; with a password, the whole of it sealed again
-/// under a key made from the password on the opener's side (Argon2id)
-pub fn public_blob(r: &Value, sealed_file: Option<&[u8]>, password: Option<&str>) -> Result<Vec<u8>, String> {
-    let secret = B64URL.decode(r["secret"].as_str().unwrap_or("")).map_err(|_| "the Send's key".to_string())?;
-    let k = SymKey::send(&<[u8; 16]>::try_from(secret.as_slice()).map_err(|_| "the Send's key".to_string())?);
-    let mut v = json!({
-        "v": 1, "type": r["type"], "name": k.encrypt_text(r["name"].as_str().unwrap_or("")),
-        "notes": r["notes"].as_str().map(|n| k.encrypt_text(n)),
-        "expirationDate": r["expirationDate"], "maxAccessCount": r["maxAccessCount"],
-    });
+/// What the Send's link shows. `sealed_file`: a file as its app sealed it
+pub fn given(r: &Value, sealed_file: Option<&[u8]>) -> Result<Given, String> {
     if r["type"] == 0 {
-        v["text"] = json!({ "text": k.encrypt_text(r["text"].as_str().unwrap_or("")), "hidden": r["textHidden"] });
-    } else {
-        v["file"] = json!({ "fileName": k.encrypt_text(r["fileName"].as_str().unwrap_or("")), "size": r["size"] });
-        if let Some(f) = sealed_file {
-            v["file"]["data"] = B64URL.encode(f).into();
-        }
+        return Ok(Given::Text(r["text"].as_str().unwrap_or_default().into(), r["textHidden"] == true));
     }
-    let plain = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
-    let Some(p) = password else { return Ok(plain) };
-    let salt = crate::crypto::random::<16>();
-    let kdf = Kdf::Argon2id { iterations: 3, memory_mib: 64, parallelism: 4 };
-    let key = SymKey::stretch(&*kdf.derive(p.as_bytes(), &salt).map_err(|e| e.to_string())?);
-    serde_json::to_vec(&json!({ "v": 1, "passwordProtected": true, "salt": B64URL.encode(salt), "kdf": { "type": "argon2id", "iterations": 3, "memoryMiB": 64, "parallelism": 4 }, "sealed": key.encrypt(&plain).to_string() })).map_err(|e| e.to_string())
+    let sealed = EncString::from_buffer(sealed_file.ok_or("the Send's file is not here")?).map_err(|e| e.to_string())?;
+    let plain = key_of(r)?.1.decrypt(&sealed).map_err(|e| e.to_string())?;
+    Ok(Given::File(r["fileName"].as_str().unwrap_or_default().into(), plain))
+}
+
+/// The day it goes, in ms: the earlier of the two an app sets
+pub fn until(r: &Value) -> i64 {
+    [&r["expirationDate"], &r["deletionDate"]].into_iter().filter_map(|d| d.as_str().and_then(crate::vault::parse_iso)).min().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -155,18 +192,21 @@ mod tests {
         let r = open(&sent(&user, &secret, 0), &user, None).unwrap();
         assert_eq!((r["name"].as_str(), r["text"].as_str(), r["maxAccessCount"].as_u64()), (Some("Wifi"), Some("hunter2"), Some(3)));
         assert!(!r.to_string().contains("\"2."), "plain in the record");
-        let back = response(&r, &user).unwrap();
+        let back = response(&r, &user, false).unwrap();
         // the app's own link opens what we answer: its key (under the user key) opens it
         let k = SymKey::send(&secret);
         assert_eq!(k.decrypt_text(back["text"]["text"].as_str().unwrap()).unwrap().as_str(), "hunter2");
         assert_eq!(user.decrypt_str(back["key"].as_str().unwrap()).unwrap().as_slice(), &secret);
-        // what the public page serves opens under the same key and never holds it
-        let blob = public_blob(&r, None, None).unwrap();
-        let v: Value = serde_json::from_slice(&blob).unwrap();
-        assert_eq!(k.decrypt_text(v["text"]["text"].as_str().unwrap()).unwrap().as_str(), "hunter2");
-        assert!(!String::from_utf8_lossy(&blob).contains(&B64URL.encode(secret)));
+        assert!(back["password"].is_null() && back["authType"] == 2);
+        let locked = response(&r, &user, true).unwrap();
+        assert!(locked["password"] == "set" && locked["authType"] == 1);
+        // whoever opens the link is given the text and none of the notes
+        assert!(matches!(given(&r, None).unwrap(), Given::Text(t, true) if t == "hunter2"));
         let f = open(&sent(&user, &secret, 1), &user, None).unwrap();
         assert_eq!(f["fileName"], "map.pdf");
+        let sealed = k.encrypt(b"%PDF").to_buffer().unwrap();
+        assert!(matches!(given(&f, Some(&sealed)).unwrap(), Given::File(n, b) if n == "map.pdf" && *b == b"%PDF"));
+        assert!(given(&f, None).is_err() && given(&f, Some(&SymKey::new().encrypt(b"x").to_buffer().unwrap())).is_err());
     }
 
     #[test]
@@ -192,21 +232,14 @@ mod tests {
         assert!(open(&bad, &user, None).unwrap_err().contains("1 MB"));
     }
 
+    // an app says these of who may open it: left out, a Send would open to more than the person chose
     #[test]
-    fn a_password_seals_the_link_again() {
-        let user = SymKey::new();
-        let secret = [3u8; 16];
-        let r = open(&sent(&user, &secret, 0), &user, None).unwrap();
-        let blob = public_blob(&r, None, Some("open sesame")).unwrap();
-        let v: Value = serde_json::from_slice(&blob).unwrap();
-        assert_eq!(v["passwordProtected"], true);
-        assert!(!String::from_utf8_lossy(&blob).contains("hunter2") && v.get("text").is_none());
-        // the opener's side: the password and the salt make the key
-        let salt = B64URL.decode(v["salt"].as_str().unwrap()).unwrap();
-        let key = SymKey::stretch(&Kdf::Argon2id { iterations: 3, memory_mib: 64, parallelism: 4 }.derive(b"open sesame", &salt).unwrap());
-        let inner: Value = serde_json::from_slice(&key.decrypt_str(v["sealed"].as_str().unwrap()).unwrap()).unwrap();
-        assert_eq!(inner["type"], 0);
-        let wrong = SymKey::stretch(&Kdf::Argon2id { iterations: 3, memory_mib: 64, parallelism: 4 }.derive(b"wrong", &salt).unwrap());
-        assert!(wrong.decrypt_str(v["sealed"].as_str().unwrap()).is_err());
+    fn what_a_link_does_not_do_is_refused_and_not_left_out() {
+        for no in [json!({ "password": "aGFzaA==" }), json!({ "emails": "bo@example.org" }), json!({ "emails": ["bo@example.org"] }), json!({ "authType": 0 }), json!({ "maxAccessCount": 11 })] {
+            assert!(refused(&no).is_some(), "{no}");
+        }
+        for yes in [json!({}), json!({ "password": null, "emails": null, "authType": 2, "maxAccessCount": 10 }), json!({ "password": "", "emails": "" })] {
+            assert_eq!(refused(&yes), None, "{yes}");
+        }
     }
 }

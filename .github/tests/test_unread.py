@@ -51,6 +51,10 @@ HARMLESS = {
     # is not read leaves a filesystem unfrozen or a container closed, and then
     # any write there undoes the still point
     "core/backup/src/running.rs": 3,
+    # a door's folder of parts that cannot be listed: nothing in it is let go
+    "core/links/src/door.rs": 1,
+    # a sealed piece in a door's cache: read from the boxes instead
+    "core/links/src/pieces.rs": 1,
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
     # whether this device's copy of a bundle opens (#645): a copy that cannot

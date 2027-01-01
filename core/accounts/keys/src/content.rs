@@ -731,8 +731,20 @@ impl<'a> Content<'a> {
         if !self.write { return Err("you may only read this shared item".into()); }
         if !valid_name(name) { return Err("invalid shared filename".into()); }
         if !self.manifest.logical.files.contains_key(name) && self.manifest.logical.files.len() >= MAX_FILES { return Err("this shared item contains too many files".into()); }
-        let mut ids = Vec::new();
-        let mut size = 0u64;
+        self.fill(name, File { size: 0, time, chunks: Vec::new() }, input)
+    }
+    /// Puts more after what the file `name` has, so that a long one is stored
+    /// in steps, each committed. `at` is how long it is now, which must be
+    /// whole MiB: another device that went on with it meanwhile is not mixed in.
+    pub fn append_reader(&mut self, name: &str, at: u64, input: &mut dyn Read, time: u64) -> Result<(), String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?.clone();
+        if file.size != at || at % CHUNK as u64 != 0 { return Err("this shared file is not as long as that".into()); }
+        self.fill(name, File { time, ..file }, input)
+    }
+    // `file` with what `input` has after what it has
+    fn fill(&mut self, name: &str, file: File, input: &mut dyn Read) -> Result<(), String> {
+        let File { mut size, time, chunks: mut ids } = file;
         let mut chunk = Zeroizing::new(vec![0; CHUNK]);
         loop {
             let mut used = 0;
@@ -957,6 +969,12 @@ impl Opener {
             && self.pieces.iter().all(|p| hex(p))
             && matches!(parts.as_slice(), ["s", record, service, thing, ""]
                 if hex(record) && hex(thing) && !service.is_empty() && service.bytes().all(|b| b.is_ascii_lowercase()))
+    }
+
+    /// Which chunk it opens, whatever the reader key: the same name, the same
+    /// bytes.
+    pub fn chunk(&self) -> String {
+        format!("{}{}", self.prefix, hex::encode(self.id))
     }
 
     /// The seed of the key reads of its pieces are signed with

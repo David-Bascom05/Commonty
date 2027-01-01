@@ -34,14 +34,13 @@ class Node {
 const el = (tag, props, ...children) => new Node(tag, props, children);
 globalThis.window = globalThis;
 globalThis.devicePixelRatio = 1;
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.document = new Node("document");
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
 let question = null, refuse = false, slow = null, there = null, kept = null, told = [];
 globalThis.page = {
-  ...frame, ...crop, ...steps, el,
+  ...frame, ...crop, ...steps, el, watchSizes: () => ({ observe() {}, disconnect() {} }),
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
     if (action?.do === "details") return { width: 400, height: 300 };

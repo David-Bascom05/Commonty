@@ -34,6 +34,11 @@
   // the extension, desktop app and command line put the sign-in in the
   // fragment; the Android app in the query, with OAuth's names
   let q;
+  // the link a Bitwarden app shows for a Send leads here, on this computer only
+  if (location.hash.startsWith("#/send/")) {
+    show("This link opens on no other computer", "Send the one Commonty shows: Passwords, Shared links.");
+    return;
+  }
   if (location.hash.startsWith("#/sso")) {
     const h = new URLSearchParams(location.hash.slice(location.hash.indexOf("?") + 1));
     q = { clientId: h.get("clientId"), redirectUri: h.get("redirectUri"), state: h.get("state"), codeChallenge: h.get("codeChallenge") };

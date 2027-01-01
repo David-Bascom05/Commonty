@@ -3,12 +3,13 @@
 // names of columns and kept with their ids, so a new name breaks none
 "use strict";
 
-import { isStatus, kindOf, typed, madeAs, STAGES, stageOf, toneOf } from "./grid.js";
+import { isStatus, isWriter, kindOf, typed, madeAs, STAGES, stageOf, toneOf } from "./grid.js";
 import { FORMATS, SHOWN } from "./numbers.js";
 import { becomes } from "./turned.js";
 
 export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["status", "Status", "ok"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
   ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
+  ["madeat", "Made at", "clock"], ["madeby", "Made by", "person"], ["changedat", "Changed at", "clock"], ["changedby", "Changed by", "person"],
   ["button", "Button", "ok"], ["id", "ID", "all"], ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
 const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["average", "Average"], ["median", "Median"], ["range", "From smallest to largest"],
   ["list", "List them"], ["unique", "List each once"], ["filled", "How many are filled in"], ["empty", "How many are empty"], ["kinds", "How many different ones"],
@@ -32,7 +33,7 @@ export const columnId = (now = Date.now(), more = crypto.randomUUID().slice(0, 4
 
 export const optionsOf = (text) => [...new Set(text.split(/[\n,]/).map((o) => o.trim()).filter(Boolean))];
 
-const LATER = ["choices", "people", "files", "url", "email", "phone", "button"];
+const LATER = ["choices", "people", "files", "url", "email", "phone", "button", "madeat", "madeby", "changedat", "changedby"];
 // a new column of a kind
 export const startOf = (kind) => (kind === "status" ? { type: "select", options: ["Not started", "In progress", "Done"], groups: { "In progress": "doing", Done: "done" } } : LATER.includes(kind) ? { type: "text", as: kind } : kind === "id" ? { type: "number", as: "id" } : { type: kind });
 
@@ -190,7 +191,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
         ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Options", icon: "label", onpick: () => options(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },
-      ...(filter && !col.unknown ? [{ label: "Filter", icon: "filter", onpick: filter }] : []),
+      ...(filter && !col.unknown && !isWriter(col) ? [{ label: "Filter", icon: "filter", onpick: filter }] : []),
       ...(more.length ? ["-", ...more] : []),
       ...(col.id === "name" ? [] : ["-", { label: "Delete", icon: "trash", danger: true, onpick: async () => {
         try { await edit(page, [{ do: "remove_column", column: col.id }]); } catch { return; } // `edit` said why

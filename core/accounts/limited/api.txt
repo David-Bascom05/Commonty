@@ -125,6 +125,8 @@ crate::ordered: pub fn follows(current: Option<&Order>, next: &Order) -> Result<
 crate::ordered: pub fn order_bytes(fleet: &Bytes32, account: &Bytes32, id: &Bytes32, order: &Order, time: u64) -> Vec<u8>
 crate::ordered: pub fn view_bytes(fleet: &Bytes32, account: &Bytes32, id: &Bytes32, order: Option<&Order>, nonce: &Bytes32, at: u64) -> Vec<u8>
 crate::ordered: pub fn viewed(names: &Bytes32, bytes: &[u8], signature: &[u8; 64]) -> bool
+crate::ordered: pub fn views_bytes(fleet: &Bytes32, views: &[View], nonce: &Bytes32, at: u64) -> Vec<u8>
+crate::ordered: pub type View = (Bytes32, Bytes32, Option<Order>)
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a>
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a> :: pub checker: &'a[u8; 32]
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a> :: pub key: &'a str

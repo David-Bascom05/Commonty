@@ -5,10 +5,12 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { copyText } from "../../kit/failure.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, size, status, toast, when } from "../../app.js";
 import { appSettings, block, section, toggle } from "../appsettings.js";
 import { filterRows } from "./filters.js";
+import { groupRows } from "./groups.js";
 
 const ask = (action) => invoke("mail", { action });
 
@@ -121,6 +123,8 @@ async function signature() {
 }
 
 const full = (name) => `${name}@${status.mailDomain}`;
+// for the form of a shop
+const copies = async (address) => toast(await copyText(address) ? "Address copied" : "Not copied", "");
 const turn = async (name, on) => {
   try { await ask({ do: "switchAlias", name, on }); toast(on ? "Address on" : "Address off"); return on; }
   catch (e) { fail(e); return !on; }
@@ -139,7 +143,8 @@ function makeForm(made) {
     if (!/^[a-z0-9][a-z0-9-]{0,30}$/u.test(prefix)) { problem.text = "Letters, numbers and hyphens."; problem.hidden = false; return; }
     try {
       await ask({ do: "makeAlias", name: `${prefix}.${suffix}` });
-      toast(`${full(`${prefix}.${suffix}`)} made`);
+      const address = full(`${prefix}.${suffix}`);
+      toast(`${address} made`, "", [["Copy", () => copies(address)]]);
       make.replaceWith(makeForm(made));
       made();
     } catch (err) { problem.failure = err; problem.hidden = false; }
@@ -153,7 +158,8 @@ function addresses() {
   const own = () => el("c-row", { icon: "at", title: full(status.username), badge: "Main" });
   const draw = async () => {
     problem.hidden = true;
-    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: toggle(full(a.name), a.on, (on) => turn(a.name, on)) }))); }
+    try { rows.replaceChildren(own(), ...(await ask({ do: "aliases" })).map((a) => el("c-row", { icon: "at", title: full(a.name), end: el("span", { className: "addr-acts" },
+      el("c-iconbutton", { icon: "copy", label: `Copy ${full(a.name)}`, size: "small", onclick: () => copies(full(a.name)) }), toggle(full(a.name), a.on, (on) => turn(a.name, on))) }))); }
     catch (e) { rows.replaceChildren(own()); problem.failure = e; problem.hidden = false; }
   };
   rows.replaceChildren(own(), el("div", { className: "empty", text: "Loading…" }));
@@ -163,13 +169,13 @@ function addresses() {
 }
 
 // drawn again by themselves once one is changed
-async function filters() {
-  const part = section("Filters");
-  const draw = async () => { try { part.lastChild.replaceChildren(...await filterRows(draw)); } catch (e) { fail(e); } };
-  part.lastChild.replaceChildren(...await filterRows(draw));
+async function drawn(title, rows) {
+  const part = section(title);
+  const draw = async () => { try { part.lastChild.replaceChildren(...await rows(draw)); } catch (e) { fail(e); } };
+  part.lastChild.replaceChildren(...await rows(draw));
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await filters(), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [...addresses(), await drawn("Filters", filterRows), await drawn("Groups", groupRows), await signature(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };

@@ -37,6 +37,7 @@ crate::content: impl FileEdit
 crate::content: impl FileEdit :: pub fn new(namespace: Namespace, name: &str, bytes: &[u8], time: u64) -> Result<Self, String>
 crate::content: impl KeyId
 crate::content: impl Opener
+crate::content: impl Opener :: pub fn chunk(&self) -> String
 crate::content: impl Opener :: pub fn read(&self, boxes: &[BoxStore]) -> Result<Vec<u8>, String>
 crate::content: impl Opener :: pub fn reader(&self) -> &Key
 crate::content: impl Opener :: pub fn size(&self) -> usize
@@ -50,6 +51,7 @@ crate::content: impl SharedFile :: pub fn size(&self) -> u64
 crate::content: impl Speaker for ReaderKey
 crate::content: impl<'a> Content<'a>
 crate::content: impl<'a> Content<'a> :: pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String>
+crate::content: impl<'a> Content<'a> :: pub fn append_reader(&mut self, name: &str, at: u64, input: &mut dyn Read, time: u64) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn author(&self, name: &str) -> Result<Option<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn authorize_creation(&mut self, creation:&Creation) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]

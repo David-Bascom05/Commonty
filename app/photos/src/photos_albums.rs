@@ -101,14 +101,33 @@ fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
 // What this device keeps of an album to show it at once: its name, its
 // organisation, what the person may do, and each entry's details
-fn entry_view(e: &Shared, by: &str) -> Value {
+fn entry_view(e: &Shared, by: &str, me: &Key) -> Value {
     json!({ "id": hex::encode(e.id), "tile": e.tile.as_deref().map(tile_tag), "taken": e.taken, "media": e.media, "duration": e.duration_ms,
-        "width": e.width, "height": e.height, "by": by })
+        "width": e.width, "height": e.height, "by": by, "mine": e.by == *me, "kind": e.kind, "offset": e.offset_minutes })
 }
 // a tile's name on this device and in the window: its entry and its hash,
 // so a tile changed is a different picture, never the old one's place
 fn tile_tag(hash: &str) -> String { hash.chars().take(16).collect() }
 fn tile_key(id: &Key, hash: &str) -> String { format!("{}-{}", hex::encode(id), tile_tag(hash)) }
+
+/// A link follows what this device kept of the album, which the change feed
+/// keeps up to date; it is read again so often besides, which also finds that
+/// the person no longer manages it. Each time asks the users service.
+const LINK_LOOKS: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 900 });
+/// How long a video that could not be read is not asked for again.
+const UNREAD: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 300 });
+/// The users service's word to one who is not in the organisation.
+const NOT_IN_IT: &str = "the users service refused (409): refused: NotHolder";
+// when each album was last read for a link
+#[derive(Default)]
+struct Looked {
+    albums: HashMap<String, std::time::Instant>,
+    /// Videos whose length could not be read, and when: not asked at every look.
+    unread: HashMap<String, (std::time::Instant, String)>,
+}
+impl OfSitting for Looked {
+    const APP: &'static str = "photos";
+}
 
 // The boxes' readers of each adder's space, per album, while unlocked: made
 // when the album is read, so a picture asked for after reads at once
@@ -211,6 +230,9 @@ pub trait PhotosAlbumsExt {
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
     fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>;
+    fn shared_for_link(&self, album: &str) -> Result<Value, String>;
+    fn shared_look(&self, ns: &Namespace) -> Result<Value, String>;
+    fn shared_video_size(&self, album: &str, id: &str) -> Result<u64, String>;
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]);
 }
 
@@ -427,7 +449,7 @@ impl PhotosAlbumsExt for Device {
             "album": album, "name": name, "org": ns.record, "orgName": org_name, "family": is_family(ns),
             "canAdd": allows(&access, &account, &thing, Rung::Write),
             "canManage": allows(&access, &account, &thing, Rung::Manage),
-            "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
+            "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by), &account)).collect::<Vec<_>>(),
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
@@ -456,6 +478,9 @@ impl PhotosAlbumsExt for Device {
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
+        // one added just now goes up first
+        let names: Vec<String> = items.iter().flat_map(album::files).collect();
+        self.saves("photos").on_boxes(&names, std::time::Duration::from_secs(300))?;
         // files from before chunk keys get them first, the client held only
         // between the steps, one change of an album at a time; a photo without
         // a half has nothing to send
@@ -630,6 +655,57 @@ impl PhotosAlbumsExt for Device {
         let (e, boxes) = self.shared_entry(&ns, &id)?;
         let bytes = album::read(&e, Which::Original, &reader_of(&boxes, &ns, &e.storage))?;
         Ok((format!("{}.{}", hex::encode(&id[..6]), extension(&bytes)), bytes))
+    }
+
+    /// An album as this device keeps it, for a link to it (photos_links.rs):
+    /// at once, and read again behind it now and then.
+    fn shared_for_link(&self, album: &str) -> Result<Value, String> {
+        let ns = parse(album)?;
+        let s = self.this_sitting().ok_or("locked")?;
+        let album = named(&ns);
+        // one kept before links were made says less of each photo
+        let kept = self.shared_cache_get(&format!("a/{album}")).filter(|v| v["entries"].as_array().is_some_and(|e| e.iter().all(|e| e["kind"].is_string())));
+        let due = s.memory(|l: &mut Looked| {
+            let due = l.albums.get(&album).is_none_or(|at| at.elapsed() >= LINK_LOOKS);
+            if due { l.albums.insert(album.clone(), std::time::Instant::now()); }
+            due
+        }).ok_or("locked")?;
+        let Some(kept) = kept else { return self.shared_look(&ns) };
+        if due {
+            self.behind("photos", move |s| if let Err(e) = s.device().shared_look(&ns) { eprintln!("photos: a shared album did not read: {e}"); });
+        }
+        Ok(kept)
+    }
+
+    /// The album read again. One this person is no longer in is kept as one
+    /// they may do nothing in: only the users service's own no says so, never
+    /// that it could not be asked.
+    fn shared_look(&self, ns: &Namespace) -> Result<Value, String> {
+        self.shared_sync(ns).or_else(|e| {
+            if e != NOT_IN_IT { return Err(e); }
+            let name = format!("a/{}", named(ns));
+            let mut v = self.shared_cache_get(&name).unwrap_or_else(|| json!({ "album": named(ns), "name": "Album", "entries": [] }));
+            (v["canAdd"], v["canManage"]) = (json!(false), json!(false));
+            self.shared_cache_put(&name, &v)?;
+            Ok(v)
+        })
+    }
+
+    /// How long a shared video's file is, read once from its header.
+    fn shared_video_size(&self, album: &str, id: &str) -> Result<u64, String> {
+        let ns = parse(album)?;
+        let name = format!("v/{}/{id}", named(&ns));
+        if let Some(n) = self.shared_cache_get(&name).and_then(|v| v.as_u64()) { return Ok(n); }
+        let s = self.this_sitting().ok_or("locked")?;
+        if let Some(why) = s.memory(|l: &mut Looked| l.unread.get(&name).filter(|(at, _)| at.elapsed() < UNREAD).map(|(_, why)| why.clone())).ok_or("locked")? { return Err(why); }
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such video")?;
+        let read = || -> Result<u64, String> {
+            let (e, boxes) = self.shared_entry(&ns, &id)?;
+            Ok(album::video(&e, &reader_of(&boxes, &ns, &e.storage))?.total)
+        };
+        let total = read().inspect_err(|e| { s.memory(|l: &mut Looked| l.unread.insert(name.clone(), (std::time::Instant::now(), e.clone()))); })?;
+        self.shared_cache_put(&name, &json!(total))?;
+        Ok(total)
     }
 
     // kept in Photos' recent cache, within the person's cap

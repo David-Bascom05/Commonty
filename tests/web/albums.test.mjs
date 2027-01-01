@@ -20,7 +20,8 @@ const stands = {
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
     export const month = async (view, m) => globalThis.page.months[m] ?? [];
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
-    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;
+    export const linkable = (then) => { globalThis.page.heard = then; return Boolean(globalThis.page.links); }; export const copyLink = (from) => globalThis.page.linked.push(from);`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
@@ -84,7 +85,7 @@ const photo = (id) => ({ id, taken: 1_700_000_000, media: 0, month: "2023-11" })
 function start(album, held = []) {
   const page = (globalThis.page = { el, asked: [], went: [], said: [], failed: [], months: {} });
   page.invoke = (command, action) => {
-    if (command === "org") return Promise.resolve([{ id: "o", title: "Family", sections: ["photos"] }]);
+    if (command === "org") return Promise.resolve(page.alone ? [] : [{ id: "o", title: "Family", sections: ["photos"] }]);
     page.asked.push(action);
     if (held.includes(action.do)) return new Promise(() => {});
     const answers = { album: structuredClone(album), open: { summary: [{ month: "2023-11", count: 1 }], first: { entries: [photo("9")] } },
@@ -98,8 +99,8 @@ const { photo: viewer } = await import("../../app/web/screens/photos/viewer.js")
 const { chooseAlbum } = await import("../../app/web/screens/photos/pick.js");
 
 const empty = { name: "New album", about: "", cover: null, manual: false, entries: [] };
-async function open(album, params, held) {
-  const page = start(album, held);
+async function open(album, params, held, more = {}) {
+  const page = Object.assign(start(album, held), { linked: [] }, more);
   page.root = photoAlbum.render(params);
   await settled();
   return page;
@@ -166,6 +167,26 @@ test("a blur in one of them: nothing is shared, and nothing of one's own goes, b
   assert.deepEqual(added(), [false, false, true]);
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1, "one shared album, however often it was tried");
+});
+
+test("an album is shared with anyone by a link, beside the family or alone, once a link would open", async () => {
+  const album = { ...empty, name: "Maine", entries: [photo("1"), photo("2")] };
+  const page = await open(album, { album: "a" }, [], { links: true });
+  labelled(page, "Share").onclick();
+  labelled(page, "Anyone with a link").onclick();
+  assert.deepEqual([page.linked, removed(page)], [[["album/a"]], []], "the album stays as it is");
+  // no family to share with: the link at once, and only once it would open
+  const alone = await open(album, { album: "a" }, [], { alone: true });
+  assert.equal(labelled(alone, "Share").hidden, true);
+  alone.heard(true);
+  assert.equal(labelled(alone, "Share").hidden, false);
+  labelled(alone, "Share").onclick();
+  assert.deepEqual(alone.linked, [["album/a"]]);
+  alone.heard(false);
+  assert.equal(labelled(alone, "Share").hidden, true);
+  const none = await open(album, { album: "a" });
+  labelled(none, "Share").onclick();
+  assert.ok(!none.popped.body.all().some((e) => e.label === "Anyone with a link"));
 });
 
 test("a photo opened from an album stays in it: the arrows and Back", async () => {

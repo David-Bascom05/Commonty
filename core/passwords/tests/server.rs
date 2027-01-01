@@ -7,6 +7,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use commonty_loopback::kept;
 use commonty_passwords::api::Host;
 use commonty_passwords::crypto::SymKey;
+use commonty_passwords::sends::Given;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{MemoryStore, Store};
 use commonty_passwords::{cipher, Passwords};
@@ -125,24 +126,32 @@ impl commonty_passwords::emergency::Emergency for FakeEmergency {
     }
 }
 
-/// The link service's side: what is published under which link, and its limits
+/// The links service's side: what each Send's link was last asked to be
 #[derive(Default)]
-struct FakeLinks(Mutex<std::collections::BTreeMap<String, Published>>);
+struct FakeLinks(Mutex<std::collections::BTreeMap<String, Linked>>, Mutex<Vec<String>>, std::sync::atomic::AtomicBool);
 
-/// (the file, its end, its most opens)
-type Published = (Vec<u8>, Option<i64>, Option<u32>);
+/// (its end, its most opens, its password)
+type Linked = (i64, Option<u32>, String);
 
 impl commonty_passwords::sends::Links for FakeLinks {
-    fn publish(&self, id: &str, blob: &[u8], e: Option<i64>, m: Option<u32>) -> Result<(), String> {
-        self.0.lock().unwrap().insert(id.into(), (blob.to_vec(), e, m));
+    fn put(&self, id: &str, until: i64, opens: Option<u32>, password: Option<&str>) -> Result<(), String> {
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("no room".into());
+        }
+        let mut all = self.0.lock().unwrap();
+        let had = all.get(id).map(|l| l.2.clone()).unwrap_or_default();
+        all.insert(id.into(), (until, opens, password.map_or(had, str::to_string)));
         Ok(())
     }
-    fn withdraw(&self, id: &str) -> Result<(), String> {
+    fn end(&self, id: &str) -> Result<(), String> {
         self.0.lock().unwrap().remove(id);
         Ok(())
     }
-    fn link(&self, id: &str, secret: &str) -> String {
-        format!("https://commonty.example/s/{id}#{secret}")
+    fn all(&self) -> Result<std::collections::BTreeMap<String, commonty_passwords::sends::Stands>, String> {
+        Ok(self.0.lock().unwrap().iter().filter(|(_, l)| l.0 > commonty_passwords::vault::now_ms()).map(|(id, (until, _, p))| (id.clone(), commonty_passwords::sends::Stands { link: format!("link-{id}"), address: format!("https://links.example/#{id}"), until: *until, password: !p.is_empty() })).collect())
+    }
+    fn made(&self, id: &str) {
+        self.1.lock().unwrap().push(id.into());
     }
 }
 
@@ -885,6 +894,8 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     let folder = |name: &str| api.screen(&json!({ "do": "folder", "name": name })).unwrap()["id"].as_str().unwrap().to_string();
     let (work, home) = (folder("Work"), folder("home"));
     assert_eq!(ask("known", json!({})).unwrap()["folders"], json!([{ "id": home, "name": "home" }, { "id": work, "name": "Work" }]));
+    assert_eq!(ask("folders", json!({})).unwrap(), json!({ "folders": [{ "id": home, "name": "home" }, { "id": work, "name": "Work" }] }), "for one typed in the popup too");
+    assert!(ask("folders", json!({ "origin": "null" })).is_err());
     let made = ask("keep", json!({ "name": "Shop", "folder": home })).unwrap();
     let id = made["id"].as_str().unwrap();
     assert_eq!(made, json!({ "id": id }), "nothing else is answered");
@@ -1778,60 +1789,75 @@ fn sends() {
         }
         b
     };
-    let (s, made) = post_json(&d, "/api/sends", Some(&token), &body("hunter2", json!({})));
+    let linked = |id: &str| d.host.links.0.lock().unwrap().get(id).cloned();
+    let given = |id: &str| d.p.api().unwrap().send_given(id).unwrap();
+    let (s, made) = post_json(&d, "/api/sends", Some(&token), &body("hunter2", json!({ "notes": k.encrypt_text("only for me") })));
     assert_eq!(s, 200, "{made}");
-    let (id, access) = (made["id"].as_str().unwrap().to_string(), made["accessId"].as_str().unwrap().to_string());
+    let id = made["id"].as_str().unwrap().to_string();
     // the app's own key opens what we answer
     assert_eq!(k.decrypt_text(made["text"]["text"].as_str().unwrap()).unwrap().as_str(), "hunter2");
-    // published to the link service, with its limits, and the key never goes there
-    let (blob, expires, max) = d.host.links.0.lock().unwrap().get(&access).cloned().unwrap();
-    assert_eq!((expires.is_some(), max), (true, Some(2)));
-    assert!(!String::from_utf8_lossy(&blob).contains(&B64URL.encode(secret)) && !String::from_utf8_lossy(&blob).contains("hunter2"));
-    // kept as a record: the content plain, the key as the link needs it
+    // it has a link, with its limits, and the person is shown it
+    let (until, opens, _) = linked(&id).unwrap();
+    assert_eq!((until, opens), (commonty_passwords::vault::parse_iso("2030-01-01T00:00:00.000Z").unwrap(), Some(2)));
+    assert_eq!(*d.host.links.1.lock().unwrap(), [id.as_str()]);
+    // whoever opens it is given its name and its text, and there is no way to the notes
+    assert!(matches!(given(&id), Some((title, Given::Text(t, false))) if title == "Wifi" && t == "hunter2"));
+    // kept as a record: the content plain, the key as the app's own list needs it
     let rec = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("sends/{id}.json")).cloned().unwrap()).unwrap();
     assert!(rec.contains("hunter2") && rec.contains(&B64URL.encode(secret)));
     // in sync and in the list
     let (_, sync) = get(&d, "/api/sync", Some(&token));
     assert_eq!(sync["sends"].as_array().unwrap().len(), 1);
     assert_eq!(get(&d, "/api/sends", Some(&token)).1["data"].as_array().unwrap().len(), 1);
-    // an edit: new text, same link
-    let (s, edited) = put_json(&d, &format!("/api/sends/{id}"), &token, &body("new words", json!({})));
+    // an edit: new text, same link, and nobody is told of a new one
+    let (s, edited) = put_json(&d, &format!("/api/sends/{id}"), &token, &body("new words", json!({ "maxAccessCount": 5 })));
     assert_eq!(s, 200, "{edited}");
-    assert_eq!(edited["accessId"], made["accessId"]);
-    assert_ne!(d.host.links.0.lock().unwrap().get(&access).unwrap().0, blob);
-    // a Send with a key from another account, one without a deletion date, one of a kind that is not one
+    assert_eq!(linked(&id).unwrap().1, Some(5));
+    assert!(matches!(given(&id), Some((_, Given::Text(t, _))) if t == "new words"));
+    assert_eq!(d.host.links.1.lock().unwrap().len(), 1);
+    // a Send with a key from another account, one without a deletion date, one of a kind that is not one, one that is over
     let mut bad = body("x", json!({}));
     bad["key"] = SymKey::new().encrypt(&secret).to_string().into();
     assert_eq!(post_json(&d, "/api/sends", Some(&token), &bad).0, 400);
-    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "deletionDate": null }))).0, 400);
-    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 7 }))).0, 400);
+    for no in [json!({ "deletionDate": null }), json!({ "type": 7 }), json!({ "expirationDate": "2020-01-01T00:00:00.000Z" })] {
+        assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", no.clone())).0, 400, "{no}");
+    }
     assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 1 }))).0, 400, "a file Send is made by its own request");
+    // who may open it, said in a way a link here does not keep: refused, in words, and nothing is made or changed
+    for no in [json!({ "password": "aGFzaA==" }), json!({ "emails": "bo@example.org" }), json!({ "authType": 0 }), json!({ "maxAccessCount": 11 })] {
+        let (s, said) = post_json(&d, "/api/sends", Some(&token), &body("x", no.clone()));
+        assert!(s == 400 && said["message"].as_str().is_some_and(|m| m.contains("Commonty")), "{no}: {said}");
+        assert_eq!(put_json(&d, &format!("/api/sends/{id}"), &token, &body("x", no.clone())).0, 400, "{no}");
+    }
+    assert_eq!(d.host.links.0.lock().unwrap().len(), 1);
+    assert!(matches!(given(&id), Some((_, Given::Text(t, _))) if t == "new words"));
 
-    // protected: the link's file is sealed again under the password, and its content
-    // does not change without it
-    let (s, prot) = post_json(&d, "/api/sends", Some(&token), &body("secret words", json!({ "password": "open sesame" })));
-    assert_eq!(s, 200);
-    assert!(prot["password"].is_string());
-    let (pid, paccess) = (prot["id"].as_str().unwrap().to_string(), prot["accessId"].as_str().unwrap().to_string());
-    let pblob = d.host.links.0.lock().unwrap().get(&paccess).cloned().unwrap().0;
-    assert!(String::from_utf8_lossy(&pblob).contains("passwordProtected") && !String::from_utf8_lossy(&pblob).contains("secret words"));
-    // the dates change without the password; what it holds does not
-    let mut dates = body("secret words", json!({ "maxAccessCount": 5 }));
-    dates["name"] = k.encrypt_text("Wifi").into();
-    let (s, _) = put_json(&d, &format!("/api/sends/{pid}"), &token, &dates);
-    assert_eq!(s, 200);
-    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().2, Some(5));
-    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().0, pblob, "the sealed file is as it was");
-    let (s, e) = put_json(&d, &format!("/api/sends/{pid}"), &token, &body("changed", json!({})));
-    assert_eq!(s, 400, "{e}");
-    // removing the password publishes it in the open
-    let (s, _) = put_json(&d, &format!("/api/sends/{pid}/remove-password"), &token, &json!({}));
-    assert_eq!(s, 200);
-    assert!(!String::from_utf8_lossy(&d.host.links.0.lock().unwrap().get(&paccess).unwrap().0).contains("passwordProtected"));
+    // a password set in Commonty: the app is told there is one, an edit there leaves it, and the app can take it off
+    d.host.links.0.lock().unwrap().get_mut(&id).unwrap().2 = "open sesame".into();
+    assert!(get(&d, "/api/sync", Some(&token)).1["sends"][0]["password"].is_string());
+    assert!(put_json(&d, &format!("/api/sends/{id}"), &token, &body("newer words", json!({}))).1["password"].is_string());
+    assert_eq!(linked(&id).unwrap().2, "open sesame");
+    let (s, off) = put_json(&d, &format!("/api/sends/{id}/remove-password"), &token, &json!({}));
+    assert!(s == 200 && off["password"].is_null(), "{off}");
+    assert_eq!(linked(&id).unwrap().2, "");
+
+    // a link that cannot be made leaves the list as it was
+    d.host.links.2.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("never", json!({}))).0, 503);
+    assert_eq!(put_json(&d, &format!("/api/sends/{id}"), &token, &body("never", json!({}))).0, 503);
+    d.host.links.2.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(get(&d, "/api/sends", Some(&token)).1["data"].as_array().unwrap().len(), 1);
+    assert!(matches!(given(&id), Some((_, Given::Text(t, _))) if t == "newer words"));
+
+    // turned off in the app, it opens for nobody; turned on again, it has a link
+    assert_eq!(put_json(&d, &format!("/api/sends/{id}"), &token, &body("newer words", json!({ "disabled": true }))).0, 200);
+    assert!(linked(&id).is_none() && given(&id).is_none());
+    assert_eq!(put_json(&d, &format!("/api/sends/{id}"), &token, &body("newer words", json!({}))).0, 200);
+    assert!(linked(&id).is_some() && given(&id).is_some());
 
     // deleting takes the link down and the record and its files away
     assert_eq!(call(&d, "DELETE", &format!("/api/sends/{id}"), Some(&token), None).0, 200);
-    assert!(d.host.links.0.lock().unwrap().get(&access).is_none());
+    assert!(linked(&id).is_none() && given(&id).is_none());
     assert!(d.host.store.0.lock().unwrap().keys().all(|n| !n.contains(&id)));
     assert_eq!(get(&d, &format!("/api/sends/{id}"), Some(&token)).0, 404);
 }
@@ -1848,8 +1874,8 @@ fn file_sends() {
         "fileLength": 20, "deletionDate": "2030-01-01T00:00:00.000Z", "disabled": false });
     let (s, made) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
     assert_eq!(s, 200, "{made}");
-    let (id, fid, access) = (made["sendResponse"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["accessId"].as_str().unwrap().to_string());
-    assert!(d.host.links.0.lock().unwrap().get(&access).is_none(), "nothing is published before the file is there");
+    let (id, fid) = (made["sendResponse"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["file"]["id"].as_str().unwrap().to_string());
+    assert!(d.host.links.0.lock().unwrap().is_empty(), "there is no link before the file is there");
     let (ct, form) = multipart("blob", &k.encrypt(b"%PDF twenty bytes!!").to_buffer().unwrap());
     // not another Send's file id, once
     assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/not-the-file"), Some(&token), Some((&ct, form.clone()))).0, 404);
@@ -1862,11 +1888,17 @@ fn file_sends() {
     // the real one
     let (s, again) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
     assert_eq!(s, 200);
-    let (id3, fid3, acc3) = (again["sendResponse"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["accessId"].as_str().unwrap().to_string());
+    let (id3, fid3) = (again["sendResponse"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["file"]["id"].as_str().unwrap().to_string());
     assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form.clone()))).0, 200);
     assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form))).0, 404, "once");
-    let blob = d.host.links.0.lock().unwrap().get(&acc3).cloned().unwrap().0;
-    assert!(String::from_utf8_lossy(&blob).contains("\"data\""), "the sealed file is served with it");
+    assert!(d.host.links.0.lock().unwrap().contains_key(&id3) && *d.host.links.1.lock().unwrap() == [id3.as_str()]);
+    assert!(matches!(d.p.api().unwrap().send_given(&id3).unwrap(), Some((title, Given::File(name, b))) if title == "Map" && name == "map.pdf" && *b == b"%PDF twenty bytes!!"));
+    // one that its own key does not open is not kept
+    let (_, req4) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    let (id4, fid4) = (req4["sendResponse"]["id"].as_str().unwrap(), req4["sendResponse"]["file"]["id"].as_str().unwrap());
+    let (ct4, form4) = multipart("blob", &SymKey::new().encrypt(b"not its key").to_buffer().unwrap());
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id4}/file/{fid4}"), Some(&token), Some((&ct4, form4))).0, 400);
+    assert_eq!(d.host.links.0.lock().unwrap().len(), 1);
     // too big is refused when announced
     let mut big = req.clone();
     big["fileLength"] = (commonty_passwords::sends::MOST_FILE as u64 + 1).into();
@@ -1882,8 +1914,9 @@ fn sends_from_the_screen() {
     let id = s["id"].as_str().unwrap().to_string();
     let list = api.screen(&json!({ "do": "sends" })).unwrap();
     assert_eq!(list["available"], true);
-    let link = list["sends"][0]["link"].as_str().unwrap();
-    assert!(link.starts_with("https://commonty.example/s/") && link.contains('#'), "{link}");
+    assert_eq!(list["sends"][0]["address"], format!("https://links.example/#{id}"));
+    // no window is called for: the person is at it
+    assert!(d.host.links.1.lock().unwrap().is_empty());
     assert_eq!(list["sends"][0]["text"], "4711");
     // one to 31 days, and nothing without a name
     assert!(api.screen(&json!({ "do": "sendSave", "name": "x", "text": "y", "deleteInDays": 90 })).is_err());
@@ -1891,11 +1924,104 @@ fn sends_from_the_screen() {
     // an edit keeps the link and its key
     let e = api.screen(&json!({ "do": "sendSave", "id": id, "name": "Door code", "text": "4712", "deleteInDays": 7 })).unwrap();
     assert_eq!(e["accessId"], s["accessId"]);
-    assert_eq!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"][0]["link"], list["sends"][0]["link"]);
+    assert_eq!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"][0]["address"], list["sends"][0]["address"]);
+    // more openings than a link counts is refused; a password typed here is the link's, and an edit without one leaves it
+    assert!(api.screen(&json!({ "do": "sendSave", "id": id, "name": "Door code", "text": "4712", "deleteInDays": 7, "maxAccessCount": 11 })).is_err());
+    for (typed, had) in [("open sesame", true), ("", true)] {
+        api.screen(&json!({ "do": "sendSave", "id": id, "name": "Door code", "text": "4712", "deleteInDays": 7, "password": typed })).unwrap();
+        assert_eq!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"][0]["hasPassword"], had);
+    }
     // an app sees it too
     api.screen(&json!({ "do": "sendDelete", "id": id })).unwrap();
     assert!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"].as_array().unwrap().is_empty());
     assert!(d.host.links.0.lock().unwrap().is_empty());
+}
+
+// Past the day chosen for it a Send is gone for good, from storage too, and is shown until then; one
+// whose day was moved since it was read stays, and so does one whose link still opens
+#[test]
+fn a_send_goes_on_the_day_chosen_for_it() {
+    const DAY: i64 = 86_400_000;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let store = d.host.store.clone();
+    let now = commonty_passwords::vault::now_ms();
+    let made: Vec<String> = ["goes", "moved", "open", "later"].iter().map(|n| api.screen(&json!({ "do": "sendSave", "name": n, "text": "4711", "deleteInDays": 7 })).unwrap()["id"].as_str().unwrap().to_string()).collect();
+    let there = || store.load().unwrap().iter().filter(|s| s.name.starts_with("sends/")).count();
+    // eight days on, for all but the last; and the second got a later day on another device
+    let to = |id: &str, at: i64| {
+        let name = format!("sends/{id}.json");
+        let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+        r["deletionDate"] = commonty_passwords::vault::iso(at).into();
+        r["revisionDate"] = commonty_passwords::vault::iso(at - 7 * DAY).into();
+        store.put(&name, r.to_string().as_bytes()).unwrap();
+    };
+    for id in &made[..3] {
+        to(id, now - DAY);
+    }
+    for id in &made[..2] {
+        d.host.links.0.lock().unwrap().get_mut(id).unwrap().0 = now - DAY;
+    }
+    opened_again(&api);
+    assert!(api.has_new_sends());
+    // first seen now: nothing goes at this look
+    api.delete_past_sends(now, &[made[2].clone()].into());
+    assert_eq!(there(), 4);
+    assert!(!api.has_new_sends());
+    let now = now + 9 * DAY;
+    assert!(!api.has_past_sends(), "by this device's clock none is over");
+    // shown still, and that it opens no more
+    let list = api.screen(&json!({ "do": "sends" })).unwrap();
+    let first = list["sends"].as_array().unwrap().iter().find(|s| s["id"] == made[0].as_str()).unwrap().clone();
+    assert!(first["address"].is_null() && first["text"] == "4711", "{first}");
+    to(&made[1], now + DAY);
+    to(&made[3], now + DAY);
+    let open = [made[2].clone()].into();
+    api.delete_past_sends(now, &open);
+    assert_eq!(there(), 3);
+    assert!(store.get(&format!("sends/{}.json", made[0])).is_err());
+    api.delete_past_sends(now, &open);
+    assert_eq!(there(), 3);
+}
+
+// The day was chosen under a clock a month behind: a week chosen is a week from when
+// the Send was first seen at a confirmed time, in storage by then. So is one whose own
+// dates say nothing of the days: the most there is to choose. Another device's note counts,
+// one from later than now does not, and none stays of a Send that is gone
+#[test]
+fn a_send_made_under_a_slow_clock_has_its_days() {
+    use commonty_passwords::vault::{iso, Vault};
+    const DAY: i64 = 86_400_000;
+    let store = commonty_passwords::vault::MemoryStore::default();
+    let now = commonty_passwords::vault::now_ms();
+    let id = |n: u8| format!("0000000{n}-0000-4000-8000-000000000000");
+    let send = |n: u8, made: i64, goes: i64| {
+        let r = json!({ "id": id(n), "type": 0, "name": "x", "text": "4711", "revisionDate": iso(made), "deletionDate": iso(goes) });
+        store.put(&format!("sends/{}.json", id(n)), r.to_string().as_bytes()).unwrap();
+    };
+    send(1, now - 30 * DAY, now - 23 * DAY);
+    send(2, now + 30 * DAY, now - DAY);
+    let left = |at: i64| {
+        let mut v = Vault::load(&store).unwrap();
+        v.delete_past_sends(&store, at, &|_| false).unwrap();
+        Vault::load(&store).unwrap().sends.into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(left(now + 100 * DAY), [id(1), id(2)], "never seen at a confirmed time");
+    let later = json!({ "id": id(9), "seen": [{ "send": id(1), "revisionDate": iso(now - 30 * DAY), "at": now + 300 * DAY }] });
+    store.put(&format!("sends-seen/{}.json", id(9)), later.to_string().as_bytes()).unwrap();
+    let mut v = Vault::load(&store).unwrap();
+    assert!(v.new_sends(now));
+    v.note_sends(&store, now).unwrap();
+    assert!(!v.new_sends(now));
+    // looked at again later, here or elsewhere: the first time counts
+    Vault::load(&store).unwrap().note_sends(&store, now + 3 * DAY).unwrap();
+    assert_eq!(left(now + 6 * DAY), [id(1), id(2)]);
+    assert_eq!(left(now + 8 * DAY), [id(2)]);
+    assert_eq!(left(now + 30 * DAY), [id(2)]);
+    assert_eq!(left(now + 32 * DAY), Vec::<String>::new());
+    Vault::load(&store).unwrap().note_sends(&store, now + 32 * DAY).unwrap();
+    assert!(!store.load().unwrap().iter().any(|s| s.name.starts_with("sends-seen/")));
 }
 
 // Emergency access through the screen's API: a grant, its two shares, a refusal, an end

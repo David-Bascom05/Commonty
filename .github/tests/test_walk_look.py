@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 LOOK = pathlib.Path(__file__).resolve().parents[2] / "app/tauri/src/walk_look.js"
+LAYOUT = LOOK.with_name("walk_layout.js")
 
 # a page with time of its own: `run(ms)` lets it pass, `step(act)` is a step
 # whose act shows its result at once, and gives how long it was looked at
@@ -63,6 +64,43 @@ class Look(unittest.TestCase):
 
     def test_what_must_not_happen_has_its_whole_time(self):
         self.assertGreaterEqual(looked("clock(500); await pass(1200); return step(() => {}, true);"), 1400)
+
+    # the layout check after the window took another size, on a page whose grid
+    # draws anew once its own observer hears of it. `draws`: how long the page
+    # takes for each drawing; `more`: what the grid does then
+    def laid(self, draws, more="", resized="true"):
+        return looked("""
+          const watched = [];
+          globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe() { this.was = -1; watched.push(this); } disconnect() { watched.splice(watched.indexOf(this), 1); } };
+          document.documentElement = { clientWidth: 1440 }; document.createRange = () => ({});
+          // a drawing: the frames asked for before it, then the observers, oldest first
+          const frames = [];
+          window.__unwrapped.frame = () => new Promise((done) => frames.push(done));
+          const draw = () => { frames.splice(0).forEach((f) => f()); if (%s) for (const o of [...watched]) if (o.was !== document.documentElement.clientWidth) { o.was = document.documentElement.clientWidth; o.f(); } later(draw, %d); };
+          const page = { grid: 0 };
+          new ResizeObserver(() => { page.grid = document.documentElement.clientWidth; %s }).observe();
+          draw(); await pass(1000); watched[0].was = 1440;
+          (0, eval)(%s);
+          document.documentElement.clientWidth = 1024; const from = now; let said = null;
+          window.__laidOut(%s).then((drawn) => { said = { drawn, ms: now - from, grid: page.grid, more: page.more }; });
+          await run(() => said); return said;
+        """ % ("true" if draws else "now < 1000", draws or 16, more, json.dumps(LAYOUT.read_text()), resized))
+
+    def test_a_new_size_is_looked_at_once_the_page_has_drawn_it(self):
+        quick, slow = self.laid(16), self.laid(400)
+        self.assertEqual((quick["grid"], slow["grid"]), (1024, 1024), "a slow machine's too")
+        self.assertTrue(quick["drawn"] and slow["drawn"])
+        self.assertLess(quick["ms"], 100)
+
+    def test_what_a_new_size_began_is_waited_for_and_a_clock_is_not(self):
+        self.assertTrue(self.laid(16, "setTimeout(() => { page.more = true; }, 100);")["more"])
+        self.assertLess(self.laid(16, "(function tick() { setTimeout(tick, 50); })();")["ms"], 300)
+
+    def test_a_page_that_draws_no_more_is_said(self):
+        self.assertFalse(self.laid(0)["drawn"])
+
+    def test_without_a_new_size_it_has_its_whole_time(self):
+        self.assertGreaterEqual(self.laid(16, resized="false")["ms"], 150)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
 //! written to the person's own file, never to a team's records (P12)
 use crate::links::{self, From, Link, To};
 use crate::model::*;
-use crate::notify::{NoteKind, Reach, Say, Scope, KINDS};
+use crate::notify::{Note, NoteKind, NoteState, Reach, Say, Scope, KINDS};
 use crate::store::{Entity, Key, NOW};
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
@@ -33,6 +33,9 @@ fn say_of(n: &Value) -> Option<Say> {
         "status" if !detail.is_empty() => (format!("{by} set {key} to {detail}"), title),
         "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
         "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
+        "reminder" => (format!("Reminder: {key}"), title),
+        "passed" if detail.is_empty() => (format!("{by} handed {key} back"), title),
+        "passed" => (format!("{by} passed {key} on to {detail}"), title),
         "triage" => (format!("{by} filed {key} for triage"), title),
         "update" => (format!("{by} posted an update on {project}"), detail),
         "answered" => (format!("{by} answered an update on {project}"), detail),
@@ -54,6 +57,9 @@ impl Workspace {
         match what {
             "inbox" => {
                 self.tick(now);
+                if self.said.is_some() {
+                    self.remind(now);
+                }
                 Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
             }
             "note" => self.note(a, now),
@@ -102,6 +108,27 @@ impl Workspace {
                 }).collect();
                 shape.more.insert(crate::notify::FOLDED.into(), folded.into());
                 let at = self.personal.set_shape(&place, shape, now);
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
+            // words begun and not sent, kept until they are
+            "draft" => {
+                let (of, words) = (s(a, "of"), a.get("words").cloned().unwrap_or(Value::Null));
+                if of.is_empty() || of.len() > 200 || !(words.is_null() || words.is_string() || words.is_object()) {
+                    return Err("not a draft".into());
+                }
+                let at = self.personal.set_draft(&of, words, now)?;
+                self.save_personal()?;
+                Ok(json!({ "at": at }))
+            }
+            // told of an issue again at a time, or not any more
+            "remind" => {
+                let (id, at) = (s(a, "id"), a.get("at").and_then(|t| t.as_i64()));
+                self.find(&id)?;
+                if at.is_some_and(|t| t <= now || t > now + 5 * 366 * 86_400) {
+                    return Err("Choose a time that is still to come".into());
+                }
+                self.personal.set_reminder(&id, at, now);
                 self.save_personal()?;
                 Ok(json!({ "at": at }))
             }
@@ -240,8 +267,10 @@ impl Workspace {
     /// What every team's merged changes tell the person since last looked
     pub fn notice(&mut self) {
         let mut changed = false;
-        for e in &self.teams {
+        let mut away: Vec<HashSet<String>> = self.teams.iter().map(|e| e.team.moved().filter(|i| self.leads(i) != **i).map(String::from).collect()).collect();
+        for (t, e) in self.teams.iter().enumerate() {
             let seen = self.seen.entry(e.team.id.clone()).or_default();
+            seen.away = std::mem::take(&mut away[t]);
             let before = self.personal.inbox.len();
             let subs = self.personal.subs.len();
             crate::notify::scan(&e.team, &e.me, seen, &mut self.personal);
@@ -261,6 +290,7 @@ impl Workspace {
             self.said = Some(ids(self));
         }
         self.notice();
+        self.remind(now);
         let held = ids(self);
         let before = self.said.replace(held).unwrap_or_default();
         if self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
@@ -270,6 +300,29 @@ impl Workspace {
         let new = |n: &&Value| n["popup"] == true && n["read"] == false && !before.contains(&s(n, "id"));
         // the oldest first: of one issue's the last said stands
         inbox["notes"].as_array().into_iter().flatten().rev().filter(new).filter_map(say_of).collect()
+    }
+
+    // a reminder whose time has come goes into the inbox, on each device as the
+    // same note. Not before the first look for what is to be told: it is new
+    fn remind(&mut self, now: i64) {
+        let me = self.me.clone();
+        let mut some = false;
+        for (id, at) in self.personal.due_reminders(now) {
+            let Some((t, i)) = self.issue_ref(&id).filter(|(_, i)| !i.deleted) else { continue };
+            self.personal.add(Note {
+                id: crate::notify::reminder_id(&id, at), kind: NoteKind::Due, what: "reminder".into(), team: self.teams[t].team.id.clone(), project: i.project,
+                issue: Some(id), by: me.clone(), at, detail: String::new(), popup: true, more: Default::default(),
+            });
+            some = true;
+        }
+        if some {
+            let _ = self.save_personal();
+        }
+    }
+
+    /// The next time a reminder is to be told
+    pub fn next_reminder(&self, now: i64) -> Option<i64> {
+        self.personal.reminders().map(|r| r.1).filter(|t| *t > now).min()
     }
 
     /// The person's open issues due on `day`, to be told that day
@@ -313,29 +366,36 @@ impl Workspace {
         Some((t, self.teams[t].team.issue(issue)?))
     }
 
+    // an issue's status as its list shows it: `later` for a started one past
+    // the first of them
+    fn standing(&self, t: usize, i: &Issue) -> Value {
+        let all = self.teams[t].team.statuses();
+        let first = all.iter().find(|x| x.kind == StatusKind::Started).map(|x| &x.id);
+        all.iter().find(|x| x.id == i.status).map_or(Value::Null, |x| json!({ "name": x.name, "kind": x.kind, "later": x.kind == StatusKind::Started && first != Some(&x.id) }))
+    }
+
     fn inbox(&self, now: i64, archived: bool) -> Value {
-        let notes: Vec<Value> = self
-            .personal
-            .shown(now, archived)
-            .into_iter()
-            .map(|(n, st)| {
-                let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
-                let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
-                let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
-                let detail = match n.what.as_str() {
-                    "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
-                    "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
-                    _ => n.detail.clone(),
-                };
-                json!({
-                    "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
-                    "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
-                    "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
-                    "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
-                })
+        let told = |(n, st): (&Note, NoteState)| {
+            let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
+            let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
+            let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
+            let detail = match n.what.as_str() {
+                "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
+                "passed" if !n.detail.is_empty() => self.name_of(&n.detail),
+                "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
+                _ => n.detail.clone(),
+            };
+            json!({
+                "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
+                "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
+                "status": issue.as_ref().map(|(t, i)| self.standing(*t, i)),
+                "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
+                "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
             })
-            .collect();
-        json!({ "notes": notes, "unread": self.personal.unread(now) })
+        };
+        let notes: Vec<Value> = self.personal.shown(now, archived).into_iter().map(told).collect();
+        let later: Vec<Value> = if archived { vec![] } else { self.personal.snoozed(now).into_iter().map(told).collect() };
+        json!({ "notes": notes, "later": later, "unread": self.personal.unread(now) })
     }
 
     fn note(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -437,7 +497,8 @@ impl Workspace {
                 if self.personal.settings.decide(NoteKind::Due, &e.team.id, i.project.as_deref(), Some(&i.id)) == Reach::Off {
                     continue;
                 }
-                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today,
+                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today, "status": self.standing(t, &i), "teamName": e.team.settings().name,
+                                       "projectName": i.project.as_ref().and_then(|p| e.team.projects().into_iter().find(|x| &x.id == p)).map(|p| p.name),
                                        "popup": self.personal.settings.reach_of(NoteKind::Due) == Reach::Popup })));
             }
         }

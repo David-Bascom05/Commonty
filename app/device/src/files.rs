@@ -104,10 +104,48 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// how cells look
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    /// rows, or columns, put in before `at` or taken out from it on
+    Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
+    /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
+    Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 },
+    /// what would be filtered from the cells chosen: its area, with its headings
+    Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 },
+    /// one column, or all; `keep`: what is wanted of it, or all; `hidden`: the rows then hidden, from and to
+    Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
+    /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
+    Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
     Close { session: u64 },
+}
+
+/// The cells wanted of a column filtered: those that read so, those with
+/// nothing in them, and days: year, month, day
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keep {
+    pub texts: Vec<String>,
+    pub blank: bool,
+    pub days: Vec<(u32, u32, u32)>,
+}
+
+/// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
+/// or "right", and "" takes either off
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dress {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub under: Option<bool>,
+    pub colour: Option<String>,
+    pub ground: Option<String>,
+    pub across: Option<String>,
+    /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
+    /// "time", "text", or a digit "more" or "fewer" after the point
+    pub numbers: Option<String>,
 }
 
 impl Action {
@@ -125,7 +163,7 @@ pub struct Gone {
     pub version: String,
 }
 
-fn version_said(v: VersionId) -> String {
+pub(crate) fn version_said(v: VersionId) -> String {
     format!("{:x}.{:x}", v.device, v.seq)
 }
 
@@ -250,6 +288,38 @@ pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
     let all = entries(&*d.read_copy()?);
     let mut found = of(&all, name).peekable();
     Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
+}
+
+/// The person's files as links to them are made (links.rs), listed once.
+pub(crate) struct Linkable(Vec<(Entry, Option<VersionId>)>);
+
+impl Linkable {
+    pub(crate) fn new(c: &Client) -> Linkable {
+        let version = |e: &Entry| if is_folder(&e.shown) { None } else { c.resolve(&e.stored).ok().map(|v| v.id) };
+        Linkable(entries(c).into_iter().map(|e| (version(&e), e)).map(|(v, e)| (e, v)).collect())
+    }
+
+    /// What a link to `from` shows: a file by its own name, and what is in a
+    /// folder by its name in there. It is headed with the one thing's name
+    pub(crate) fn linked(&self, from: &[String]) -> (String, Vec<crate::links::Want>) {
+        let mut out = Vec::new();
+        for name in from {
+            let begins = self.0.partition_point(|(e, _)| e.shown.as_str() < name.as_str());
+            let is = |e: &Entry| if is_folder(name) { e.shown.starts_with(name.as_str()) } else { e.shown == *name };
+            // one folder's things are at the top, several are folders there
+            let cut = if from.len() == 1 && is_folder(name) { name.len() } else { parent(name).len() };
+            for (e, version) in self.0[begins..].iter().take_while(|(e, _)| is(e)) {
+                if let Some(v) = version {
+                    out.push(crate::links::Want { name: e.shown[cut..].to_string(), version: version_said(*v), thing: None, size: e.size, about: Value::Null, from: crate::links::From::Stored(e.stored.clone()) });
+                }
+            }
+        }
+        let title = match from {
+            [one] => last(one).trim_end_matches('/').to_string(),
+            _ => format!("{} things", from.len()),
+        };
+        (title, out)
+    }
 }
 
 fn none(name: &str) -> String {
