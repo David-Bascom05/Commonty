@@ -47,7 +47,7 @@ fn memory() -> Option<u64> {
 
 fn with(manifest: Manifest) -> Option<Load> {
     #[cfg(target_os = "android")]
-    return Some(Box::new(|dir| commonty_translate::Engine::load_text(dir).map(Into::into))).filter(|_| manifest.published());
+    return manifest.published().then(|| Box::new(|dir: &std::path::Path| commonty_translate::Engine::load_text(dir).map(Into::into)) as Load);
     #[cfg(target_os = "linux")]
     return manifest.files.first().cloned().map(|file| Box::new(move |dir: &std::path::Path| crate::computer::open(dir, &file)) as Load);
     // the engine is not built there yet (docs/design/ai.md)
