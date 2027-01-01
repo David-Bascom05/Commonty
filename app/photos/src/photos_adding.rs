@@ -41,6 +41,11 @@ impl Drop for Adding {
     }
 }
 
+/// What became of files that went in by themselves, for the page to say once
+pub(crate) fn say_later(d: &Device, became: Vec<Value>) {
+    if let Some(s) = d.this_sitting() { s.memory(|h: &mut Here| h.later.extend(became)); }
+}
+
 /// What photos_adding.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosAddingExt {
     fn photos_add_paths(&self, paths: Vec<PathBuf>) -> Result<Value, String>;
@@ -49,7 +54,7 @@ pub trait PhotosAddingExt {
 }
 
 // the list as it is kept, changed and kept again, with no other change between
-pub(crate) fn left(p: &commonty_photos_store::Shared, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<(), String> {
+fn left(p: &commonty_photos_store::Shared, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<(), String> {
     let lib = p.read();
     let _turn = lib.local_turn();
     let mut list = match lib.local(LEFT)? {

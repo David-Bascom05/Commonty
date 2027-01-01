@@ -12,7 +12,8 @@
 //!   nothing for it (`Phone::keys` is none).
 //! - A file is read from a copy in the app's temporary folder, one at a time,
 //!   which is gone when the next is read or the pass ends.
-use crate::photos_adding::{left, PhotosAddingExt};
+use crate::photos_adding::{say_later, PhotosAddingExt};
+use crate::photos_import::Pending;
 #[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(any(target_os = "ios", test))]
@@ -132,22 +133,30 @@ fn gone(dir: &Path) -> std::io::Result<()> {
 
 /// Photos and videos another app's share sheet gave Commonty: iOS puts a copy
 /// of each in `inbox`, locked or not. They go into the library once Photos is
-/// open to it, and each copy is gone once it is in, or is said not to be one
+/// open to it. A copy is gone once the library holds its photo; one that did
+/// not go in stays, is said, and is tried again after the next unlock
 pub fn shared_in(device: &Device, inbox: &Path) {
     if device.photos_unlocked().is_err() || !crate::photos::used_here(device) { return; }
-    let Ok(dir) = std::fs::read_dir(inbox) else { return };
-    let files: Vec<PathBuf> = dir.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).collect();
-    if files.is_empty() { return; }
-    let Ok(p) = crate::photos::library_of(device) else { return };
-    // through the list of what is still to add (photos_adding.rs): a lock in
-    // the middle leaves the rest on it, and here
-    let listed = left(&p, |l| l.extend(files.iter().filter(|f| !l.contains(f)).cloned().collect::<Vec<_>>()));
-    if let Err(e) = listed { return eprintln!("photos: {e}"); }
-    device.photos_add_resume();
-    let mut still = Vec::new();
-    if left(&p, |l| still = l.clone()).is_err() { return; }
-    for f in files.iter().filter(|f| !still.contains(f)) {
-        if let Err(e) = std::fs::remove_file(f) { eprintln!("photos: a shared photo's copy is not gone yet: {e}"); }
+    let files: Vec<PathBuf> = match std::fs::read_dir(inbox) {
+        Ok(dir) => dir.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).collect(),
+        // nothing was ever shared
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => return eprintln!("photos: what was shared with Commonty does not read: {e}"),
+    };
+    for f in files {
+        // in already, and stopped before its copy was gone
+        let there = Pending::added(&f).and_then(|p| device.already_in(&p)).is_some();
+        if !there {
+            let became = match device.photos_add_paths(vec![f.clone()]) {
+                Ok(v) => v.as_array().cloned().unwrap_or_default(),
+                // locked meanwhile
+                Err(_) => return,
+            };
+            let went = !became.is_empty() && became.iter().all(|r| r["id"].is_string());
+            say_later(device, became);
+            if !went { continue; }
+        }
+        if let Err(e) = std::fs::remove_file(&f) { eprintln!("photos: a shared photo's copy is not gone yet: {e}"); }
     }
 }
 
@@ -257,6 +266,16 @@ mod tests {
         let said = d.photos_added_later();
         assert_eq!(said.as_array().unwrap().len(), 1, "{said}");
         assert!(said[0]["id"].is_string(), "{said}");
+        // stopped after it went in and before its copy was gone: no second one
+        std::fs::write(inbox.join("shared.jpg"), photo()).unwrap();
+        shared_in(&d, &inbox);
+        let many = crate::photos::library_of(&d).unwrap().read().library().items.len();
+        assert_eq!((many, std::fs::read_dir(&inbox).unwrap().count()), (1, 0));
+        // one that does not go in is said, and its copy stays
+        std::fs::write(inbox.join("odd.jpg"), b"no picture").unwrap();
+        shared_in(&d, &inbox);
+        assert!(inbox.join("odd.jpg").exists());
+        assert!(d.photos_added_later()[0]["id"].is_null());
     }
 
     #[test]
