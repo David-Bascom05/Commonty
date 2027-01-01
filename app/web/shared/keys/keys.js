@@ -18,7 +18,7 @@ import "../../kit/toggle.js";
 
 adopt("keys", `
 .key-list { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.key-list > .card, .key-list > c-empty { width: 100%; }
+.key-list > :is(.card, .sect-head, c-empty) { width: 100%; }
 .key-list c-row .meta { overflow-wrap: anywhere; white-space: pre-line; }
 .key-form { display: flex; flex-direction: column; gap: 22px; }
 .key-form fieldset { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -115,19 +115,26 @@ export const reachesIt = (k, { bucket, repo }) => (bucket ? k.buckets?.names.inc
 /** The keys that reach `only`, or all of them, with New key; drawn again at every change */
 export function keyList(only = {}) {
   const box = el("div", { className: "key-list" });
-  const add = (size) => el("c-button", { label: "New key", icon: "plus", variant: "secondary", size, onclick: () => newKey(only) });
+  const all = !only.bucket && !only.repo;
+  const add = (icon) => el("c-button", { label: "New key", icon, variant: "secondary", size: "small", onclick: () => newKey(only) });
   const draw = (view) => {
     const keys = view.keys.filter((k) => reachesIt(k, only));
-    const all = !only.bucket && !only.repo;
     if (!keys.length && all) {
       box.replaceChildren(el("c-empty", { icon: "key", title: "No keys", action: el("c-button", { label: "New key", onclick: () => newKey(only) }) }));
       return;
     }
-    box.replaceChildren(...[keys.length ? el("div", { className: "card rows" }, ...keys.map(row)) : null, add("small")].filter(Boolean));
+    const card = keys.length ? el("div", { className: "card rows" }, ...keys.map(row)) : null;
+    // on their own page as every section there: what adds one stands beside its name
+    const head = all ? el("div", { className: "sect-head" }, el("h2", { text: "Your keys" }), el("div", { className: "buttons" }, add())) : null;
+    box.replaceChildren(...[head, card, all ? null : add("plus")].filter(Boolean));
   };
   const again = (e) => (box.isConnected ? draw(e.detail) : window.removeEventListener(EVENT, again));
   window.addEventListener(EVENT, again);
-  keysNow().then(draw).catch((e) => { box.replaceChildren(el("c-empty", { failure: e })); });
+  const read = () => {
+    box.replaceChildren(el("c-empty", { quiet: true, title: "Loading…" }));
+    keysNow().then(draw).catch((e) => { box.replaceChildren(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })); });
+  };
+  read();
   return box;
 }
 

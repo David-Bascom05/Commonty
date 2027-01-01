@@ -16,6 +16,8 @@ import { picker } from "../../shared/people/picker.js";
 let list = null;
 const views = new Map();
 let listing = null;
+// why it could not be read, while there is none
+let unread = null;
 // places on the page drawn from the list, drawn again when it changes
 const watchers = new Set();
 
@@ -37,8 +39,9 @@ function watch(node, draw) {
 export function loadOrgs() {
   if (!status?.account) return Promise.resolve([]);
   listing ??= invoke("org", { action: { do: "list" } })
-    .then((l) => { const changed = !same(l, list); list = l; if (changed) listChanged(); return l; })
-    .catch(() => list ?? [])
+    .then((l) => { const changed = !same(l, list); list = l; if (changed || unread) { unread = null; listChanged(); } return l; })
+    // said on the page while nothing was read yet
+    .catch((e) => { if (!list) { unread = e; listChanged(); } return list ?? []; })
     .finally(() => { listing = null; });
   return listing;
 }
@@ -75,7 +78,7 @@ const ROLES = [
   { value: "guest", label: "Guest", line: "See it", tag: "Read" },
   { value: "member", label: "Member", line: "Change content", tag: "Write" },
   { value: "admin", label: "Admin", line: "Settings and sharing", tag: "Manage", tone: "blue" },
-  { value: "owner", label: "Owner", line: "Delete and hand over", tag: "Owner", tone: "green" },
+  { value: "owner", label: "Owner", line: "Delete and hand over", tone: "green" },
 ];
 // a role and the rung it gives, either way, as How much changes with What
 const alike = { guest: "read", member: "write", admin: "manage", owner: "manage", read: "guest", comment: "guest", write: "member", manage: "admin" };
@@ -293,7 +296,7 @@ function personPage(v, key) {
         go("settings", tab);
       } catch (e) { fail(e); }
     };
-    out = section("Leave", rows(row));
+    out = section("Remove", rows(row));
   }
   return [
     section("Role", el("div", { className: "org-role" }, role, asking)),
@@ -362,7 +365,10 @@ export function orgsTab(p) {
     return row;
   })), button(kind === "family" ? "New family" : "New organisation", () => go("orgFound", { kind })));
   watch(box, () => {
-    if (!list) { box.replaceChildren(rows(empty("Loading…"))); return; }
+    if (!list) {
+      box.replaceChildren(unread ? el("c-empty", { failure: unread, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => loadOrgs() }) }) : rows(empty("Loading…")));
+      return;
+    }
     const asked = list.filter((o) => o.asked);
     const families = list.filter((o) => o.kind === "family");
     const work = list.filter((o) => o.kind !== "family");

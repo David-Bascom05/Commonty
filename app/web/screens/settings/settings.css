@@ -31,6 +31,8 @@
 
 @media (max-width: 720px) {
   .flow { padding: 20px 16px; }
+  /* the header has the arrow there */
+  .flow > div:has(> .back-link) { display: none; }
   .flow .card-in { padding: 24px 20px; }
 }
 /* Test my recovery: what the last one found */
@@ -41,7 +43,7 @@
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
 .developer c-row.program .meta { overflow-wrap: anywhere; }
-.developer .levels { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0 16px 12px 52px; }
+.developer .levels { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0 20px 14px 58px; }
 .developer .levels:empty { display: none; }
 @media (max-width: 720px) {
   /* a level's words whole, one under the other */
@@ -59,6 +61,9 @@
 .monty-note::after { content: attr(data-words) " "; visibility: hidden; }
 .monty-note > textarea, .monty-note::after { grid-area: 1 / 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: var(--t)/1.45 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 .monty-note > textarea { width: 100%; height: 100%; margin: 0; resize: none; overflow: hidden; background: var(--paper); color: var(--ink); outline-color: var(--amber); }
+
+/* API keys: what a key reaches is read whole where the page has the room */
+@media (min-width: 1500px) { .key-list:is(c-settings .roomy *) c-row:not(:has(.rename)) > .body { flex-basis: 640px; } }
 
 /* Apps: a switch a row; turning one off asks under it */
 .app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }

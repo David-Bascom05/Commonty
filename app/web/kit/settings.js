@@ -47,6 +47,8 @@ c-settings .found { animation: c-found 2s ease-out; }
   c-settings > .side > div { position: static; }
   c-settings > .page { padding: 20px 16px; gap: 20px; }
   c-settings .page-title { font-size: 22px; }
+  /* a short name and its choice share a line */
+  c-settings c-row:has(c-select.bare) > .body { flex-basis: 110px; }
   /* the header has the arrow there */
   c-settings c-button.to.to { display: none; }
   c-settings.listed.open > .side, c-settings.listed:not(.open) > .page { display: none; }

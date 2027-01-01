@@ -28,7 +28,7 @@ export function montyTab() {
     switchRow.replaceChildren(el("c-row", { icon: "comment", title: "Remember things between conversations", meta: state && !state.on ? "Your notes are kept, unused" : undefined, end: on }));
     const title = el("h2", { text: "What Monty remembers" });
     notes.replaceChildren(state?.notes.length ? el("div", { className: "sect-head" }, title, el("div", { className: "buttons" },
-      el("c-button", { label: "Delete all", variant: "danger", size: "small", onclick: clear }))) : title, list);
+      el("c-button", { label: "Delete all", variant: "secondary", size: "small", onclick: clear }))) : title, list);
     if (!state) { list.replaceChildren(el("c-empty", { quiet: true, title: "Loading…" })); return; }
     list.replaceChildren(...(state.notes.length ? state.notes.map(noteRow) : [el("c-empty", { quiet: true, title: "Nothing yet", line: "Say “remember that…” and it shows up here." })]));
   }
@@ -42,7 +42,7 @@ export function montyTab() {
     text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); text.blur(); } });
     text.addEventListener("change", () => call({ do: "memory_edit", id: n.id, text: text.value }));
     words();
-    const del = el("c-button", { label: "Delete", variant: "quiet", size: "tiny" });
+    const del = el("c-button", { label: "Delete", variant: "secondary", size: "small" });
     del.addEventListener("click", () => call({ do: "memory_delete", id: n.id }));
     return el("div", { className: "monty-note-row" }, under, el("span", { className: "end" }, n.new ? el("c-badge", { text: "New", tone: "green" }) : null, del));
   }

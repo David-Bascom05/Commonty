@@ -88,7 +88,7 @@ function closeRow() {
   return row;
 }
 
-const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const askerText = (r) => ({ me: "this device", root: "your recovery key", unapproved: "a way your devices never approved" })[r.asker] ?? `“${r.by}”`;
 
 // a removal asked of one of the account's ways: shown on every device
@@ -455,7 +455,7 @@ function storageTab() {
     meter.ariaValueMax = String(u.limit);
     meter.ariaValueNow = String(u.used);
     usage.hidden = false;
-  }, () => {});
+  }, (e) => { meter.replaceWith(says(el("div", { className: "empty" }), e)); usage.hidden = false; });
   // what is kept of recently viewed things held on the boxes (photos,
   // films' pictures, the map), least recently used going first; none at 0
   const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
