@@ -1661,6 +1661,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-pdf",
+ "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",

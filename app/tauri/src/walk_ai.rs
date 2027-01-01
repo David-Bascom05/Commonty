@@ -406,7 +406,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let chat = action["chat"].as_str().map(String::from).unwrap_or_else(next);
             let q = if action["regenerate"] == true { action["parent"].as_str().unwrap_or("").to_string() } else { next() };
             if action["regenerate"] != true {
-                w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": [{ "type": "text", "text": action["text"] }], "files": action.get("files").cloned().unwrap_or(json!([])), "at": 1_797_300_000 })));
+                let mut parts = vec![json!({ "type": "text", "text": action["text"] })];
+                parts.extend(action["images"].as_array().into_iter().flatten().map(|i| json!({ "type": "image", "mime": i["mime"], "data": i["data"] })));
+                w.records.push((chat.clone(), json!({ "id": q, "parent": action["parent"], "role": "user", "parts": parts, "files": action.get("files").cloned().unwrap_or(json!([])), "at": 1_797_300_000 })));
             }
             let pin = action.get("pin").filter(|p| !p.is_null()).cloned().unwrap_or(json!({}));
             let mut meta = match w.chats.iter().find(|c| c["id"] == chat.as_str()) {

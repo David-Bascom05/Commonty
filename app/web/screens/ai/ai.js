@@ -10,7 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { pickSpace } from "../../space.js";
 import { go, fail, toast, status } from "../../app.js";
-import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, loadProject, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
+import { APPS, CHATGPT, MOST_FILE, mayGo, ai, answerers, asked, ask, canAnswer, dataOf, draft, dropDraft, fileChip, loadChats, looks, pictureOf, loadProject, loadState, modelName, newTo, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { talkButton } from "../dictation/talk.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 import { openBeside, titled, worth, worthCode } from "./beside.js";
@@ -151,6 +151,8 @@ function picker(meta, changed) {
 
 // how much of files a model on the person's own hardware reads whole, in characters
 const HERE_READS = 16_000;
+// (as app/ai/src/lib.rs has it)
+const MOST_PICTURES = 20;
 
 // The composer, made once for a page: an answer that comes meanwhile never
 // takes what is being typed. `project`: the one a new chat is begun in
@@ -164,41 +166,54 @@ function composer(chatId, meta, project = null) {
   kept.read().then((text) => { if (!box.value && text) { box.value = text; grow(); canSend(); ahead(); } kept.said(); }).catch(fail);
   const attached = el("div", { className: "ai-attached" });
   const fileIn = el("input", { type: "file", multiple: true, hidden: true }); // the system's file chooser, never shown
-  const PICTURES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-  // its words are read on this device; the file itself goes nowhere
-  const wait = new Set();
-  const readFile = async (f) => {
+  // a PDF, a text or a table is read on this device and only its words go; a picture goes itself, and so do the
+  // pages of a PDF that has no words
+  const wait = new Set(), order = []; // in the order they were given, whichever was read first
+  const add = async (f) => {
+    const picture = f.type.startsWith("image/") && f.type !== "image/svg+xml", can = looks(where.pin());
+    if (picture && !can) { fail(where.pin().provider === CHATGPT ? "ChatGPT takes no pictures from apps" : "This model reads text only"); return; }
     if (f.size > MOST_FILE) { fail(`${f.name} is larger than 32 MB`); return; }
     const mine = { name: f.name };
-    const chip = fileChip(mine, () => { wait.delete(mine); files = files.filter((x) => x !== mine); chip.remove(); canSend(); ahead(); });
-    chip.classList.add("busy");
-    attached.append(chip);
+    const off = () => { wait.delete(mine); files = files.filter((x) => x !== mine); images = images.filter((x) => x.of !== mine); node.remove(); changed(); };
+    const changed = () => { canSend(); goes(); ahead(); };
+    let node = fileChip(mine, off);
+    node.classList.add("busy");
+    attached.append(node);
     wait.add(mine);
+    order.push(mine);
     canSend();
     try {
-      Object.assign(mine, await ask({ do: "readFile", name: f.name, data: await dataOf(f) }));
+      const got = picture ? await pictureOf(f) : await ask({ do: "readFile", name: f.name, data: await dataOf(f), pictures: can });
       if (!wait.has(mine)) return;
-      files = [...files, mine];
-      read.refused = null;
-      if (mine.cut) chip.append(el("span", { className: "ai-cut", text: "only its start" }));
-    } catch (e) { chip.remove(); fail(e); } finally { wait.delete(mine); chip.classList.remove("busy"); canSend(); ahead(); }
+      const pages = picture ? [got] : got.pages?.map((data) => ({ mime: "image/jpeg", data }));
+      if (images.length + (pages?.length ?? 0) > MOST_PICTURES) throw new Error(`At most ${MOST_PICTURES} pictures in a message`);
+      if (pages) images = [...images, ...pages.map((p) => ({ ...p, of: mine }))].sort((a, b) => order.indexOf(a.of) - order.indexOf(b.of));
+      else { files = [...files, Object.assign(mine, got)]; read.refused = null; }
+      if (picture) {
+        const thumb = el("span", { className: "ai-thumb" }, el("img", { alt: f.name, src: `data:${got.mime};base64,${got.data}` }), el("c-iconbutton", { icon: "x", label: `Remove ${f.name}`, size: "small", onclick: off }));
+        node.replaceWith(thumb);
+        node = thumb;
+      } else if (pages || got.cut) node.append(el("span", { className: "ai-cut", text: !pages ? "only its start" : got.of > pages.length ? `its first ${pages.length} pages, as pictures` : "as pictures" }));
+    } catch (e) { node.remove(); fail(e); } finally { wait.delete(mine); node.classList.remove("busy"); changed(); }
   };
-  fileIn.onchange = () => {
-    for (const f of fileIn.files) {
-      if (!PICTURES.includes(f.type)) { readFile(f); continue; }
-      const { provider } = where.pin();
-      if (!provider || provider === CHATGPT) { fail(provider ? "ChatGPT takes no pictures from apps" : "This model reads text only"); continue; }
-      if (f.size > 8 * 1024 * 1024) { fail(`${f.name} is larger than 8 MB`); continue; }
-      const rd = new FileReader();
-      rd.onload = () => {
-        const [head, data] = String(rd.result).split(",");
-        images.push({ mime: head.slice(5, head.indexOf(";")), data });
-        canSend();
-        attached.append(el("img", { className: "ai-thumb", alt: f.name, src: rd.result }));
-      };
-      rd.readAsDataURL(f);
-    }
-    fileIn.value = "";
+  fileIn.onchange = () => { [...fileIn.files].forEach(add); fileIn.value = ""; };
+  // a picture copied elsewhere, a screenshot say
+  box.addEventListener("paste", (e) => { const all = [...(e.clipboardData?.files ?? [])]; if (all.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); all.forEach(add); } });
+  // said before anything is sent: what of this goes to whom
+  const to = el("div", { className: "ai-none ai-goes", role: "status", hidden: true });
+  const goes = () => {
+    const pin = where.pin(), name = whom(pin), c = ai.opened.get(chatId), before = c ? path(c) : [];
+    const some = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`, both = (all) => all.filter(Boolean).join(" and ");
+    const pictures = (all) => all.reduce((n, r) => n + (r.parts ?? []).filter((p) => p.type === "image").length, 0), had = pictures(before);
+    // who answered since has what was given before, and so has who answers now. (All servers of the person's own are named alike there)
+    const fresh = providerOf(pin.provider)?.custom ? before : writing(chatId)?.whom === name ? [] : newTo(name, before);
+    const seen = pictures(fresh), told = fresh.reduce((n, r) => n + (r.files ?? []).length, 0);
+    const now = name ? both([images.length && some(images.length, "picture"), files.length && `the words of ${some(files.length, "file")}`]) : "";
+    const then = name ? both([looks(pin) && seen && some(seen, "earlier picture"), told && `the words of ${some(told, "earlier file")}`]) : "";
+    const text = both([now, then]) ? `Goes to ${name}, now and with later questions: ${both([now, then])}` : "";
+    const blind = (images.length || had) && !looks(pin) ? images.length ? "This model takes no pictures. Pick another, or remove them" : "This model can't see the pictures in this chat" : "";
+    to.textContent = [text, blind].filter(Boolean).join(". ");
+    to.hidden = !to.textContent;
   };
   const attach = el("c-iconbutton", { icon: "plus", label: "Attach a file", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
@@ -217,7 +232,7 @@ function composer(chatId, meta, project = null) {
     const may = asked(Boolean(pin.provider));
     things.hidden = !may.length;
     things.label = `Look in your own things: ${may.map((a) => APPS[a].name).join(", ")}`;
-    bar.classList.toggle("seeks", !seek.hidden || !things.hidden); ahead(); });
+    bar.classList.toggle("seeks", !seek.hidden || !things.hidden); goes(); ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
   const read = { text: "", files: [], parent: null, refused: null, done: false, timer: 0 };
@@ -273,7 +288,7 @@ function composer(chatId, meta, project = null) {
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, memory: sentLines, parent, text, images: sent, files: given, regenerate: Boolean(again), pin });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", search: Boolean(seek.pressed && !seek.hidden), things: Boolean(things.pressed && !things.hidden), chat: chatId ?? kept.chat, project, memory: sentLines, parent, text, images: sent.map(({ mime, data }) => ({ mime, data })), files: given, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -282,6 +297,7 @@ function composer(chatId, meta, project = null) {
         images = [];
         files = [];
         attached.replaceChildren();
+        goes();
         grow();
       } else if (box.value) {
         // the app lets a chat's draft go with any message: what is still typed here is kept again
@@ -293,7 +309,7 @@ function composer(chatId, meta, project = null) {
       oc.meta = r.meta;
       // seen now
       for (const l of ai.state.memory ?? []) if (sentLines?.some((s) => s.id === l.id && s.text === l.text)) l.shown = true;
-      if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], files: given, at: Date.now() / 1000 });
+      if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map(({ mime, data }) => ({ type: "image", mime, data }))], files: given, at: Date.now() / 1000 });
       // a quick answer may be whole already
       if (!oc.records.has(r.answer)) {
         oc.leaf = r.question;
@@ -313,6 +329,7 @@ function composer(chatId, meta, project = null) {
   const button = () => {
     where.refresh();
     memory.draw();
+    goes();
     ahead();
     const w = writing(chatId);
     // made again only when it changes: it keeps its focus
@@ -323,7 +340,7 @@ function composer(chatId, meta, project = null) {
   };
   button();
   return {
-    el: el("div", { className: "ai-foot-bar" }, refused, plan, memory.el, wrap),
+    el: el("div", { className: "ai-foot-bar" }, refused, plan, memory.el, to, wrap),
     button, send,
     far(of) {
       if (of.chat !== (chatId ?? kept.chat) || !read.text) return;
@@ -340,7 +357,7 @@ function editor(r, comp, close) {
   const box = el("textarea", { ariaLabel: "Edit message", rows: 1, value: words(r) }); // grows with its words, in the message's own frame
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 400)}px`; };
   const images = (r.parts ?? []).filter((p) => p.type === "image").map(({ mime, data }) => ({ mime, data })), files = r.files ?? [];
-  const send = async () => { if ((box.value.trim() || files.length) && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images, files } })) close(); };
+  const send = async () => { if ((box.value.trim() || files.length || images.length) && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images, files } })) close(); };
   box.addEventListener("input", grow);
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
