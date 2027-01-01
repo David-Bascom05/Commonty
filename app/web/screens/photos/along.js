@@ -1,5 +1,5 @@
 // The photos of a view one after another, as the viewer goes through them
-// (docs/design/photos.md, Everyday use): the month of the one opened, and the
+// (docs/design/photos-everyday.md): the month of the one opened, and the
 // month beside it read while a few are still left on that side. Nothing of
 // the page or the device here: it is handed what reads them.
 "use strict";

@@ -173,6 +173,29 @@ parts.many = async () => {
   await p.press("Hide");
   await p.settles("document.querySelector('.c-toast.error')", "a failure is said");
   hold(!await p.run(toast("photos hidden")), "and not called done");
+  // what another part of Photos adds (acts.js): under More, off when there are too many, and told the photos
+  await p.run(`import("./screens/photos/acts.js").then(({ addAct }) => {
+    addAct({ title: "Collage", icon: "grid", most: 2, does: ({ ids, view }) => { window.__did = [ids.length, view]; } });
+    addAct({ title: (of) => "Look at " + of.length, icon: "photos", bar: true, views: ["timeline"], least: 2, does: () => false });
+  })`);
+  await go(p, "photos", { view: "timeline" });
+  await p.until("document.querySelectorAll('.ph-tile canvas').length > 3", "the grid again");
+  const inBar = "[...document.querySelectorAll('.ph-many-acts > *')].find((b) => /^Look at/.test(b.label))";
+  const inMore = "[...document.querySelectorAll('[role=menu] button')].find((b) => b.textContent.trim() === 'Collage')";
+  const more = () => p.run("[...document.querySelectorAll('.ph-many-acts button')].find((b) => b.ariaLabel === 'More').click()");
+  await p.click(...await spot(p, 0, 16, 16));
+  hold(await p.run(`${inBar}.disabled`), "one that takes two is off with one");
+  for (const n of [1, 2]) await p.click(...await spot(p, n));
+  hold(await p.run(`${inBar}.label === "Look at 3" && !${inBar}.disabled`), "and on with three, in words of its own");
+  await more();
+  await p.settles(`${inMore}?.disabled`, "one that takes two at most is off with three");
+  await p.picture("many-more");
+  await p.key("Escape");
+  await p.click(...await spot(p, 2));
+  await more();
+  await p.settles(`${inMore} && !${inMore}.disabled`, "and on with two");
+  await p.run(`${inMore}.click()`);
+  await p.settles("window.__did?.join() === '2,timeline' && document.querySelector('.ph-many').hidden", "it is told them, and selecting ends");
   await p.close();
   // Trash offers Restore alone
   const t = await photos(WIDE, { photos: 800 }, "trash");
@@ -225,6 +248,8 @@ parts.archive = async () => {
     await p.picture("archive-selected");
     hold(await p.run("[...document.querySelectorAll('.ph-many-acts > *')].every((b) => b.getBoundingClientRect().right <= innerWidth)"), "all that can be done is on the screen");
     await p.run("window.__dev.slow = 300");
+    // on a phone it is under More
+    if (size === PHONE) { await p.press("More"); await p.until("[...document.querySelectorAll('.c-menu button')].some((b) => b.textContent.trim() === 'Archive')", "the menu"); await p.picture("archive-more"); }
     const there = await timed(p, "Archive", empty);
     await p.settles(toast(`${n.toLocaleString("en-US")} photos archived`), "it is said once the device has them all");
     hold(await p.run(archived) === n, "every one is archived");

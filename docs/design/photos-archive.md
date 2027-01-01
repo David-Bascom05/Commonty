@@ -7,8 +7,10 @@ What is built of "Archive: the spec" ([photos.md](photos.md)), and what is open.
   map, albums, Favourites, Files, and "All photos" kept on a device.
 - A hidden photo is never archived; one that was archived and is hidden shows in Hidden alone.
 - Many at once is `app/photos/src/photos_many.rs`, whose Undo takes back only those it changed.
-  The page takes the photos out of the grid before the device has written them (`photos.js`,
-  `without`), and draws the grid as the device has it once it is done.
+  The page's part is `app/web/screens/photos/archive.js`: the action (`addAct`; a button of its own
+  on a computer, under More on a phone), and `without`, which takes photos out of the grid before
+  the device has written them. Trash, Hide and Restore leave it the same way. The grid is drawn
+  as the device has it once it is done.
 - Programs: `photos.archive { ids, on }`, with the permission that sorting into albums has;
   `photos.list { view: "archive" }`. The command line: `commonty photos archive [--off] <id>...`
   and `commonty photos list --archived`.
