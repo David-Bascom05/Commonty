@@ -15,9 +15,10 @@ import { ready, picture, fitAhead, deepUrl, editOf, noted, forgetMonths, squareP
 import { approval, choosing, differences, placeOf, spared, viewAt } from "./choices.js";
 import { groupList } from "./grouplist.js";
 import { addAct } from "./acts.js";
+import { groupsOf } from "./leaves.js";
 
 addAct({ title: "Compare", icon: "compare", bar: true, least: 2, views: ["timeline", "favourites", "search"],
-  does: ({ ids, view, at }) => { go("photoCompare", { groups: [{ ids }], back: ["photos", { view, at }] }); } });
+  does: ({ entries, view, at }) => { go("photoCompare", { groups: groupsOf(entries), back: ["photos", { view, at }] }); } });
 
 const ask = (what, more = {}) => invoke("photos", { action: { do: what, ...more } });
 // a press this long without moving shows the other one in the same place

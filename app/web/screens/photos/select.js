@@ -12,7 +12,7 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
-import { stays } from "./leaves.js";
+import { every, stays } from "./leaves.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -53,7 +53,8 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
   head.after(bar);
 
-  const ids = () => [...chosen.keys()];
+  // (a closed series is all of its photos)
+  const ids = () => every([...chosen.values()]);
   // done to all of them, and the selecting ends with it
   const does = async (what, more = {}) => { if (!busy && chosen.size) await put(what, more); };
   const put = async (what, more) => {
@@ -78,7 +79,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
   // what the other parts of Photos add (acts.js): buttons of their own, and More
   async function added(a) {
-    if (busy || !fits(a, chosen.size)) return;
+    if (busy || !fits(a, ids().length)) return;
     busy = true;
     draw();
     let done = false;
@@ -93,7 +94,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, ids().length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -116,9 +117,10 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   };
   function draw() {
     for (const t of tiles()) mark(t);
-    if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
+    const n = ids().length;
+    if (!busy) count.textContent = `${n.toLocaleString()} selected`;
     for (const b of acts.children) {
-      b.disabled = busy || (b.act ? !fits(b.act, chosen.size) : !chosen.size);
+      b.disabled = busy || (b.act ? !fits(b.act, n) : !chosen.size);
       if (b.act) { b.label = said(b.act.title, [...chosen.values()]); b.icon = said(b.act.icon, [...chosen.values()]); }
     }
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
@@ -208,7 +210,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
       // from a ring, or from one not picked while selecting: a run
       if (press.ring || (on && !chosen.has(press.from.entry.id))) { if (!on) start(true); paints(!chosen.has(press.from.entry.id)); }
       else {
-        press.carry = on ? ids() : [press.from.entry.id];
+        press.carry = on ? ids() : every([press.from.entry]);
         strip = dropStrip();
         swallow = true;
       }

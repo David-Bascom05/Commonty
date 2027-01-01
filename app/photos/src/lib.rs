@@ -45,6 +45,7 @@ mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
+mod photos_series;
 pub mod photos_similar;
 pub mod photos_switches;
 pub mod photos_zoom;

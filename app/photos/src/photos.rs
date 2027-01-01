@@ -418,6 +418,7 @@ pub(crate) fn tidied(device: &Device, done: photos_many::What, p: &Shared) {
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
+pub(crate) fn with_looks(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<(), String>) -> Result<(), String> { opened(device).and_then(|o| f(&o.lib, &o.looks)) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -525,6 +526,17 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
+}
+// `under`: so many more that others show for (photos_series.rs)
+fn months_of(lib: &Photos, v: View, months: &[index::Month]) -> Value {
+    let under = if v == View::Timeline { lib.under() } else { Default::default() };
+    json!(months.iter().map(|m| json!({ "month": m.month, "count": m.count, "under": under.get(&m.month).unwrap_or(&0) })).collect::<Vec<_>>())
+}
+// in the timeline, one that shows for others says for which (photos_series.rs)
+fn in_view(lib: &Photos, v: View, e: &index::Entry) -> Value {
+    let mut one = entry(lib, e);
+    if let Some(of) = (v == View::Timeline).then(|| lib.shows_for(&e.id)).flatten() { one["of"] = json!(of.iter().map(hex::encode).collect::<Vec<_>>()); }
+    one
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
@@ -929,6 +941,7 @@ impl PhotosExt for Device {
         if what.starts_with("compare") {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
+        if matches!(what, "series" | "stand") { return crate::photos_series::asked(self, &p, &opened(self)?.looks, what, action, |l, i| l.get(i, false).map(|x| entry(l, &commonty_photos_core::library::entry(x)))); }
         if what == "similar" { return Ok(crate::photos_similar::groups(&opened(self)?.looks, &p.read())); }
         if what == "refresh" {
             p.refresh(&b)?;
@@ -1053,17 +1066,17 @@ impl PhotosExt for Device {
                 "open" => {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| in_view(&lib, v, e)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
-                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
+                        "summary": months_of(&lib, v, &months), "first": first });
                     settle(self, &lib);
                     Ok(answer)
                 }
-                "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
+                "summary" => { let v = view(action)?; Ok(months_of(&lib, v, &lib.summary(v, shown))) }
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
+                    Ok(json!(lib.month(v, month, shown).iter().map(|e| in_view(&lib, v, e)).collect::<Vec<_>>()))
                 }
                 // for Files: every photo of the timeline by a name a person
                 // reads, never a hidden one, whether Hidden is open or not

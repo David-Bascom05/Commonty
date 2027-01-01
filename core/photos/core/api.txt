@@ -1,6 +1,8 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod alike
 crate: pub mod approval
+crate: pub mod closed
+crate: pub mod copies
 crate: pub mod exif
 crate: pub mod facts
 crate: pub mod index
@@ -35,6 +37,18 @@ crate::approval: pub fn lost(lib: &Library) -> BTreeSet<Id>
 crate::approval: pub fn stamp(lib: &Library, id: &Id) -> Option<String>
 crate::approval: pub fn went(item: &Item) -> Option<Vec<Id>>
 crate::approval: pub type Id = [u8; 32]
+crate::closed: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Closed
+crate::closed: impl Closed
+crate::closed: impl Closed :: pub fn bytes(&self) -> Vec<u8>
+crate::closed: impl Closed :: pub fn is_empty(&self) -> bool
+crate::closed: impl Closed :: pub fn of(&self, top: &Id) -> Option<&[Id]>
+crate::closed: impl Closed :: pub fn over(&self, id: &Id) -> Option<&Id>
+crate::closed: impl Closed :: pub fn read(mut b: &[u8]) -> Option<Closed>
+crate::closed: impl Closed :: pub fn tops(&self) -> impl Iterator<Item = &Id>
+crate::closed: pub fn closed(lib: &Library, seen: &impl Seen) -> Closed
+crate::copies: pub fn alone(i: &mut Item)
+crate::copies: pub fn copy(of: &Item, id: [u8; 32]) -> Item
+crate::copies: pub fn original_of(i: &Item) -> Option<[u8; 32]>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -367,6 +381,7 @@ crate::similar: pub fn series(lib: &Library, seen: &impl Seen) -> Vec<Series>
 crate::similar: pub trait Seen
 crate::similar: pub trait Seen :: fn faces(&self, _id: &Id) -> Option<Faces>
 crate::similar: pub trait Seen :: fn look(&self, id: &Id) -> Option<&Look>
+crate::similar: pub type Id = [u8; 32]
 crate::similar: pub type Pair = (Id, Id)
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub album: Option<String>

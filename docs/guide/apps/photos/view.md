@@ -25,6 +25,18 @@ It works without a network. Hidden photos and Trash are not searched, nor albums
 
 A video plays when you open it.
 
+## Similar photos as one
+
+Shots of one moment show as one photo with a small number: how many there are. So do a photo and the copy you edited.
+
+1. Click the photo. All the shots are under it; click one to see it.
+2. To show another in front, open it and click **Put on top**.
+3. To take one out, open it, click **More** and **Show by itself**.
+
+What you do to such a photo in the timeline is done to all of its shots. To put photos together yourself, [select them](select.md), then click **More** and **Show as one**.
+
+To see every photo by itself, open **Settings** in Photos and turn off **Similar photos as one**.
+
 ## Mark a favourite
 
 1. Open the photo.

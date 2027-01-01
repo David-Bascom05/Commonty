@@ -17,6 +17,7 @@
 //! A shared album is a namespace of its own (album.rs).
 pub mod album;
 pub use commonty_storage_media::cache;
+mod closed;
 pub mod colours;
 pub mod joined;
 pub mod library;

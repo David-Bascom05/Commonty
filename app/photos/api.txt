@@ -314,11 +314,12 @@ crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_similar: #[derive(Default)] pub struct Looks
 crate::photos_similar: impl Looks
-crate::photos_similar: impl Looks :: pub fn forget(&self, l: &Locals) -> Result<(), String>
+crate::photos_similar: impl Looks :: pub fn forget(&self, lib: &Photos) -> Result<(), String>
 crate::photos_similar: impl Looks :: pub fn found(&self, lib: &Photos) -> Found
 crate::photos_similar: impl Looks :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool, quiet: impl Fn()) -> Result<(), String>
 crate::photos_similar: impl similar::Seen for Seen<'_>
 crate::photos_similar: pub fn groups(looks: &Looks, lib: &Photos) -> Value
+crate::photos_similar: pub fn off(device: &Device) -> Result<(), String>
 crate::photos_similar: pub fn pass(device: &Device, lib: &Shared, looks: &Looks, quiet: impl Fn())
 crate::photos_similar: pub struct Found
 crate::photos_similar: pub struct Found :: pub copies: Vec<Copies>

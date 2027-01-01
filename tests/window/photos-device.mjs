@@ -2,10 +2,11 @@
 // answers as photos.rs does and can be changed, and pictures drawn in the
 // page. Everything is worked out from numbers, so each run is the same.
 //   DEVICE({ photos, years })  the script of a page (corner.mjs, page)
+//   series: [[first, how many]]  shots of one moment, by their place in the library
 // window.__dev in the page: the photos, and every request asked of it.
 export const DEVICE = (opts = {}) => `(${device})(${JSON.stringify(opts)});`;
 
-function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false }) {
+function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false, series = [] }) {
   let seed = 11;
   const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const hex = (n, w) => n.toString(16).padStart(w, "0");
@@ -33,9 +34,14 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
   const dayOf = (e) => new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
+  // what shows as one: { top, ids }, and only of those in the timeline
+  const groups = (dev.groups = series.map(([at, n]) => ({ top: all[at].id, ids: all.slice(at, at + n).map((e) => e.id).reverse() })));
+  const shows = (g) => (SHOWN.timeline(byId.get(g.top)) ? g.ids.filter((i) => SHOWN.timeline(byId.get(i))) : []);
+  const under = (e) => groups.some((g) => g.top !== e.id && shows(g).length > 1 && shows(g).includes(e.id));
+  const told = () => { listed = new Map(); setTimeout(() => window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } }))); };
   let listed = new Map();
   const list = (view) => {
-    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : all.filter(SHOWN[view]));
+    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : (view === "timeline" ? all.filter((e) => SHOWN.timeline(e) && !under(e)) : all.filter(SHOWN[view])));
     return listed.get(view);
   };
   const given = (e) => ({ id: e.id, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
@@ -46,12 +52,14 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       if (out.at(-1)?.month !== m) out.push({ month: m, count: 0, days: [] });
       const at = out.at(-1);
       at.count++;
+      at.under = (at.under ?? 0) + Math.max(0, (of_(view, e).of?.length ?? 1) - 1);
       if (at.days.at(-1)?.[0] !== d) at.days.push([d, 0, ...(e.town ? [e.town] : [])]);
       at.days.at(-1)[1]++;
     }
     return out;
   };
-  const month = (view, m) => list(view).filter((e) => monthOf(e) === m).map(given);
+  const of_ = (view, e) => { const g = view === "timeline" && groups.find((x) => x.top === e.id); return g && shows(g).length > 1 ? { of: shows(g) } : {}; };
+  const month = (view, m) => list(view).filter((e) => monthOf(e) === m).map((e) => ({ ...given(e), ...of_(view, e) }));
   const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; }, archive: (e, on) => { const was = Boolean(e.archived); e.archived = on; return was !== on; },
     trash: (e) => { const was = e.trashed; e.trashed ??= 1; return !was; }, restore: (e) => { const was = e.trashed; e.trashed = null; return Boolean(was); } };
   const changed = (dev.changed = (r) => { listed = new Map(); return r; });
@@ -92,6 +100,18 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return changed({ changed: did, error: null, undo: word });
     },
     undo: (a) => { const { back: [what, on = true], ids } = undos.get(a.of); undos.delete(a.of); return changed({ changed: ids.filter((i) => DO[what](byId.get(i), on)), error: null, undo: null }); },
+    series: (a) => { const g = groups.find((x) => shows(x).includes(a.id)); return g ? { top: g.top, entries: shows(g).map((i) => given(byId.get(i))) } : null; },
+    // (here the groups themselves are what is put back)
+    stand: (a) => {
+      const was = JSON.parse(JSON.stringify(groups)), drop = (ids) => { for (const g of groups) { g.ids = g.ids.filter((i) => !ids.includes(i)); if (!g.ids.includes(g.top)) g.top = g.ids[0]; } };
+      if (a.to === "as") groups.splice(0, groups.length, ...a.was);
+      if (a.to === "top") groups.find((g) => g.ids.includes(a.ids[0])).top = a.ids[0];
+      if (a.to === "out") drop(a.ids);
+      if (a.to === "together") { drop(a.ids); groups.push({ top: a.ids[0], ids: [...a.ids] }); }
+      for (let i = groups.length; i--;) if (groups[i].ids.length < 2) groups.splice(i, 1);
+      told();
+      return { was };
+    },
     places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };

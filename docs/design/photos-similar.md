@@ -53,5 +53,37 @@ The rules are `core/photos/core/src/similar.rs`, the work on the device `app/pho
 - 100,000 made-up photos in a test build: paired in 11 seconds, sorted into series in 4.
 
 **Open**
-- It does nothing by itself until its switch is on the settings page (`built` in `switches.rs`).
 - Nothing finds faces for it yet.
+
+## Closed series in the timeline
+
+The rules are `core/photos/core/src/closed.rs`, the device's part `app/photos/src/photos_series.rs` and
+`core/photos/store/src/closed.rs`, the page's `app/web/screens/photos/series.js`.
+
+- Only **sure** series show as one. Of one that is not sure, only what the person put together.
+- **An edited copy is over its original**, in its series or alone. The original is on top only when
+  the person puts it there; a copy of a favourite counts as one. It is no shot of its own to the rules
+  for series, so it is not in the series that Clean up and Compare are given.
+- It is a way of showing: it changes no photo, and only the timeline is another by it. Favourites,
+  albums, search, the map, Files, the TV and programs have each photo by itself.
+- What shows as one is worked out behind the window after a change, kept sealed on this device and
+  read at once when Photos opens. It may be older than the library, so **a photo is left out only while the
+  one on top of it is in the timeline itself**: none can vanish by it.
+- The month's answer has `of: [ids]` on the one on top, in the order taken; the months' counts have
+  `under`, so that the title still says how many photos there are.
+- Selected, a closed series is all its photos, in the number too. So is what Compare is given:
+  several closed series are gone through one after another, each by itself.
+- Opened, its shots are in a strip under the photo. **Put on top**, **Show by itself** and, for photos
+  selected, **Show as one**, each with Undo. Taking out the one that others were put beside leaves
+  those with the rest.
+- The switch is Similar photos as one. Off, the timeline shows every photo and all that was worked out
+  is deleted, on each of the person's devices. What the person said of a photo stays.
+
+**Measured**, in a test build: of 100,000 photos in 20,000 groups, kept groups are read in 24 ms and
+each look at the timeline takes 29 ms more.
+
+**Open**
+- A shot picked in the strip opens the viewer on that group alone: Next and Back stay in it, and Back to
+  the grid leaves it.
+- In the viewer, Archive and Trash take the one shown; from the grid they take the whole group.
+- One press on Put on top works out all groups again: about 4 seconds of 100,000 photos in a test build.

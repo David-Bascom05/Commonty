@@ -24,6 +24,7 @@ import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
 import { without } from "./leaves.js";
 import "./archive.js";
+import { countOn } from "./series.js";
 import { saver } from "./many.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
@@ -673,6 +674,7 @@ export const photos = {
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
         sel.tile(b, r.month, e);
+        countOn(b, e);
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -884,7 +886,7 @@ export const photos = {
       }
       if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
       summary = o.summary;
-      const total = summary.reduce((n, m) => n + m.count, 0);
+      const total = summary.reduce((n, m) => n + m.count + (m.under ?? 0), 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
       sel.button.hidden = !total;
       if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
