@@ -238,6 +238,13 @@ crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Code
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Password
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub ids: Vec<String>
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub of: Option<String>
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub set: Option<serde_json::Value>
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub size: Option<String>
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub template: Option<String>
+crate::proto: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosCollage :: pub title: Option<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersConnect { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersKey
@@ -313,10 +320,13 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbums
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCollage(PhotosCollage)
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCollages { of: Option<String>, kind: Option<String>, page: Option<u64>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosExport { album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, all: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosGet { id: String, what: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosImport { name: String, size: u64, taken: Option<i64>, place: Option<String>, caption: Option<String>, album: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosList { view: Option<String>, album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, kind: Option<String>, limit: Option<u32>, after: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosStickers
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosTrash { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: AddAction { repo: String, uses: String }

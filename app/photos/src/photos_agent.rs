@@ -127,7 +127,7 @@ fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<
     Some(lib.albums_shown(false).into_iter().filter(|(k, _, _)| albums.contains(k)).flat_map(|(_, _, items)| items).collect())
 }
 
-fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
+pub(crate) fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
     let i = lib.get(id, false)?;
     if i.trashed.is_some() {
         return None;
@@ -305,6 +305,17 @@ impl PhotosAgentExt for Device {
                 Ok(Reply::Json(json!(list)))
             }
             Request::FontsList => Ok(Reply::Json(self.fonts_list()?)),
+            Request::PhotosCollages { of: Some(id), kind: Some(kind), page } => {
+                let counted = originals(&s).ok_or("locked")?;
+                let (name, bytes) = crate::photos_collage_agent::file(self, grant, &id, &kind, page, &mut || counted.take(program, ASK_EVERY, confirm))?;
+                Ok(Reply::Then(json!({ "size": bytes.len(), "name": name }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
+            }
+            Request::PhotosCollages { of, .. } => Ok(Reply::Json(crate::photos_collage_agent::list(self, grant, of.as_deref())?)),
+            Request::PhotosCollage(ask) => {
+                write_ok(grant)?;
+                Ok(Reply::Json(crate::photos_collage_agent::make(self, grant, &ask)?))
+            }
+            Request::PhotosStickers => Ok(Reply::Json(crate::photos_collage_agent::stickers(self, grant))),
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {
                 write_ok(grant)?;
                 album_ok(grant, &album)?;

@@ -251,10 +251,22 @@ pub fn having(d: &Device, photos: &[[u8; 32]], open: bool) -> Result<Vec<Value>,
     Ok(out)
 }
 
-fn read(d: &Device, id: &str, open: bool) -> Result<Collage, String> {
+pub(crate) fn read(d: &Device, id: &str, open: bool) -> Result<Collage, String> {
     let c = collages::read(&Store(d), id)?;
     From::new(d, open)?.may(&c).map_err(|_| "no such collage")?;
     Ok(c)
+}
+
+/// One change that moves photos, `photos` those it brings.
+pub(crate) fn change(from: &From, c: &mut Collage, what: &Change, photos: &[[u8; 32]]) -> Result<(), String> {
+    let dates = from.dates(c);
+    c.change(what, &from.fresh(photos)?, dates, now() as i64)
+}
+
+/// Kept, made from `was`; what another device did meanwhile is in the answer.
+pub(crate) fn keep(d: &Device, id: &str, was: Option<&Collage>, mut c: Collage, now: i64) -> Result<Collage, String> {
+    c.changed = now.max(was.map_or(0, |w| w.changed.saturating_add(1)));
+    collages::save(&Store(d), id, was, &c)
 }
 
 /// The window's `photos` command, "collage..." and "sticker...".
@@ -277,16 +289,15 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             let mut c: Collage = given(&a["collage"], "a collage")?;
             from.may(&c)?;
             let what: Change = given(&a["change"], "a change")?;
-            c.change(&what, &from.fresh(&ids(&a["ids"])?)?, from.dates(&c), now)?;
+            change(&from, &mut c, &what, &ids(&a["ids"])?)?;
             Ok(json!({ "collage": c }))
         }
         "collageSave" => {
             let from = From::new(d, open)?;
-            let mut c: Collage = given(&a["collage"], "a collage")?;
+            let c: Collage = given(&a["collage"], "a collage")?;
             from.may(&c)?;
             let was: Option<Collage> = if a["was"].is_null() { None } else { Some(given(&a["was"], "a collage")?) };
-            c.changed = now.max(was.as_ref().map_or(0, |w| w.changed.saturating_add(1)));
-            Ok(json!({ "collage": collages::save(&b, id_of(&a["id"])?, was.as_ref(), &c)? }))
+            Ok(json!({ "collage": keep(d, id_of(&a["id"])?, was.as_ref(), c, now)? }))
         }
         "collageShow" => { let id = id_of(&a["id"])?; Ok(json!({ "entry": hex::encode(show(d, id, &read(d, id, open)?, open)?) })) }
         // one that is in the library goes to Trash as its picture does
@@ -353,14 +364,17 @@ fn kind(a: &Value) -> Result<&'static str, String> {
 }
 
 pub fn file_name(d: &Device, a: &Value) -> Result<String, String> {
-    let c = read(d, id_of(&a["collage"])?, d.hidden_open())?;
-    Ok(format!("{}{}.{}", title(&c), a["page"].as_u64().filter(|_| c.pages.len() > 1).map_or(String::new(), |n| format!(" {n}")), kind(a)?))
+    named_file(&read(d, id_of(&a["collage"])?, d.hidden_open())?, a)
+}
+fn named_file(c: &Collage, a: &Value) -> Result<String, String> {
+    Ok(format!("{}{}.{}", title(c), a["page"].as_u64().filter(|_| c.pages.len() > 1).map_or(String::new(), |n| format!(" {n}")), kind(a)?))
 }
 
 /// It as a file: every page as a PDF, or one (`page`, from 1) as a picture.
-pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String> {
-    let c = read(d, id_of(&a["collage"])?, d.hidden_open())?;
-    Ok((file_name(d, a)?, made(d, &c, kind(a)?, a["page"].as_u64(), d.hidden_open())?))
+pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String> { file_open(d, a, d.hidden_open()) }
+pub(crate) fn file_open(d: &Device, a: &Value, open: bool) -> Result<(String, Vec<u8>), String> {
+    let c = read(d, id_of(&a["collage"])?, open)?;
+    Ok((named_file(&c, a)?, made(d, &c, kind(a)?, a["page"].as_u64(), open)?))
 }
 
 /// The same of a collage at hand.

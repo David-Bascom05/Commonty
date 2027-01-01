@@ -15,7 +15,7 @@ fn jpeg(n: u32) -> Vec<u8> {
     out
 }
 
-fn with(n: u32) -> (tempfile::TempDir, Device, Vec<String>) {
+pub(crate) fn with(n: u32) -> (tempfile::TempDir, Device, Vec<String>) {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
@@ -24,7 +24,7 @@ fn with(n: u32) -> (tempfile::TempDir, Device, Vec<String>) {
     let ids = d.photos_add(files).unwrap().as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
     (tmp, d, ids)
 }
-fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{e}: {v}")) }
+pub(crate) fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{e}: {v}")) }
 fn kept(d: &Device, ids: &[String], title: &str) -> (String, Value) {
     let new = ask(d, json!({ "do": "collageNew", "ids": ids, "title": title }));
     let id = new["id"].as_str().unwrap().to_string();

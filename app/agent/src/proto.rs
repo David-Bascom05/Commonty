@@ -128,6 +128,30 @@ pub enum Details {
     Address,
 }
 
+/// `photos.collage`: one made of `ids`, or the one named by `of` changed. Each
+/// part left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotosCollage {
+    /// the collage to change; none makes a new one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// the photos for it, or more for its first page
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+    /// a template's id, or `grid`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// a size's id, or `<width>x<height>`, with `mm` for a print
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// all of it, as photos.collages gives one, with what is to be changed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<serde_json::Value>,
+}
+
 /// Every request there is. Nothing else parses
 /// What of a login is copied
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +442,23 @@ pub enum Request {
     /// a program allowed there may ask
     #[serde(rename = "fonts.list")]
     FontsList,
+    /// the collages, with the templates and sizes there are; `of`, one of them
+    /// whole; with `as`, that one as a file (jpeg, png, pdf), a picture being
+    /// its `page`, from 1
+    #[serde(rename = "photos.collages")]
+    PhotosCollages {
+        #[serde(default)]
+        of: Option<String>,
+        #[serde(default, rename = "as")]
+        kind: Option<String>,
+        #[serde(default)]
+        page: Option<u64>,
+    },
+    #[serde(rename = "photos.collage")]
+    PhotosCollage(PhotosCollage),
+    /// the stickers and text styles for collages and Markup
+    #[serde(rename = "photos.stickers")]
+    PhotosStickers,
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -901,6 +942,8 @@ fn photo_ids(ids: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn collage_named(of: Option<&str>) -> Result<(), String> { if of.is_some_and(|c| !hex(c, 32)) { Err("a collage is named by its id".into()) } else { Ok(()) } }
+
 // an album (32 hex digits), dates in seconds in order, and words of one line
 fn photo_choice(album: Option<&str>, from: Option<i64>, to: Option<i64>, words: Option<&str>) -> Result<(), String> {
     if album.is_some_and(|a| !hex(a, 32)) {
@@ -990,7 +1033,7 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
@@ -1009,14 +1052,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosCollage(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1075,6 +1118,9 @@ impl Request {
             PhotosImport { .. } => "photos.import",
             PhotosExport { .. } => "photos.export",
             PhotosAlbums => "photos.albums",
+            PhotosCollages { .. } => "photos.collages",
+            PhotosCollage(_) => "photos.collage",
+            PhotosStickers => "photos.stickers",
             FontsList => "fonts.list",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
@@ -1439,7 +1485,22 @@ impl Request {
                 Ok(())
             }
             PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
-            PhotosAlbums | FontsList => Ok(()),
+            PhotosAlbums | FontsList | PhotosStickers => Ok(()),
+            PhotosCollages { of, kind, page } => {
+                collage_named(of.as_deref())?;
+                if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf")) { return Err("a collage is saved as jpeg, png or pdf".into()); }
+                if (kind.is_some() && of.is_none()) || (page.is_some() && !matches!(kind.as_deref(), Some("jpeg" | "png"))) { return Err("say which collage, and as what".into()); }
+                Ok(())
+            }
+            PhotosCollage(c) => {
+                collage_named(c.of.as_deref())?;
+                if c.of.is_none() || !c.ids.is_empty() { photo_ids(&c.ids)?; }
+                if c.of.is_none() && c.set.is_some() { return Err("say which collage to set".into()); }
+                if c.of.is_some() && *c == (self::PhotosCollage { of: c.of.clone(), ..Default::default() }) { return Err("say what to change".into()); }
+                let long = |s: &Option<String>, most: usize| s.as_ref().is_some_and(|s| s.chars().count() > most || s.chars().any(char::is_control));
+                if long(&c.template, 64) || long(&c.size, 64) || long(&c.title, 300) { return Err("a name of one line, at most 300 letters".into()); }
+                Ok(())
+            }
             PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)

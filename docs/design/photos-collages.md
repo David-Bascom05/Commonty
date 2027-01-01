@@ -53,6 +53,19 @@ What could go wrong, and the test for it (`core/photos/store/tests/collages.rs`)
 - A photo is hidden, covered or put in Trash on another device while Trash is emptied: one
   whose entry is not the one its picture was kept of waits for the next pass.
 
+## Programs and the command line
+
+`app/photos/src/photos_collage_agent.rs` answers `photos.collages`, `photos.collage` and
+`photos.stickers` (agent.md). Every part of a collage can be set: a program reads one whole,
+changes it, and gives it back.
+
+- A program reaches a collage only if it reaches every photo in it, and never one that is
+  Hidden or in Trash. It makes and changes them only with "Read and add".
+- A collage a program gives back can only have photos it reaches, or that were in it. A
+  picture kept of a photo that is gone, or the person's own sticker, cannot be named to
+  get at it.
+- A collage saved as a file counts as so many originals as it has photos.
+
 ## The screens
 
 `app/web/screens/photos/collage/`: the page over the window, tabs above, one strip of
