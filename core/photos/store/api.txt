@@ -1,6 +1,7 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod colours
+crate: pub mod giving
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod looked
@@ -72,6 +73,20 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub album: String
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub albums: Vec<String>
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub at: i64
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub more: Map<String, Value>
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub on: bool
+crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub since: Option<i64>
+crate::giving: pub fn choice(b: &dyn Blobs, album: &str) -> Result<Option<Choice>, String>
+crate::giving: pub fn choices(b: &dyn Blobs) -> Result<Vec<Choice>, String>
+crate::giving: pub fn choose(b: &dyn Blobs, mut c: Choice) -> Result<(), String>
+crate::giving: pub fn gave(b: &dyn Blobs, album: &str, ids: &[Id]) -> Result<(), String>
+crate::giving: pub fn given(b: &dyn Blobs, album: &str) -> Result<BTreeSet<String>, String>
+crate::giving: pub fn lets(lib: &Library, c: &Choice) -> Vec<Id>
+crate::giving: pub fn marked(id: &Id) -> String
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
