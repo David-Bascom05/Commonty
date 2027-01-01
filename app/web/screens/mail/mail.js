@@ -175,7 +175,6 @@ export const mail = {
       options: SHOWS.map(([value, label]) => ({ value, label })) });
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: tab() });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
-    screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.closed = el("div", { className: "not-opened quiet", hidden: true });
     screen.items = el("div", { className: "items", onscroll: () => {
       const i = screen?.items;
@@ -187,7 +186,7 @@ export const mail = {
         screen.choices = withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
       screen.pickRest = el("div", { className: "pick-rest", hidden: true }),
-      screen.protection, screen.closed, screen.items);
+      screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
@@ -438,9 +437,6 @@ async function read() {
   screen.next = l.next ?? null;
   screen.entries = deep ? l.entries.slice(0, mine.want) : l.entries;
   screen.ahead = deep ? l.entries.slice(mine.want) : [];
-  // (of the messages, so not over the drafts)
-  screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
-  screen.protection.text = l.protectionWarning || "";
   drawClosed(l.notOpened ?? []);
   // (what left the list is picked no more)
   screen.picked = new Set(pickedOnes().map((e) => e.id));

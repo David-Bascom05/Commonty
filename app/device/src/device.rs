@@ -325,8 +325,6 @@ pub struct Parts {
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
-    // Status::homes_short as the last sync found it; 0 for nothing to say
-    homes_short: std::sync::atomic::AtomicUsize,
     // keep records are being signed beside the client
     // the sitting whose keep records are being signed, and one more: they
     // are counted from 0; 0: none
@@ -742,7 +740,6 @@ impl Device {
             aged: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
-            homes_short: Default::default(),
             keeping: Default::default(),
             box_keys: Default::default(),
             admin_looking: Default::default(),
@@ -859,13 +856,10 @@ impl Device {
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
-            shared_protection: if unlocked { self.shared_protection_status() } else { None },
-            protects: commonty_storage::protection::ON,
             files_alone: here_alone.map(|n| n[0]),
             apps_alone: here_alone.map(|n| n[1]),
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
-            homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
             unread_saves_unknown: files.unread.is_none(),
             unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
@@ -1689,8 +1683,6 @@ impl Device {
         steps.done("fleet's boxes");
         self.net.connect(client);
         steps.done("connected");
-        self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
-        steps.done("homes");
         crate::plans::renew(self, client);
         steps.done("plans");
         // following the boxes as connected now: signals from here on

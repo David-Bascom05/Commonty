@@ -14,7 +14,7 @@ const APP = `(() => {
     { local: 41003, name: "old.ann.internal", port: 22, state: { down: "Another program has this port" } }];
   window.__asked = []; window.__system = false;
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" }, uploads: { waiting: 0 }, notOnBoxes: [], homesShort: 0 }),
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" }, uploads: { waiting: 0 }, notOnBoxes: [] }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     network: (a) => { if (a.do !== "status") window.__asked.push(a); if (a.do === "system") window.__system = a.on;
       return a.do === "forward" ? { local: 41004 } : { networks: full() ? networks : [], forwards: full() ? forwards : [], system: window.__system, systemOffered: true }; },

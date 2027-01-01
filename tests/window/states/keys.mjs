@@ -19,7 +19,7 @@ const APP = `(() => {
   const view = (made = null) => ({ made, buckets: full() ? ["my-backups", "website"] : [], repos: full() ? ["blog", "garden", "kitchen"] : [], keys: full() ? keys : [] });
   window.__asked = [];
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["files", "git"], settings: {}, account: { username: "ann" }, uploads: { waiting: 0 }, notOnBoxes: [], homesShort: 0 }),
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["files", "git"], settings: {}, account: { username: "ann" }, uploads: { waiting: 0 }, notOnBoxes: [] }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     buckets: () => ({ address: "http://127.0.0.1:41731", buckets: full() ? ["my-backups", "website"] : [], public: {}, waiting: [], not_sent: null }),
     git: (a) => ({ repo: { owner: "ann", name: "blog", public: false, defaultBranch: "main", description: "" } })[a.do] ?? {},

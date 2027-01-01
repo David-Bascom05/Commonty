@@ -14,8 +14,8 @@ const APP = `(() => {
   const org = { id: "o", title: "The bakery on the corner of the long street", kind: "work", role: "owner", mine: [], owners: ["ann"], settings: { storage: "owners", leaving: "stay" }, can: { add: true, teams: true, configure: true, leave: true, roles: ["guest", "member", "admin"] },
     people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [], grants: [], roles }, { key: "2", username: "a-baker-with-a-long-username", role: "member", teams: ["Design"], canChange: true, canRemove: true, roles, grants: [{ service: "git", label: "Git", rung: "write", rungLabel: "Write", canTake: true, at: { service: "git" } }] }],
     teams: [{ id: "t", name: "Design", people: [{ key: "2", username: "a-baker-with-a-long-username" }], grants: [], canChange: true, canDrop: true }], rungs: { everything: 5 }, things: [] };
-  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, protects: true, developer: true, lockPreviews: !full(), signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
-    settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [], homesShort: full() ? 1 : 0,
+  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, developer: true, lockPreviews: !full(), signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
+    settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [],
     account: { username: "ann", admin: true, vouched: true, ways: full() ? ways : ways.slice(0, 1), removals: full() ? removals : [] } });
   const box = (key, more) => ({ key, lifecycle: "active", seen: now, owner: "ann", ...more });
   const answers = {

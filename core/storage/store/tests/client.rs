@@ -1545,19 +1545,18 @@ fn observed_homes_give_an_app_only_owner_protected_admission() {
     }
     c.set_worker_key([5; 32]).unwrap();
     let homes = |ids: [&str; 3]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.iter().map(|s| s.to_string())).collect() };
-    // two observed homes: best effort, said so
+    // two observed homes: best effort
     c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:bb"])).unwrap();
     c.put("notes/a", b"one").unwrap();
     c.sync().unwrap();
     c.commit_recovery().unwrap();
     assert!(!c.account().protected());
-    assert_eq!(c.homes_short(), Some(2), "said, where a member can act");
+    assert!(!c.protection_status().established, "two homes are one too few");
     // three: protected, from the observed homes alone
     c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
     assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
     let s = c.commit_recovery().unwrap();
     assert!(c.account().protected(), "three observed homes protect");
-    assert_eq!(c.homes_short(), None);
     assert!(s.established && s.current_protected, "{s:?}");
     // the homes fold into one: still protected, never best effort again
     c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();

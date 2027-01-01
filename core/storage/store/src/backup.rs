@@ -522,7 +522,7 @@ impl Client {
         let path = format!("{UPLOADING}{}{LIST}", s.hex());
         let ids: Vec<VersionId> = self.cat.index.versions.of_path(path.as_bytes()).iter().map(|v| v.id).collect();
         if !ids.is_empty() {
-            self.change(|cat| cat.index.forget(&ids))?;
+            self.forget_versions(&ids)?;
         }
         Ok(())
     }
@@ -854,7 +854,7 @@ impl Client {
         }
         gone.retain(|v| !contains_id(&self.cat.index.forgotten, v));
         if !gone.is_empty() {
-            self.change(|cat| cat.index.forget(&gone))?;
+            self.forget_versions(&gone)?;
         }
         Ok(n)
     }
