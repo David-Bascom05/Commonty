@@ -182,6 +182,18 @@ very thing. No answer, an error, or an app that doesn't know: out.
   its files, or for a record what there is to read. So the contact's app needs no code of the app it came from.
 - **Nothing shows** while the users service says `contacts: false` (`/v1/info`) and nobody was named before.
 
+## Photos
+
+`app/photos/src/photos_contact.rs`. A thing is one original, by what is in it: two entries of the same bytes are one.
+
+- Out: what is in Hidden or Trash, in an album the person keeps back, or whose record doesn't read; and so is
+  its double elsewhere in the library. If an album kept back can't be read, nothing is settled that time.
+- In with it: the original without edits, a screen-size picture, its name, date, place in time and caption.
+  Never its albums or where it was taken beside what the file itself says.
+- The albums kept back are one small record of their own (`photos/kept-back`, `store/src/kept_back.rs`): the later
+  word counts, and of two at the same second the one that keeps back. Deleting such an album lets its photos in
+  again, and the line with Undo says so.
+
 ## Threats, and the test each gets
 
 | Threat | What stops it |
@@ -220,6 +232,7 @@ Not changed now. Each is true while the switch is off:
 somebody let this account open, and copies of it among one's own files. Naming, ending, "No", opening and the switches
 are account actions, so no request from outside the app says them (agent.md): a program that could name a contact, or
 turn an app on, could hand the files to somebody else.
+`photos album-keep-back` keeps something back, which only ever closes; letting it in again is done in the window.
 
 ## In which order
 

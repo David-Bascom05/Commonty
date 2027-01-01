@@ -1582,9 +1582,9 @@ photos.exportAll                                                           asks 
   (rustybuzz) and filled by ab_glyph, so an export matches what the editor
   showed; the walk compares the two (PhotoEditText).
 - The CLI on top: `commonty photos list|get|import|export|albums|album-add|
-  album-remove|trash`, with `--album`, `--from`, `--to`, `--search`,
-  `--edited`; importing a folder reads Google Takeout's details beside each
-  file.
+  album-remove|album-keep-back|trash`, with `--album`, `--from`, `--to`,
+  `--search`, `--edited`; importing a folder reads Google Takeout's details
+  beside each file.
 
 Other Commonty services (a hosted site, a member VM) reach photos only
 through a scoped grant that boxes enforce, never the app's socket (to build

@@ -177,7 +177,7 @@ mail list | read <id> | send (asks)
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+photos list | get | import | export (--all asks) | albums | album-add | album-remove | album-keep-back | trash (asks)
 ```
 
 Movies (all new; the same rules as the Movies screen: Write to add, rename
