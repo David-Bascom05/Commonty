@@ -382,7 +382,7 @@ impl PhotosAgentExt for Device {
                         for (k, v) in done { said[k] = v; }
                         return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
                     }
-                    (was, to, done, commonty_photos_core::copies::original_of(&item).is_none() || e.another)
+                    (was, to, done, crate::photos_saved::anew(&lib, &item) || e.another)
                 };
                 let (was, to, done, new) = made;
                 // asked before the library is held (others wait on it meanwhile)

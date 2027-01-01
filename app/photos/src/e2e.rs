@@ -1297,6 +1297,15 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(other != copy && held() == [other.clone()] && entry(&copy)["edit"] == n);
     let kept = laptop.photos(&json!({ "do": "edits", "id": other })).unwrap();
     assert!(kept["of"] == id && kept["albums"] == json!([{ "id": album, "name": "Trip" }]), "{kept}");
+    // what is in an album stays there as it is: an edit of it is one more, and
+    // in none a copy is changed itself
+    let (m, turned) = (entry(&other)["edit"].clone(), json!({ "turns": 1 }));
+    let further = send(json!({ "do": "photos.edit", "id": other, "was": m, "adjust": { "exposure": 1 } }), &Grant::all()).unwrap().0["id"].as_str().unwrap().to_string();
+    assert!(further != other && held() == [other.clone()] && entry(&other)["edit"] == m);
+    assert!(laptop.photos(&json!({ "do": "edit", "id": other, "recipe": turned, "over": null })).unwrap_err().contains("in an album"));
+    assert_eq!(entry(&other)["edit"], m);
+    let again = send(json!({ "do": "photos.edit", "id": further, "adjust": { "exposure": 2 } }), &may).unwrap().0;
+    assert!(again["id"] == further.as_str() && entry(&further)["edit"] == again["edit"], "{again}");
     // the window saves the same way, and tells no album it was not told to
     let recipe = json!({ "turns": 1 });
     assert!(laptop.photos(&json!({ "do": "copy", "id": id, "recipe": null })).is_err());
@@ -1319,7 +1328,7 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(entry(&own)["edit"].is_null() && entry(&own)["w"] == 48, "{}", entry(&own));
     laptop.photos(&json!({ "do": "trash", "id": own })).unwrap();
     // what this test goes on with is as it was
-    for i in [copy, other, third] { laptop.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
+    for i in [copy, other, further, third] { laptop.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
     laptop.photos(&json!({ "do": "emptyTrash" })).unwrap();
     laptop.photos(&json!({ "do": "albumDelete", "album": album })).unwrap();
     assert!(entry(id)["edit"].is_null());
