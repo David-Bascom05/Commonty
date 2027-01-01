@@ -112,7 +112,7 @@ struct Live {
     said: u64,
     /// the text typed last into another app and whether the tone left out its last full stop, where the system shows what stands before the cursor there (GNOME)
     #[cfg(target_os = "linux")]
-    typed_last: (String, bool),
+    typed_last: Option<(String, bool, commonty_voice_portal::front::Place)>,
     /// the last recording spoken into another app's message, and when its page last asked after it: the recorder's bar
     /// leaves it to that message
     talk: Option<(u64, std::time::Instant)>,

@@ -326,6 +326,22 @@ fn a_text_stands_before_the_cursor_until_anything_but_the_shortcut_is_pressed() 
     let mut s = after(&mut t);
     t.chord(&[CTRL], 0x20, Duration::from_millis(20)).unwrap();
     assert!(!s.untouched(), "another shortcut");
+    // taken back letter by letter: our own Backspaces are none, a click is
+    let s = std::cell::RefCell::new(after(&mut t));
+    t.rub_out(4, &|| s.borrow_mut().same_place()).unwrap();
+    assert!(s.borrow_mut().same_place());
+    let (s, asked) = (std::cell::RefCell::new(after(&mut t)), std::cell::Cell::new(0));
+    let mut other = Typer::open(Some(&name)).unwrap();
+    let other = std::cell::RefCell::new(&mut other);
+    let stopped = t.rub_out(4, &|| {
+        asked.set(asked.get() + 1);
+        if asked.get() == 3 {
+            other.borrow_mut().pointer_to(700, 500);
+        }
+        s.borrow_mut().same_place()
+    });
+    assert!(stopped.is_err() && asked.get() == 3, "two letters went, and nothing in the other window");
+    pointer_in(&mut t, &rx);
     // nothing is focused here: the window under the pointer has the keyboard
     let mut s = after(&mut t);
     t.pointer_to(700, 500);

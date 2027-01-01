@@ -13,6 +13,7 @@ const KEY_UP: c_int = 14;
 const BUTTON_DOWN: c_int = 15;
 const TOUCH: c_int = 22;
 const MASTERS: c_int = 1;
+const BACKSPACE: c_ulong = 0xff08;
 
 pub struct Since {
     x: Typer,
@@ -99,10 +100,21 @@ impl Since {
     /// Whether nothing was pressed since, and the same window has the keyboard. Once no, it is no for good, and nothing is heard any
     /// more: it can be dropped. Asked now and then, so that what the server says does not pile up.
     pub fn untouched(&mut self) -> bool {
+        self.hear(false)
+    }
+
+    /// The same while the text is taken away again letter by letter: our own Backspaces are no press.
+    pub fn same_place(&mut self) -> bool {
+        self.hear(true)
+    }
+
+    fn hear(&mut self, rubbing: bool) -> bool {
         let _x = xlock();
         self.x.flush();
         while let Some((event, keysym)) = self.next() {
-            self.seen.hear(event, keysym);
+            if !(rubbing && matches!(event, KEY_DOWN | KEY_UP) && keysym == BACKSPACE) {
+                self.seen.hear(event, keysym);
+            }
         }
         !self.seen.touched && self.x.front() == Some(self.window)
     }

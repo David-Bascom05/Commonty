@@ -16,7 +16,7 @@ use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
 use commonty_voice::select::Unread;
 use commonty_voice::typing::{self, Action};
-use commonty_voice_portal::front::{self, Front, Kind};
+use commonty_voice_portal::front::{self, Front, Kind, Place};
 use commonty_voice_portal::{bind, clipboard, first_layout, keyboard, keysym, kwin, layout_in_use, presses, Closer, Edge, Error as PortalError, Keyboard, Pressed, Sign, CONTROL, LEFT as LEFT_KEY, RIGHT as RIGHT_KEY, SHIFT};
 use crate::gnome::{self, Came, Gsettings, Hold};
 use crate::known::{self, Known};
@@ -93,6 +93,11 @@ fn press_all(keys: &[i32], still: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) 
         press(*k).map_err(of)?;
     }
     Ok(())
+}
+
+/// Takes `n` letters before the cursor away. `there` is asked before each: in another field they are the person's own.
+fn rub_out(n: usize, there: &dyn Fn() -> bool, press: &mut dyn FnMut(i32) -> Result<(), TypeError>) -> Result<(), TypeError> {
+    (0..n).try_for_each(|_| if there() { press(BACKSPACE) } else { Err(TypeError::Refused(command::MOVED_ON.into())) })
 }
 
 /// The portal as the dictator's platform: no app name (a Wayland desktop does not say), and the keyboard
@@ -293,6 +298,8 @@ struct Alone<'a> {
     /// the app with the keyboard, where it was asked last, and what it says of itself
     app: Option<String>,
     front: Option<Front>,
+    /// where the text typed last went, or is going
+    at: Option<Place>,
     /// how long that may take
     most: Duration,
     /// after whose press it types
@@ -373,13 +380,13 @@ const LEFT: i32 = 0xff51;
 const RIGHT: i32 = 0xff53;
 
 fn selection(sitting: &Sitting) -> Option<Box<dyn There + '_>> {
-    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, app: None, front: None, most: FRONT, of: Pressed::Command }))
+    Some(Box::new(Alone { sitting, id: device_id(sitting.device()).ok()?, may: Ok(()), open: None, app: None, front: None, at: None, most: FRONT, of: Pressed::Command }))
 }
 
 impl Alone<'_> {
-    /// The kind of field that has the keyboard, where the app says it
-    fn kind(&self) -> Option<Kind> {
-        self.front.as_ref()?.field(FIELD).map(|f| f.kind)
+    /// The kind of field that has the keyboard, and which it is, where the app says it
+    fn field(&self) -> Option<(Kind, Place)> {
+        self.front.as_ref()?.field(FIELD).map(|f| (f.kind, f.place()))
     }
 
     fn opened(&mut self) -> Result<(), TypeError> {
@@ -402,10 +409,6 @@ impl Platform for Alone<'_> {
         self.app.clone()
     }
 
-    fn names_all(&self) -> bool {
-        false
-    }
-
     fn as_heard(&self) -> bool {
         self.app.is_none()
     }
@@ -416,20 +419,31 @@ impl Platform for Alone<'_> {
     }
 
     fn typed(&mut self, text: &str, stop: bool) {
-        let _ = self.sitting.memory(|l: &mut Live| l.typed_last = (text.to_string(), stop));
+        // the keyboard may have gone elsewhere while it was typed: then it is not known where it stands
+        let at = self.at.take().filter(|at| !text.is_empty() && self.front.as_ref().is_some_and(|f| f.still(at)));
+        let _ = self.sitting.memory(|l: &mut Live| l.typed_last = at.map(|at| (text.to_string(), stop, at)));
     }
 
     fn before(&mut self) -> Option<Before> {
-        let (last, stop) = self.sitting.memory(|l: &mut Live| l.typed_last.clone()).unwrap_or_default();
-        let stands = self.front.as_ref()?.field(FIELD)?.before(last.chars().count().max(1))?;
-        if !last.is_empty() && stands == last { Some(Before::Ours(last, stop)) } else { stands.chars().next_back().map(Before::Other) }
+        let field = self.front.as_ref()?.field(FIELD)?;
+        let at = field.place();
+        // the same words elsewhere are the person's own
+        let last = self.sitting.memory(|l: &mut Live| l.typed_last.clone()).flatten().filter(|l| l.2 == at);
+        let stands = field.before(last.as_ref().map_or(1, |l| l.0.chars().count()))?;
+        match last {
+            Some((text, stop, _)) if stands == text => {
+                self.at = Some(at);
+                Some(Before::Ours(text, stop))
+            }
+            _ => stands.chars().next_back().map(Before::Other),
+        }
     }
 
     fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
         self.opened()?;
-        let Some((kb, _)) = &self.open else { return Err(TypeError::Unsuitable) };
+        let (Some((kb, _)), Some(front), Some(at)) = (&self.open, &self.front, self.at.take()) else { return Err(TypeError::Unsuitable) };
         let still = || working(self.sitting);
-        press_all(&vec![BACKSPACE; n], &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told)
+        rub_out(n, &|| front.still(&at), &mut |k| press_all(&[k], &still, &mut |k| kb.press(k, None, &still)).map_err(Stopped::told))
     }
 
     // GNOME runs the shortcut's command only while none is held (`gnome`)
@@ -447,7 +461,8 @@ impl Platform for Alone<'_> {
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
         let refused = |why: &str| TypeError::Refused(format!("{why} What you said is in your history."));
-        let kind = self.kind();
+        let (kind, at) = self.field().unzip();
+        self.at = at;
         // a letter there presses something
         if kind == Some(Kind::Other) {
             return Err(refused("No text field has the keyboard, so nothing was typed."));
@@ -525,14 +540,14 @@ fn own_key(sitting: &Sitting, id: &str) {
         };
         // a no is not asked again
         let may = keyboard.map(drop);
-        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Dictate };
+        let mut platform = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, at: None, most: FRONT, of: Pressed::Dictate };
         // where the answer to a command is written
-        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, most: FRONT, of: Pressed::Command };
+        let mut there = Alone { sitting, id: id.to_string(), may: may.clone(), open: None, app: None, front: None, at: None, most: FRONT, of: Pressed::Command };
         let mut commands = Commands::default();
         // which key began the recording, or was pressed last
         let mut by = Pressed::Dictate;
         let name = id.to_string();
-        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, app: None, front: None, most: FRONT_TYPING, of: Pressed::Dictate }));
+        let typist = Typist::new(sitting, id, move |sitting, work| work.type_all(sitting, &mut Alone { sitting, id: name, may, open: None, app: None, front: None, at: None, most: FRONT_TYPING, of: Pressed::Dictate }));
         let mut dictator = Dictator::default();
         let mut listening = false;
         let told = || sitting.memory(|l: &mut Live| l.notice.clone()).flatten();
@@ -756,7 +771,7 @@ fn run(sitting: &Sitting) {
 
 #[cfg(test)]
 mod tests {
-    use super::{given_as, key_of_v, press_all, shortcut_refused, trigger, typing_refused, Stopped};
+    use super::{command, given_as, key_of_v, press_all, rub_out, shortcut_refused, trigger, typing_refused, Stopped, TypeError, BACKSPACE};
     use crate::gnome::Sym;
     use commonty_voice_portal::Error;
 
@@ -787,6 +802,19 @@ mod tests {
         assert_eq!(given_as(c, Some("")), "on");
         assert!(given_as(c, Some("Ctrl+J")).contains("Ctrl+J"));
         assert!(given_as(c, None).contains("did not give"));
+    }
+
+    #[test]
+    fn taking_back_stops_where_the_keyboard_goes_elsewhere() {
+        let (left, mut pressed) = (std::cell::Cell::new(3), 0);
+        let there = || left.replace(left.get() - 1) > 0;
+        let done = rub_out(9, &there, &mut |k| {
+            assert_eq!(k, BACKSPACE);
+            pressed += 1;
+            Ok(())
+        });
+        assert_eq!((pressed, done), (3, Err(TypeError::Refused(command::MOVED_ON.into()))));
+        assert_eq!(rub_out(2, &|| true, &mut |_| Ok(())), Ok(()));
     }
 
     #[test]

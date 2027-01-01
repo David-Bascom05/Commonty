@@ -571,10 +571,11 @@ name comes from the X server that GNOME runs for it.
 - Asked when a dictation begins (a quarter of a second at most) and when its text is typed (a second). Exactly one window must say it is in front.
 - Known: cleaned up, spoken marks, "no wait", its own tone, "never dictate into this app", all as on X11. Not known: typed as heard, on one
   line, since it may be a terminal.
-- A password field: typed, and kept in no history. Settings says that Firefox, Chrome and some others do not tell.
+- A password field: typed, and kept in no history. So is a field whose name, label or row says password: GNOME's newer rows (libadwaita) do not say it otherwise. Settings says that Firefox, Chrome and some others do not tell.
 - Where a letter would press something (a button, a list, a mail that can only be read) nothing is typed, and a notice says so. Only where
   the field says that it takes no text; in doubt it is typed.
-- Of the text, only the piece before the cursor as long as the text typed last is read, compared and forgotten; nothing of a password field.
+- Of the text, only the character before the cursor is read, and in the field the last text went to the piece as long as that text; compared and forgotten, and nothing of a password field.
+- "Scratch that" takes a text back only in the window and field it was typed into, and stops as soon as another has the keyboard; so on X11.
 - A character that the keyboard's layout lacks is pasted where the field is known to take text.
 - The text selected for a command may still be of a window behind: it is shown first and sent after a press, and no app is named with it.
 
@@ -589,7 +590,7 @@ A day of dictating in a real GNOME 46, with a machine's voice, Whisper small on 
 | A button or a page has the keyboard | letters pressed things | nothing typed, a notice |
 | Terminal | nothing runs before Return | the same; "Git status." comes with its capital and full stop, often heard as "Get" |
 | 45 s of speech, 884 characters | whole, 2 s after the end | the same |
-| Another window at the end | typed there | in the history, a notice; typed if neither app is known |
+| Another window at the end | typed there | in the history, a notice, also where only one of the two apps is known; typed if neither is |
 | Undo (Ctrl+Z) | the app's own steps: a word or a letter at a time | the same; "scratch that" takes all |
 | Network off | the same | the same |
 

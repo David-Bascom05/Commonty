@@ -93,14 +93,23 @@ impl Platform for X<'_> {
         self.last = (!text.is_empty()).then(chord).flatten().and_then(|c| Since::now(None, &c)).map(|s| (text.to_string(), s, stop));
     }
 
-    fn before(&mut self) -> Option<Before> {
+    fn rest(&mut self) {
         self.last.take_if(|l| !l.1.untouched());
+    }
+
+    fn before(&mut self) -> Option<Before> {
+        self.rest();
         self.last.as_ref().map(|l| Before::Ours(l.0.clone(), l.2))
     }
 
     fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
-        let t = self.typer.as_mut().ok_or(TypeError::Unsuitable)?;
-        t.rub_out(n, &|| working(self.sitting)).map_err(|e| TypeError::Refused(format!("Not all was taken back: {e}")))
+        let (Some(t), Some((_, since, _))) = (self.typer.as_mut(), self.last.as_mut()) else { return Err(TypeError::Unsuitable) };
+        let (since, moved) = (std::cell::RefCell::new(since), std::cell::Cell::new(false));
+        let there = || {
+            moved.set(!since.borrow_mut().same_place());
+            !moved.get()
+        };
+        t.rub_out(n, &|| working(self.sitting) && there()).map_err(|e| TypeError::Refused(if moved.get() { command::MOVED_ON.into() } else { format!("Not all was taken back: {e}") }))
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {

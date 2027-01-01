@@ -25,6 +25,21 @@ const TERMINAL: u32 = 60;
 /// page tab, a list or a tree, and a text or a page of the web that is only read
 const NO_TEXT: &[u32] = &[7, 8, 26, 31, 32, 33, 34, 35, 37, 38, 43, 44, 45, 61, 62, 65, 79, 82, 88, 91, 95];
 
+/// Words for a password, small letters, in the languages the browser extension knows them in (app/extension/find.js)
+const SECRET: &[&str] = &["password", "pass word", "passwort", "passphrase", "pass phrase", "passcode", "kennwort", "mot de passe", "contraseña", "senha", "wachtwoord", "lösenord", "heslo", "hasło",
+    "пароль", "パスワード", "密码", "密碼", "비밀번호", "كلمة المرور", "كلمة السر", "كلمه السر", "رمز عبور", "पासवर्ड", "parola", "şifre", "סיסמה", "סיסמא", "κωδικός", "รหัสผ่าน", "mật khẩu", "kata sandi", "salasana", "adgangskode",
+    "passord", "jelszó"];
+/// How many of the things around a field are asked for their name: a row names itself, and the text in it has the keyboard
+const AROUND: usize = 3;
+/// atspi-constants.h, of a relation: what it points to is this one's label
+const LABELLED_BY: u32 = 2;
+
+/// Whether a field called so is for a password
+fn says_secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    SECRET.iter().any(|w| name.contains(w)) || name.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "pass" | "pwd"))
+}
+
 /// It draws the frames of X apps' windows: the app is another
 const FRAMES: &str = "mutter-x11-frames";
 
@@ -44,6 +59,13 @@ pub struct Front {
     window: Thing,
     /// The app's name, as its program is called ("soffice", "gnome-terminal-server")
     pub app: String,
+}
+
+/// A window and the thing in it that had the keyboard, to know them again
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    window: Thing,
+    field: Thing,
 }
 
 /// The thing in the front window that has the keyboard
@@ -103,21 +125,34 @@ pub fn front(address: Option<&str>, most: Duration) -> Option<Front> {
 impl Front {
     pub fn field(&self, most: Duration) -> Option<Field<'_>> {
         let (end, mut left) = (Instant::now() + most, MOST);
-        let at = self.focused(&self.window, end, &mut left)?;
+        let (at, around) = self.focused(&self.window, end, &mut left)?;
         let state = state(&self.conn, &at);
         let kind = match call::<u32>(&self.conn, &at, ACCESSIBLE, "GetRole", &())? {
             PASSWORD => Kind::Password,
             TERMINAL => Kind::Terminal,
-            _ if state.has(EDITABLE) => Kind::Text,
+            // not every password field says what it is: GNOME's newer rows (libadwaita) only by their name
+            _ if state.has(EDITABLE) => if self.named_secret(&at, &around) { Kind::Password } else { Kind::Text },
             r if NO_TEXT.contains(&r) => Kind::Other,
+            _ if self.named_secret(&at, &around) => Kind::Password,
             // not said clearly
             _ => return None,
         };
         Some(Field { front: self, at, kind })
     }
 
-    /// The deepest that says it: a frame around it may say so too
-    fn focused(&self, of: &Thing, end: Instant, left: &mut usize) -> Option<Thing> {
+    /// Whether the keyboard is still in that place: asked before each key that takes something away, so of two things only
+    pub fn still(&self, at: &Place) -> bool {
+        state(&self.conn, &at.window).has(ACTIVE) && state(&self.conn, &at.field).has(FOCUSED)
+    }
+
+    fn named_secret(&self, at: &Thing, around: &[Thing]) -> bool {
+        let labels: Vec<(u32, Vec<Thing>)> = call(&self.conn, at, ACCESSIBLE, "GetRelationSet", &()).unwrap_or_default();
+        let labels = labels.into_iter().filter(|r| r.0 == LABELLED_BY).flat_map(|r| r.1).collect::<Vec<_>>();
+        std::iter::once(at).chain(around.iter().take(AROUND)).chain(&labels).any(|t| property::<String>(&self.conn, t, ACCESSIBLE, "Name").is_some_and(|n| says_secret(&n)))
+    }
+
+    /// The deepest that says it, and what is around it in the window, the nearest first: a frame around it may say so too
+    fn focused(&self, of: &Thing, end: Instant, left: &mut usize) -> Option<(Thing, Vec<Thing>)> {
         for c in children(&self.conn, of) {
             *left = left.checked_sub(1)?;
             if Instant::now() >= end {
@@ -128,11 +163,12 @@ impl Front {
             if !state.has(SHOWING) && !state.has(FOCUSED) && state.0.iter().any(|b| *b != 0) {
                 continue;
             }
-            if let Some(deeper) = self.focused(&c, end, left) {
-                return Some(deeper);
+            if let Some((deeper, mut around)) = self.focused(&c, end, left) {
+                around.push(c);
+                return Some((deeper, around));
             }
             if state.has(FOCUSED) {
-                return Some(c);
+                return Some((c, vec![]));
             }
         }
         None
@@ -140,6 +176,10 @@ impl Front {
 }
 
 impl Field<'_> {
+    pub fn place(&self) -> Place {
+        Place { window: self.front.window.clone(), field: self.at.clone() }
+    }
+
     /// The last `n` characters before the cursor, fewer where the text begins. None: there is no cursor, or a text is selected, which
     /// goes when something is typed. Never of a password.
     pub fn before(&self, n: usize) -> Option<String> {

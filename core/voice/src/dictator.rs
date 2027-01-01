@@ -77,10 +77,6 @@ pub trait Host {
     fn stop_left_out(&self) -> bool {
         false
     }
-    /// Whether an app that was not known at the press is another than one that is at the end. Not where many tell nothing of themselves
-    fn names_all(&self) -> bool {
-        true
-    }
     /// Whether Ctrl, Alt, Shift or Super is held down now, also where the system cannot say
     fn keys_held(&mut self) -> bool;
     /// Types it, or refuses where the sitting the recording began in is over by now, or Dictation is off; so does `paste_text`
@@ -229,19 +225,24 @@ impl Said {
         // where it may be typed, and how, as it is after the wait
         let Ok(account) = h.account() else { return h.note(UNREAD) };
         let Some(mode) = account.mode_for(app.as_deref()) else { return h.note("Dictation is off in this app") };
-        // focus moved while it was recognised: it is in history, and typed nowhere
-        let now = h.active_app();
-        if now != app && (app.is_some() || h.names_all()) {
+        // focus moved while it was recognised: it is in history, and typed nowhere. So too where the app was not known at the press and is
+        // now: it may be another, one the account said never for
+        if h.active_app() != app {
             h.note("The keyboard moved to another app: what you said is in your history");
             return;
         }
         if scratches {
             return match h.before() {
-                Some(Before::Ours(t, _)) if crate::typing::one_key_each(&t) => match h.take_back(t.chars().count()) {
-                    Ok(()) => h.typed("", false),
-                    Err(TypeError::Refused(why)) => h.note(&why),
-                    Err(TypeError::Unsuitable) => h.note(NOT_THERE),
-                },
+                Some(Before::Ours(t, _)) if crate::typing::one_key_each(&t) => {
+                    let gone = h.take_back(t.chars().count());
+                    // also where it stopped half way: what is left is not that text any more
+                    h.typed("", false);
+                    match gone {
+                        Ok(()) => {}
+                        Err(TypeError::Refused(why)) => h.note(&why),
+                        Err(TypeError::Unsuitable) => h.note(NOT_THERE),
+                    }
+                }
                 _ => h.note(NOT_THERE),
             };
         }
@@ -307,7 +308,6 @@ mod tests {
         /// something else stands there
         other: Option<char>,
         taken_back: Vec<usize>,
-        some_unnamed: bool,
     }
 
     impl Host for Fake {
@@ -366,10 +366,7 @@ mod tests {
         }
         fn take_back(&mut self, n: usize) -> Result<(), TypeError> {
             self.taken_back.push(n);
-            Ok(())
-        }
-        fn names_all(&self) -> bool {
-            !self.some_unnamed
+            self.type_result.take().map_or(Ok(()), Err)
         }
         fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
             self.typed.push((text.into(), mode));
@@ -439,6 +436,10 @@ mod tests {
             press_release(&mut f);
             assert_eq!((f.taken_back.len(), f.notes.pop().as_deref()), (1, Some(NOT_THERE)), "{last:?}");
         }
+        // stopped half way: what is left is not that text, and is not taken for it
+        (f.last, f.other, f.stands, f.type_result) = ("One.".into(), None, true, Some(TypeError::Refused("the keyboard moved".into())));
+        press_release(&mut f);
+        assert_eq!((f.last.as_str(), f.notes.pop().as_deref()), ("", Some("the keyboard moved")));
     }
 
     #[test]
@@ -452,16 +453,18 @@ mod tests {
     }
 
     #[test]
-    fn an_app_that_tells_nothing_at_the_press_is_typed_into_where_many_do_not() {
-        for (some_unnamed, typed) in [(true, 1), (false, 0)] {
-            let mut f = Fake { app: vec![None, app("soffice")], said: "One.".into(), some_unnamed, ..Default::default() };
+    fn an_app_known_only_at_the_press_or_only_at_the_end_gets_nothing() {
+        // the second may be one the account said never for: started in Firefox, which says nothing of itself, and the window changed
+        for apps in [[None, app("KeePassXC")], [app("soffice"), None]] {
+            let mut f = Fake { app: apps.to_vec(), said: "One.".into(), ..Default::default() };
             press_release(&mut f);
-            assert_eq!(f.typed.len(), typed);
-            // but not into another than the one it was said to
-            let mut f = Fake { app: vec![app("soffice"), None], said: "One.".into(), some_unnamed, ..Default::default() };
-            press_release(&mut f);
-            assert!(f.typed.is_empty());
+            assert!(f.typed.is_empty() && f.pasted.is_empty());
+            assert!(f.notes.pop().unwrap().contains("in your history"));
         }
+        // neither is known: as before
+        let mut f = Fake { app: vec![None], said: "One.".into(), ..Default::default() };
+        press_release(&mut f);
+        assert_eq!(f.typed.len(), 1);
     }
 
     #[test]

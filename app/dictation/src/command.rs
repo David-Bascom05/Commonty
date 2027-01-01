@@ -12,6 +12,10 @@ use commonty_voice::settings::Account;
 use commonty_voice::vocab::{Vocabulary, Word};
 use std::time::{Duration, Instant};
 
+/// What is told where a text was being taken back and the keyboard went to another field or window
+#[cfg(target_os = "linux")]
+pub(crate) const MOVED_ON: &str = "Not all was taken back: the keyboard moved to another field";
+
 /// How long another app has to show what was done in it
 const SHOWS: Duration = Duration::from_millis(1500);
 

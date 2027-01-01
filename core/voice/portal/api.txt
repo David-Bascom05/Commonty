@@ -68,10 +68,13 @@ crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Othe
 crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Password
 crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Terminal
 crate::front: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Text
+crate::front: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Place
 crate::front: impl Field<'_>
 crate::front: impl Field<'_> :: pub fn before(&self, n: usize) -> Option<String>
+crate::front: impl Field<'_> :: pub fn place(&self) -> Place
 crate::front: impl Front
 crate::front: impl Front :: pub fn field(&self, most: Duration) -> Option<Field<'_>>
+crate::front: impl Front :: pub fn still(&self, at: &Place) -> bool
 crate::front: impl State
 crate::front: pub fn front(address: Option<&str>, most: Duration) -> Option<Front>
 crate::front: pub fn secret(address: Option<&str>) -> impl FnOnce() -> bool + Send + 'static

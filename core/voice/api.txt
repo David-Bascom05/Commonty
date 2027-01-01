@@ -167,7 +167,6 @@ crate::dictator: pub trait Host :: fn finish(&mut self, run: u64, app: Option<&s
 crate::dictator: pub trait Host :: fn hand_over(&mut self, said: Said) where Self: Sized,
 crate::dictator: pub trait Host :: fn keys_held(&mut self) -> bool
 crate::dictator: pub trait Host :: fn microphone(&self) -> Option<String>
-crate::dictator: pub trait Host :: fn names_all(&self) -> bool
 crate::dictator: pub trait Host :: fn note(&mut self, what: &str)
 crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Result<(), String>
 crate::dictator: pub trait Host :: fn recording(&self, run: u64) -> bool

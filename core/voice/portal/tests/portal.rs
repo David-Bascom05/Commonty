@@ -556,6 +556,10 @@ struct Node {
     text: &'static str,
     caret: i32,
     selected: Option<(i32, i32)>,
+    /// what it is called, if not as its path
+    name: Option<&'static str>,
+    /// what its label is
+    label: Option<&'static str>,
 }
 
 const ACTIVE: u32 = 1;
@@ -588,8 +592,9 @@ fn accessibility(bus: &Bus, nodes: Vec<(&'static str, Node)>) -> Arc<Mutex<HashM
             ("GetRole", Some(n)) => conn.reply(&h, &n.role),
             ("Get", Some(n)) => {
                 let (_, what): (String, String) = m.body().deserialize().unwrap();
-                conn.reply(&h, &if what == "Name" { Value::from(path.trim_start_matches('/').replace('_', "-")) } else { Value::from(n.caret) })
+                conn.reply(&h, &if what == "Name" { Value::from(n.name.map_or_else(|| path.trim_start_matches('/').replace('_', "-"), String::from)) } else { Value::from(n.caret) })
             }
+            ("GetRelationSet", Some(n)) => conn.reply(&h, &n.label.iter().map(|l| (2u32, vec![(me.clone(), ObjectPath::try_from(*l).unwrap())])).collect::<Vec<_>>()),
             ("GetNSelections", Some(n)) => conn.reply(&h, &i32::from(n.selected.is_some())),
             ("GetSelection", Some(n)) => conn.reply(&h, &n.selected.unwrap()),
             ("GetText", Some(n)) => {
@@ -642,6 +647,30 @@ fn the_app_in_front_and_its_field_are_what_the_app_says() {
         assert!(kind == Some(Kind::Text) || there.is_none_or(|f| f.before(1).is_none()), "nothing is read of it");
         assert_eq!(secret(at)(), kind == Some(Kind::Password));
     }
+    // a password row that says only what it is called: on itself, on what is around it, on its label, in any language
+    let text = || field(61, &[EDITABLE]);
+    for (name, secret_one) in [("Password", true), ("Neues Passwort", true), ("Contraseña", true), ("密码", true), ("Enter pass:", true), ("Passenger", false), ("Compass", false)] {
+        let kind = if secret_one { Kind::Password } else { Kind::Text };
+        let here = || f.field(long).unwrap();
+        set("/field", Node { name: Some(name), ..text() });
+        assert_eq!((here().kind, here().before(1).is_none(), secret(at)()), (kind, secret_one, secret_one), "{name}");
+        set("/field", Node { label: Some("/label"), ..text() });
+        set("/label", Node { name: Some(name), ..Node::default() });
+        assert_eq!(here().kind, kind, "{name}, its label");
+        set("/field", text());
+        set("/frame", Node { name: Some(name), ..on(&["/silent"], &[SHOWING]) });
+        assert_eq!(here().kind, kind, "{name}, the row");
+        set("/frame", on(&["/silent"], &[FOCUSED, SHOWING]));
+    }
+    // the same place, asked again; another field, another window
+    let place = f.field(long).unwrap().place();
+    assert!(f.still(&place) && f.field(long).unwrap().place() == place);
+    set("/field", Node { states: vec![EDITABLE, SHOWING], ..text() });
+    assert!(!f.still(&place));
+    set("/field", text());
+    set("/window", on(&["/hidden", "/frame"], &[SHOWING]));
+    assert!(!f.still(&place));
+    set("/window", on(&["/hidden", "/frame"], &[ACTIVE, SHOWING]));
     // two that say they are in front; none; an X program's frame, which another draws
     set("/behind/window", on(&[], &[ACTIVE]));
     assert!(front(at, long).is_none());

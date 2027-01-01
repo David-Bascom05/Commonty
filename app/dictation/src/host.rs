@@ -51,13 +51,12 @@ pub(crate) trait Platform {
     fn before(&mut self) -> Option<Before> {
         None
     }
-    /// As `Host::take_back` and `Host::names_all`
+    /// As `Host::take_back`
     fn take_back(&mut self, _n: usize) -> Result<(), TypeError> {
         Err(TypeError::Unsuitable)
     }
-    fn names_all(&self) -> bool {
-        true
-    }
+    /// Nothing to type for now: what the system said meanwhile of what was pressed is taken in
+    fn rest(&mut self) {}
     /// A dictation has begun whose text will be typed (`Typist::begun`), or none is left to type
     fn ready(&mut self, _soon: bool) {}
 }
@@ -128,7 +127,7 @@ impl Queue {
             let work = match self.from.recv_timeout(std::time::Duration::from_millis(500)) {
                 Ok(w) => w,
                 Err(RecvTimeoutError::Timeout) => {
-                    platform.before();
+                    platform.rest();
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -285,10 +284,6 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn stop_left_out(&self) -> bool {
         self.stop
-    }
-
-    fn names_all(&self) -> bool {
-        self.platform.names_all()
     }
 
     fn talking(&self) -> bool {

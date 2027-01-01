@@ -57,6 +57,7 @@ crate::selected: impl Typer :: pub fn selected(&self) -> Result<String, Unread>
 crate::since: impl Seen
 crate::since: impl Since
 crate::since: impl Since :: pub fn now(display: Option<&str>, chord: &str) -> Option<Since>
+crate::since: impl Since :: pub fn same_place(&mut self) -> bool
 crate::since: impl Since :: pub fn untouched(&mut self) -> bool
 crate::since: pub struct Since
 crate::since: unsafe impl Send for Since
