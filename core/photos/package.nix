@@ -19,6 +19,7 @@ let
       "commonty-photos-monty"
       "commonty-photos-codecs"
       "commonty-photos-render"
+      "commonty-photos-select"
       "commonty-photos-store"
       "commonty-photos-import"
       "commonty-photos-portrait"

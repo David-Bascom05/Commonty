@@ -16,7 +16,7 @@ pub mod portrait;
 pub mod stages;
 mod text;
 pub use deep::Deep;
-pub use edit::{edited, edited_of, source};
+pub use edit::{drawn, edited, edited_of, source};
 pub use image::RgbImage;
 pub use stages::Photo;
 pub use text::{layer, Layer};
