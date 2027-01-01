@@ -184,10 +184,13 @@ crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device
 crate::photos_filing: pub trait PhotosFilingExt
 crate::photos_filing: pub trait PhotosFilingExt :: fn photos_file_in(&self)
+crate::photos_filters: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Window<'_, F>
 crate::photos_filters: pub fn delete(b: &dyn Blobs, look: &str) -> Result<Value, String>
+crate::photos_filters: pub fn general(action: &Value, b: &dyn Blobs) -> Result<Value, String>
 crate::photos_filters: pub fn import(b: &dyn Blobs, name: Option<&str>, file: &[u8]) -> Result<Value, String>
 crate::photos_filters: pub fn list(b: &dyn Blobs) -> Value
 crate::photos_filters: pub fn make(b: &dyn Blobs, name: &str, of: &Recipe) -> Result<Value, String>
+crate::photos_filters: pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl Fn() -> Result<Vec<u8>, String>, others: &dyn Seen) -> Result<Value, String>
 crate::photos_filters: pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)

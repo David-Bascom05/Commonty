@@ -59,6 +59,8 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: "saturation", version: 1, check: |t| slider(t, 100.0) },
     Spec { name: "clarity", version: 1, check: |t| slider(t, 100.0) },
     Spec { name: "dehaze", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "sharpen", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
+    Spec { name: "noise", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
     Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
     Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
     // Filters': some of Adjust's in one, at a strength (looks.rs)
@@ -77,6 +79,9 @@ pub fn slider(t: &Tool, most: f32) -> Result<(), String> {
     let ok = t.set.len() == 1 && t.num("amount").is_some_and(|a| a.is_finite() && a.abs() <= most);
     if ok { Ok(()) } else { Err(format!("a number from -{most} to {most}")) }
 }
+
+// one that goes from 0 up alone
+fn up(t: &Tool) -> Result<(), String> { if t.amount() >= 0.0 { Ok(()) } else { Err("a number from 0 to 100".into()) } }
 
 /// Numbers as every device and the window write them alike: whole ones
 /// without a point, the others to nine digits. Else an edit read back would

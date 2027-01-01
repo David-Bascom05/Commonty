@@ -57,7 +57,7 @@ pub fn delete(b: &dyn Blobs, look: &str) -> Result<Value, String> {
 
 // what the editor's window may look at: the photo it is open on, Hidden's too
 // while that is open; another photo as a program may that was given them all
-struct Window<'a, F: Fn() -> Result<Vec<u8>, String>> { own: Looked<F>, others: Screen<'a> }
+struct Window<'a, F: Fn() -> Result<Vec<u8>, String>> { own: Looked<F>, others: &'a dyn Seen }
 impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Window<'_, F> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { self.own.picture() }
     fn size(&self) -> Result<(u32, u32), String> { self.own.size() }
@@ -73,27 +73,39 @@ impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Window<'_, F> {
 /// programs ask it; `open`, its look put into Adjust's tools.
 pub(crate) fn window(device: &Device, action: &Value, shown: bool) -> Result<Value, String> {
     let b = Store(device);
-    let text = |v: &Value| v.as_str().map(str::to_string).ok_or("say which, by its name");
-    let edit = || -> Result<Recipe, String> {
-        let r: Recipe = serde_json::from_value(action["recipe"].clone()).map_err(|e| e.to_string())?;
-        r.check()?;
-        Ok(r)
-    };
-    if let Some((what, v)) = action["change"].as_object().and_then(|c| c.iter().next()) {
-        return match what.as_str() {
-            "make" => make(&b, &text(&v["name"])?, &edit()?),
-            "import" => import(&b, v["name"].as_str(), text(&v["preset"])?.as_bytes()),
-            "rename" => rename(&b, &text(&v["look"])?, &text(&v["name"])?),
-            "delete" => delete(&b, &text(&v["look"])?),
-            _ => Err("no such change".into()),
-        };
-    }
-    let Some(id) = action["id"].as_str() else { return Ok(list(&b)) };
+    let Some(id) = action["id"].as_str() else { return general(action, &b) };
     let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such photo")?;
-    let (p, mut r) = (library_of(device)?, edit()?);
+    let p = library_of(device)?;
     let lib = p.read();
     let item = lib.get(&id, shown).cloned().ok_or("no such photo")?;
-    let whole = (item.width, item.height);
+    let grant = Grant::all();
+    of_photo(action, &b, (item.width, item.height), || lib.image(&b, Size::Screen, &id, shown), &Screen::of(&lib, Store(device), &grant, id))
+}
+
+// the edit in hand
+fn edit(action: &Value) -> Result<Recipe, String> {
+    let r: Recipe = serde_json::from_value(action["recipe"].clone()).map_err(|e| e.to_string())?;
+    r.check()?;
+    Ok(r)
+}
+
+/// What is asked of no photo: the looks, and a change to the person's own.
+pub fn general(action: &Value, b: &dyn Blobs) -> Result<Value, String> {
+    let text = |v: &Value| v.as_str().map(str::to_string).ok_or("say which, by its name");
+    let Some((what, v)) = action["change"].as_object().and_then(|c| c.iter().next()) else { return Ok(list(b)) };
+    match what.as_str() {
+        "make" => make(b, &text(&v["name"])?, &edit(action)?),
+        "import" => import(b, v["name"].as_str(), text(&v["preset"])?.as_bytes()),
+        "rename" => rename(b, &text(&v["look"])?, &text(&v["name"])?),
+        "delete" => delete(b, &text(&v["look"])?),
+        _ => Err("no such change".into()),
+    }
+}
+
+/// What is asked with a photo: its size, the picture a screen shows of it, and
+/// who answers for looks and other photos.
+pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl Fn() -> Result<Vec<u8>, String>, others: &dyn Seen) -> Result<Value, String> {
+    let mut r = edit(action)?;
     if action["open"] == true {
         let tools = made_of(&r.tools);
         r.set(LOOK, None);
@@ -101,9 +113,9 @@ pub(crate) fn window(device: &Device, action: &Value, shown: bool) -> Result<Val
         r.check()?;
         return Ok(json!({ "recipe": r }));
     }
-    let own = Looked::new(whole, || lib.image(&b, Size::Screen, &id, shown));
+    let own = Looked::new(whole, screen);
     if let Some(side) = action["side"].as_u64() {
-        let (mine, mut said) = (looks::read(&b), list(&b));
+        let (mine, mut said) = (looks::read(b), list(b));
         // (one this version can't draw stands there as the photo without it)
         let all: Vec<Look> = mine.saved.iter().map(|s| s.look()).chain(LOOKS.iter().map(|g| g.look())).collect();
         let now = r.tool(LOOK).and_then(|t| Look::of(t).ok()).filter(|l| !all.iter().any(|a| a.name == l.name && a.tools == l.tools));
@@ -114,8 +126,7 @@ pub(crate) fn window(device: &Device, action: &Value, shown: bool) -> Result<Val
         said["sheet"] = json!(base64::engine::general_purpose::STANDARD.encode(jpeg));
         return Ok(said);
     }
-    let grant = Grant::all();
-    let seen = Window { own, others: Screen::of(&lib, Store(device), &grant, id) };
+    let seen = Window { own, others };
     Ok(match ask(&mut r, action["ask"].as_object().filter(|a| a.keys().all(|k| k == "look" || k == "match")).ok_or("say what to do")?, &seen) {
         Ok(_) => { r.filter = None; json!({ "recipe": r }) }
         Err(e) => json!({ "refused": e.split_once(": ").map_or(e.as_str(), |(_, e)| e) }),

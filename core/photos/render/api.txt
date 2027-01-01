@@ -28,6 +28,7 @@ crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
 crate: pub use edit::
+crate: pub use filters::looks_sheet
 crate: pub use image::RgbImage
 crate: pub use looked::Looked
 crate: pub use stages::Photo
@@ -47,13 +48,16 @@ crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub tint: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub vibrance: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub whites: f32
+crate::adjust: #[derive(Default)] pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>)
 crate::adjust: impl Adjust
 crate::adjust: impl Adjust :: pub fn draw(&self, p: &mut Picture)
+crate::adjust: impl Adjust :: pub fn kept(s: &Set, small: &Picture, kept: &Kept) -> Self
 crate::adjust: impl Adjust :: pub fn new(s: &Set, small: &Picture) -> Self
 crate::adjust: impl Adjust :: pub fn shown(&self, p: &Picture) -> image::RgbImage
 crate::adjust: impl Colour
 crate::adjust: impl Default for Ok
 crate::adjust: impl Haze
+crate::adjust: impl Kept
 crate::adjust: impl Ok
 crate::adjust: impl Ok :: pub fn back(&self, p: [f32; 3]) -> [f32; 3]
 crate::adjust: impl Ok :: pub fn of(&self, p: [f32; 3]) -> [f32; 3]
@@ -62,14 +66,21 @@ crate::adjust: impl Set
 crate::adjust: impl Set :: pub fn of<'a>(tool: impl Fn(&str) -> Option<&'a Tool>) -> Self
 crate::adjust: impl Set :: pub fn recipe(r: &Recipe) -> Self
 crate::adjust: impl Shares
+crate::adjust: pub const PIECE: usize
 crate::adjust: pub const TOOLS: &[&str]
+crate::adjust: pub fn all(px: &mut Piece, f: impl Fn([f32; 3]) -> [f32; 3])
 crate::adjust: pub fn white(temperature: f32, tint: f32) -> Matrix
 crate::adjust: pub mod around
+crate::adjust: pub mod auto
+crate::adjust: pub mod detail
 crate::adjust: pub mod fast
+crate::adjust: pub mod graph
 crate::adjust: pub mod tone
 crate::adjust: pub struct Adjust
 crate::adjust: pub struct Colour
 crate::adjust: pub struct Ok
+crate::adjust: pub type Piece = [Row; 3]
+crate::adjust: pub type Row = [f32; PIECE]
 crate::adjust::around: impl Around
 crate::adjust::around: impl Around :: pub fn calm(v: &[f32], w: usize, h: usize, r: usize) -> Self
 crate::adjust::around: pub fn between(many: usize, small: usize) -> Vec<(u32, f32)>
@@ -77,15 +88,26 @@ crate::adjust::around: pub struct Around
 crate::adjust::around: pub struct Around :: pub ab: Vec<[f32; 2]>
 crate::adjust::around: pub struct Around :: pub height: usize
 crate::adjust::around: pub struct Around :: pub width: usize
+crate::adjust::auto: pub const SETS: [&str; 9]
+crate::adjust::auto: pub fn auto(small: &Picture, much: f32) -> [(&'static str, f32); 9]
+crate::adjust::detail: pub fn noise(p: &mut Picture, much: f32, scale: f32)
+crate::adjust::detail: pub fn sharpen(p: &mut Picture, much: f32, whole: (u32, u32), scale: f32)
 crate::adjust::fast: pub fn cbrt(x: f32) -> f32
 crate::adjust::fast: pub fn exp2(x: f32) -> f32
 crate::adjust::fast: pub fn log2(x: f32) -> f32
+crate::adjust::graph: impl Graph
+crate::adjust::graph: impl Graph :: pub fn of(img: &RgbImage) -> Self
+crate::adjust::graph: impl Graph :: pub fn said(&self) -> Value
+crate::adjust::graph: pub struct Graph
+crate::adjust::graph: pub struct Graph :: pub bright: f32
+crate::adjust::graph: pub struct Graph :: pub dark: f32
+crate::adjust::graph: pub struct Graph :: pub levels: [[u32; 256]; 4]
 crate::adjust::tone: impl Points
 crate::adjust::tone: impl Points :: pub fn at(&self, x: f64) -> f64
 crate::adjust::tone: impl Points :: pub fn new(at: &[[f32; 2]]) -> Self
 crate::adjust::tone: impl Table
-crate::adjust::tone: impl Table :: pub fn at(&self, stops: f32) -> f32
 crate::adjust::tone: impl Table :: pub fn new(f: impl Fn(f64) -> f64) -> Self
+crate::adjust::tone: impl Table :: pub fn row(&self, light: &super::Row) -> super::Row
 crate::adjust::tone: pub const FLOOR: f32
 crate::adjust::tone: pub fn blacks(y: f64, k: f64) -> f64
 crate::adjust::tone: pub fn contrast(y: f64, k: f64) -> f64
@@ -124,6 +146,9 @@ crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, 
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::filters: pub const LOOKS_ACROSS: u32
+crate::filters: pub const LOOKS_MOST: usize
+crate::filters: pub fn looks_sheet(picture: &RgbImage, whole: (u32, u32), recipe: &Recipe, looks: &[Option<Look>], side: u32) -> Result<Vec<u8>, String>
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>
@@ -136,6 +161,7 @@ crate::light: impl Picture :: pub fn of(img: &RgbImage) -> Self
 crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
 crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: impl Screen
+crate::light: impl Screen :: pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut[[u8; 3]])
 crate::light: impl Screen :: pub fn show(&self, px: &[[f32; 3]], out: &mut[[u8; 3]])
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)

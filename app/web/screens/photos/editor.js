@@ -306,7 +306,11 @@ export const photoEdit = {
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
     const another = act("Save as another", "copy", () => done(true));
     // (edits on their way to be saved are as good as saved)
-    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved));
+    // a copy in no album is changed itself; one in an album stays there as it
+    // is, and what is made of it is one more
+    const itself = () => copied && !albums.length;
+    // (a copy of nothing is none: with its edits gone there is nothing to save)
+    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved)) && (itself() || !copied || marks.typed() || sendable(recipe) !== null);
     function buttons() {
       undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
@@ -367,10 +371,10 @@ export const photoEdit = {
       if (persp.rest()) { await persp.rest(); if (over) return false; }
       const sent = recipe;
       // the photo that was opened stays as it was: what was made of it is a
-      // copy, and a copy is changed itself. (A photo whose edits are its own is
+      // copy, and a copy that is in no album is changed itself. (A photo whose edits are its own is
       // as it was taken again once they are gone)
       const was = at;
-      fresh = (!copied || more) && sendable(sent) !== null;
+      fresh = (!itself() || more) && sendable(sent) !== null;
       // kept first: the save may take long, or not be made. And no draft may
       // come after the save it went into
       draft();
@@ -424,6 +428,7 @@ export const photoEdit = {
         await drafts;
         if (inDraft && unsaved()) drafts = invoke("photos", { action: { do: "draft", id: was, recipe: null } }).catch(fail);
         [at, copied, into, inDraft, fresh] = [answer.id, true, answer.unfiled ? [] : to, null, false];
+        albums = albums.filter((a) => into.includes(a.id));
         met.length = 0;
         if (answer.unfiled) fail(answer.unfiled);
       }
@@ -445,7 +450,7 @@ export const photoEdit = {
     // still at it, so the editor stays
     const done = async (more = false) => {
       stepped();
-      const to = more || !copied ? await where(more ? another : save) : [];
+      const to = more || !itself() ? await where(more ? another : save) : [];
       if (to && await newest(to, more) && !over && !saving && !unsaved()) back();
     };
     // the albums a new copy goes into, asked where the photo is in one; none

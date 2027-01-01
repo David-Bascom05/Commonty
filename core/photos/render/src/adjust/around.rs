@@ -10,23 +10,23 @@ use crate::light::rows;
 pub struct Around { pub width: usize, pub height: usize, pub ab: Vec<[f32; 2]> }
 
 // the mean round each place, `r` to each side, fewer at the photo's edge
-fn mean(v: &[[f32; 4]], w: usize, h: usize, r: usize) -> Vec<[f32; 4]> {
-    let mut across = vec![[0f32; 4]; w * h];
+fn mean<const N: usize>(v: &[[f32; N]], w: usize, h: usize, r: usize) -> Vec<[f32; N]> {
+    let mut across = vec![[0f32; N]; w * h];
     rows(&mut across, w, |y, part| for (row, out) in part.chunks_exact_mut(w).enumerate() {
         let line = &v[(y + row) * w..][..w];
-        let mut sum = [0f64; 4];
-        for p in &line[..r.min(w)] { for k in 0..4 { sum[k] += f64::from(p[k]); } }
+        let mut sum = [0f64; N];
+        for p in &line[..r.min(w)] { for k in 0..N { sum[k] += f64::from(p[k]); } }
         for x in 0..w {
-            if x + r < w { for k in 0..4 { sum[k] += f64::from(line[x + r][k]); } }
-            if x > r { for k in 0..4 { sum[k] -= f64::from(line[x - r - 1][k]); } }
+            if x + r < w { for k in 0..N { sum[k] += f64::from(line[x + r][k]); } }
+            if x > r { for k in 0..N { sum[k] -= f64::from(line[x - r - 1][k]); } }
             let n = ((x + r + 1).min(w) - x.saturating_sub(r)) as f64;
             out[x] = sum.map(|s| (s / n) as f32);
         }
     });
-    let mut out = vec![[0f32; 4]; w * h];
+    let mut out = vec![[0f32; N]; w * h];
     rows(&mut out, w, |y, part| {
-        let mut sum = vec![[0f64; 4]; w];
-        let add = |sum: &mut [[f64; 4]], y: usize, by: f64| for (s, p) in sum.iter_mut().zip(&across[y * w..][..w]) { for k in 0..4 { s[k] += by * f64::from(p[k]); } };
+        let mut sum = vec![[0f64; N]; w];
+        let add = |sum: &mut [[f64; N]], y: usize, by: f64| for (s, p) in sum.iter_mut().zip(&across[y * w..][..w]) { for k in 0..N { s[k] += by * f64::from(p[k]); } };
         for i in y.saturating_sub(r)..(y + r).min(h) { add(&mut sum, i, 1.0); }
         for (row, o) in part.chunks_exact_mut(w).enumerate() {
             let y1 = y + row;
@@ -47,20 +47,25 @@ impl Around {
     /// the light changes evenly they even each other out.
     pub fn calm(v: &[f32], w: usize, h: usize, r: usize) -> Self {
         let half = (r / 2).max(1);
-        let m = mean(&v.iter().map(|v| [*v, v * v, 0.0, 0.0]).collect::<Vec<_>>(), w, h, half);
+        let m = mean(&v.iter().map(|v| [*v, v * v]).collect::<Vec<_>>(), w, h, half);
         // (a screen's level or two: so much differs in a calm place)
         const STILL: f32 = 0.004 * 0.004;
+        // each window's own share: how calm it is, much more than the rest to count
+        let mut share = vec![[0f32; 3]; w * h];
+        rows(&mut share, w, |y, part| { let n = part.len(); for (o, [g, gg]) in part.iter_mut().zip(&m[y * w..][..n]) {
+            let calm = 1.0 / ((gg - g * g).max(0.0) / STILL + 1.0);
+            let much = (calm * calm) * (calm * calm);
+            *o = [much * g, much, calm];
+        } });
         let mut out = vec![[0f32; 2]; w * h]; // the surroundings, and how calm the calmest is
         rows(&mut out, w, |y, part| for (row, line) in part.chunks_exact_mut(w).enumerate() {
             let y = y + row;
-            let ys = [y.saturating_sub(half), y, (y + half).min(h - 1)];
+            let ys = [y.saturating_sub(half), y, (y + half).min(h - 1)].map(|y| &share[y * w..][..w]);
             for (x, o) in line.iter_mut().enumerate() {
                 let (mut sum, mut all, mut most) = (0.0, 0.0, 0f32);
-                for y in ys { for x in [x.saturating_sub(half), x, (x + half).min(w - 1)] {
-                    let [g, gg, ..] = m[y * w + x];
-                    let calm = 1.0 / ((gg - g * g).max(0.0) / STILL + 1.0);
-                    let much = (calm * calm) * (calm * calm);
-                    sum += much * g;
+                for line in ys { for x in [x.saturating_sub(half), x, (x + half).min(w - 1)] {
+                    let [g, much, calm] = line[x];
+                    sum += g;
                     all += much;
                     most = most.max(calm);
                 } }
@@ -74,14 +79,14 @@ impl Around {
         // is fitted one pixel further than it is used, so the ones used there
         // have seen both sides
         let (near, eps) = (2, 0.002f32);
-        let fit = |f: &(dyn Fn(f32, f32, f32) -> [f32; 4] + Sync)| mean(&v.iter().zip(&out).map(|(g, [s, calm])| f(*g, *s, *calm)).collect::<Vec<_>>(), w, h, near + 1);
-        let (one, two) = (fit(&|g, s, c| [c, c * g, c * s, c * g * g]), fit(&|g, s, c| [c * g * s, 0.0, 0.0, 0.0]));
-        let line: Vec<[f32; 4]> = one.iter().zip(&two).map(|([c, g, s, gg], [gs, ..])| {
-            let [g, s, gg, gs] = [g, s, gg, gs].map(|v| v / c.max(1e-20));
-            let a = (gs - g * s) / ((gg - g * g).max(0.0) + eps * eps);
-            [a, s - a * g, 0.0, 0.0]
+        let parts: Vec<[f32; 5]> = v.iter().zip(&out).map(|(g, [s, c])| [*c, c * g, c * s, c * g * g, c * g * s]).collect();
+        let line: Vec<[f32; 2]> = mean(&parts, w, h, near + 1).into_iter().map(|[c, rest @ ..]| {
+            let [g, s, gg, gs] = rest.map(|v| v / c.max(1e-20));
+            // (they never differ more than the light itself does, nor the other way)
+            let a = ((gs - g * s) / ((gg - g * g).max(0.0) + eps * eps)).clamp(0.0, 1.0);
+            [a, s - a * g]
         }).collect();
-        Self { width: w, height: h, ab: mean(&line, w, h, near).into_iter().map(|[a, b, ..]| [a, b]).collect() }
+        Self { width: w, height: h, ab: mean(&line, w, h, near) }
     }
 }
 
@@ -117,6 +122,16 @@ mod tests {
             let [k, b] = a.ab[w * 30 + 100];
             assert!((k * v[w * 30 + 100] + b - 0.5).abs() < fine * 0.05, "{fine}");
         }
+    }
+
+    // a place of many small lights, where a line fitted freely went up to
+    // fifteen times as steep as the light
+    #[test]
+    fn surroundings_lie_within_the_lights_near_them() {
+        let (w, h) = (160, 120);
+        let v: Vec<f32> = (0..w * h).map(|i| ((i % w) / 2 * 37 % 64 + (i / w) / 20 * 15) as f32 / 160.0).collect();
+        let (least, most) = v.iter().fold((9.0f32, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        for (v, [a, b]) in v.iter().zip(Around::calm(&v, w, h, 16).ab) { let s = a * v + b; assert!((0.0..=1.0).contains(&a) && s > least - 0.05 && s < most + 0.05, "{a} {s}"); }
     }
 
     #[test]

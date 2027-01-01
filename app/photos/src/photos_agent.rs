@@ -393,7 +393,7 @@ impl PhotosAgentExt for Device {
                         for (k, v) in done { said[k] = v; }
                         return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
                     }
-                    (was, to, done, commonty_photos_core::copies::original_of(&item).is_none() || e.another)
+                    (was, to, done, crate::photos_saved::anew(&lib, &item) || e.another)
                 };
                 let (was, to, done, new) = made;
                 // asked before the library is held (others wait on it meanwhile)
@@ -407,7 +407,9 @@ impl PhotosAgentExt for Device {
                 }
                 let mut lib = p.write();
                 // the question may have stood long: still one it reaches
-                if reached(&lib, grant, &i).is_none() { return Err("no such photo".into()); }
+                let item = reached(&lib, grant, &i).ok_or("no such photo")?;
+                // (and not put into an album meanwhile, where it stays as it is)
+                if crate::photos_saved::anew(&lib, &item) { return Err(changed()); }
                 // what was there stays beside it, one Undo away in the editor
                 let seen = was.unseen(&[]);
                 let before: Vec<_> = was.edits.iter().filter(|r| **r != to).cloned().collect();

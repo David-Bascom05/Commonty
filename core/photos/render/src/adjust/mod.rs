@@ -6,13 +6,17 @@
 //! Nothing is cut off. What is asked of a place's surroundings or of the
 //! photo as a whole is measured on the whole photo at one size (`See::small`).
 pub mod around;
+pub mod auto;
+pub mod detail;
 pub mod fast;
+pub mod graph;
 pub mod tone;
 
 use crate::light::{luminance, rows, through, Matrix, Picture, NARROW, WIDE};
 use around::{between, Around};
 use commonty_photos_core::{adjust::{self, Curves, Mixer}, recipe::Recipe, tools::Tool};
-use tone::{level, light, stops, Table};
+use std::sync::{Arc, Mutex};
+use tone::{level, light, Table};
 
 /// The tools drawn here, in one pass.
 pub const TOOLS: &[&str] = &["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze", "curves", "mixer"];
@@ -147,27 +151,32 @@ impl Colour {
         (s.vibrance != 0.0 || s.saturation != 0.0 || s.mixer.is_some()).then(|| Self { ok: Ok::default(), vibrance: s.vibrance, saturation: s.saturation, mixer: s.mixer.as_ref().map(mixed) })
     }
     #[inline(always)]
-    fn at(&self, p: [f32; 3]) -> [f32; 3] {
-        let [mut l, mut a, mut b] = self.ok.of(p);
+    fn row(&self, px: &mut Piece) {
+        all(px, |p| self.ok.of(p));
         if let Some(m) = &self.mixer {
-            let x = round(a, b) * (HUES as f32 / 4.0);
-            let i = (x as usize).min(HUES - 1);
-            let (p, q, t) = (m[i], m[i + 1], x - i as f32);
-            let [c, s, lig] = [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * t);
-            // (greys have no hue to speak of: nothing is done to them)
-            let much = smooth(0.0, 0.04, (a * a + b * b).sqrt());
-            let (c, s) = (1.0 + (c - 1.0) * much, s * much);
-            (a, b) = (a * c - b * s, a * s + b * c);
-            l *= 1.0 + lig * much;
+            all(px, |[l, a, b]| {
+                let x = round(a, b) * (HUES as f32 / 4.0);
+                let i = (x as usize).min(HUES - 1);
+                let (p, q, t) = (m[i], m[i + 1], x - i as f32);
+                let [c, s, lig] = [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * t);
+                // (greys have no hue to speak of: nothing is done to them)
+                let much = smooth(0.0, 0.04, (a * a + b * b).sqrt());
+                let (c, s) = (1.0 + (c - 1.0) * much, s * much);
+                [l * (1.0 + lig * much), a * c - b * s, a * s + b * c]
+            });
         }
-        let mut k = 1.0 + self.saturation;
-        if self.vibrance != 0.0 {
+        let k = 1.0 + self.saturation;
+        if self.vibrance == 0.0 { all(px, |[l, a, b]| [l, a * k, b * k]); } else {
             // the pale ones most, and skin half as much
-            let c = (a * a + b * b).sqrt();
-            let skin = smooth(0.9, 0.98, (a * 0.642_8 + b * 0.766) / (c + 1e-9)) * smooth(0.0, 0.03, c);
-            k *= 1.0 + self.vibrance * (1.0 - smooth(0.03, 0.3, c)) * if self.vibrance > 0.0 { 0.9 - 0.45 * skin } else { 0.8 };
+            let (most, skins) = if self.vibrance > 0.0 { (0.9, 0.45) } else { (0.8, 0.0) };
+            all(px, |[l, a, b]| {
+                let c = (a * a + b * b).sqrt();
+                let skin = smooth(0.9, 0.98, (a * 0.642_8 + b * 0.766) / (c + 1e-9)) * smooth(0.0, 0.03, c);
+                let k = k * (1.0 + self.vibrance * (1.0 - smooth(0.03, 0.3, c)) * (most - skins * skin));
+                [l, a * k, b * k]
+            });
         }
-        self.ok.back([l, a * k, b * k])
+        all(px, |p| self.ok.back(p));
     }
 }
 
@@ -194,8 +203,6 @@ impl Haze {
         // (a little where there is none: it is asked for)
         Self { air, times: 1.0 / (1.0 - much * veil.clamp(0.12, 0.8)) }
     }
-    #[inline(always)]
-    fn at(&self, p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| (p[i] - self.air[i]) * self.times + self.air[i]) }
 }
 
 /// One edit's light and colour, measured and ready for every pixel.
@@ -203,7 +210,7 @@ pub struct Adjust {
     haze: Option<Haze>,
     white: Option<M3>,
     // surroundings' light: for Highlights and Shadows, and for Clarity
-    around: Option<Around>,
+    around: Option<Arc<(Around, f64)>>,
     near: Option<Shares>,
     clear: Option<Shares>,
     whole: Option<Table>,
@@ -224,25 +231,32 @@ impl Shares {
     // how many times the light: `f` is by levels
     fn gain(f: impl Fn(f64) -> f64) -> Self { Self::new(move |v| { let v = v.max(1e-7); light(f(level(v))) / v }) }
     #[inline(always)]
-    fn at(&self, seen: f32) -> f32 {
-        let x = (seen * FINE).clamp(0.0, 4.0 * FINE);
-        let i = x as usize;
-        self.0[i] + (self.0[i + 1] - self.0[i]) * (x - i as f32)
+    fn row(&self, seen: &Row) -> Row {
+        let mut x = *seen;
+        for v in &mut x { *v = (*v * FINE).clamp(0.0, 4.0 * FINE); }
+        tone::between(&self.0, x)
     }
 }
 
-// a level the photo's brightest thousandth is past
-fn top(px: &[f32]) -> f64 {
-    let mut v: Vec<f32> = px.to_vec();
-    if v.is_empty() { return 1.0; }
-    let at = v.len() - 1 - v.len() / 1000;
-    let (_, t, _) = v.select_nth_unstable_by(at, f32::total_cmp);
-    level(f64::from(*t))
+/// The surroundings measured last, and of what: most sliders do not change
+/// them, so they are not measured again while one of those is moved.
+#[derive(Default)]
+pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>);
+impl Kept {
+    fn or(&self, of: [f32; 4], measure: impl FnOnce() -> (Around, f64)) -> Arc<(Around, f64)> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, n)) = kept.as_ref().filter(|(was, _)| *was == of) { return n.clone(); }
+        let n = Arc::new(measure());
+        *kept = Some((of, n.clone()));
+        n
+    }
 }
 
 impl Adjust {
     /// `small`: the photo as it comes to this, `MEASURED` on its longer side.
-    pub fn new(s: &Set, small: &Picture) -> Self {
+    pub fn new(s: &Set, small: &Picture) -> Self { Self::kept(s, small, &Kept::default()) }
+    /// The same, with what was measured before of this very `small`.
+    pub fn kept(s: &Set, small: &Picture, kept: &Kept) -> Self {
         let (w, h) = (small.width as usize, small.height as usize);
         let haze = (s.dehaze != 0.0).then(|| Haze::of(small, s.dehaze));
         let white = (s.temperature != 0.0 || s.tint != 0.0 || s.exposure != 0.0).then(|| {
@@ -255,12 +269,19 @@ impl Adjust {
         };
         let mut out = Self { haze, white, around: None, near: None, clear: None, whole: None, each: None, colour: Colour::of(s) };
         if s.highlights != 0.0 || s.shadows != 0.0 || s.clarity != 0.0 {
-            let mut now = small.clone();
-            out.draw(&mut now);
-            let l: Vec<f32> = now.px.iter().map(|p| seen(*p)).collect();
-            out.around = Some(Around::calm(&l, w, h, (w.max(h) / 32).max(2)));
+            let n = kept.or([s.dehaze, s.temperature, s.tint, s.exposure], || {
+                let mut now = small.clone();
+                out.draw(&mut now);
+                let l: Vec<f32> = now.px.iter().map(|p| seen(*p)).collect();
+                // (the brightest thousandth is past it)
+                let mut by = l.clone();
+                let at = by.len().saturating_sub(1 + by.len() / 1000);
+                let top = if by.is_empty() { 1.0 } else { level(f64::from(*by.select_nth_unstable_by(at, f32::total_cmp).1).powi(3)) };
+                (Around::calm(&l, w, h, (w.max(h) / 32).max(2)), top)
+            });
+            let most = n.1;
+            out.around = Some(n);
             if s.highlights != 0.0 || s.shadows != 0.0 {
-                let most = if s.highlights < 0.0 { top(&now.px.iter().map(|p| luminance(*p)).collect::<Vec<_>>()) } else { 1.0 };
                 let (hi, sh) = (f64::from(s.highlights), f64::from(s.shadows));
                 out.near = Some(Shares::gain(move |y| tone::shadows(tone::highlights(y, hi, most), sh)));
             }
@@ -277,48 +298,72 @@ impl Adjust {
         out
     }
 
-    /// A row's piece: `src` from column `x` of row `y` of a picture `w` by `h`.
+    /// A piece of a row, one thing at a time over all of it, so that each loop
+    /// is a small one the processor does several pixels at once in. `around`:
+    /// the two numbers of its surroundings at each place.
     #[inline(always)]
-    fn line(&self, at: &Places, y: usize, x: usize, px: &mut [[f32; 3]]) {
-        // (one thing at a time over the piece, so that each loop is a small one)
-        if let Some(h) = &self.haze { for p in px.iter_mut() { *p = h.at(*p); } }
-        if let Some(m) = &self.white { for p in px.iter_mut() { *p = through(m, *p); } }
-        if let Some(n) = &self.around {
-            for (i, p) in px.iter_mut().enumerate() {
-                let (l, [a, b]) = (seen(*p), at.of(n, x + i, y));
-                let s = a * l + b;
-                let mut k = self.near.as_ref().map_or(1.0, |t| t.at(s));
-                if let Some(t) = &self.clear {
-                    let more = 1.0 + (t.at(s) * (l - s) / (l + 1e-3)).clamp(-0.7, 3.0);
-                    k *= more * more * more;
+    fn line(&self, around: &[Row; 2], px: &mut Piece) {
+        if let Some(h) = &self.haze {
+            for (c, air) in px.iter_mut().zip(h.air) { for v in c { *v = (*v - air) * h.times + air; } }
+        }
+        if let Some(m) = &self.white { all(px, |p| through(m, p)); }
+        if self.around.is_some() {
+            let mut l = light_of(px);
+            for v in &mut l { *v = fast::cbrt(v.max(0.0)); }
+            let mut s = [0.0; PIECE];
+            for i in 0..PIECE { s[i] = around[0][i] * l[i] + around[1][i]; }
+            let mut k = self.near.as_ref().map_or([1.0; PIECE], |t| t.row(&s));
+            if let Some(t) = &self.clear {
+                let much = t.row(&s);
+                for i in 0..PIECE {
+                    let more = 1.0 + (much[i] * (l[i] - s[i]) / (l[i] + 1e-3)).clamp(-0.7, 3.0);
+                    k[i] *= more * more * more;
                 }
-                *p = p.map(|v| v * k);
             }
+            for c in px.iter_mut() { for (v, k) in c.iter_mut().zip(&k) { *v *= k; } }
         }
         if let Some(t) = &self.whole {
-            for p in px.iter_mut() {
-                let was = luminance(*p);
-                let to = t.at(stops(was));
-                // (where there is next to no light there is no colour to keep)
-                let k = (to / was.max(1e-5)).clamp(-16.0, 16.0);
-                let rest = to - was.max(0.0) * k;
-                *p = p.map(|v| v * k + rest);
+            let was = light_of(px);
+            let to = t.row(&was);
+            // (where there is next to no light there is no colour to keep)
+            let (mut k, mut rest) = ([0.0; PIECE], [0.0; PIECE]);
+            for i in 0..PIECE {
+                k[i] = (to[i] / was[i].max(1e-5)).clamp(-16.0, 16.0);
+                rest[i] = to[i] - was[i].max(0.0) * k[i];
             }
+            for c in px.iter_mut() { for ((v, k), rest) in c.iter_mut().zip(&k).zip(&rest) { *v = *v * k + rest; } }
         }
         if let Some(t) = &self.each {
-            for p in px.iter_mut() { *p = [0, 1, 2].map(|k| t[k].at(stops(p[k])) + p[k].min(0.0)); }
+            for (c, t) in px.iter_mut().zip(t) { let to = t.row(c); for (v, to) in c.iter_mut().zip(&to) { *v = to + v.min(0.0); } }
         }
-        if let Some(c) = &self.colour { for p in px.iter_mut() { *p = c.at(*p); } }
+        if let Some(c) = &self.colour { c.row(px); }
     }
 
     fn places(&self, w: usize, h: usize) -> Places {
-        self.around.as_ref().map_or_else(Places::default, |n| Places { across: between(w, n.width), down: between(h, n.height) })
+        self.around.as_ref().map_or_else(Places::default, |n| Places { across: between(w, n.0.width), down: between(h, n.0.height) })
+    }
+
+    // every piece of the picture `w` wide whose rows from `y` are `out`: taken
+    // from where `from` says, and put back by `to`
+    #[inline(always)]
+    fn pieces<T>(&self, at: &Places, w: usize, y: usize, out: &mut [T], from: impl Fn(usize, &[T]) -> Option<[f32; 3]>, to: impl Fn(&mut Piece, &mut [T])) {
+        let (mut px, mut around) = ([[0.0; PIECE]; 3], [[0.0; PIECE]; 2]);
+        let mut row = Vec::new();
+        for (i, line) in out.chunks_exact_mut(w).enumerate() {
+            if let Some(n) = &self.around { at.row(&n.0, y + i, &mut row); }
+            for (j, part) in line.chunks_mut(PIECE).enumerate() {
+                for x in 0..part.len() { if let Some(p) = from((y + i) * w + j * PIECE + x, &part[x..]) { [px[0][x], px[1][x], px[2][x]] = p; } }
+                if self.around.is_some() { at.piece(&row, j * PIECE, &mut around); }
+                self.line(&around, &mut px);
+                to(&mut px, part);
+            }
+        }
     }
 
     pub fn draw(&self, p: &mut Picture) {
         let (w, h) = (p.width as usize, p.height as usize);
         let at = self.places(w, h);
-        rows(&mut p.px, w, |y, part| for (row, line) in part.chunks_exact_mut(w).enumerate() { for (i, px) in line.chunks_mut(PIECE).enumerate() { self.line(&at, y + row, i * PIECE, px); } });
+        rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |px, out| for (i, o) in out.iter_mut().enumerate() { *o = [px[0][i], px[1][i], px[2][i]]; }));
     }
 
     /// `p` drawn straight to what a screen shows, without a copy of it between.
@@ -326,32 +371,175 @@ impl Adjust {
         let (w, h) = (p.width as usize, p.height as usize);
         let (at, screen) = (self.places(w, h), crate::light::Screen::default());
         let mut out = vec![[0u8; 3]; p.px.len()];
-        rows(&mut out, w, |y, part| {
-            let mut px = [[0f32; 3]; PIECE];
-            for (row, line) in part.chunks_exact_mut(w).enumerate() {
-                let y = y + row;
-                for (i, out) in line.chunks_mut(PIECE).enumerate() {
-                    let px = &mut px[..out.len()];
-                    px.copy_from_slice(&p.px[y * w + i * PIECE..][..out.len()]);
-                    self.line(&at, y, i * PIECE, px);
-                    screen.show(px, out);
-                }
-            }
-        });
+        rows(&mut out, w, |y, part| self.pieces(&at, w, y, part, |i, _| p.px.get(i).copied(), |px, out| screen.row(px, out)));
         image::RgbImage::from_raw(p.width, p.height, out.into_flattened()).unwrap_or_default()
     }
 }
-const PIECE: usize = 256;
+
+/// So many pixels of a row at once, each colour by itself.
+pub const PIECE: usize = 256;
+pub type Row = [f32; PIECE];
+pub type Piece = [Row; 3];
+#[inline(always)]
+pub fn all(px: &mut Piece, f: impl Fn([f32; 3]) -> [f32; 3]) {
+    let [r, g, b] = px;
+    for ((r, g), b) in r.iter_mut().zip(g).zip(b) { [*r, *g, *b] = f([*r, *g, *b]); }
+}
+#[inline(always)]
+fn light_of([r, g, b]: &Piece) -> Row { let mut l = [0.0; PIECE]; for i in 0..PIECE { l[i] = luminance([r[i], g[i], b[i]]); } l }
+
 // where the picture's columns and rows are on what was measured
 #[derive(Default)]
 struct Places { across: Vec<(u32, f32)>, down: Vec<(u32, f32)> }
 impl Places {
-    #[inline(always)]
-    fn of(&self, n: &Around, x: usize, y: usize) -> [f32; 2] {
-        let ((x0, fx), (y0, fy)) = (self.across[x], self.down[y]);
-        let (x1, y1) = ((x0 as usize + 1).min(n.width - 1), (y0 as usize + 1).min(n.height - 1));
-        let (a, b) = (&n.ab[y0 as usize * n.width..][..n.width], &n.ab[y1 * n.width..][..n.width]);
-        let (p, q, r, s) = (a[x0 as usize], a[x1], b[x0 as usize], b[x1]);
-        [0, 1].map(|k| { let t = p[k] + (q[k] - p[k]) * fx; let u = r[k] + (s[k] - r[k]) * fx; t + (u - t) * fy })
+    // what was measured at one row, between the two it stands between
+    fn row(&self, n: &Around, y: usize, out: &mut Vec<[f32; 2]>) {
+        let (y0, f) = self.down[y];
+        let y1 = (y0 as usize + 1).min(n.height - 1);
+        out.clear();
+        out.extend(n.ab[y0 as usize * n.width..][..n.width].iter().zip(&n.ab[y1 * n.width..][..n.width]).map(|(p, q)| [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]));
+    }
+    fn piece(&self, row: &[[f32; 2]], x: usize, [a, b]: &mut [Row; 2]) {
+        for (((x, f), a), b) in self.across[x..].iter().zip(a).zip(b) {
+            let (p, q) = (row[*x as usize], row[(*x as usize + 1).min(row.len() - 1)]);
+            (*a, *b) = (p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_photos_core::tools::Tool;
+    use serde_json::json;
+
+    // the same edit by the sums as they are written down, in doubles, with no
+    // table and no short way: what the fast one is held to. (What is measured
+    // of the photo is taken from there.)
+    fn exact(s: &Set, a: &Adjust, top: f64, p: [f64; 3], near: [f64; 2]) -> [f64; 3] {
+        let by = |m: &Matrix, p: [f64; 3]| [0, 1, 2].map(|i| (0..3).map(|k| m[i][k] * p[k]).sum::<f64>());
+        let lum = |p: [f64; 3]| 0.262_700_2 * p[0] + 0.677_998_07 * p[1] + 0.059_301_715 * p[2];
+        let d = |v: f32| f64::from(v);
+        let mut p = p;
+        if let Some(h) = &a.haze { p = [0, 1, 2].map(|k| (p[k] - d(h.air[k])) * d(h.times) + d(h.air[k])); }
+        p = by(&white(s.temperature, s.tint), p).map(|v| v * d(s.exposure).exp2());
+        if a.around.is_some() {
+            let l = lum(p).max(0.0).cbrt();
+            let b = (near[0] * l + near[1]).max(0.0);
+            let y = level(b.powi(3).max(1e-7));
+            let mut k = light(tone::shadows(tone::highlights(y, d(s.highlights), if s.highlights < 0.0 { top } else { 1.0 }), d(s.shadows))) / b.powi(3).max(1e-7);
+            if s.highlights == 0.0 && s.shadows == 0.0 { k = 1.0; }
+            let y = y.clamp(0.0, 1.0);
+            let c = d(s.clarity) * if s.clarity > 0.0 { 0.7 } else { 0.5 } * 4.0 * y * (1.0 - y);
+            p = p.map(|v| v * k * (1.0 + (c * (l - (near[0] * l + near[1])) / (l + 1e-3)).clamp(-0.7, 3.0)).powi(3));
+        }
+        if a.whole.is_some() {
+            let was = lum(p);
+            let y = tone::blacks(tone::whites(tone::contrast(level(was.max(0.0)), d(s.contrast)), d(s.whites)), d(s.blacks));
+            let to = light(s.curves.as_ref().map_or(y, |c| tone::Points::new(&c.light).at(y)));
+            let k = (to / was.max(1e-5)).clamp(-16.0, 16.0);
+            p = p.map(|v| v * k + to - was.max(0.0) * k);
+        }
+        if let Some(c) = s.curves.as_ref().filter(|_| a.each.is_some()) { p = [0, 1, 2].map(|k| light(tone::Points::new(&c.each[k]).at(level(p[k].max(0.0)))) + p[k].min(0.0)); }
+        if a.colour.is_none() { return p; }
+        let [mut l, mut x, mut y] = by(&LAB, by(&times(&LMS, &NARROW), p).map(f64::cbrt));
+        let sm = |a: f64, b: f64, v: f64| { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        if let Some(m) = &s.mixer {
+            let deg = y.atan2(x).to_degrees().rem_euclid(360.0);
+            let n = EIGHT.iter().rposition(|h| *h <= deg).unwrap_or(7);
+            let t = sm(0.0, 1.0, (deg - EIGHT[n]).rem_euclid(360.0) / (EIGHT[(n + 1) % 8] - EIGHT[n]).rem_euclid(360.0));
+            let [hue, sat, lig] = [0, 1, 2].map(|j| d(m.0[n][j]) * (1.0 - t) + d(m.0[(n + 1) % 8][j]) * t);
+            let much = sm(0.0, 0.04, x.hypot(y));
+            let (c, s) = ((hue * 30.0).to_radians().cos() * (1.0 + sat), (hue * 30.0).to_radians().sin() * (1.0 + sat));
+            let (c, s) = (1.0 + (c - 1.0) * much, s * much);
+            (x, y) = (x * c - y * s, x * s + y * c);
+            l *= 1.0 + lig * 0.3 * much;
+        }
+        let c = x.hypot(y);
+        let skin = sm(0.9, 0.98, (x * 0.642_8 + y * 0.766) / (c + 1e-9)) * sm(0.0, 0.03, c);
+        let k = (1.0 + d(s.saturation)) * (1.0 + d(s.vibrance) * (1.0 - sm(0.03, 0.3, c)) * if s.vibrance > 0.0 { 0.9 - 0.45 * skin } else { 0.8 });
+        by(&times(&WIDE, &crate::light::inverse(LMS)), by(&crate::light::inverse(LAB), [l, x * k, y * k]).map(|v| v * v * v))
+    }
+
+    // every level of a colour against many of the others', under edits up to
+    // the ends of every slider: never a level of 255 off, and nearly always
+    // the very same
+    #[test]
+    fn the_fast_way_is_the_exact_sums() {
+        let img = image::RgbImage::from_fn(512, 340, |x, y| image::Rgb([(x / 2) as u8, (y % 20 * 13) as u8, (y / 20 * 15) as u8]));
+        let small = Picture::of(&img);
+        let curves = json!({ "light": [[0, 0.05], [0.3, 0.1], [0.6, 0.9], [1, 1]], "red": [[0, 0], [0.5, 0.7], [1, 1]], "blue": [[0, 0.2], [1, 0.8]] });
+        let mixer = json!({ "red": [100, 100, -100], "yellow": [-100, 40, 100], "blue": [-100, 100, -50], "green": [50, -100, 40] });
+        let edits = [
+            json!({ "exposure": 2, "highlights": -100, "shadows": 100, "contrast": 100, "whites": 100, "blacks": -100, "temperature": 100, "tint": -100, "vibrance": 100, "clarity": 100 }),
+            json!({ "exposure": -3, "highlights": 100, "shadows": -100, "contrast": -100, "whites": -100, "blacks": 100, "temperature": -100, "tint": 100, "saturation": 100, "clarity": -100, "dehaze": 100 }),
+            json!({ "curves": curves, "mixer": mixer, "saturation": 100 }),
+            json!({ "dehaze": -100, "vibrance": -100, "curves": curves }),
+            json!({ "exposure": 5, "highlights": -100, "mixer": mixer }),
+            json!({ "exposure": 0.3, "contrast": 15, "shadows": 20, "vibrance": 10 }),
+        ];
+        for (n, e) in edits.iter().enumerate() {
+            let tools: std::collections::BTreeMap<String, Tool> = e.as_object().unwrap().iter().map(|(k, v)| (k.clone(), Tool::new(1, if v.is_object() { v.clone() } else { json!({ "amount": v }) }))).collect();
+            let s = Set::of(|n| tools.get(n));
+            let a = Adjust::new(&s, &small);
+            let fast = a.shown(&small);
+            let top = a.around.as_ref().map_or(1.0, |n| n.1);
+            let (mut most, mut differ) = (0.0f64, 0u32);
+            for (i, (p, f)) in small.px.iter().zip(fast.pixels()).enumerate() {
+                let near = a.around.as_ref().map_or([0.0; 2], |n| n.0.ab[i].map(f64::from));
+                let e = exact(&s, &a, top, p.map(f64::from), near);
+                let e = [0, 1, 2].map(|i| (0..3).map(|k| NARROW[i][k] * e[k]).sum::<f64>()).map(|v| level(v.clamp(0.0, 1.0)) * 255.0);
+                let off = (0..3).map(|k| (e[k] - f64::from(f[k])).abs()).fold(0.0, f64::max);
+                most = most.max(off);
+                differ += u32::from(off > 0.51);
+            }
+            let part = f64::from(differ) / small.px.len() as f64;
+            eprintln!("edit {n}: at worst {most:.2} levels from the exact sums, {:.2} % not the nearest level", part * 100.0);
+            assert!(most <= 1.0, "{n}: {most}");
+        }
+    }
+
+    fn drawn(small: &Picture, much: f32) -> image::RgbImage {
+        let tools: std::collections::BTreeMap<&str, Tool> = auto::auto(small, much).into_iter().map(|(n, v)| (n, Tool::new(1, json!({ "amount": v })))).collect();
+        Adjust::new(&Set::of(|n| tools.get(n)), small).shown(small)
+    }
+    // a made-up place: sky, ground and things in it, by how light each is
+    fn place(light: f32, cast: [f32; 3]) -> Picture {
+        let px = (0..300 * 200).map(|i| {
+            let (x, y) = (i % 300, i / 300);
+            let v = if y < 70 { 0.75 - y as f32 * 0.003 } else { [0.05, 0.12, 0.22, 0.4, 0.09, 0.3][x / 50] * (1.0 + 0.3 * ((x * 7 + y * 13) % 17) as f32 / 17.0) };
+            [0, 1, 2].map(|k| v * light * cast[k])
+        }).collect();
+        Picture { width: 300, height: 200, px }
+    }
+
+    #[test]
+    fn auto_moves_the_sliders_towards_a_good_light_and_leaves_a_good_one() {
+        let even = [1.0; 3];
+        let set = |p: &Picture, n: &str| auto::auto(p, 1.0).iter().find(|(m, _)| *m == n).unwrap().1;
+        let mean = |p: &Picture| graph::Graph::of(&drawn(p, 1.0)).said()["average"]["light"].as_f64().unwrap();
+        let (dark, good, bright) = (place(0.12, even), place(1.0, even), place(2.5, even));
+        assert!(set(&dark, "exposure") > 0.5 && set(&bright, "exposure") < 0.0 && set(&good, "exposure").abs() <= 0.3, "{:?} {:?} {:?}", auto::auto(&dark, 1.0), auto::auto(&good, 1.0), auto::auto(&bright, 1.0));
+        assert!(mean(&dark) > graph::Graph::of(&dark.shown()).said()["average"]["light"].as_f64().unwrap() + 20.0);
+        assert!(mean(&dark) < mean(&good), "a dark photo stays the darker one");
+        // it loses nothing that was there
+        for p in [&dark, &good] { let (was, now) = (graph::Graph::of(&p.shown()), graph::Graph::of(&drawn(p, 1.0))); assert!(now.bright <= was.bright + 0.005 && now.dark <= was.dark + 0.01, "{} {}", now.bright, now.dark); }
+        // a lamp's colour goes, half of it; the other way for a blue one
+        assert!(set(&place(1.0, [1.25, 1.0, 0.7]), "temperature") < -5.0 && set(&place(1.0, [0.8, 1.0, 1.3]), "temperature") > 5.0);
+        assert!(set(&good, "temperature").abs() <= 1.0 && set(&good, "tint").abs() <= 1.0 && set(&good, "vibrance") == 0.0, "a grey one stays grey");
+        // less of it is less, none is nothing
+        assert!(auto::auto(&dark, 0.0).iter().all(|(_, v)| *v == 0.0) && drawn(&dark, 0.0) == dark.shown());
+        for ((_, all), (_, half)) in auto::auto(&dark, 1.0).into_iter().zip(auto::auto(&dark, 0.5)) { assert!((all / 2.0 - half).abs() <= 0.5); }
+        // and nothing at all is no fault
+        for p in [Picture { width: 0, height: 0, px: vec![] }, Picture { width: 1, height: 1, px: vec![[0.0; 3]] }, Picture { width: 1, height: 1, px: vec![[9.0; 3]] }] { assert!(auto::auto(&p, 1.0).iter().all(|(_, v)| v.is_finite())); }
+    }
+
+    #[test]
+    fn the_graph_counts_every_pixel_and_what_is_lost() {
+        let img = image::RgbImage::from_fn(10, 10, |x, _| image::Rgb(match x { 0 => [0; 3], 1 | 2 => [255; 3], 3 => [255, 255, 10], 4 => [255, 0, 0], _ => [100; 3] }));
+        let g = graph::Graph::of(&img);
+        assert!(g.levels.iter().all(|l| l.iter().sum::<u32>() == 100) && g.levels[0][100] == 50);
+        assert_eq!((g.dark, g.bright), (0.1, 0.3), "one colour at its end is a strong colour, two are lost light");
+        assert_eq!(g.said()["lost"], json!({ "dark": 10, "bright": 30 }).as_object().map(|o| json!({ "dark": o["dark"].as_f64(), "bright": o["bright"].as_f64() })).unwrap());
     }
 }
