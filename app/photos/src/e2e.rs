@@ -821,8 +821,13 @@ pub(crate) type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<(
 // A phone with a gallery (photos_phone.rs), and what it says of itself
 pub(crate) struct APhone { pub(crate) dir: tempfile::TempDir, pub(crate) listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, pub(crate) now: std::sync::Mutex<crate::photos_phone::Now>, pub(crate) lists: std::sync::atomic::AtomicUsize,
     // told of the next file opened, which waits for an answer
-    pub(crate) opened: Arc<std::sync::Mutex<Option<Told>>> }
+    pub(crate) opened: Arc<std::sync::Mutex<Option<Told>>>,
+    // what it was told of sending by itself, and a Keystore that fails
+    pub(crate) plan: std::sync::Mutex<crate::photos_phone::Plan>, pub(crate) no_key: std::sync::atomic::AtomicBool,
+    // whether its key may be let go of, and was
+    pub(crate) may_forget: std::sync::atomic::AtomicBool, pub(crate) forgot: std::sync::atomic::AtomicBool }
 impl APhone {
+    pub(crate) fn new() -> APhone { APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default(), plan: Default::default(), no_key: Default::default(), may_forget: Default::default(), forgot: Default::default() } }
     pub(crate) fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
         std::fs::write(self.dir.path().join(name), bytes).unwrap();
         let one = crate::photos_phone::Listed { folder: folder.into(), name: name.into(), uri: name.into(), size: Some(bytes.len() as u64), modified: 1_700_000_000 };
@@ -834,7 +839,14 @@ impl APhone {
     pub(crate) fn says(&self, f: impl FnOnce(&mut crate::photos_phone::Now)) { f(&mut self.now.lock().unwrap()); }
 }
 impl crate::photos_phone::Phone for APhone {
-    fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { Some(&crate::e2e_locked::Key) }
+    fn keys(&self) -> Result<Option<&dyn crate::photos_locked::Keys>, String> { if self.no_key.load(std::sync::atomic::Ordering::SeqCst) { Err("the Keystore did not answer".into()) } else { Ok(Some(&crate::e2e_locked::Key)) } }
+    fn forget_key(&self) -> Result<(), String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if !self.may_forget.load(SeqCst) { return Err("the Keystore did not answer".into()); }
+        self.forgot.store(true, SeqCst);
+        Ok(())
+    }
+    fn plan(&self, plan: &crate::photos_phone::Plan) -> Result<(), String> { *self.plan.lock().unwrap() = plan.clone(); Ok(()) }
     fn now(&self) -> Result<crate::photos_phone::Now, String> { Ok(self.now.lock().unwrap().clone()) }
     fn list(&self) -> Result<Vec<crate::photos_phone::Listed>, String> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -872,8 +884,8 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
         let months = d.photos(&serde_json::json!({ "do": "summary" })).unwrap();
         months.as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>()
     };
-    let phone = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default() };
-    phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, mark: "1".into(), whole: false });
+    let phone = APhone::new();
+    phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, saver: false, mark: "1".into(), whole: false });
     phone.has("DCIM/Camera", "one.jpg", b"one");
     phone.has("Pictures/Screenshots", "shot.png", b"a screen");
     let now = commonty_app_device::device::now() as i64;
@@ -928,8 +940,8 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     phone.has("DCIM/Camera", "three.jpg", b"three");
     d.phone_backup_pass(&phone, now);
     assert_eq!(names(), 4);
-    // folders changed while photos go up: the rest of the one let go stays,
-    // and the one chosen follows at once
+    // folders changed while photos go up: none of the one let go follows, the
+    // file just begun too, and the one chosen does at once
     set(serde_json::json!({ "at": 0, "chosen": true }));
     d.phone_backup_pass(&phone, now);
     assert_eq!(names(), 5);
@@ -945,7 +957,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
         set(serde_json::json!({ "at": 1, "chosen": true }));
         answer.send(()).unwrap();
     });
-    assert_eq!(names(), 7, "five.jpg and more.png, not four.jpg");
+    assert_eq!(names(), 6, "more.png, not five.jpg, which was begun, nor four.jpg");
     // the app installed again on a phone: the same bytes make no second
     // entry, under another name and in Trash too; the new one goes up
     let p = crate::photos::library_of(&d).unwrap();
@@ -960,7 +972,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     phone.has("DCIM/Camera", "copy-of-one.jpg", b"one");
     set(serde_json::json!({ "on": true, "wifi": false }));
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), left + 1, "four.jpg alone");
+    assert_eq!(names(), left + 2, "four.jpg and five.jpg alone");
     assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 7);
 }
 

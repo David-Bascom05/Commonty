@@ -930,7 +930,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         #[cfg(target_os = "android")]
         Some("backupView") => {
             use commonty_app_photos::photos_phone::{send, ThisPhone};
-            let view = device.phone_backup_view(&ThisPhone)?;
+            let view = device.phone_backup_view(&ThisPhone::unlocked(&device.dir))?;
             // the person just answered Android's question, or took a photo
             if view["anew"] == true { send(&device); }
             Ok(view)
@@ -941,7 +941,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             // the phone asks the person itself; what they answered is in the view
             if action["on"] == true { commonty_app_device::android::gallery_ask(action["settings"] == true)?; }
-            let view = device.phone_backup_set(&ThisPhone, &action);
+            let view = device.phone_backup_set(&ThisPhone::unlocked(&device.dir), &action);
             send(&device);
             view
         }

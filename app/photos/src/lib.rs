@@ -29,6 +29,8 @@ pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+#[cfg(target_os = "android")]
+mod photos_job;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;

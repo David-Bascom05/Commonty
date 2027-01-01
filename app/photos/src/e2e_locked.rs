@@ -2,20 +2,21 @@
 //! (photos_locked.rs), on made-up devices with a box on this disk
 use crate::e2e::APhone;
 use crate::e2e_filing::*;
-use crate::photos_locked::{run, turn, Keys, To};
+use crate::photos_locked::{run, turn, Keys, Ran, Run, Sealing, To};
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::sending::DropBox;
 use std::cell::Cell;
+use std::sync::Arc;
 
 const DAY: u64 = 86_400;
 
 // the phone's own key: here only not the plain bytes
 pub(crate) struct Key;
 impl Keys for Key {
-    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String> { Ok([b"k", &plain.iter().map(|b| b ^ 0x5a).collect::<Vec<_>>()[..]].concat()) }
-    fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String> { Ok(sealed.strip_prefix(b"k").ok_or("not this key's")?.iter().map(|b| b ^ 0x5a).collect()) }
+    fn seal(&self, _: &str, plain: &[u8]) -> Result<Vec<u8>, String> { Ok([b"k", &plain.iter().map(|b| b ^ 0x5a).collect::<Vec<_>>()[..]].concat()) }
+    fn open(&self, _: &str, sealed: &[u8]) -> Result<Vec<u8>, String> { Ok(sealed.strip_prefix(b"k").ok_or("not this key's")?.iter().map(|b| b ^ 0x5a).collect()) }
 }
 
 struct AtDisk(DirStore);
@@ -27,13 +28,13 @@ impl DropBox for AtDisk {
     fn whole(&self, name: &str, _: u64, hash: &[u8; 32]) -> std::io::Result<bool> { Ok(self.0.get(name).is_ok_and(|b| blake3::hash(&b).as_bytes() == hash)) }
 }
 
-struct Phone { t: Two, gallery: APhone, now: Cell<u64> }
+struct Phone { t: Two, gallery: APhone, now: Cell<u64>, left: Cell<usize> }
 fn phone() -> Phone {
     let t = two();
-    let gallery = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default() };
-    gallery.says(|n| *n = crate::photos_phone::Now { allowed: "all".into(), unmetered: true, charging: false, mark: "1".into(), whole: true });
+    let gallery = APhone::new();
+    gallery.says(|n| *n = crate::photos_phone::Now { allowed: "all".into(), unmetered: true, charging: false, saver: false, mark: "1".into(), whole: true });
     t.laptop.phone_backup_set(&gallery, &serde_json::json!({ "on": true })).unwrap();
-    Phone { t, gallery, now: Cell::new(commonty_app_device::device::now()) }
+    Phone { t, gallery, now: Cell::new(commonty_app_device::device::now()), left: Cell::new(0) }
 }
 impl Phone {
     fn d(&self) -> &Device { &self.t.laptop }
@@ -42,16 +43,35 @@ impl Phone {
         self.d().phone_backup_pass(&self.gallery, self.now.get() as i64);
     }
     // a run while locked, with this many steps
-    fn locked(&self, steps: usize) {
+    fn locked(&self, steps: usize) -> Ran { self.locked_before(steps, None) }
+    fn locked_before(&self, steps: usize, before: Option<i64>) -> Ran {
         let left = Cell::new(steps);
+        self.run(before, &|| { let n = left.get(); left.set(n.saturating_sub(1)); n > 0 })
+    }
+    fn run(&self, before: Option<i64>, going: &dyn Fn() -> bool) -> Ran {
         let folder = self.t._w.tmp.path().join("box");
         let reach = |to: &To| -> Vec<(u64, Box<dyn DropBox>)> { assert!(to.shows.starts_with("adder."), "nothing to show a relay"); to.boxes.iter().map(|(p, _)| (*p, Box::new(AtDisk(DirStore::open(&folder).unwrap())) as Box<dyn DropBox>)).collect() };
-        let going = || { let n = left.get(); left.set(n.saturating_sub(1)); n > 0 };
-        run(&self.d().dir, &Key, &self.gallery, &reach, self.now.get(), &going).unwrap();
+        run(&self.d().dir, &Key, &self.gallery, &reach, &Run { now: self.now.get(), before, going, left: &|n| self.left.set(n) }).unwrap()
     }
+    fn set(&self, v: serde_json::Value) -> Result<serde_json::Value, String> { self.d().phone_backup_set(&self.gallery, &v) }
+    // a pass of the unlocked phone that stands at its next file until `f` is done
+    fn during(&self, f: impl FnOnce()) {
+        let ((tell, told), (answer, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        *self.gallery.opened.lock().unwrap() = Some((tell, wait));
+        let (d, gallery, now) = (self.d(), &self.gallery, self.now.get() as i64);
+        std::thread::scope(|s| {
+            // its own here: when `f` fails the pass goes on, and the test ends
+            let answer = answer;
+            s.spawn(move || d.phone_backup_pass(gallery, now));
+            told.recv().unwrap();
+            f();
+            answer.send(()).unwrap();
+        });
+    }
+    fn parts(&self) -> usize { self.t.store.list("drops/").unwrap().len() }
     fn uploads(&self) -> usize { self.t.store.list("drops/").unwrap().iter().filter(|n| n.ends_with("/header")).count() }
     fn kept(&self) -> Vec<std::path::PathBuf> { std::fs::read_dir(self.d().dir.join("photos/locked")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()).collect() }
-    fn records(&self) -> usize { self.kept().len() - 1 }
+    fn records(&self) -> usize { self.kept().iter().filter(|f| f.file_name().is_some_and(|n| n.len() == 32)).count() }
     fn filed_in(&self) { self.t.until(&self.t.other, "never filed in", || self.t.left() == 0); for d in [&*self.t.other, self.d()] { let _ = d.sync_now(); crate::photos::read_again(d); } }
 }
 
@@ -110,8 +130,8 @@ fn a_file_half_sent_is_given_up_at_the_unlock_and_sent_by_the_unlocked_phone() {
     let p = phone();
     p.unlocked();
     p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
-    // stopped after its first part, no header yet
-    p.locked(1);
+    // stopped once its first part is there, no header yet
+    p.run(None, &|| p.parts() == 0);
     assert_eq!((p.t.left(), p.uploads()), (1, 0));
     let half = p.t.store.list("drops/").unwrap();
     p.t.until(p.d(), "never sent", || { p.unlocked(); count(p.d()) == 1 });
@@ -163,8 +183,268 @@ fn a_locked_phone_goes_by_the_persons_settings_and_the_grants_end() {
     p.locked(100);
     assert_eq!(p.t.left(), 0, "turned off");
     p.d().phone_backup_set(&p.gallery, &serde_json::json!({ "on": true })).unwrap();
-    assert!(p.d().phone_locked_settle(&Key, now));
+    assert!(p.d().phone_locked_settle(&p.gallery, &Key, now));
     // set up, and locked before anything went up
     p.locked(100);
     assert_eq!(p.uploads(), 1);
+}
+
+#[test]
+fn a_locked_phone_holds_back_no_other_file_for_one_that_is_gone() {
+    let p = phone();
+    p.unlocked();
+    // a video gone on the way, and one the gallery still lists
+    p.gallery.has("DCIM/Camera", "gone.jpg", &jpeg(20));
+    assert_eq!(p.run(None, &|| p.parts() == 0), Ran::Stopped);
+    assert_eq!((p.parts(), p.uploads()), (1, 0));
+    std::fs::remove_file(p.gallery.dir.path().join("gone.jpg")).unwrap();
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(30));
+    p.locked(100);
+    assert_eq!(p.uploads(), 1);
+    // the unlock finds no file for it, and keeps the other
+    p.gallery.listed.lock().unwrap().retain(|l| l.name != "gone.jpg");
+    p.gallery.says(|n| n.mark.push('.'));
+    // its one part stays at the box until the grant ends, as no device can
+    // make a photo of it
+    p.t.until(&p.t.other, "the other was never filed in", || p.parts() == 1);
+    p.t.until(p.d(), "a record stays", || { p.unlocked(); p.records() == 0 });
+    let _ = p.d().sync_now();
+    crate::photos::read_again(p.d());
+    assert_eq!((count(p.d()), p.parts()), (1, 1), "a part more, or a photo of it");
+}
+
+#[test]
+fn a_run_that_did_not_wait_takes_no_photo_newer_than_itself() {
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    p.gallery.has("DCIM/Camera", "new.jpg", &jpeg(30));
+    let now = p.now.get() as i64;
+    p.gallery.listed.lock().unwrap()[0].modified = now - 5;
+    assert_eq!(p.locked_before(100, Some(now - 5)), Ran::All);
+    assert_eq!((p.uploads(), p.left.get()), (1, 0));
+    assert_eq!(p.locked(100), Ran::All);
+    assert_eq!(p.uploads(), 2);
+}
+
+#[test]
+fn the_phone_is_told_what_is_left_to_send_by_itself() {
+    let p = phone();
+    for n in 0..3 { p.gallery.has("DCIM/Camera", &format!("{n}.jpg"), &jpeg(20 + n)); }
+    p.gallery.has("Pictures/Screenshots", "shot.png", b"not chosen");
+    // before it sends any, as this pass may be cut short
+    p.unlocked();
+    let plan = p.gallery.plan.lock().unwrap().clone();
+    assert!(plan.on && plan.wifi && !plan.charging);
+    assert_eq!((plan.files, plan.bytes), (3, (0..3).map(|n| jpeg(20 + n).len() as u64).sum()));
+    p.unlocked();
+    assert_eq!(p.gallery.plan.lock().unwrap().files, 0);
+    p.d().phone_backup_set(&p.gallery, &serde_json::json!({ "on": false })).unwrap();
+    p.unlocked();
+    assert!(!p.gallery.plan.lock().unwrap().on);
+    assert_eq!(p.locked(100), Ran::Off);
+}
+
+#[test]
+fn a_keystore_that_does_not_answer_sends_nothing_twice() {
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    p.locked(100);
+    // what was sent while locked is not known now: the unlocked phone waits
+    p.gallery.no_key.store(true, std::sync::atomic::Ordering::SeqCst);
+    p.unlocked();
+    assert_eq!((count(p.d()), p.uploads()), (0, 1));
+    p.gallery.no_key.store(false, std::sync::atomic::Ordering::SeqCst);
+    p.gallery.says(|n| n.saver = true);
+    p.gallery.has("DCIM/Camera", "c.jpg", &jpeg(30));
+    assert_eq!(p.locked(100), Ran::Waits, "battery saver");
+    p.gallery.says(|n| n.charging = true);
+    assert_eq!(p.locked(100), Ran::All);
+    assert_eq!(p.uploads(), 2);
+}
+
+#[test]
+fn a_record_opens_under_its_own_name_and_key_alone() {
+    let (a, b) = (Sealing([1; 32].into()), Sealing([2; 32].into()));
+    let sealed = a.seal("state", b"kept").unwrap();
+    assert_eq!(a.open("state", &sealed).unwrap(), b"kept");
+    assert!(a.open("known", &sealed).is_err() && b.open("state", &sealed).is_err());
+}
+
+// What the person lets go of is not sent by the locked phone, from the moment
+// it is said to be saved
+#[test]
+fn a_backup_turned_off_during_a_pass_sends_nothing_while_locked() {
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "a.jpg", &jpeg(10));
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    p.during(|| {
+        p.set(serde_json::json!({ "on": false })).unwrap();
+        // at once, and not at the next pass
+        assert!(!p.gallery.plan.lock().unwrap().on);
+        p.d().lock(commonty_app_core::lock::Why::Asked);
+    });
+    assert_eq!(p.locked(100), Ran::Off);
+    assert_eq!(p.parts(), 0);
+}
+
+#[test]
+fn a_folder_or_network_let_go_of_during_a_pass_is_not_sent_from_while_locked() {
+    let p = phone();
+    p.gallery.has("Pictures/Trip", "t.jpg", &jpeg(10));
+    p.unlocked();
+    let v = p.set(serde_json::json!({ "at": 1, "chosen": true })).unwrap();
+    assert_eq!(v["folders"][0]["on"], true, "{v}");
+    p.unlocked();
+    for (n, folder) in [(0, "DCIM/Camera"), (1, "Pictures/Trip"), (2, "Pictures/Trip")] { p.gallery.has(folder, &format!("{n}.jpg"), &jpeg(20 + n)); }
+    p.gallery.says(|n| n.unmetered = false);
+    p.set(serde_json::json!({ "wifi": false })).unwrap();
+    p.during(|| {
+        p.set(serde_json::json!({ "wifi": true })).unwrap();
+        p.set(serde_json::json!({ "at": 1, "chosen": false })).unwrap();
+        p.d().lock(commonty_app_core::lock::Why::Asked);
+    });
+    assert_eq!(p.locked(100), Ran::Waits, "not on Wi-Fi");
+    assert_eq!(p.parts(), 0);
+    p.gallery.says(|n| n.unmetered = true);
+    assert_eq!(p.locked(100), Ran::All);
+    assert!(p.uploads() <= 1, "the camera's alone");
+}
+
+#[test]
+fn a_folder_is_sent_from_while_locked_only_once_it_is_on_the_list() {
+    let p = phone();
+    p.unlocked();
+    // known since the choice was kept, as it is when it turns up in between
+    p.gallery.has("Pictures/Screenshots", "shot.png", b"not chosen");
+    p.gallery.has("DCIM/Other", "other.jpg", &jpeg(30));
+    let mut known = commonty_shared_take::watched::Watched::default();
+    known.add(vec!["DCIM/Camera".into(), "Pictures/Screenshots".into(), "DCIM/Other".into()]);
+    std::fs::write(p.d().dir.join("photos/locked/known"), Key.seal("known", &serde_json::to_vec(&known).unwrap()).unwrap()).unwrap();
+    assert_eq!(p.locked(100), Ran::All);
+    assert_eq!(p.parts(), 0);
+    // the camera's own is one of the list, and is turned off as any other
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    p.set(serde_json::json!({ "at": 0, "chosen": false })).unwrap();
+    assert_eq!(p.locked(100), Ran::All);
+    assert!(p.t.store.list("drops/").unwrap().iter().filter(|n| n.ends_with("/header")).count() <= 1, "DCIM/Other at most");
+}
+
+#[test]
+fn a_large_file_on_its_way_stops_when_the_choice_changes_and_is_not_gone_on_with() {
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "film.mp4", &vec![7; 3 * commonty_storage::dropped::PART + 5]);
+    let changes = |v: serde_json::Value| {
+        let (asked, before) = (Cell::new(false), p.parts());
+        p.run(None, &|| {
+            if p.parts() > before && !asked.replace(true) { p.set(v.clone()).unwrap(); }
+            true
+        })
+    };
+    assert_eq!(changes(serde_json::json!({ "at": 0, "chosen": false })), Ran::Stopped);
+    assert_eq!((p.parts(), p.uploads()), (1, 0));
+    // nor by the next run, while the folder is not chosen
+    p.locked(100);
+    assert_eq!(p.parts(), 1);
+    p.set(serde_json::json!({ "at": 0, "chosen": true })).unwrap();
+    assert_eq!(changes(serde_json::json!({ "on": false })), Ran::Stopped);
+    assert_eq!((p.parts(), p.uploads()), (2, 0));
+    assert_eq!(p.locked(100), Ran::Off);
+}
+
+#[test]
+fn a_crash_while_the_choice_is_saved_sends_nothing() {
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    // what the disk has once the old choice is gone and no more was written
+    let r = crate::photos_locked::chosen_anew(p.d(), &p.gallery, || {
+        assert_eq!(p.locked(100), Ran::Off);
+        Err("no room".into())
+    });
+    assert!(r.is_err());
+    assert_eq!(p.parts(), 0);
+    // the setting was not changed, and holds again
+    assert_eq!(p.locked(100), Ran::All);
+    assert_eq!(p.uploads(), 1);
+}
+
+#[test]
+fn a_choice_that_cannot_be_kept_leaves_no_older_one() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let p = phone();
+    p.unlocked();
+    p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
+    // it can't be sealed: none is there
+    p.gallery.no_key.store(true, SeqCst);
+    p.set(serde_json::json!({ "charging": true })).unwrap();
+    assert_eq!(p.locked(100), Ran::Off);
+    p.gallery.no_key.store(false, SeqCst);
+    p.unlocked();
+    // the old record can't be taken away: a folder stands in its place
+    let choice = p.d().dir.join("photos/locked/choice");
+    std::fs::rename(&choice, choice.with_extension("was")).unwrap();
+    std::fs::create_dir_all(choice.join("in the way")).unwrap();
+    // nor the key: then it is not saved, and the person is told
+    assert!(p.set(serde_json::json!({ "on": false })).is_err());
+    assert_eq!(p.d().phone_backup_view(&p.gallery).unwrap()["on"], true);
+    // the key goes, and the phone's jobs with it: now it holds
+    p.gallery.may_forget.store(true, SeqCst);
+    assert_eq!(p.set(serde_json::json!({ "on": false })).unwrap()["on"], false);
+    assert!(p.gallery.forgot.load(SeqCst) && !p.gallery.plan.lock().unwrap().on);
+    assert_eq!(p.parts(), 0);
+}
+
+// The unlocked phone's own sending: a file on its way stops, and is no photo
+#[test]
+fn a_file_the_unlocked_phone_has_begun_stops_and_is_no_photo() {
+    use crate::photos::Bring;
+    use commonty_photos_store::{library::Upload, Added};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let p = phone();
+    p.unlocked();
+    // a picture with 20 MB after its end
+    let mut bytes = jpeg(77);
+    blake3::Hasher::new().finalize_xof().fill({ let n = bytes.len(); bytes.resize(n + (20 << 20), 0); &mut bytes[n..] });
+    let up = |name: &str| Bring::Whole(Upload { name: name.into(), bytes: bytes.clone(), from: None, modified: 1_700_000_000, given: Default::default() });
+    let stored = || p.t.store.list("pieces/").unwrap().iter().map(|n| p.t.store.get(n).unwrap().len()).sum::<usize>();
+    let before = stored();
+    // stopped in the middle, asked between two reads of it; straight to the
+    // boxes, and where it is saved on the phone first
+    for here in [false, true] {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let n = asked.clone();
+        let went = p.d().photos_bring_while(vec![up("large.jpg")], true, here, Arc::new(move || n.fetch_add(1, SeqCst) < 4));
+        assert!(went.map_or(true, |w| matches!(w.0[0].0, Added::Failed(_))));
+        assert!(asked.load(SeqCst) > 4, "stopped before it was under way");
+        assert_eq!(count(p.d()), 0);
+    }
+    for _ in 0..2 { for d in [p.d(), &*p.t.other] { let _ = d.sync_now(); crate::photos::read_again(d); } }
+    assert_eq!((count(p.d()), count(&p.t.other)), (0, 0));
+    assert!(stored() - before < bytes.len(), "all of it went up");
+    // and nothing of the half one is in the way of the whole
+    assert!(matches!(p.d().photos_bring_with(vec![up("large.jpg")], true).unwrap().0[0].0, Added::Entry { .. }));
+    assert_eq!(count(p.d()), 1);
+}
+
+// Saved on the phone before "off" it is the library's, and goes on to the
+// boxes; after "off" none is taken in
+#[test]
+fn a_photo_in_the_library_before_off_still_goes_up_and_none_is_taken_in_after() {
+    use crate::photos::Bring;
+    use commonty_photos_store::library::Upload;
+    let p = phone();
+    p.unlocked();
+    let up = Upload { name: "before.jpg".into(), bytes: jpeg(50), from: None, modified: 1_700_000_000, given: Default::default() };
+    p.d().photos_bring_while(vec![Bring::Whole(up)], true, true, Arc::new(|| true)).unwrap();
+    assert_eq!(count(p.d()), 1, "in the library");
+    p.gallery.has("DCIM/Camera", "after.jpg", &jpeg(60));
+    // off while the next one is being read
+    p.during(|| { p.set(serde_json::json!({ "on": false })).unwrap(); });
+    p.unlocked();
+    p.t.until(&p.t.other, "the photo saved before never came", || { let _ = p.d().sync_now(); let _ = p.t.other.sync_now(); crate::photos::read_again(&p.t.other); count(&p.t.other) == 1 });
+    assert_eq!((count(p.d()), p.parts()), (1, 0));
 }

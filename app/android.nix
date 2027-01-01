@@ -137,6 +137,9 @@ let
   # test phone's), and Android TV's, whose 64-bit image starts with Android 16
   emulatorSdk = emulated "33" "google_apis";
   tvSdk = emulated "36" "android-tv";
+  # the newest Android the app is made for, whose rules for work off the
+  # screen are the strictest (tests/android/photos.sh)
+  photosSdk = emulated "36" "google_apis";
   emulated =
     platform: image:
     (apkgs.androidenv.composeAndroidPackages {
@@ -333,6 +336,7 @@ in
     sdk
     emulatorSdk
     tvSdk
+    photosSdk
     ;
   inherit rustLib translate listen;
   # what phones install: arm64, unsigned

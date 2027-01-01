@@ -164,6 +164,7 @@ crate::android: pub fn on_mobile_data() -> bool
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
+crate::android: pub fn photos_plan(plan: &Value) -> Result<(), String>
 crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -185,6 +186,7 @@ crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub fn without_a_window(env: &JNIEnv, context: &JObject) -> Result<(), String>
 crate::android: pub trait MediaKeys
 crate::android: pub trait MediaKeys :: fn now() -> String
 crate::android: pub trait MediaKeys :: fn press(op: &str, ms: u64)
@@ -196,6 +198,7 @@ crate::android: pub trait Told: Send + Sync :: fn held(self: Arc<Self>, of: u64,
 crate::android: pub trait Told: Send + Sync :: fn lost(self: Arc<Self>, of: u64)
 crate::android: pub trait Told: Send + Sync :: fn playing(&self, speaker: bool, on: bool)
 crate::android: pub trait Told: Send + Sync :: fn said(self: Arc<Self>, id: u64)
+crate::android: pub use jni
 crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>

@@ -7,7 +7,7 @@
 //! each file: filed into the library by any device, waiting for that, or lost
 //! and to be sent again.
 use crate::photos::used_here;
-use crate::photos_phone::{camera, change, read, waits, Listed, Phone, Settings, SENT, SETTINGS};
+use crate::photos_phone::{change, read, waits, Listed, Phone, Plan, Settings, SENT, SETTINGS};
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::adding::{Relays, Way};
@@ -17,7 +17,7 @@ use commonty_shared_take::watched::{Watched, SETTLED};
 use commonty_storage::client::filing::{Done, Waiting};
 use commonty_storage::dropped::About;
 use commonty_storage::keys::{Key, KeySigner};
-use commonty_storage::kept;
+use commonty_storage::{crypto, kept};
 use commonty_storage::sending::{DropBox, Sent, Upload};
 use commonty_storage_net::relay_gate::adder_token;
 use ed25519_dalek::SigningKey;
@@ -25,11 +25,23 @@ use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
-/// The phone's own key, which works also while Commonty is locked
+/// The phone's own key, which works also while Commonty is locked. `name`
+/// is the record's: one does not open as another
 pub trait Keys {
-    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String>;
-    fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String>;
+    fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, String>;
+    fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>;
+}
+
+/// A random key, which the phone keeps under its Keystore's (photos_phone.rs)
+pub struct Sealing(pub Zeroizing<[u8; 32]>);
+impl Sealing {
+    fn bound(name: &str) -> Vec<u8> { [b"commonty photos locked v1 ", name.as_bytes()].concat() }
+}
+impl Keys for Sealing {
+    fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, String> { crypto::seal(&self.0, &Sealing::bound(name), plain).map_err(|e| e.to_string()) }
+    fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String> { crypto::open(&self.0, &Sealing::bound(name), sealed).map_err(|e| e.to_string()) }
 }
 
 /// The boxes to send to: whose space, with which add key, and each box's
@@ -44,6 +56,10 @@ pub struct To<'a> {
 pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a;
 
 const STATE: &str = "state";
+// what was sent, kept apart: it is large, and only an unlocked phone writes it
+const KNOWN: &str = "known";
+// what the person chose (`Choice`); none while the backup is off
+const CHOICE: &str = "choice";
 /// A new grant at an unlock once the last is so old
 const DAY: u64 = 86_400;
 /// So long an upload may wait to be filed in before the phone looks whether
@@ -53,17 +69,88 @@ const WEEK: u64 = 7 * DAY;
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
-    // the add key's secret half, and the number of its last grant
+    // whose add key it is: made anew when the phone is set up again
+    owner: Key,
+    device: Key,
+    // its secret half, and the number of its last grant
     adder: [u8; 32],
     number: u64,
     // when its last grant ends
     ends: u64,
     may: Option<May>,
-    set: Settings,
-    known: Watched,
-    // by the item's name, in hex
-    files: BTreeMap<String, Its>,
 }
+
+/// What a locked phone may send, and when: all of it in one write. A folder
+/// that is not named here is not sent from, whatever else is known of it, the
+/// camera's too. With no such record nothing is sent at all.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Choice {
+    // the device it was chosen on, as the phone may be set up again
+    device: Key,
+    wifi: bool,
+    charging: bool,
+    folders: BTreeSet<PathBuf>,
+}
+
+/// One change of the choice at a time, from what the person set to the record
+/// of it: the last one written is of the settings as they are last
+static CHOOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// no choice from here on, which a crash does not bring back. Where the record
+// does not go, the phone's own key does, and its jobs: nothing opens it then
+fn close(dir: &Path, phone: &dyn Phone) -> Result<(), String> {
+    let at = dir.join("photos").join("locked");
+    let gone = match std::fs::remove_file(at.join(CHOICE)) {
+        Ok(()) => commonty_storage::boxes::sync_dir(&at),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    };
+    gone.or_else(|e| {
+        eprintln!("photos: the choice for a locked phone is not taken away, so its key is: {e}");
+        phone.forget_key()?;
+        phone.plan(&Plan::default())
+    })
+}
+
+// the choice as the settings are now; the caller holds CHOOSING
+fn choose(d: &Device, phone: &dyn Phone) -> Result<(), String> {
+    let new = || {
+        // the folders first: one is known only after the settings say whether
+        // it is chosen (photos_phone.rs, `gallery`)
+        let sent: Watched = read(d, SENT)?;
+        let set: Settings = read(d, SETTINGS)?;
+        let folders = sent.folders().iter().filter(|f| !set.off.contains(*f)).cloned().collect();
+        let device = d.with_client(|c| Ok(c.device_key().public()))?;
+        Ok::<_, String>(set.on.then_some(Choice { device, wifi: set.wifi, charging: set.charging, folders }))
+    };
+    let write = || {
+        let Some(new) = new()? else { return close(&d.dir, phone) };
+        let Some(keys) = phone.keys()? else { return close(&d.dir, phone) };
+        let at = place(&d.dir, keys);
+        if at.choice().ok().flatten().as_ref() == Some(&new) { return Ok(()); }
+        at.put(CHOICE, &serde_json::to_vec(&new).map_err(|e| e.to_string())?)
+    };
+    // an old one must not stay where the new one can't be kept
+    write().or_else(|e| { close(&d.dir, phone)?; Err(e) })
+}
+/// The choice kept for a locked phone, as the settings are now
+pub(crate) fn chosen(d: &Device, phone: &dyn Phone) -> Result<(), String> {
+    let _one = CHOOSING.lock().unwrap_or_else(|e| e.into_inner());
+    choose(d, phone)
+}
+/// The person sets the backup otherwise: when this is Ok, a locked phone goes
+/// by it already, or sends nothing until the next look
+pub(crate) fn chosen_anew(d: &Device, phone: &dyn Phone, set: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _one = CHOOSING.lock().unwrap_or_else(|e| e.into_inner());
+    close(&d.dir, phone)?;
+    let set = set();
+    if let Err(e) = choose(d, phone) { eprintln!("photos: nothing is sent while locked until the next look: {e}"); }
+    set
+}
+
+// by the item's name, in hex: a record each, so that one more file writes
+// its own alone
+type Files = BTreeMap<String, Its>;
 
 // where a locked phone may send, and what it seals to
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -90,8 +177,12 @@ struct Its {
     sent: bool,
     // when an unlocked phone first found it there and not filed in
     waits: Option<u64>,
+    // how far it is (`Upload`); none once nothing more is to be sent of it
+    #[serde(skip)]
+    up: Option<Zeroizing<Vec<u8>>>,
 }
 impl Its {
+    fn named(&self) -> (PathBuf, u64, i64) { (self.path.clone(), self.size, self.modified) }
     fn is(&self, l: &Listed) -> bool {
         self.path == l.folder.join(&l.name) && Some(self.size) == l.size && self.modified == l.modified
     }
@@ -99,22 +190,54 @@ impl Its {
 
 struct Place<'a> { dir: PathBuf, keys: &'a dyn Keys }
 impl Place<'_> {
-    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         match kept::read(&self.dir.join(name)).map_err(|e| e.to_string())? {
-            Some(b) => self.keys.open(&b).map(Some),
+            Some(b) => self.keys.open(name, &b).map(|b| Some(Zeroizing::new(b))),
             None => Ok(None),
         }
     }
     fn put(&self, name: &str, plain: &[u8]) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        kept::write(&self.dir.join(name), &self.keys.seal(plain)?).map_err(|e| e.to_string())
+        kept::write(&self.dir.join(name), &self.keys.seal(name, plain)?).map_err(|e| e.to_string())
     }
-    fn state(&self) -> Result<Option<Kept>, String> {
-        let Some(b) = self.get(STATE)? else { return Ok(None) };
+    fn json<T: for<'a> Deserialize<'a>>(&self, name: &str) -> Result<Option<T>, String> {
+        let Some(b) = self.get(name)? else { return Ok(None) };
         serde_json::from_slice(&b).map(Some).map_err(|e| format!("what this phone keeps to send while locked does not read: {e}"))
     }
-    fn keep(&self, k: &Kept) -> Result<(), String> { self.put(STATE, &serde_json::to_vec(k).map_err(|e| e.to_string())?) }
-    // the record of one upload, gone once nothing more is to be sent of it
+    fn state(&self) -> Result<Option<Kept>, String> { self.json(STATE) }
+    fn keep(&self, k: &Kept) -> Result<(), String> { self.put(STATE, &Zeroizing::new(serde_json::to_vec(k).map_err(|e| e.to_string())?)) }
+    fn choice(&self) -> Result<Option<Choice>, String> { self.json(CHOICE) }
+    fn known(&self) -> Result<Watched, String> { Ok(self.json(KNOWN)?.unwrap_or_default()) }
+    fn keep_known(&self, w: &Watched) -> Result<(), String> { self.put(KNOWN, &serde_json::to_vec(w).map_err(|e| e.to_string())?) }
+    fn names(&self) -> Result<Vec<String>, String> {
+        let all = match std::fs::read_dir(&self.dir) {
+            Ok(all) => all,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(format!("the records of uploads are not looked through: {e}")),
+        };
+        let all = all.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        Ok(all.into_iter().filter(|n| n.len() == 32).collect())
+    }
+    // the files sent or on their way; and the records that do not read, whose
+    // files an unlocked phone finds new again
+    fn files(&self) -> Result<(Files, Vec<String>), String> {
+        let (mut files, mut bad) = (Files::new(), vec![]);
+        for id in self.names()? {
+            let Some(b) = kept::read(&self.dir.join(&id)).map_err(|e| e.to_string())? else { continue };
+            match self.keys.open(&id, &b).ok().and_then(|b| its(&b)) {
+                Some(f) => { files.insert(id, f); }
+                None => bad.push(id),
+            }
+        }
+        Ok((files, bad))
+    }
+    fn note(&self, id: &str, f: &Its) -> Result<(), String> {
+        let about = serde_json::to_vec(f).map_err(|e| e.to_string())?;
+        let mut all = Zeroizing::new(u32::try_from(about.len()).map_err(|e| e.to_string())?.to_le_bytes().to_vec());
+        all.extend_from_slice(&about);
+        all.extend_from_slice(f.up.as_ref().map_or(&[][..], |u| &u[..]));
+        self.put(id, &all)
+    }
     fn done_with(&self, id: &str) {
         match std::fs::remove_file(self.dir.join(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("photos: an upload's record is left on the phone: {e}"),
@@ -122,16 +245,57 @@ impl Place<'_> {
         }
     }
 }
+// a record as `note` writes it: what the file is, then how far it is
+fn its(b: &[u8]) -> Option<Its> {
+    let (len, rest) = b.split_first_chunk::<4>()?;
+    let (about, up) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+    let mut f: Its = serde_json::from_slice(about).ok()?;
+    f.up = (!up.is_empty()).then(|| Zeroizing::new(up.to_vec()));
+    Some(f)
+}
 fn place<'a>(dir: &Path, keys: &'a dyn Keys) -> Place<'a> { Place { dir: dir.join("photos").join("locked"), keys } }
 
+/// A run: when it is, and how long it may go on
+pub struct Run<'a> {
+    pub now: u64,
+    /// Only files from before this, in seconds. A box sees when a file comes,
+    /// and is not to see to the minute when a photo was taken: a run that did
+    /// not wait its random while first takes none that is newer
+    pub before: Option<i64>,
+    /// Asked between two parts
+    pub going: &'a dyn Fn() -> bool,
+    /// How many files are still to be sent, told as that changes
+    pub left: &'a dyn Fn(usize),
+}
+
+/// How a run ended
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ran {
+    /// The backup is off, or the phone was not unlocked since it was turned on
+    Off,
+    /// The last unlock is a month ago, or the account's keys changed since:
+    /// the next one goes on
+    Ended,
+    /// The unlocked backup goes on, or another run
+    Busy,
+    /// Not as the person set it, or Android lets no photo be seen
+    Waits,
+    /// No box is reached, or none has room
+    NoBox,
+    /// Stopped before its end
+    Stopped,
+    /// Nothing is left to send
+    All,
+}
+
 /// A run over the network, on a transport of its own that is closed at its end
-pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
+pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, how: &Run) -> Result<Ran, String> {
     let way = OnceCell::new();
     let reach = |to: &To| match Way::open(to.adder, to.boxes, to.relays, to.shows) {
         Ok(w) => way.get_or_init(|| w).boxes(&to.owner, to.boxes),
         Err(e) => { eprintln!("photos: no way to the boxes: {e}"); vec![] }
     };
-    run(dir, keys, phone, &reach, now, going)
+    run(dir, keys, phone, &reach, how)
 }
 
 /// This device's backup and its run while locked, which may be in a process of
@@ -147,71 +311,108 @@ pub(crate) fn turn(dir: &Path, wait: bool) -> Result<Option<std::fs::File>, Stri
     open().map_err(|e: std::io::Error| format!("the turn to send photos: {e}"))
 }
 
-/// One run of a locked phone, as far as `going` lets it: first what was begun,
-/// then what is new in the chosen folders. `dir` is the app's own folder.
-pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
-    let Some(_turn) = turn(dir, false)? else { return Ok(()) };
+// what one file came to in a run
+enum Step { Next, Stop(Ran) }
+
+/// One run of a locked phone: first what was begun, then what is new in the
+/// chosen folders. `dir` is the app's own folder.
+pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, how: &Run) -> Result<Ran, String> {
+    let now = how.now;
+    let Some(_turn) = turn(dir, false)? else { return Ok(Ran::Busy) };
     let at = place(dir, keys);
-    let Some(mut k) = at.state()? else { return Ok(()) };
-    let Some(may) = k.may.clone().filter(|m| now < m.ends) else { return Ok(()) };
+    let (Some(k), Some(choice)) = (at.state()?, at.choice()?) else { return Ok(Ran::Off) };
+    if choice.device != k.device { return Ok(Ran::Off); }
+    let Some(may) = k.may.as_ref().filter(|m| now < m.ends) else { return Ok(Ran::Ended) };
     let is = phone.now()?;
-    let ready = |set: &Settings| going() && phone.now().is_ok_and(|n| n.allowed != "none" && waits(set, &n).is_none());
-    if !k.set.on || !ready(&k.set) { return Ok(()); }
+    let stops = || {
+        // the person may set it otherwise at any time: asked before each part
+        if !(how.going)() || at.choice().ok().flatten().as_ref() != Some(&choice) { return Some(Ran::Stopped); }
+        let fits = phone.now().is_ok_and(|n| n.allowed != "none" && waits(choice.wifi, choice.charging, &n).is_none());
+        (!fits).then_some(Ran::Waits)
+    };
+    if let Some(why) = stops() { return Ok(why); }
+    let (known, (mut files, _)) = (at.known()?, at.files()?);
+    let listed = phone.list()?;
+    let mine: BTreeSet<(PathBuf, u64, i64)> = files.values().map(Its::named).collect();
+    let new: Vec<(&Listed, PathBuf, u64)> = listed.iter().filter_map(|l| {
+        let (size, path) = (l.size?, l.folder.join(&l.name));
+        let chosen = choice.folders.contains(&l.folder);
+        let settled = is.whole || (now as i64).saturating_sub(l.modified) >= SETTLED;
+        let old = how.before.is_none_or(|b| l.modified < b);
+        let sent = known.has(&path, size, l.modified) || mine.contains(&(path.clone(), size, l.modified));
+        (chosen && settled && old && !sent).then_some((l, path, size))
+    }).collect();
+    let begun: Vec<(String, &Listed)> = files.iter().filter(|(_, f)| f.up.is_some())
+        .filter_map(|(id, f)| Some((id.clone(), listed.iter().find(|l| f.is(l) && choice.folders.contains(&l.folder))?))).collect();
+    // one at the only box there is waits for a second, and is not counted
+    let mut left = begun.iter().filter(|(id, _)| !files[id].sent).count() + new.len();
+    (how.left)(left);
+    if begun.is_empty() && new.is_empty() { return Ok(Ran::All); }
+
     let adder = SigningKey::from_bytes(&k.adder);
     let boxes = reach(&To { owner: may.owner, adder: &adder, boxes: &may.boxes, relays: &may.relays, shows: &may.shows });
-    if boxes.is_empty() { return Ok(()); }
+    if boxes.is_empty() { return Ok(Ran::NoBox); }
     let boxes: Vec<(u64, &dyn DropBox)> = boxes.iter().map(|(p, b)| (*p, b.as_ref())).collect();
-    let listed = phone.list()?;
-    let one = |k: &mut Kept, id: &str, mut u: Upload, l: &Listed| -> Result<bool, String> {
-        let (set, had) = (k.set.clone(), u.held());
-        let mut file = phone.open(&l.uri)().map_err(|e| e.to_string())?;
+    let one = |id: &str, f: &mut Its, l: &Listed| -> Result<Step, String> {
+        let Some(mut u) = f.up.as_ref().and_then(|b| Upload::decode(b).ok()) else { return Ok(Step::Next) };
+        let had = u.held();
+        // gone from the phone since it was listed, or on a card taken out:
+        // it holds back no other
+        let Ok(mut file) = phone.open(&l.uri)() else { return Ok(Step::Next) };
+        // a phone with no room left keeps nothing, and then nothing more is sent
+        let (mut full, mut why) = (None, None);
         let mut keep = |u: &Upload| {
-            at.put(id, &u.encode()).map_err(commonty_storage::Error::Refused)?;
-            Ok(ready(&set))
+            f.up = Some(u.encode());
+            at.note(id, f).map_err(|e| { full = Some(e.clone()); commonty_storage::Error::Refused(e) })?;
+            why = stops();
+            Ok(why.is_none())
         };
-        let sent = u.go(&adder, (may.gen, &may.inbox), &mut file, &boxes, now, &mut keep).map_err(|e| e.to_string())?;
+        // what came before this may have taken long
+        if let Some(why) = stops() { return Ok(Step::Stop(why)); }
+        let sent = u.go(&adder, (may.gen, &may.inbox), &mut file, &boxes, now, &mut keep);
+        if let Some(e) = full { return Err(e); }
         match sent {
-            Sent::All => {
+            Ok(Sent::All) => {
+                f.sent = true;
                 // with one box to use its key stays, for a second one
-                if !u.opens() { at.done_with(id); }
-                if let Some(f) = k.files.get_mut(id).filter(|f| !f.sent) {
-                    f.sent = true;
-                    at.keep(k)?;
-                }
+                if !u.opens() { f.up = None; }
+                at.note(id, f)?;
             }
             // left as not sent: the unlock gives it up, and the file is new again
-            Sent::Changed => at.done_with(id),
+            Ok(Sent::Changed) => { f.up = None; at.note(id, f)?; }
             // no box took anything: none has room, or none is there
-            Sent::Going if u.held() == had => return Ok(false),
-            Sent::Going => {}
+            Ok(Sent::Going) if why.is_none() && u.held() == had => return Ok(Step::Stop(Ran::NoBox)),
+            Ok(Sent::Going) => {}
+            // what of it was read is kept: the next run goes on, when it reads
+            Err(e) => eprintln!("photos: a file on the phone is not sent yet: {e}"),
         }
-        Ok(ready(&set))
+        Ok(why.or_else(stops).map_or(Step::Next, Step::Stop))
     };
-    for (id, its) in k.files.clone() {
-        let Some(l) = listed.iter().find(|l| its.is(l)) else { continue };
-        let Some(b) = at.get(&id)? else { continue };
-        let u = Upload::decode(&b).map_err(|e| e.to_string())?;
-        if !one(&mut k, &id, u, l)? { return Ok(()); }
+    let mut all = Ran::All;
+    for (id, l) in begun {
+        let Some(f) = files.get_mut(&id) else { continue };
+        let counted = usize::from(!f.sent);
+        if let Step::Stop(why) = one(&id, f, l)? { return Ok(why); }
+        // at one of its boxes only, or not read: for the next run
+        if !f.sent && f.up.is_some() { all = Ran::NoBox; }
+        left -= counted;
+        (how.left)(left);
     }
-    for l in &listed {
-        let Some(size) = l.size else { continue };
-        // a folder never seen while unlocked: the camera's alone
-        let chosen = if k.known.folders().contains(&l.folder) { !k.set.off.contains(&l.folder) } else { camera(&l.folder) };
-        let settled = is.whole || (now as i64).saturating_sub(l.modified) >= SETTLED;
-        let path = l.folder.join(&l.name);
-        if !chosen || !settled || k.known.has(&path, size, l.modified) || k.files.values().any(|f| f.is(l)) { continue; }
+    for (l, path, size) in new {
         let about = About { name: l.name.clone(), kind: String::new(), folder: l.folder.to_string_lossy().into_owned(), time: u64::try_from(l.modified).unwrap_or(0) };
         // one that does not open, or is too large to go this way, waits for the unlock
-        let Ok(file) = phone.open(&l.uri)() else { continue };
-        let Ok(u) = Upload::begin(about, file) else { continue };
-        let id = hex::encode(u.id());
-        // both kept before anything of it is sent
-        at.put(&id, &u.encode())?;
-        k.files.insert(id.clone(), Its { path, size, modified: l.modified, sha: hex::encode(u.sha256()), sent: false, waits: None });
-        at.keep(&k)?;
-        if !one(&mut k, &id, u, l)? { return Ok(()); }
+        if let Some(u) = phone.open(&l.uri)().ok().and_then(|file| Upload::begin(about, file).ok()) {
+            let mut f = Its { path, size, modified: l.modified, sha: hex::encode(u.sha256()), sent: false, waits: None, up: Some(u.encode()) };
+            let id = hex::encode(u.id());
+            // kept before anything of it is sent
+            at.note(&id, &f)?;
+            if let Step::Stop(why) = one(&id, &mut f, l)? { return Ok(why); }
+            if !f.sent && f.up.is_some() { all = Ran::NoBox; }
+        }
+        left -= 1;
+        (how.left)(left);
     }
-    Ok(())
+    Ok(all)
 }
 
 /// The files that wait to be filed in: the backup of an unlocked phone leaves
@@ -225,23 +426,31 @@ impl OfSitting for Pending {
 pub trait PhotosLockedExt {
     /// Before each pass of the unlocked backup, which has the `turn`. False when what the phone
     /// sent while locked is not known, and no pass may follow.
-    fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool;
+    fn phone_locked_settle(&self, phone: &dyn Phone, keys: &dyn Keys, now: u64) -> bool;
 }
 
 impl PhotosLockedExt for Device {
-    fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool {
+    fn phone_locked_settle(&self, phone: &dyn Phone, keys: &dyn Keys, now: u64) -> bool {
         if self.photos_unlocked().is_err() || !used_here(self) { return false; }
         let Some(sitting) = self.this_sitting() else { return false };
         let at = place(&self.dir, keys);
-        let mut k = match at.state() {
-            Ok(k) => k.unwrap_or_default(),
-            // the phone's key is gone, or the file is damaged. What was sent is
-            // filed in all the same, and a new add key is made
-            Err(e) => { eprintln!("photos: sending while locked begins anew: {e}"); Kept::default() }
+        let Ok((owner, device)) = self.with_client(|c| Ok((c.owner(), c.device_key().public()))) else { return false };
+        // the phone's key is gone, or a file is damaged: what was sent is
+        // filed in all the same, and a new add key is made. So it is too when
+        // the phone was set up again, as another device or for another person
+        let state = at.state().unwrap_or_else(|e| { eprintln!("photos: sending while locked begins anew: {e}"); None });
+        let (mut files, bad) = match at.files() {
+            Ok(files) => files,
+            Err(e) => { eprintln!("photos: {e}"); return false; }
         };
-        if pending(&sitting, &k).is_none() { return false; }
-        if let Err(e) = settle(self, &sitting, &at, &mut k, now) { eprintln!("photos: sending while locked is not set up yet: {e}"); }
-        pending(&sitting, &k).is_some()
+        bad.iter().for_each(|id| at.done_with(id));
+        let mut k = state.filter(|k| (k.owner, k.device) == (owner, device)).unwrap_or_else(|| {
+            std::mem::take(&mut files).keys().for_each(|id| at.done_with(id));
+            Kept { owner, device, ..Kept::default() }
+        });
+        if pending(&sitting, &files).is_none() { return false; }
+        if let Err(e) = settle(self, phone, &sitting, &at, &mut k, &mut files, now) { eprintln!("photos: sending while locked is not set up yet: {e}"); }
+        pending(&sitting, &files).is_some()
     }
 }
 
@@ -249,58 +458,61 @@ impl PhotosLockedExt for Device {
 /// sends none of it again. The caller has the `turn`.
 pub(crate) fn noted(dir: &Path, keys: &dyn Keys, known: &Watched) -> Result<(), String> {
     let at = place(dir, keys);
-    let Some(mut k) = at.state()? else { return Ok(()) };
-    k.known.learn(known);
-    at.keep(&k)
+    if at.state()?.is_none() { return Ok(()); }
+    let mut all = at.known()?;
+    all.learn(known);
+    at.keep_known(&all)
 }
 
-fn pending(sitting: &Sitting, k: &Kept) -> Option<()> {
-    let files = k.files.values().map(|f| (f.path.clone(), f.size, f.modified)).collect();
+fn pending(sitting: &Sitting, files: &Files) -> Option<()> {
+    let files = files.values().map(Its::named).collect();
     sitting.memory(|p: &mut Pending| p.0 = files)
 }
 
-fn settle(d: &Device, sitting: &Sitting, at: &Place, k: &mut Kept, now: u64) -> Result<(), String> {
-    let set: Settings = read(d, SETTINGS)?;
+fn settle(d: &Device, phone: &dyn Phone, sitting: &Sitting, at: &Place, k: &mut Kept, files: &mut Files, now: u64) -> Result<(), String> {
+    // first, so that a run after this goes by what is set now
+    chosen(d, phone)?;
+    let on = read::<Settings>(d, SETTINGS)?.on;
     if k.adder == [0; 32] {
-        if !set.on { return Ok(()); }
-        k.adder = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+        if !on { return Ok(()); }
+        k.adder = crypto::random_bytes().map_err(|e| e.to_string())?;
     }
     let adder = SigningKey::from_bytes(&k.adder).public();
-    // first, so that a run after this goes by what is set now
-    (k.set, k.known) = (set, read(d, SENT)?);
-    if !k.set.on { k.may = None; }
+    if !on { k.may = None; }
+    let sent: Watched = read(d, SENT)?;
+    if at.known().ok().as_ref() != Some(&sent) { at.keep_known(&sent)?; }
     at.keep(k)?;
     let mut wait = Ok(());
-    for id in k.files.keys().cloned().collect::<Vec<_>>() {
+    for id in files.keys().cloned().collect::<Vec<_>>() {
         if !sitting.now() { return Ok(()); }
         // one that can't be settled now holds back no other
-        if let Err(e) = became(d, at, k, &adder, &id, now) { wait = Err(e); }
+        if let Err(e) = became(d, at, (&adder, k.ends), files, &id, now) { wait = Err(e); }
     }
-    tidy(at, k);
-    if k.set.on { grant(d, at, k, &adder, now)?; }
+    if on { grant(d, at, k, &adder, now)?; }
     wait
 }
 
 // what became of a file sent, or half sent, while locked
-fn became(d: &Device, at: &Place, k: &mut Kept, adder: &Key, id: &str, now: u64) -> Result<(), String> {
-    let Some(its) = k.files.get(id).cloned() else { return Ok(()) };
+fn became(d: &Device, at: &Place, (adder, ends): (&Key, u64), files: &mut Files, id: &str, now: u64) -> Result<(), String> {
+    let Some(its) = files.get(id).cloned() else { return Ok(()) };
     let item: [u8; 16] = hex::decode(id).ok().and_then(|b| b.try_into().ok()).ok_or("an odd upload's name")?;
     let on_list = || d.with_client(|c| c.filed(adder).map(|f| f.items.get(&item).copied()).map_err(|e| e.to_string()));
     match on_list()? {
         // whether the photo is still in the library does not matter
-        Some(Done::In) => return forget(d, at, k, id, true),
+        Some(Done::In) => return forget(d, at, files, id, true),
         Some(Done::GivenUp) => {}
         None if its.sent => {
-            let since = *k.files.get_mut(id).and_then(|f| f.waits.get_or_insert(now).into()).ok_or("gone")?;
-            if its.waits.is_none() { at.keep(k)?; }
-            if now.saturating_sub(since) < WEEK { return Ok(()); }
+            let mut since = |t: u64| -> Result<(), String> {
+                let f = files.get_mut(id).ok_or("gone")?;
+                f.waits = Some(t);
+                at.note(id, f)
+            };
+            let Some(first) = its.waits else { return since(now) };
+            if now.saturating_sub(first) < WEEK { return Ok(()); }
             d.sync_now().ok_or("another sync is under way")??;
             let drops = d.with_client(|c| Ok(c.drops()))?;
             let there = drops.waiting().into_iter().find(|w| w.adder == *adder && w.item == item);
-            if there.is_some_and(|w| whole(d, &w)) {
-                if let Some(f) = k.files.get_mut(id) { f.waits = Some(now); }
-                return at.keep(k);
-            }
+            if there.is_some_and(|w| whole(d, &w)) { return since(now); }
         }
         // half sent: the unlocked phone sends the file itself
         None => {}
@@ -308,11 +520,11 @@ fn became(d: &Device, at: &Place, k: &mut Kept, adder: &Key, id: &str, now: u64)
     // given up: its name on the list, the list at the boxes, and looked at
     // once more, as a device may have filed it in meanwhile. Only then is the
     // file new again
-    d.by("photos").with_client_mut_bg(|c| c.note_given_up(adder, k.ends, item).map(|_| ()).map_err(|e| d.write_failed(e)))?;
+    d.by("photos").with_client_mut_bg(|c| c.note_given_up(adder, ends, item).map(|_| ()).map_err(|e| d.write_failed(e)))?;
     d.sync_now().ok_or("another sync is under way")??;
     if d.with_client(|c| c.may_clear(adder, &item).map_err(|e| e.to_string()))?.is_none() { return Ok(()); }
     let filed = on_list()? == Some(Done::In);
-    forget(d, at, k, id, filed)
+    forget(d, at, files, id, filed)
 }
 
 fn whole(d: &Device, w: &Waiting) -> bool {
@@ -323,25 +535,12 @@ fn whole(d: &Device, w: &Waiting) -> bool {
 
 // `filed`: it counts as backed up from here on, also when its photo was
 // deleted since; else the file is new again
-fn forget(d: &Device, at: &Place, k: &mut Kept, id: &str, filed: bool) -> Result<(), String> {
-    let Some(f) = k.files.get(id).cloned() else { return Ok(()) };
-    if filed { k.known = change(d, SENT, |w: &mut Watched| w.note(f.path, f.size, f.modified, f.sha))?; }
-    k.files.remove(id);
-    at.keep(k)?;
+fn forget(d: &Device, at: &Place, files: &mut Files, id: &str, filed: bool) -> Result<(), String> {
+    let Some(f) = files.get(id).cloned() else { return Ok(()) };
+    if filed { at.keep_known(&change(d, SENT, |w: &mut Watched| w.note(f.path, f.size, f.modified, f.sha))?)?; }
+    files.remove(id);
     at.done_with(id);
     Ok(())
-}
-
-// records of uploads that the state does not name: a stop between the two
-fn tidy(at: &Place, k: &Kept) {
-    let all = match std::fs::read_dir(&at.dir) {
-        Ok(all) => all,
-        Err(e) => return eprintln!("photos: the records of uploads are not looked through: {e}"),
-    };
-    for e in all.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.len() == 32 && !k.files.contains_key(&name) { at.done_with(&name); }
-    }
 }
 
 fn grant(d: &Device, at: &Place, k: &mut Kept, adder: &Key, now: u64) -> Result<(), String> {

@@ -1,6 +1,6 @@
 # Add key: photos go up while the phone is locked
 
-Being built. Read twice by a second reader on 2026-12-26, who agreed to it;
+Built, and not yet tried on a person's phone. Read twice by a second reader on 2026-12-26, who agreed to it;
 what that changed is in the text, and the answers are at the end.
 
 Asked for by David, 2026-12-26: new photos on a phone go up by themselves,
@@ -200,13 +200,40 @@ given up is cleared like one filed in.
 
 - A job of Android's own scheduler starts when the gallery changes, or when
   Wi-Fi or charging comes back, by the person's settings. No library is added.
+  It waits too while the battery saver is on and the phone does not charge, and
+  while the battery is low (`app/android`, `PhotosJob.kt`).
+- It runs in a process of its own, which has no window and no device: what the
+  app holds while it is unlocked is never in that process's memory.
+- Android forgets a job that watches the gallery at a restart. One that is kept
+  over it, every four hours, and the phone's own word that it has started, set
+  it up again.
+- What it may send is one record, written in one write: Wi-Fi only, charging
+  only, and the folders the person has chosen, by name. A folder that is not on
+  it is not sent from, whatever else is known of it; the camera's own is one of
+  the list and is turned off as any other. No record, nothing is sent.
+- When the person sets the backup otherwise, the old record goes first, then
+  the setting is written, then the new record, and the jobs are planned again.
+  Only then is it saved. A crash in between leaves no record. When the old one
+  can't be taken away, the Keystore key goes in its place; when that can't
+  either, the setting is not changed and the person is told.
+- A run reads the record again before each part of a file, and ends when it is
+  another one. Of a file cut off like this no device files anything in. One part
+  that is on its way in that moment can still arrive.
+- Many files at once, as at the first backup, go as a transfer the person began
+  (Android 14 and later): planned while the app is on the screen, with a
+  notification, and not held to ten minutes. It does not wait a random time, so
+  it takes no photo of the last hour; those go with the job that does.
 - It then waits a random time of up to an hour before it sends, so a box does
   not see to the minute when a photo was taken.
 - Android gives a job about 10 minutes at a time and may put it off for hours
   on a phone lying still. After "Force stop" nothing runs until the app is
   opened, and after a restart nothing until the phone is first unlocked.
 - The job reads the settings, the record of what was sent, the grant and the
-  boxes' addresses. Those are kept for it under the Keystore key above. It has
+  boxes' addresses. Those are sealed with a random key, and that key with the
+  Keystore key above, which would take minutes for the records themselves. A
+  file on its way has a record of its own. When the Keystore has lost its key
+  the next unlock begins anew; when it only does not answer, nothing is sent,
+  as what was sent before is then not known. The job has
   no way to the device key, the catalog or any file of the account.
 
 ## Threats

@@ -7,3 +7,6 @@
 # its natives are found by name (app/translate, mic.rs)
 -keep class org.commonty.app.TranslateService { *; }
 -keep class org.commonty.app.TranslateVoice { *; }
+# and its own job asks Rust by name (app/photos, photos_job.rs)
+-keep class org.commonty.app.PhotosJob { *; }
+-keep class org.commonty.app.PhotosJob$* { *; }
