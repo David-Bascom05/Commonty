@@ -69,6 +69,15 @@ fn reply(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> co
     local.server.respond(&raw, body.to_vec(), NOW)
 }
 
+// the same by the clock its address goes by (`Local::serve`): a key once used
+// there is not used at an earlier time
+fn reply_now(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> commonty_buckets::s3::Reply {
+    let t = now();
+    let headers = signed_headers(key, method, path, "h", body, &amz_date(t));
+    let raw = Raw { method, path, query: "", headers: &headers };
+    local.server.respond(&raw, body.to_vec(), t)
+}
+
 fn status(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> u16 {
     reply(local, key, method, path, body).status
 }
@@ -257,9 +266,9 @@ fn a_page_in_a_browser_gets_nothing_without_a_signature() {
     use std::io::{Read, Write};
     let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
-    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
-    assert_eq!(status(&local, &key, "PUT", "/docs/secret.txt", b"only for the key"), 200);
-    let signed = reply(&local, &key, "GET", "/docs/secret.txt", b"");
+    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, now()).unwrap();
+    assert_eq!(reply_now(&local, &key, "PUT", "/docs/secret.txt", b"only for the key").status, 200);
+    let signed = reply_now(&local, &key, "GET", "/docs/secret.txt", b"");
     assert_eq!(signed.status, 200);
     assert!(no_cross_origin(&signed.headers), "{:?}", signed.headers);
     let running = local.serve(0).unwrap();
@@ -296,7 +305,7 @@ fn a_page_in_a_browser_gets_nothing_without_a_signature() {
             .collect();
         assert!(no_cross_origin(&headers), "{line}: {answer}");
     }
-    assert_eq!(status(&local, &key, "GET", "/docs/new.txt", b""), 404, "nothing was written");
+    assert_eq!(reply_now(&local, &key, "GET", "/docs/new.txt", b"").status, 404, "nothing was written");
 }
 
 fn no_cross_origin(headers: &[(String, String)]) -> bool {
@@ -310,7 +319,7 @@ fn an_upload_cut_off_by_a_stop_leaves_no_object() {
     use std::io::{Read, Write};
     let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
-    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 8 << 20, NOW).unwrap();
+    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 8 << 20, now()).unwrap();
     let running = local.serve(0).unwrap();
     let address = running.address;
     let body = vec![7u8; 4 << 20];
@@ -338,8 +347,8 @@ fn an_upload_cut_off_by_a_stop_leaves_no_object() {
     let mut answer = Vec::new();
     let _ = s.read_to_end(&mut answer);
     assert!(!String::from_utf8_lossy(&answer).starts_with("HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
-    assert_eq!(status(&local, &key, "GET", "/docs/big.bin", b""), 404, "no object, whole or part");
-    assert_eq!(status(&local, &key, "HEAD", "/docs/big.bin", b""), 404);
+    assert_eq!(reply_now(&local, &key, "GET", "/docs/big.bin", b"").status, 404, "no object, whole or part");
+    assert_eq!(reply_now(&local, &key, "HEAD", "/docs/big.bin", b"").status, 404);
 }
 
 fn now() -> u64 {

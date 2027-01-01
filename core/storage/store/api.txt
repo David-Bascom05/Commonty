@@ -2562,6 +2562,10 @@ crate::retention_rpc: #[cfg(not(target_os="linux"))] pub fn custody_usage(_root:
 crate::retention_rpc: #[cfg(not(unix))] pub fn usage(_store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path) -> io::Result<BTreeMap<String, u64>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
+crate::retention_rpc: #[cfg(unix)] impl Drop for Place
+crate::retention_rpc: #[cfg(unix)] impl Drop for Turn<'_>
+crate::retention_rpc: #[cfg(unix)] impl Places
+crate::retention_rpc: #[cfg(unix)] impl Turns
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, readers:Vec<u32>) -> io::Result<()>
@@ -2913,8 +2917,12 @@ crate::unsent: impl Known
 crate::unsent: pub fn files_alone(dir: &Path) -> Option<[usize; 2]>
 crate::usage_index: impl Cache
 crate::usage_index: impl Drop for Cache
+crate::usage_index: impl Drop for Hold<'_>
 crate::usage_index: impl Drop for Index
 crate::usage_index: impl Index
+crate::usage_index: impl Slot
+crate::usage_index: impl std::ops::Deref for Hold<'_>
+crate::usage_index: impl std::ops::DerefMut for Hold<'_>
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub count: u64
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub done: u64
