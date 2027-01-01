@@ -138,7 +138,7 @@ fn a_corrected_date_has_the_files_own_beside_it_and_a_place_taken_away_is_said_n
     let p = Photo::of(&i);
     assert_eq!((p.sure.as_str(), p.taken.as_str(), p.file_taken.as_deref(), p.date_corrected), ("decade", "1970-01-01T00:00:00+01:00", Some(when(T, 60).as_str()), Some(T)));
     let x = parsed(&xmp::of(&p));
-    assert_eq!((has(&x, "exif:DateTimeOriginal"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
+    assert_eq!((has(&x, "photoshop:DateCreated"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
     assert_eq!((&p.place, &p.file_place, p.place_corrected), (&None, &None, Some(T + 1)));
     for (n, f) in side_files(&Library { photos: vec![p.clone()], ..Library::default() }, &|_| None).unwrap() { assert!(!String::from_utf8(f).unwrap().contains("47.56"), "{n}"); }
     let mut back = item(1, serde_json::json!({}));
