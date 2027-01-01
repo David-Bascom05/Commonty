@@ -482,9 +482,9 @@ fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos
     }
     let lib = p.read();
     let (albums, query) = (lib.albums_shown(false), photos_search::Query::of(typed));
-    let of = photos_search::albums_of(&albums);
+    let (of, towns) = (photos_search::albums_of(&albums), crate::towns::towns(device));
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums) || i.place.as_ref().and_then(|p| crate::towns::nearest(p.lat, p.lon)).is_some_and(|t| query.finds(i, Some(t.name), albums))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds(i, Some(&t.name), albums))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(index::newest);
     let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
@@ -1057,7 +1057,7 @@ impl PhotosExt for Device {
                     let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
                     let mut d = json!(i);
                     d["sure"] = json!(commonty_photos_core::dates::date(i).sure as u8);
-                    d["near"] = json!(i.place.as_ref().and_then(|p| photos_dates::named(p.lat, p.lon)));
+                    d["near"] = json!(i.place.as_ref().and_then(|p| photos_dates::named(&crate::towns::towns(self), p.lat, p.lon).map(str::to_string)));
                     Ok(d)
                 }
                 // [id, lat, lon, taken, month] each, for the map's clusters and
@@ -1070,9 +1070,9 @@ impl PhotosExt for Device {
         // when and where photos were taken, corrected (photos_dates.rs)
         if matches!(what, "datesPlan" | "datesSet") {
             let ids = checked(&p.read(), action, shown)?;
-            return if what == "datesPlan" { photos_dates::plan(&p.read(), &ids, &action["change"], shown) } else { photos_dates::set(self, &p, &ids, &action["change"], shown) };
+            return if what == "datesPlan" { photos_dates::plan(self, &p.read(), &ids, &action["change"], shown) } else { photos_dates::set(self, &p, &ids, &action["change"], shown) };
         }
-        if what == "towns" { return Ok(photos_dates::towns(action["text"].as_str().unwrap_or_default())); }
+        if what == "towns" { return Ok(photos_dates::towns(self, action["text"].as_str().unwrap_or_default())); }
         if what == "datesUndo" { return photos_dates::undo(self, &p, action["undo"].as_u64().ok_or("say what to undo")?); }
         if what == "emptyTrash" {
             let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;

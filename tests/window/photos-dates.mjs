@@ -1,5 +1,6 @@
-// Photos' dates in a real window, wide and on a phone: headings no surer than
-// what is known, and one photo's and many photos' dates corrected and undone.
+// Photos' dates and places in a real window, wide and on a phone: headings no
+// surer than what is known, and one photo's and many photos' dates and places
+// corrected and undone.
 //   node photos-dates.mjs <app/web> <chromium> [folder for pictures]
 // The app's own pages with made-up answers (corner.mjs); nothing is asked of
 // any network.
@@ -21,6 +22,7 @@ const APP = `(() => {
   const some = (a) => all.filter((e) => a.ids.includes(e.id)).sort((x, y) => x.taken - y.taken);
   // a few of the ways the device reads a date
   const made = (e, c, first) => {
+    if (c.place !== undefined) return { ...e, place: c.place };
     if (c.fileDate) return { ...file.get(e.id) };
     if (c.zone !== undefined) return { ...e, offset: c.zone };
     if (c.shift !== undefined) return { ...e, taken: e.taken + c.shift };
@@ -33,10 +35,13 @@ const APP = `(() => {
     session: () => ({ token: "t" }), summary, importState: () => ({ running: false, folders: [], failures: [] }), addedLater: () => [], shot: () => ({}), deep: () => ({ width: 4000, height: 3000 }),
     open: () => { const s = summary(); return { token: "t", summary: s, first: { month: s[0].month, entries: month(s[0].month) }, suggest: [] }; },
     month: (a) => month(a.month),
-    details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000 }; },
-    datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset).length;
-      const row = (i) => ({ id: l[i].id, tile: true, was: said(l[i]), to: said(to[i]) });
-      return { count: l.length - same, same, corrected: l.filter((e) => e.taken !== file.get(e.id).taken).length, first: row(0), last: row(l.length - 1) }; },
+    details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null }; },
+    places: () => [], mapStatus: () => ({ planet: false }),
+    towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
+    datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset && e.place === to[i].place).length;
+      const near = (p) => p && { ...p, near: Math.abs(p.lat - 47.5) < 0.2 ? "Hallstatt" : null };
+      const row = (i) => ({ id: l[i].id, tile: true, was: said(l[i]), to: said(to[i]), wasPlace: near(l[i].place) ?? null, toPlace: near(to[i].place) ?? null });
+      return { count: l.length - same, same, corrected: l.filter((e) => e.taken !== file.get(e.id).taken).length, placed: l.filter((e) => e.place).length, first: row(0), last: row(l.length - 1) }; },
     datesSet: (a) => { const l = some(a), first = { ...l[0] }; dev.undo = l.map((e) => [e, { ...e }]); for (const e of l) Object.assign(e, made(e, a.change, first)); return { done: l.length, undo: 1, failed: null }; },
     datesUndo: () => { for (const [e, was] of dev.undo) Object.assign(e, was); return { back: dev.undo.length, kept: 0 }; },
   };
@@ -55,7 +60,8 @@ const APP = `(() => {
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) { src.set.call(this, String(url).includes("/photo/") ? drawn(...(String(url).includes("/v/") ? [800, 600] : [256, 192]), of(url)).toDataURL() : url); } });
   const real = window.fetch;
-  window.fetch = async (url, o) => String(url).includes("/photo/") ? new Response(await new Promise((done) => drawn(256, 192, of(url)).toBlob(done))) : real(url, o);
+  // a map without land: what is pressed on it counts here
+  window.fetch = async (url, o) => /\\/photo\\/.*\\/[wtf]\\//.test(String(url)) ? new Response(new ArrayBuffer(0)) : String(url).includes("/photo/") ? new Response(await new Promise((done) => drawn(256, 192, of(url)).toBlob(done))) : real(url, o);
 })();`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -91,7 +97,9 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await p.until("document.querySelector('.ph-facts')", "its details");
   await p.run("document.querySelector('.ph-facts').scrollIntoView()");
   await picture("dates-details");
-  await press("Change");
+  const details = (row, what) => `[...document.querySelectorAll('.ph-fact')].some((x) => x.firstChild.textContent === ${JSON.stringify(row)} && ${what}.test(x.children[1].textContent))`;
+  const inRow = (row) => p.run(`[...document.querySelectorAll('.ph-fact')].find((x) => x.firstChild.textContent === ${JSON.stringify(row)}).querySelector('button').click()`);
+  await inRow("Taken");
   await p.until(`${SAY}?.querySelector('.ph-dates-row')`, "the dialog");
   hold(await p.run("[...document.querySelectorAll('.c-popup-foot button')].at(-1).disabled"), `nothing to change at first${at}`);
   await types("the day before");
@@ -105,12 +113,37 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Undo");
   await settles("[...document.querySelectorAll('.ph-fact')].some((x) => /Taken.*2024/.test(x.textContent))", "and Undo has it back");
 
+  // its place: a town looked for, then a press on the map, then none
+  const PLACE = "document.querySelector('.ph-places')", town = (text) => p.run(`(() => { const i = ${PLACE}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  hold(await p.run(details("Place", "/Not known/")), `no place is said to be not known${at}`);
+  await inRow("Place");
+  await settles(`${PLACE}?.querySelector('.ph-map')?.dataset.drawn`, "the map is drawn");
+  await town("nowhere");
+  await settles(`/No town/.test(${PLACE}.querySelector('c-field .wrong').textContent)`, "a town that is not known is said");
+  await town("hal");
+  await settles(`${PLACE}.querySelectorAll('.ph-places-towns button').length === 2`, "the towns that begin so");
+  await picture("places-towns");
+  await press("Hallstatt, Upper Austria, Austria");
+  await settles(`${change("Set place")} && ${PLACE}.querySelector('.ph-places-at').textContent === "Hallstatt, Upper Austria, Austria"`, "it is picked");
+  await picture("places-one");
+  const middle = await p.run(`(() => { const r = ${PLACE}.querySelector('canvas').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  await p.click(...middle);
+  await settles(`${PLACE}.querySelector('.ph-places-at').textContent === "Hallstatt" && ${PLACE}.querySelector('c-field input').value === ""`, "a press on the map picks the place there");
+  await press("Set place");
+  await settles(`!${PLACE} && ${details("Place", "/Near Hallstatt|Hallstatt/")}`, "the details say it");
+  await inRow("Place");
+  await press("Take the place away");
+  await settles(`!${PLACE} && ${details("Place", "/Not known/")}`, "taken away");
+  await press("Undo");
+  await settles(details("Place", "/Hallstatt/"), "and Undo has it back");
+
   // three of the grid, moved together by what the first one is said to be
   await p.key("Escape");
   await p.until("document.querySelectorAll('.ph-tile').length > 3", "the grid");
   await press("Select");
   await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
   await picture("dates-selected");
+  await press("Details");
   await press("Date");
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "the first and the last");
   await types("2019-07-01 10:00");

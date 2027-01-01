@@ -23,6 +23,7 @@ crate: pub mod photos_phone
 crate: pub mod photos_search
 crate: pub mod photos_zoom
 crate: pub mod prelude
+crate: pub mod towns
 crate::map: impl OfSitting for Opened
 crate::map: impl Opened
 crate::map: impl Source for Src
@@ -166,9 +167,11 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) 
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
-crate::photos_dates: pub fn plan(lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
+crate::photos_dates: pub fn named<'a>(towns: &'a Towns, lat: f64, lon: f64) -> Option<&'a str>
+crate::photos_dates: pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
 crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
 crate::photos_dates: pub fn shown(d: &Date) -> Value
+crate::photos_dates: pub fn towns(device: &Device, typed: &str) -> Value
 crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
@@ -310,3 +313,16 @@ crate::prelude: pub use crate::photos_import::PhotosImportExt
 crate::prelude: pub use crate::photos_locked::PhotosLockedExt
 crate::prelude: pub use crate::photos_mend::PhotosMendExt
 crate::prelude: pub use crate::photos_phone::PhotosPhoneExt
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub country: Arc<str>
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub name: Box<str>
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub people: u32
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub place: Place
+crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub region: Arc<str>
+crate::towns: #[derive(Default)] pub struct Towns
+crate::towns: impl OfSitting for Kept
+crate::towns: impl Towns
+crate::towns: impl Towns :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Town>
+crate::towns: impl Towns :: pub fn nearest(&self, lat: f64, lon: f64) -> Option<&Town>
+crate::towns: pub fn fold(s: &str) -> String
+crate::towns: pub fn towns(device: &Device) -> Arc<Towns>
