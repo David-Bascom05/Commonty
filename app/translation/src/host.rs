@@ -59,7 +59,7 @@ fn with(manifest: Manifest) -> Option<Load> {
 }
 
 /// The files a device with so much memory translates with; none: too small
-fn pack(memory: Option<u64>) -> Option<Pack> {
+pub fn pack(memory: Option<u64>) -> Option<Pack> {
     if memory.is_some_and(|m| m < MEMORY) {
         return None;
     }

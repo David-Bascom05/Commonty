@@ -18,6 +18,7 @@ use commonty_translate::tongues::TONGUES;
 use commonty_translate::{guess, Engine, Error, Lang, Tongue};
 use files::{Download, Manifest};
 use one::{Fresh, One};
+pub use host::pack;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
 //! Text the person typed or pasted, and its translation: kept in memory only,
 //! a piece at a time, so that a change translates again only what it changed
 use crate::other;
-use commonty_translate::{detect, pieces, Lang, Tongue};
+use commonty_translate::{detect, guess, pieces, Lang, Tongue};
 use zeroize::Zeroize;
 
 /// The most characters taken at once
@@ -107,10 +107,11 @@ impl Typed {
             return None;
         };
         // what has no word stays as it is, and what is in that language already:
-        // among Chinese going into English, so is a name in Latin letters
+        // among Chinese going into English, so is a name in Latin letters, but
+        // no line of a third language
         let chinese = to.code == "en" && detect(&self.text) == Lang::Zh;
         let told = self.from.is_some();
-        let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || (!told && (to.has(&p.text) || (chinese && detect(&p.text) == Lang::En)));
+        let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || (!told && (to.has(&p.text) || (chinese && detect(&p.text) == Lang::En && guess(&p.text).is_none_or(|t| t.code == "en"))));
         for p in self.parts.iter_mut().filter(|p| p.made.is_none() && stays(p)) {
             p.made = Some(p.text.clone());
         }
@@ -255,6 +256,9 @@ mod tests {
         assert_eq!(work(&mut t), ["请在这里等我们一下。", "谢谢你们。"]);
         assert_eq!(t.said().0, "[请在这里等我们一下。]\nCommonty\n[谢谢你们。]");
         assert_eq!(t.to(), Some(Lang::En.into()));
+        // a picture's text may hold several languages
+        t.ask("今天晚上一起吃饭吗？\nCommonty\nLa réunion est reportée à lundi prochain.", Tongue::of("en").unwrap(), None);
+        assert_eq!(work(&mut t), ["今天晚上一起吃饭吗？", "La réunion est reportée à lundi prochain."]);
     }
 
     #[test]

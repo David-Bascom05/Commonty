@@ -192,4 +192,66 @@ pub fn locked() {
     if let Some(t) = t {
         t.over();
     }
+    let every = EVERY.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(t) = every {
+        t.over();
+    }
+}
+
+// every app's Translate (app/translation), on a stand-in engine with words of
+// its own, and a model file served as the translator's are
+
+struct Every;
+
+impl commonty_app_translation::Host for Every {
+    fn metered(&self) -> bool {
+        false
+    }
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
+        std::thread::spawn(work);
+        true
+    }
+    fn language(&self) -> String {
+        crate::walk::reads()
+    }
+    fn free(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// The words of a text, with the language they were asked in before them
+struct Marked;
+
+impl commonty_translate::Translator for Marked {
+    fn translate(&mut self, _: Lang, _: Lang, _: &str, _: &str, _: bool, _: &mut dyn FnMut(&str) -> bool) -> Result<String, commonty_translate::Error> {
+        Err(commonty_translate::Error::Unsupported)
+    }
+    fn write(&mut self, to: &commonty_translate::Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, commonty_translate::Error> {
+        let all = format!("[{}] {source}", to.code);
+        std::thread::sleep(Duration::from_millis(40));
+        let half: String = all.chars().take(all.chars().count() / 2).collect();
+        made(&half);
+        std::thread::sleep(Duration::from_millis(40));
+        Ok(all)
+    }
+}
+
+static EVERY: Mutex<Option<Arc<commonty_app_translation::Translation>>> = Mutex::new(None);
+
+pub fn translation(action: &Value) -> Result<Value, String> {
+    use commonty_app_translation::{Pack, Translation};
+    static HOME: OnceLock<(PathBuf, Manifest)> = OnceLock::new();
+    let (dir, manifest) = HOME.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("walk-translation-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (name, size) = FILES[1];
+        let sha256 = Sha256::digest(vec![0u8; size]).iter().map(|b| format!("{b:02x}")).collect();
+        (dir, Manifest { address: serve(), files: vec![File { name: name.into(), size: size as u64, sha256, part: Part::Translate, model: String::new() }] })
+    });
+    let new = || {
+        let pack = Pack { manifest: manifest.clone(), load: Box::new(|_| Ok(Engine::text(Box::new(Marked)).into())) };
+        Arc::new(Translation::new(dir.clone(), Some(pack), Box::new(Every), Duration::from_secs(60)))
+    };
+    let every = EVERY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(new).clone();
+    every.handle(action)
 }
