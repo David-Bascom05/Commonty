@@ -1549,6 +1549,7 @@ dependencies = [
 name = "commonty-ai-reading"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-runtime",
  "serde",
  "serde_json",
 ]

@@ -1113,6 +1113,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-people" = rec {
+      packageId = "commonty-photos-people";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-people";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-render" = rec {
       packageId = "commonty-photos-render";
       build = internal.buildRustCrateWithFeatures {
@@ -6393,6 +6403,10 @@ rec {
         libName = "commonty_ai_reading";
         dependencies = [
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6599,6 +6613,10 @@ rec {
             packageId = "commonty-app-updater";
           }
           {
+            name = "commonty-calendar";
+            packageId = "commonty-calendar";
+          }
+          {
             name = "commonty-ci-client";
             packageId = "commonty-ci-client";
           }
@@ -6760,6 +6778,10 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
           }
           {
             name = "num-bigint";
@@ -7548,6 +7570,19 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Foundation" "Networking_Connectivity" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" "async-io" ];
           }
           {
             name = "zeroize";
@@ -8470,7 +8505,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Foundation" "Media" "Media_Playback" "Networking_Connectivity" "Storage_Streams" ];
+            features = [ "Foundation" "Media" "Media_Playback" "Storage_Streams" ];
           }
           {
             name = "zbus";
@@ -8970,6 +9005,23 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-ai-faces";
+            packageId = "commonty-ai-faces";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -8992,6 +9044,10 @@ rec {
           {
             name = "commonty-photos-import";
             packageId = "commonty-photos-import";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";
@@ -9050,6 +9106,12 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "testing" ];
+          }
+          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -9069,8 +9131,20 @@ rec {
             features = [ "jpeg" ];
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "rustls" ];
           }
         ];
 
@@ -12500,6 +12574,25 @@ rec {
         ];
 
       };
+      "commonty-photos-people" = rec {
+        crateName = "commonty-photos-people";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/people; };
+        libName = "commonty_photos_people";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-photos-render" = rec {
         crateName = "commonty-photos-render";
         version = "0.1.0";
@@ -12568,8 +12661,16 @@ rec {
         libName = "commonty_photos_store";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
           }
           {
             name = "commonty-photos-codecs";
@@ -12578,6 +12679,10 @@ rec {
           {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";

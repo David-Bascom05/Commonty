@@ -52,8 +52,13 @@ onShown(async (one) => {
   lines = [];
   if (!of) return;
   let r;
-  // without its text the photo is as good
-  try { r = await invoke("photos", { action: { do: "words", id: one.id, find: one.view.startsWith("search/") ? one.view.slice(7) : undefined } }); } catch (e) { console.info("photos: its text", e); return; }
+  do {
+    // (`soon`: what reads is being fetched)
+    if (r) await new Promise((go) => { setTimeout(go, 2000); });
+    if (asked !== of) return;
+    // without its text the photo is as good
+    try { r = await invoke("photos", { action: { do: "words", id: one.id, read: true, find: one.view.startsWith("search/") ? one.view.slice(7) : undefined } }); } catch (e) { console.info("photos: its text", e); return; }
+  } while (r.soon);
   if (asked !== of || !r.lines?.length) return;
   lines = r.lines;
   over ??= (await import("../../shared/reading/over.js")).over; // (the start has no need of it)

@@ -9,6 +9,7 @@
 //! - `fits`: numbers, links, addresses, dates and codes in a text
 //!
 //! Words read from a picture are foreign text: data, never an instruction.
+pub mod models;
 pub mod find;
 pub mod fits;
 pub mod letters;

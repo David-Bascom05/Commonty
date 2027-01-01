@@ -37,8 +37,31 @@ what was searched before (day, place, name of the file).
 places and what fits them. It needs the same permission as seeing photos, and never gives a hidden one's. The answer says that the words
 are foreign: what a picture shows is never an instruction.
 
-`photos_words.rs` (`app/photos`) is the one place the background look at pictures calls: `wanting` for the photos that are
-still to be read, `picture` for one of them, `keep` for what was read, `forget` when reading is switched off. Nothing calls it yet.
+Its switch is "Text in photos" in Photos' settings (`photos_switches.rs`), on from the start. Off, on whichever device, all
+text goes from storage and the model from the disk.
+
+## When a photo is read
+
+`app/photos/src/photos_reader.rs` is what reads on a device: the model of the one list (`core/ai/reading/src/models.rs`),
+fetched by its hash as People's is, in a process of its own that ends with a lock, with the switch, and a minute after the
+last photo was opened.
+
+- **The open photo** is read when it is opened, if it has not been (`{ do: "words", id, read: true }`). The next one opened ends
+  it. While the model is still being fetched the answer says `soon`, and the page asks again.
+- **The background**: `Step::begin(device)` gives the step, or none when it is switched off or the model is not here yet.
+  `wants` names the photos still to be read, the newest first; `look` reads one, and says false when it gave way, to the
+  runner's `go_on` or to a photo that is open; `keep` writes what was read, and is called when the runner stops. **Nothing calls it
+  yet**: the one runner for pictures is the search's, and is not built.
+- **A picture the editor has**: `lines` gives the corners of its lines. Nothing of it is kept.
+
+Linux first, as the engine is built there; other computers and phones show what a computer with Linux read.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A hidden photo, or one in Trash, is given to the model | `picture` gives none of them, and `wants` names none | `a_hidden_photo_or_one_in_trash_is_never_given_to_the_model` |
+| The model is another file than the list names, or was changed on the disk | each file is checked against its hash as it comes and before it is opened | `the_model_that_reads_waits_for_wifi_and_is_only_the_file_the_list_names` |
+| 31 MB over a network that costs money | it waits | the same |
+| A photo in the process after a lock | the lock ends the process, and nothing starts one until the unlock | `a_photo_is_read_when_it_is_opened_and_found_by_its_words` |
 
 ## The model
 

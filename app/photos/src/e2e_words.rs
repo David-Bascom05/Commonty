@@ -66,7 +66,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
         ask(json!({ "do": "open", "view": format!("search/{q}") }))["first"]["entries"].as_array().into_iter().flatten().map(|e| e["id"].as_str().unwrap().into()).collect()
     };
     let program = |req: Request, grant: &Grant| match d.photos_agent(req, "a", grant, None, &mut |_| Ok(false)) { Ok(Reply::Json(v)) => Ok(v), Ok(_) => panic!("no answer"), Err(e) => Err(e) };
-    let listed = |q: &str, grant: &Grant| program(Request::PhotosList { view: None, album: None, from: None, to: None, text: Some(q.into()), kind: None, limit: None, after: None }, grant).unwrap()["photos"].as_array().unwrap().len();
+    let listed = |q: &str, grant: &Grant| program(Request::PhotosList { view: None, album: None, from: None, to: None, text: Some(q.into()), kind: None, person: None, limit: None, after: None }, grant).unwrap()["photos"].as_array().unwrap().len();
 
     // hidden and in Trash before anything is read: never read
     ask(json!({ "do": "hide", "id": binned }));
@@ -105,7 +105,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     let album = "a".repeat(32);
     ask(json!({ "do": "albumNew", "album": album, "name": "Bills", "ids": [] }));
     ask(json!({ "do": "albumAdd", "album": album, "ids": [receipt] }));
-    let some = Grant { write: false, albums: Some(vec![album]) };
+    let some = Grant { write: false, albums: Some(vec![album]), people: false };
     assert!(of(receipt, &some).is_ok() && of(secret, &some).is_err());
     assert_eq!((listed("total", &some), listed("garden", &some)), (1, 0));
 
@@ -122,7 +122,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     d.photos_close_hidden().unwrap();
     // and gone from storage: shown again, both are wanted anew
     soon("their text stays in storage", || {
-        let held = crate::photos::words_of(&d).unwrap();
+        let held = crate::photos_words::words_of(&d).unwrap();
         let (w, lib) = (held.read(), crate::photos::library_of(&d).unwrap());
         let lib = lib.read();
         w.as_ref().unwrap().leaving(lib.library()).is_empty()

@@ -23,8 +23,10 @@ crate: pub mod photos_people
 crate: pub mod photos_people_look
 crate: pub mod photos_people_model
 crate: pub mod photos_phone
+crate: pub mod photos_reader
 crate: pub mod photos_search
 crate: pub mod photos_switches
+crate: pub mod photos_words
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -332,10 +334,30 @@ crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, pho
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_view(&self, phone: &dyn Phone) -> Result<Value, String>
 crate::photos_phone: pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
+crate::photos_reader: impl Drop for Waits<'_>
+crate::photos_reader: impl Part for Reader
+crate::photos_reader: impl Reader
+crate::photos_reader: impl Step
+crate::photos_reader: impl Step :: pub fn begin(device: &Device) -> Result<Option<Step>, String>
+crate::photos_reader: impl Step :: pub fn keep(&mut self, device: &Device) -> Result<(), String>
+crate::photos_reader: impl Step :: pub fn look(&mut self, device: &Device, item: Item, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<bool, String>
+crate::photos_reader: impl Step :: pub fn wants(&self, device: &Device) -> Result<Vec<Id>, String>
+crate::photos_reader: pub fn lines(device: &Device, rgb: &commonty_photos_render::RgbImage) -> Result<Vec<[Point; 4]>, String>
+crate::photos_reader: pub struct Step
+crate::photos_reader: pub struct Step :: pub model: String
+crate::photos_reader: pub trait Reads: Send + Sync
+crate::photos_reader: pub trait Reads: Send + Sync :: fn read(&self, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, Blind>
+crate::photos_reader: pub trait Reads: Send + Sync :: fn rest(&self)
+crate::photos_reader: pub use crate::photos_people_look::Blind
+crate::photos_reader::process: impl Reads for Process
+crate::photos_reader::process: pub const HERE: bool
+crate::photos_reader::process: pub fn open(_: &Store, _: &Model, _: commonty_app_device::sitting::Sitting) -> Result<Option<Arc<dyn Reads>>, String>
+crate::photos_reader::process: pub fn open(s: &Store, m: &Model, sitting: Sitting) -> Result<Option<Arc<dyn Reads>>, String>
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
 crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String]) -> bool
+crate::photos_search: impl Query :: pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String], read: impl Fn(&str) -> bool) -> bool
 crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
 crate::photos_search: pub fn suggest(typed: &str, photos: &[Given]) -> Vec<(&'static str, String, String, usize)>
@@ -347,6 +369,28 @@ crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Va
 crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
 crate::photos_switches: pub fn tidy(device: &Device)
 crate::photos_undo: impl OfSitting for Lately
+crate::photos_words: #[derive(Default)] pub struct Held
+crate::photos_words: impl Held
+crate::photos_words: impl Held :: pub fn read(&self) -> RwLockReadGuard<'_, Option<Words>>
+crate::photos_words: impl Part for Held
+crate::photos_words: pub const KEY: &str
+crate::photos_words: pub fn again(device: &Device)
+crate::photos_words: pub fn follow(device: &Device)
+crate::photos_words: pub fn for_program(device: &Device, item: &Item) -> Value
+crate::photos_words: pub fn forget(device: &Device) -> Result<(), String>
+crate::photos_words: pub fn keep(device: &Device, by: &str, read: &[(Item, Text)]) -> Result<(), String>
+crate::photos_words: pub fn line(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, typed: &str) -> Option<String>
+crate::photos_words: pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value
+crate::photos_words: pub fn open(device: &Device) -> Arc<Held>
+crate::photos_words: pub fn picture(device: &Device, id: &Id) -> Result<Option<Picture>, String>
+crate::photos_words: pub fn said(device: &Device, p: &Shared, ids: &[Id], typed: &str) -> Value
+crate::photos_words: pub fn says(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, word: &str) -> bool
+crate::photos_words: pub fn wanting(device: &Device, by: &str) -> Result<Vec<Id>, String>
+crate::photos_words: pub struct Picture
+crate::photos_words: pub struct Picture :: pub height: u32
+crate::photos_words: pub struct Picture :: pub item: Item
+crate::photos_words: pub struct Picture :: pub rgb: Vec<u8>
+crate::photos_words: pub struct Picture :: pub width: u32
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

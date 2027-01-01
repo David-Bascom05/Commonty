@@ -54,6 +54,7 @@ pub mod photos_people_look;
 pub mod photos_people_model;
 pub mod photos_search;
 pub mod photos_switches;
+pub mod photos_reader;
 pub mod photos_words;
 pub mod photos_zoom;
 

@@ -61,7 +61,7 @@ impl Part for Held {
     fn holds(&self, id: &Id) -> bool { self.read().as_ref().is_some_and(|w| w.holds(id)) }
 }
 
-fn words_of(device: &Device) -> Result<Arc<Held>, String> { Ok(parts(device)?.of::<Held>()) }
+pub(crate) fn words_of(device: &Device) -> Result<Arc<Held>, String> { Ok(parts(device)?.of::<Held>()) }
 
 /// The photos the model `by` has still to read, the newest first: none of
 /// Hidden, of Trash, or a video
@@ -100,6 +100,7 @@ pub fn keep(device: &Device, by: &str, read: &[(Item, Text)]) -> Result<(), Stri
 /// All of it taken away: reading was switched off
 pub fn forget(device: &Device) -> Result<(), String> {
     let held = words_of(device)?;
+    crate::photos_reader::forget(device)?;
     let _one = held.one();
     let mut w = Words::default();
     w.forget(&Store(device))?;
@@ -173,6 +174,21 @@ pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value {
     let marked: Vec<usize> = w.as_ref().map(|w| words.iter().flat_map(|t| w.lines(item, t)).collect()).unwrap_or_default();
     let text = w.as_ref().and_then(|w| w.text(item));
     json!({ "lines": text.map(|t| t.lines.iter().enumerate().map(|(n, l)| shown(l, marked.contains(&n))).collect::<Vec<_>>()) })
+}
+
+/// The same for the window, whose photo is open (`read`): one that was not read yet is read now. `soon`: the model is on its
+/// way, so asking again in a while may give it
+pub(crate) fn asked(device: &Device, item: &Item, action: &Value) -> Value {
+    let found = action["find"].as_str();
+    let mut v = of(device, item, found);
+    if action["read"] != true || !v["lines"].is_null() { return v; }
+    match crate::photos_reader::now(device, &item.id) {
+        Ok(true) => v = of(device, item, found),
+        Ok(false) if crate::photos_reader::getting(device) => v["soon"] = json!(true),
+        Ok(false) => {}
+        Err(e) => eprintln!("photos: no text is read in an open photo: {e}"),
+    }
+    v
 }
 
 /// The same for a program (`photos.text`): with who wrote it. What a photo
