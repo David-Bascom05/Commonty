@@ -85,6 +85,7 @@ crate::export: pub const LIBRARY: &str
 crate::export: pub const MISSING: &str
 crate::export: pub const VERSION: u32
 crate::export: pub fn about() -> String
+crate::export: pub fn numbered(name: &str, zip: u32) -> String
 crate::export: pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::export: pub fn when(seconds: i64, offset: i16) -> String
 crate::export: pub mod csv

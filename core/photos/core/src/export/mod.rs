@@ -102,13 +102,21 @@ pub fn when(seconds: i64, offset: i16) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{sign}{:02}:{:02}", s / 3600, s / 60 % 60, s % 60, o / 60, o % 60)
 }
 
+/// A side file's name in one of several zips: "library-2.json", so that all
+/// of them can be unpacked into one folder and none is written over.
+pub fn numbered(name: &str, zip: u32) -> String {
+    let (stem, end) = names::ending(name);
+    if zip > 1 { format!("{stem}-{zip}{end}") } else { name.into() }
+}
+
 /// The files beside the photos in one zip, each by its name. `file_of` names
-/// where a photo of any of the zips lies.
+/// where a photo of any of the zips lies. What is the same in each zip has the
+/// same name in each.
 pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = vec![
         (ABOUT.to_string(), about().into_bytes()),
-        (LIBRARY.to_string(), serde_json::to_vec_pretty(l).map_err(|e| e.to_string())?),
-        ("photos.csv".to_string(), csv::photos(l)),
+        (numbered(LIBRARY, l.zip), serde_json::to_vec_pretty(l).map_err(|e| e.to_string())?),
+        (numbered("photos.csv", l.zip), csv::photos(l)),
         ("albums.csv".to_string(), csv::albums(l, file_of)),
     ];
     let mut told = names::Names::default();
@@ -118,7 +126,7 @@ pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Resu
         out.push((told.apart(&format!("Albums/{}.txt", names::safe(&a.name, "Album"))), files.iter().flat_map(|f| [f.as_str(), "\r\n"]).collect::<String>().into_bytes()));
     }
     if !l.missing.is_empty() {
-        out.push((MISSING.into(), l.missing.iter().map(|m| format!("{}: {}\r\n", m.file, m.why)).collect::<String>().into_bytes()));
+        out.push((numbered(MISSING, l.zip), l.missing.iter().map(|m| format!("{}: {}\r\n", m.file, m.why)).collect::<String>().into_bytes()));
     }
     Ok(out)
 }
@@ -144,7 +152,9 @@ library.json   everything, for a program. Its form is below.
 Not exported.txt   what could not be read, and why; not there when all were
 
 Of several zips each opens by itself: it has its own photos, and every album
-whole, also where some of its photos are in another zip.
+whole, also where some of its photos are in another zip. The files of the
+second are library-2.json, photos-2.csv, and so on, so that all can be unpacked
+into one folder.
 
 library.json (UTF-8, form "commonty-photos", version 1)
 

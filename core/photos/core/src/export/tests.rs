@@ -147,6 +147,12 @@ fn albums_are_lists_in_their_order_and_what_is_missing_is_named() {
     assert_eq!(of("Albums/trip (2).txt"), "Photos/a.jpg\r\n");
     assert_eq!(of(MISSING), "Photos/c.jpg: not there\r\n");
     assert_eq!(serde_json::from_str::<Library>(&of(LIBRARY)).unwrap(), l);
+    // unpacked into one folder, no zip's own files are written over by another's
+    let second = side_files(&Library { zip: 2, ..l }, &|_| None).unwrap();
+    for (name, _) in second.iter().filter(|(n, _)| files.iter().any(|(f, _)| f == n)) {
+        assert!(name == ABOUT || name == "albums.csv" || name.starts_with("Albums/"), "{name}");
+    }
+    assert!(second.iter().any(|(n, _)| n == "library-2.json"));
 }
 
 fn put(z: &mut Zip<impl Read + Write + Seek>, name: &str, bytes: &[u8]) { z.add(name, T, 60, bytes.len() as u64, &mut &bytes[..]).unwrap(); }
