@@ -55,9 +55,7 @@ crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Media :: Raw = 2
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Media :: Video = 1
 crate::index: impl Entry
-crate::index: impl Entry :: pub fn day(&self) -> i64
 crate::index: impl Entry :: pub fn month(&self) -> u32
-crate::index: impl Entry :: pub fn shown_order(a: &Entry, b: &Entry) -> std::cmp::Ordering
 crate::index: impl Media
 crate::index: pub const EDITED: u8
 crate::index: pub const ENTRY: usize
@@ -66,7 +64,6 @@ crate::index: pub const HAS_PLACE: u8
 crate::index: pub const SCREENSHOT: u8
 crate::index: pub fn build(entries: &[Entry]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>)
 crate::index: pub fn civil(days: i64) -> (i64, i64, i64)
-crate::index: pub fn month_of(day: i64) -> u32
 crate::index: pub fn read_shard(b: &[u8]) -> Result<Vec<Entry>, String>
 crate::index: pub fn read_summary(b: &[u8]) -> Result<Vec<Month>, String>
 crate::index: pub fn shard(entries: &[Entry]) -> Vec<u8>

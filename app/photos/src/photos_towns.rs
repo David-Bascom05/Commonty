@@ -1,7 +1,7 @@
-//! The town beside a day in the grid (docs/design/photos.md, Where one is in
-//! time), from the world built into the app: no box is asked where a photo
+//! The town beside a day in the grid (docs/design/photos-everyday.md), from the world built into the app: no box is asked where a photo
 //! was taken.
-use commonty_photos_core::index::{civil, month_of};
+use crate::photos_days::{day, month_of};
+use commonty_photos_core::index::civil;
 use commonty_photos_core::library::{entry, Item};
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,7 +15,7 @@ pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'sta
         let Some(p) = i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite()) else { continue };
         let at = ((p.lat * 100.0).round() as i32, (p.lon * 100.0).round() as i32);
         let town = near.entry(at).or_insert_with(|| crate::map::near(f64::from(at.0) / 100.0, f64::from(at.1) / 100.0));
-        if let Some(t) = *town { *days.entry(entry(i).day()).or_default().entry(t).or_default() += 1; }
+        if let Some(t) = *town { *days.entry(day(&entry(i))).or_default().entry(t).or_default() += 1; }
     }
     days.into_iter().rev().filter_map(|(day, towns)| {
         // as many from two: the first by name, so that every device says the same

@@ -44,6 +44,7 @@ mod photos_tv;
 mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_days;
 pub mod photos_towns;
 pub mod when;
 pub mod photos_zoom;

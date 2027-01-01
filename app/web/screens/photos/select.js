@@ -1,4 +1,4 @@
-// Selecting in the grid (docs/design/photos.md, Everyday use). The ring at a
+// Selecting in the grid (docs/design/photos-everyday.md). The ring at a
 // tile's corner takes it, shift a run from the last, a drag paints, Ctrl and
 // A takes all, Space the tile with the focus; a held finger starts it on a
 // phone. Picked photos, or one dragged while not selecting, can be dropped on

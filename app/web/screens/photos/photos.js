@@ -508,9 +508,10 @@ export const photos = {
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
+    let counted = ""; // how many the view holds, in words
     const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
-        text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
+        text: `Everything in Trash will be deleted for good${counted ? `: ${counted}` : ""}. This cannot be undone.`,
         onyes: async () => {
           try { await invoke("photos", { action: { do: "emptyTrash" } }); } catch (e) { fail(e); throw e; }
           forgetMonths();
@@ -661,7 +662,7 @@ export const photos = {
     };
     // the month at the top of the grid, in the head; the other views keep
     // their name and say it in place of how many there are
-    let named = "", counted = "", namedOf = 0;
+    let named = "", namedOf = 0;
     function monthSaid() {
       const m = layout[find(at.top + 1)]?.month;
       const of = view === "timeline" || at.top > HEAD ? m : -1;

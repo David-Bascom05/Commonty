@@ -183,6 +183,10 @@ parts.many = async () => {
   const gone = await count(t, "trashed");
   await t.press("Restore");
   await t.settles(`window.__dev.all.filter((e) => e.trashed).length === ${gone - 1}`, "it is restored");
+  await t.run("document.querySelector('.ph-scroll').scrollTop = 900");
+  await t.settles("/20\\d\\d$/.test(document.querySelector('.ph-count').textContent)", "scrolled, Trash says the month");
+  await t.press("Empty Trash");
+  await t.settles(`document.querySelector('.c-popup')?.textContent.includes(': ' + window.__photos.count.toLocaleString() + ' photos.')`, "and its question still says how many are deleted");
   await t.close();
   // a phone: a held finger, the acts at the foot
   const q = await photos(PHONE, { photos: 300, years: 1 });

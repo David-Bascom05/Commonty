@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::photos_draft;
 use crate::photos_search;
 use crate::{photos_many, photos_undo};
-use commonty_photos_store::days;
+use crate::photos_days as days;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -507,8 +507,8 @@ fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: boo
     let of = photos_search::albums_of(&albums);
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
     let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
-    entries.sort_by(index::Entry::shown_order);
-    let ids = Arc::new(entries.iter().map(|e| (e.day(), e.id)).collect::<Vec<_>>());
+    entries.sort_by(days::order);
+    let ids = Arc::new(entries.iter().map(|e| (days::day(e), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
     s.memory(|m: &mut photos_search::Last| m.0 = Some((typed.to_string(), ids.clone()))).ok_or("locked")?;
     Ok((ids, suggested))
@@ -1034,7 +1034,7 @@ impl PhotosExt for Device {
             let found = found(self, &p, typed, action["today"].as_i64(), what == "open")?;
             let lib = p.read();
             // one hidden or put in Trash since is not shown
-            let month = |m: u32| found.0.iter().filter(|(of, _)| index::month_of(*of) == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
+            let month = |m: u32| found.0.iter().filter(|(of, _)| days::month_of(*of) == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
                 .map(|i| entry(&lib, &commonty_photos_core::library::entry(i))).collect::<Vec<_>>();
             if what == "month" {
                 return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
@@ -1064,18 +1064,18 @@ impl PhotosExt for Device {
                 // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
                     let v = view(action)?;
-                    let months = lib.days(v, shown);
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
+                    let months = days::of(&lib, v, shown).1;
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": days::month(&lib, v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
                         "summary": summed(&months), "first": first });
                     settle(self, &lib);
                     Ok(answer)
                 }
-                "summary" => Ok(summed(&lib.days(view(action)?, shown))),
+                "summary" => Ok(summed(&days::of(&lib, view(action)?, shown).1)),
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
+                    Ok(json!(days::month(&lib, v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
                 // for Files: every photo of the timeline by a name a person
                 // reads, never a hidden one, whether Hidden is open or not
