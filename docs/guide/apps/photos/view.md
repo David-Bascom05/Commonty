@@ -48,7 +48,7 @@ What you keep opens without a connection, as it was added.
 2. Click **Keep on this device** at the top. The button turns green once all of it is here.
 3. To undo it, click the button again. The photo stays on your boxes.
 
-To keep all your photos or your favourites, open **Backup and Trash** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 
 ## If something goes wrong
 

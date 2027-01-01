@@ -21,7 +21,7 @@
    or the box would always scroll. A board goes on to the window's end */
 .pj-listwrap:not(:has(> .pj-board:not(.away))) { box-sizing: border-box; border-bottom: var(--corner-h) solid transparent; }
 
-/* Import, and Backup and Trash fill the window: too low for their cards, they
+/* Import and Settings fill the window: too low for their cards, they
    scroll above him */
 .ph-full .ph-main { overflow-y: auto; }
 /* on a phone the menu is the page's beginning, or all of it. Photos' page

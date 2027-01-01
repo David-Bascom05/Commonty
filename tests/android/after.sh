@@ -130,7 +130,7 @@ open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 
   # shellcheck disable=SC2086
   $adb shell input tap $at; says '"Albums"'; }
 most=60 until_ok "Photos opened" open_photos || { dump >&2; log >&2; exit 1; }
-menu_to 'Backup and Trash'
+menu_to 'Settings'
 expect "Backup from this phone" "the backup's page" 30
 # a WebView of before 2024 calls a switch a toggle button
 switch() { local kind=Switch; [ -z "$(middle ToggleButton "\"$1\"")" ] || kind=ToggleButton; touch_at $kind "\"$1\""; }
