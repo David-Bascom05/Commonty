@@ -11,6 +11,7 @@ commonty photos get <id> photo.jpg
 commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
+commonty photos fonts
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos trash <id>
@@ -21,4 +22,4 @@ commonty photos trash <id>
 - `export` numbers a name that is already there instead of replacing it.
 - `trash` asks you in the app first.
 
-`list` shows each photo's id, and `albums` shows each album's.
+`list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

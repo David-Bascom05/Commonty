@@ -155,6 +155,7 @@ fn handler() -> Handler {
         commands::pdf,
         commands::apps,
         commands::emoji,
+        commands::fonts,
         commands::agent,
         commands::network,
         commands::computers,
@@ -509,13 +510,16 @@ pub fn run() {
                     // Music's covers, the library's and the catalogues' (commonty-app-music)
                     // fetched here when it is not kept: not handed over once locked meanwhile
                     else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }
+                    // a shared font, for the window to draw with (fonts.rs): "/<token>/fo/<id>/<weight>"
+                    else if kind == "fo" { let mut p = path.split('/').skip(3); let id = p.next().unwrap_or_default(); let weight = p.next().and_then(|w| w.parse().ok()).unwrap_or(400);
+                        if walk::on() { commonty_fonts::bytes(id, weight, &commonty_fonts::Bare).map(|b| b.to_vec()).ok_or("not here".into()) } else { device.in_one_sitting(|| device.font_bytes(id, weight)) }.map(|b| (b, "font/ttf", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
                 // and a photo that stands in a page, drawn into its export (pages/export.js)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s" | "fo");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),

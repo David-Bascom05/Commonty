@@ -1,0 +1,16 @@
+[package]
+name = "commonty-fonts"
+description = "The fonts every app shares (docs/design/app.md, Fonts): the list of them, the small ones themselves, where the large ones are, a person's own read as hostile files, and words laid out and drawn with them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# shaping by HarfBuzz's rules, and filling outlines: both safe Rust, in the tree already (photos-render)
+rustybuzz = "0.20.1"
+ab_glyph_rasterizer = "0.1.10"
+
+[dev-dependencies]
+sha2 = "0.10"
+hex = "0.4"

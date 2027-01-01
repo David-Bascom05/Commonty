@@ -72,10 +72,13 @@ members = [
     "core/accounts/testing",
     "core/accounts/keys",
     "core/mail/core",
+    "core/fonts",
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",
     "core/photos/render",
+    "core/photos/pieces",
+    "core/photos/collage",
     "core/photos/store",
     "core/photos/import",
     "core/movies/core",
@@ -375,6 +378,12 @@ opt-level = 3
 # Photos' pictures are made on the device as it shows them: built fast in
 # every profile, so the walk's timing targets hold in a debug build too
 [profile.dev.package.commonty-photos-render]
+opt-level = 3
+[profile.dev.package.commonty-photos-pieces]
+opt-level = 3
+[profile.dev.package.commonty-photos-collage]
+opt-level = 3
+[profile.dev.package.commonty-fonts]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):

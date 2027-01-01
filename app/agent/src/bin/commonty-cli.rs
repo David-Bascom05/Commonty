@@ -921,6 +921,13 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "fonts" => {
+            let v = Client::connect(Service::Photos)?.call(&Request::FontsList)?;
+            for f in v["fonts"].as_array().into_iter().flatten() {
+                say!("{:<36}  {:<12}  {}", f["id"].as_str().unwrap_or(""), f["kind"].as_str().unwrap_or(""), safe(f["name"].as_str().unwrap_or("")));
+            }
+            Ok(())
+        }
         "album-add" | "album-remove" => {
             let album = plain.first().ok_or("which album?")?.clone();
             let ids = plain[1..].to_vec();
