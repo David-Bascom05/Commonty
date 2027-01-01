@@ -132,7 +132,7 @@ impl Gain {
             [if s.is_finite() { s.clamp(0.0, STOPS) } else { 0.0 }; 3]
         }).collect();
         let most = stops.iter().map(|s| s[0]).fold(0.0, f32::max);
-        (most > 0.1).then(|| Gain { width: light.width, height: light.height, stops, room: (0.0, most), add: [LEAST; 3], take: [LEAST; 3], space: Space::Srgb })
+        (most > 0.1).then_some(Gain { width: light.width, height: light.height, stops, room: (0.0, most), add: [LEAST; 3], take: [LEAST; 3], space: Space::Srgb })
     }
 
     /// A part of it, in fractions of the photo, `width` by `height` large
