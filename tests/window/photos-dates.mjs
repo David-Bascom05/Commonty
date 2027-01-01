@@ -174,7 +174,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await p.run("document.querySelector('.ph-scroll').scrollTop = 0");
   await settles("document.querySelectorAll('.ph-tile').length > 3", "the grid once more");
   await press("Select");
-  await p.run("[...document.querySelectorAll('.ph-tile')].slice(1, 4).forEach((t) => t.click())");
+  await pick(1, 4);
   await press("More");
   await press("Change place");
   await p.until(PLACE, "the place of three");
