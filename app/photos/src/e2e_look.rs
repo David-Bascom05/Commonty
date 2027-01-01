@@ -261,3 +261,83 @@ fn photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes(
     ask(&laptop, json!({ "do": "hide", "id": of[0], "on": true }));
     until("gone from the other", || { heard(); ids(&search(&other, "red", vec![])).is_empty() && !kept(&other, &of[0]) });
 }
+
+/// The threat: one photo that cannot be read, and the rest is never looked at
+#[test]
+fn photos_a_picture_that_cannot_be_read_stops_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of = add(&d, &[("old", RED), ("new", RED)]);
+    // the newest is looked at first: its tile is no picture any more
+    let id: [u8; 32] = hex::decode(of[1].as_str().unwrap()).unwrap().try_into().unwrap();
+    photos_look::BREAKS.lock().unwrap().insert(id);
+    looking(&d);
+    all_seen(&d, 2);
+    assert_eq!(ids(&search(&d, "red", vec![])), [of[0].clone()]);
+}
+
+/// How long a search takes with the real model, over a library of so many photos: by hand, in a release build, with
+/// COMMONTY_LOOKS_MODEL (the folder `core/looks/convert.py` wrote) and COMMONTY_LOOKS_MANY (how many photos)
+#[test]
+#[ignore = "needs the model's files"]
+fn how_long_a_search_takes() {
+    let folder = PathBuf::from(std::env::var_os("COMMONTY_LOOKS_MODEL").expect("COMMONTY_LOOKS_MODEL"));
+    let many: usize = std::env::var("COMMONTY_LOOKS_MANY").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
+    let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let s = Models::new(&d.dir.join("models")).unwrap();
+    let f = looks::files();
+    for (f, name) in [(&f.pictures, "pictures.gguf"), (&f.words, "words.gguf")] { s.receive(f, &mut std::fs::File::open(folder.join(name)).unwrap(), &mut |_| ()).unwrap(); }
+    let tiny = |n: usize| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([n as u8, (n >> 8) as u8, (x * y) as u8])).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        // (the same picture twice would be one photo)
+        [out.into_inner(), n.to_le_bytes().to_vec()].concat()
+    };
+    for from in (0..many).step_by(500) {
+        d.photos_add((from..many.min(from + 500)).map(|n| (format!("IMG_{n}.jpg"), tiny(n), 1_400_000_000 + n as i64 * 15_000)).collect()).unwrap();
+    }
+    // numbers of no picture, as many as there are photos
+    let lib = crate::photos::library_of(&d).unwrap().read();
+    let mut at = commonty_looks::index::Index::new("photos/l", f.model());
+    let mut seed = 1u64;
+    let mut next = || { seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (seed >> 33) as f32 / 1e9 - 1.0 };
+    let all: Vec<_> = lib.timeline().into_iter().map(|i| commonty_looks::index::Row { id: i.id, state: 0, looks: vec![commonty_looks::vectors::small(&(0..768).map(|_| next()).collect::<Vec<f32>>()).unwrap()] }).collect();
+    assert_eq!(all.len(), many);
+    for rows in all.chunks(512) { at.write(&Store(&d), rows).unwrap(); }
+    photos_look::watch(&d);
+    until("the index read", || seen(&d).0 == json!(many));
+    let began = Instant::now();
+    looks::ready(&d);
+    until("the words read", || looks::words(&d.this_sitting().unwrap(), "a first line").is_ok_and(|v| v.is_some()));
+    eprintln!("{many} photos; what reads the words ready after {:.0} ms", began.elapsed().as_secs_f64() * 1000.0);
+    let time = |line: &str| { let t = Instant::now(); let f = search(&d, line, vec![]); (t.elapsed().as_secs_f64() * 1000.0, f.n) };
+    let mut new: Vec<f64> = ["dog", "dog on", "dog on a", "dog on a beach", "a red car in the snow", "two children by a lake", "birthday cake", "mountains at night", "ein Hund am Strand", "沙滩上的狗"].iter().map(|l| time(l).0).collect();
+    new.sort_by(f64::total_cmp);
+    eprintln!("words not asked before: {:.0} ms the middle one, {:.0} ms the longest", new[new.len() / 2], new[new.len() - 1]);
+    eprintln!("asked again: {:.0} ms; a name alone, two letters: {:.0} ms", time("dog on a beach").0, time("im").0);
+}
+
+/// How long the look takes with the real model on real pictures (COMMONTY_LOOKS_PICTURES, a folder of JPEGs), without its rests:
+/// by hand, as above
+#[test]
+#[ignore = "needs the model's files"]
+fn how_long_the_look_takes() {
+    let folder = PathBuf::from(std::env::var_os("COMMONTY_LOOKS_MODEL").expect("COMMONTY_LOOKS_MODEL"));
+    let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let s = Models::new(&d.dir.join("models")).unwrap();
+    let f = looks::files();
+    for (f, name) in [(&f.pictures, "pictures.gguf"), (&f.words, "words.gguf")] { s.receive(f, &mut std::fs::File::open(folder.join(name)).unwrap(), &mut |_| ()).unwrap(); }
+    let mut all: Vec<_> = std::fs::read_dir(std::env::var_os("COMMONTY_LOOKS_PICTURES").expect("COMMONTY_LOOKS_PICTURES")).unwrap().map(|e| e.unwrap().path()).collect();
+    all.sort();
+    all.truncate(400);
+    d.photos_add(all.iter().enumerate().map(|(n, p)| (format!("{n}.jpg"), std::fs::read(p).unwrap(), 1_700_000_000 + n as i64 * 5000)).collect()).unwrap();
+    let began = Instant::now();
+    photos_look::watch(&d);
+    while seen(&d).0 != json!(all.len()) { std::thread::sleep(Duration::from_millis(50)); }
+    let each = began.elapsed().as_secs_f64() / all.len() as f64;
+    eprintln!("{} photos, {:.0} ms each; 20,000 in {:.0} minutes, and {:.0} with the rests", all.len(), each * 1000.0, each * 20_000.0 / 60.0, each * 40_000.0 / 60.0);
+}

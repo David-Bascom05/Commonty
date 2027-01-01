@@ -984,6 +984,7 @@ impl PhotosExt for Device {
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
         if what.starts_with("people") || what.starts_with("person") { return crate::photos_people::ask(self, what, action); }
+        if what == "looked" { return crate::photos_look::state(self); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on

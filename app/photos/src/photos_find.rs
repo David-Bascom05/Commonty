@@ -40,6 +40,8 @@ fn chips_of<'a>(i: &'a Item, town: Option<&'a str>, albums: &'a [&'a str], peopl
 }
 
 impl Finder for Photos {
+    fn ready(&self, device: &commonty_app_device::device::Device) { if used_here(device) { commonty_app_looks::ready(device); } }
+
     fn find(&self, ask: &Ask) -> Result<Found, String> {
         // a shared space's library is the page's own, until it is read here too
         if !ask.space.is_empty() || !used_here(ask.device()) { return Ok(Found::default()); }

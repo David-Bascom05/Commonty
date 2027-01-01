@@ -1182,6 +1182,13 @@ in
     cat log
     mv log $out
   '';
+  # photos found by what they show, and how far the look at them is
+  # (tests/window/photos-looks.mjs)
+  photos-looks-window = inBrowser "photos-looks-window" [ ] ''
+    node ${./window}/photos-looks.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the one search at a phone's and a window's sizes in a real Chromium: the
   # header's chips, and results as one types (tests/window/one_search.mjs)
   search-window = inBrowser "search-window" [ ] ''

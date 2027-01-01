@@ -35,7 +35,7 @@ const WHO: &str = "photos/looking";
 /// How often it is asked whether there is a new photo
 const EVERY: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 /// What was learned is kept at least this often
-const KEPT: Duration = Duration::from_secs(60);
+const KEPT: Duration = Duration::from_secs(20);
 /// The window asked for no picture for so long: the person looks at none come in
 const QUIET: Duration = Duration::from_millis(400);
 /// People's turn is this long before new photos are asked after again
@@ -290,6 +290,14 @@ impl Learned<'_> {
     }
 }
 
+/// Photos whose tile is no picture, for a test
+#[cfg(test)]
+pub(crate) static BREAKS: std::sync::Mutex<BTreeSet<Id>> = std::sync::Mutex::new(BTreeSet::new());
+#[cfg(test)]
+fn broken(id: &Id) -> Option<Vec<u8>> { BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec()) }
+#[cfg(not(test))]
+fn broken(_: &Id) -> Option<Vec<u8>> { None }
+
 /// The photos not looked at yet, by their tiles: small, of the grid, and mostly on this device
 fn photos(s: &Sitting, here: &Here) -> Result<(), String> {
     let d = s.device();
@@ -305,19 +313,24 @@ fn photos(s: &Sitting, here: &Here) -> Result<(), String> {
     let (mut heat, mut learned, mut since) = (Heat::default(), Learned { s, here, rows: Vec::new(), since: Instant::now() }, Instant::now());
     let mut dear = Dear::default();
     let (mut away, mut said) = (0, String::new());
-    for i in all {
+    let mut known: BTreeSet<Id> = all.iter().map(|i| i.id).collect();
+    let mut all: std::collections::VecDeque<Item> = all.into();
+    while let Some(i) = all.pop_front() {
         if let Err(e) = calm(s, &mut heat) { learned.keep()?; return Err(e); }
-        // newer ones came in meanwhile: those first. And the others are told that this device still looks
-        if since.elapsed() > EVERY * 3 && !cfg!(test) {
+        // what came in meanwhile goes first. And the others are told that this device still looks
+        if since.elapsed() > EVERY {
             learned.keep()?;
             if !on(d) || !mine(d)? { return Ok(()); }
-            if wanted()?.first().is_some_and(|n| (n.taken, n.id) > (i.taken, i.id)) { return photos(s, here); }
+            all.push_front(i);
+            for new in wanted()?.into_iter().rev().filter(|n| !known.contains(&n.id)) { all.push_front(new); }
+            known.extend(all.iter().map(|i| i.id));
             since = Instant::now();
+            continue;
         }
         let lib = library_of(d)?;
         if !lib.read().held(Size::Grid, &i.id) && dear.now() { continue; }
         let began = Instant::now();
-        let picture = match tile(d, &lib, Size::Grid, &i.id, false) {
+        let picture = match broken(&i.id).map_or_else(|| tile(d, &lib, Size::Grid, &i.id, false), Ok) {
             Ok(p) => p,
             // no box has it now, or it was hidden just now: asked for again at the next turn
             Err(e) => { away += 1; said = e; if away == FEW { break; } continue; }

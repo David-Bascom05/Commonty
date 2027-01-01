@@ -4,8 +4,10 @@ The spec is in photos.md, Search by what is in a photo. This page says what
 there is, what was measured, and what is open.
 
 Built: the model on our own engine, in a crate of its own (`core/looks`), which
-knows of no app and no account, and the index of what it saw (`index.rs`). Not
-built: the look at the library behind the window, the download of the model.
+knows of no app and no account; the index of what it saw (`index.rs`); the model on a
+device (`app/looks`); the look at the library behind the window and what is found by it
+(`app/photos/src/photos_look.rs`, `photos_find.rs`). Not built: a phone's own look,
+Windows and Mac, Files and Mail.
 
 ## How it works
 
@@ -49,6 +51,56 @@ is looked at once, and no box sees more than sealed bytes.
 | Numbers made by another model are compared | each file names its model, and its folder does | `another_models_numbers_are_never_compared` |
 | A damaged file stops the search | every length is checked, the file is left out | `a_damaged_file_is_left_out_and_a_later_versions_is_left_alone` |
 | An older app breaks what a newer one wrote | a later version's file and a part it does not know are kept | the same, `what_a_later_version_says_of_a_picture_outlives_a_sweep` |
+
+## The look at the library
+
+On a computer with Linux, unasked, while Photos is switched on in the account.
+
+- **The model comes by itself**, checked against the hash in `core/looks/src/models.rs`, and not
+  over a line the system calls metered. Settings say how far it is.
+- **It runs in the engine's own process**, which can reach no file and no network once the model
+  is open (`core/ai/device/src/worker/looks.rs`). The one that looks at pictures has the lowest
+  priority; the one that reads words is another, started when the search field is chosen.
+- **Order:** the newest photo first, from the square tile of 256 pixels the library has; then videos,
+  each first by its own picture and later by four more out of its length. A photo that comes in is next, whenever it was taken.
+  After those it takes one step of People's look (photos-people.md): there is one runner.
+- **It gives way:** to the person looking at photos, at once; below 30 % of the battery; for a minute
+  when the processor had to slow down for heat. Between two photos it rests as long as it worked, on a
+  battery three times that.
+- **One device looks at a time.** It says so in a small sealed file, `photos/looking`, with a time; another
+  takes over ten minutes after that. Two that look at once cost time and do no harm.
+- **Kept** each 512 photos or every 20 seconds, which is when they are found here and go to the other devices.
+- **A picture that breaks the reader** is noted as looked at with nothing seen, and the next is taken.
+- **An edit** changes the photo's state, so it is looked at again.
+- **Hidden, Trash, others' photos in shared albums** are never looked at. Hiding or deleting takes the
+  numbers from memory before the answer, and from the files behind it.
+- **The switch** (Settings, Done by itself) ends it, and deletes the numbers from all devices and the model
+  from this one.
+
+`photos/l/` and `photos/looking` are new names in storage. An app from before them does not read
+them and leaves them as they are; a photo it hides or deletes is taken out by the next newer
+app that runs, and is not shown there meanwhile, as the library says what may show.
+
+## What is found
+
+- What is called so comes first (days, places, albums, names, people), what looks like the words under it,
+  the nearest first, none twice, from a likeness of 0.06 up. In Photos' own view that is the
+  last part, "Looks like this".
+- Years, months and days in the words narrow both, and are not asked of the model.
+- One or two Latin letters are not asked of it: they mean nothing yet.
+- A program finds by looks only among the photos it may see: `photos.list` with `looks_like`, `find`,
+  `commonty photos list --looks-like`, `commonty photos find`.
+
+| Threat | Test (`app/photos/src/e2e_look.rs`) |
+|---|---|
+| A hidden or deleted photo is found, or its numbers stay | `photos_a_hidden_or_deleted_photo_is_found_by_nothing_and_its_numbers_go` |
+| The lock or the switch leaves something | `photos_a_lock_ends_the_look_and_the_switch_takes_all_of_it` |
+| A box reads what is in a photo | `photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes` |
+| A program finds more than it was given | `photos_a_program_finds_by_looks_only_in_the_albums_it_was_given` |
+| A broken picture stops the look | `photos_a_picture_that_cannot_be_read_stops_nothing` |
+
+These run with a model of a few kilobytes made by hand (`core/looks/src/made_up.rs`), which knows
+three colours, in the real process.
 
 ## The model
 
@@ -129,6 +181,7 @@ The networks open in 45 ms (pictures) and 167 ms (words).
 
 ## Open
 
+- Files' and Mail's pictures, a phone's own look, Windows and Mac.
 - Where the converted files lie. Commonty's own release files, as Translate's
   do; they are not there yet.
 - Speed on a real laptop, a phone, a graphics card, Windows and Mac.

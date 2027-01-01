@@ -165,6 +165,15 @@ pub trait Finder: Sync + Send {
     /// on this device alone. Never what the person hid in the app. It looks at
     /// `ask.ended` between its steps and then returns anything at all
     fn find(&self, ask: &Ask) -> Result<Found, String>;
+
+    /// A search is about to be typed: what takes long to open is opened now,
+    /// behind the window
+    fn ready(&self, _: &Device) {}
+}
+
+/// Every app that can be asked is told that a search is about to be typed
+pub fn ready(d: &Device) {
+    hooks::services().into_iter().filter(|(n, _)| d.app_on(n)).filter_map(|(_, s)| s.finder()).for_each(|f| f.ready(d));
 }
 
 // the newest search of each who asks
