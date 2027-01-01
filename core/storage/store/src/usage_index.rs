@@ -9,7 +9,7 @@
 //! SQLite's page cache and the queue, whatever the entry count. The file is
 //! created empty by each index build and removed with the index.
 use crate::{boxes::{DirStore},retention_rpc::{Usage,namespace,record_namespace}};
-use std::{collections::{BTreeMap,BTreeSet},fs,io,path::{Path,PathBuf},sync::{Mutex,OnceLock},os::unix::{ffi::{OsStrExt,OsStringExt},fs::MetadataExt}};
+use std::{collections::{BTreeMap,BTreeSet},fs,io,path::{Path,PathBuf},sync::{Arc,Mutex,MutexGuard,OnceLock,atomic::{AtomicUsize,Ordering}},os::unix::{ffi::{OsStrExt,OsStringExt},fs::MetadataExt}};
 const MAX_CACHES:usize=32;
 const MAX_CACHE_BYTES:usize=128*1024*1024;
 /// Walk entries per slice once the first pass is complete: slow on purpose.
@@ -26,8 +26,8 @@ static NEXT_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1)
 /// Which count of `root` this is, and the entries it has looked at
 #[cfg(test)]
 pub(crate) fn progress(root:&Path)->Option<(u64,u64)> {
-    let caches=CACHES.get()?.lock().unwrap_or_else(|e|e.into_inner());
-    caches.get(root).map(|i|(i.instance,i.steps))
+    let slot=CACHES.lock().unwrap_or_else(|e|e.into_inner()).get(root)?.clone();
+    let held=slot.hold();held.index.as_ref().map(|i|(i.instance,i.steps))
 }
 struct Index {#[cfg(test)] updates:usize,#[cfg(test)] steps:u64,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,walk:Vec<Scan>,pass:i64,passes:u64,sweeping:Option<(PathBuf,Vec<u8>)>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,byte_limit:usize,identity:Inode,db:Cache,rows:BTreeMap<String,Usage>}
 /// Paths the store changed, per indexed root, until a slice takes them.
@@ -53,7 +53,48 @@ fn take_notes(root:&Path)->io::Result<BTreeSet<PathBuf>> {
     if noted.overflow{noted.overflow=false;return Err(bad("accounting change backlog overflowed; full reconciliation required"));}
     noted.bytes=0;Ok(std::mem::take(&mut noted.paths))
 }
-static CACHES:OnceLock<Mutex<BTreeMap<PathBuf,Index>>>=OnceLock::new();
+/// A root's index, behind a lock of its own: what it reads of a disk that does
+/// not answer holds up that disk alone. `CACHES` itself is never held while a
+/// disk is read.
+struct Slot {held:Mutex<Held>,queued:AtomicUsize}
+/// `gone`: no longer in `CACHES`, looked up again by whoever waited for it
+struct Held {index:Option<Index>,gone:bool}
+struct Hold<'a> {held:MutexGuard<'a,Held>,queued:&'a AtomicUsize}
+impl Drop for Hold<'_> {fn drop(&mut self){self.queued.store(self.held.index.as_ref().map_or(0,|i|i.queued_bytes),Ordering::Relaxed);}}
+impl std::ops::Deref for Hold<'_> {type Target=Held;fn deref(&self)->&Held{&self.held}}
+impl std::ops::DerefMut for Hold<'_> {fn deref_mut(&mut self)->&mut Held{&mut self.held}}
+impl Slot {fn hold(&self)->Hold<'_>{Hold{held:self.held.lock().unwrap_or_else(|e|e.into_inner()),queued:&self.queued}}}
+static CACHES:Mutex<BTreeMap<PathBuf,Arc<Slot>>>=Mutex::new(BTreeMap::new());
+/// The root's slot, and the bytes queued for the others.
+fn slot(root:&Path)->io::Result<(Arc<Slot>,usize)> {
+    let mut caches=CACHES.lock().unwrap_or_else(|e|e.into_inner());
+    if !caches.contains_key(root) {
+        // Reclaim only abandoned roots, never evict active disks into repeated
+        // cold scans. Capacity is explicit when the shared budget is full.
+        if caches.len()>=MAX_CACHES {
+            let others:Vec<_>=caches.iter().map(|(path,slot)|(path.clone(),slot.clone())).collect();
+            drop(caches);
+            let abandoned:Vec<_>=others.into_iter().filter(|(path,slot)|{
+                // one in use is not abandoned, nor waited for
+                let Ok(held)=slot.held.try_lock()else{return false};let identity=held.index.as_ref().map(|i|i.identity);drop(held);
+                !fs::metadata(path).is_ok_and(|m|identity.is_none_or(|i|(m.dev(),m.ino())==i))
+            }).collect();
+            caches=CACHES.lock().unwrap_or_else(|e|e.into_inner());
+            for (path,slot) in abandoned {
+                let Ok(mut held)=slot.held.try_lock()else{continue};
+                if caches.get(&path).is_some_and(|s|Arc::ptr_eq(s,&slot)){held.gone=true;held.index=None;caches.remove(&path);}
+            }
+            if caches.len()>=MAX_CACHES && !caches.contains_key(root){return Err(bad("accounting active-root capacity exhausted (32); admission held"));}
+        }
+    }
+    let slot=caches.entry(root.to_path_buf()).or_insert_with(||Arc::new(Slot{held:Mutex::new(Held{index:None,gone:false}),queued:AtomicUsize::new(0)})).clone();
+    let elsewhere=caches.iter().filter(|(path,_)|path.as_path()!=root).map(|(_,s)|s.queued.load(Ordering::Relaxed)).sum();
+    Ok((slot,elsewhere))
+}
+/// Runs `f` with the root's index held, and the bytes queued for the others.
+fn held<R>(root:&Path,f:impl FnOnce(&mut Hold<'_>,usize)->io::Result<R>)->io::Result<R> {
+    loop {let (slot,elsewhere)=slot(root)?;let mut hold=slot.hold();if !hold.gone{return f(&mut hold,elsewhere);}}
+}
 /// The on-disk half of an index: one SQLite file, deleted when dropped.
 struct Cache {db:rusqlite::Connection,path:PathBuf}
 impl Drop for Cache {fn drop(&mut self){for suffix in ["","-journal"]{let _=fs::remove_file(format!("{}{suffix}",self.path.display()));}}}
@@ -302,34 +343,30 @@ impl Drop for Index {fn drop(&mut self){let mut notes=NOTES.lock().unwrap_or_els
 pub(crate) fn usage(store:&DirStore)->io::Result<BTreeMap<String,Usage>> {usage_root(store.root(),false)}
 pub(crate) fn usage_root(root:&Path,custody:bool)->io::Result<BTreeMap<String,Usage>> {with_index(root,custody,Report::All,|_|()).map(|(rows,_)|rows)}
 fn with_index<R>(root:&Path,custody:bool,report:Report<'_>,query:impl FnOnce(&Index)->R)->io::Result<(BTreeMap<String,Usage>,R)> {
-    let mut caches=CACHES.get_or_init(||Mutex::new(BTreeMap::new())).lock().unwrap_or_else(|e|e.into_inner());
-    let m=fs::metadata(root)?;if caches.get(root).is_some_and(|i|i.identity!=(m.dev(),m.ino())){caches.remove(root);}
+    held(root,|held,bytes_elsewhere|{
+    let cached=&mut held.index;
+    let m=fs::metadata(root)?;if cached.as_ref().is_some_and(|i|i.identity!=(m.dev(),m.ino())){*cached=None;}
     let (ram,cgroup)=crate::retention_rpc::memory_limits();
     let byte_budget=(ram/32).min(cgroup.map_or(u64::MAX,|limit|limit/8)).min(MAX_CACHE_BYTES as u64) as usize;
-    let bytes_elsewhere=caches.iter().filter(|(key,_)|key.as_path()!=root).map(|(_,i)|i.queued_bytes).sum::<usize>();
-    if let Some(index)=caches.get_mut(root){index.byte_limit=byte_budget.saturating_sub(bytes_elsewhere);if let Err(error)=index.reconcile(){if error.kind()!=io::ErrorKind::WouldBlock{caches.remove(root);}return Err(error);}}
-    if !caches.contains_key(root){
-        // Reclaim only abandoned roots, never evict active disks into repeated
-        // cold scans. Capacity is explicit when the shared budget is full.
-        caches.retain(|path,index|fs::metadata(path).is_ok_and(|m|(m.dev(),m.ino())==index.identity));
-        if caches.len()>=MAX_CACHES{return Err(bad("accounting active-root capacity exhausted (32); admission held"));}
-        let available_bytes=byte_budget.saturating_sub(caches.values().map(|i|i.queued_bytes).sum::<usize>());
-        let index=Index::build(root,custody,available_bytes)?;caches.insert(root.into(),index);
-    }
-    if !caches.get(root).unwrap().ready() || !caches.get(root).unwrap().pending.is_empty() || !caches.get(root).unwrap().changes.is_empty(){return Err(io::Error::new(io::ErrorKind::WouldBlock,"accounting initial reconciliation pending"));}
+    let available_bytes=byte_budget.saturating_sub(bytes_elsewhere);
+    if let Some(index)=cached {index.byte_limit=available_bytes;if let Err(error)=index.reconcile(){if error.kind()!=io::ErrorKind::WouldBlock{*cached=None;}return Err(error);}}
+    else {*cached=Some(Index::build(root,custody,available_bytes)?);}
+    let index=cached.as_mut().unwrap();
+    if !index.ready() || !index.pending.is_empty() || !index.changes.is_empty(){return Err(io::Error::new(io::ErrorKind::WouldBlock,"accounting initial reconciliation pending"));}
     let result=match report {
-        Report::All=>attribute_index(root,caches.get(root).unwrap().rows.clone())?,
+        Report::All=>attribute_index(root,index.rows.clone())?,
         Report::Namespace(namespace)=>{
-            let mut row=caches.get(root).unwrap().rows.get(namespace).cloned().unwrap_or_default();
+            let mut row=index.rows.get(namespace).cloned().unwrap_or_default();
             for file in index_files(root){if file.join("root").exists(){let index=crate::reference_index::ReferenceIndex::open(&file,false)?;let(weight,total,_)=index.ownership_share(namespace)?;if total>0{row.metadata_bytes+=((index_size(&file)? as u128)*(weight as u128)/(total as u128)) as u64;}}}
             BTreeMap::from([(namespace.to_string(),row)])
         },Report::None=>BTreeMap::new(),
     };
-    let queried=query(caches.get(root).unwrap());
+    let queried=query(index);
     // Recheck the notes immediately before exposing totals. The normal disk
     // admission lock serializes publishers.
-    match take_notes(root){Ok(noted) if noted.is_empty()=>(),Ok(noted)=>{if let Err(error)=caches.get_mut(root).unwrap().enqueue(noted){caches.remove(root);return Err(error);}return Err(io::Error::new(io::ErrorKind::WouldBlock,"accounting changed before capacity decision"));},Err(error)=>{caches.remove(root);return Err(error);}}
+    match take_notes(root){Ok(noted) if noted.is_empty()=>(),Ok(noted)=>{if let Err(error)=index.enqueue(noted){*cached=None;return Err(error);}return Err(io::Error::new(io::ErrorKind::WouldBlock,"accounting changed before capacity decision"));},Err(error)=>{*cached=None;return Err(error);}}
     Ok((result,queried))
+    })
 }
 
 /// Admission and listings wait for bounded reconciliation slices instead of
@@ -419,9 +456,11 @@ fn list_page_slice(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Resu
 pub(crate) fn capture_epoch(root:&Path,digest:&str)->io::Result<(u64,u64,u64)>{
     let (_,found)=with_index(root,false,Report::None,|index|index.capture_targets.get(digest).map(|(id,epoch)|(index.instance,*id,*epoch)))?;
     if let Some(found)=found{return Ok(found);}
-    let mut caches=CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner());let index=caches.get_mut(root).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"capture observer rebuilding"))?;
+    held(root,|held,_|{
+    let index=held.index.as_mut().ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"capture observer rebuilding"))?;
     if index.capture_targets.len()>=64{let oldest=index.capture_targets.iter().min_by_key(|(_,value)|value.0).map(|(name,_)|name.clone()).unwrap();index.capture_targets.remove(&oldest);}
     let (id,epoch)=*index.capture_targets.entry(digest.to_string()).or_insert_with(||(NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),0));Ok((index.instance,id,epoch))
+    })
 }
 
 #[cfg(test)]
@@ -434,8 +473,8 @@ pub(crate) fn passes(root:&Path)->io::Result<u64>{with_index(root,false,Report::
 /// the passes completed.
 pub(crate) fn drive(root:&Path,target:u64,budget:usize)->io::Result<u64>{
     passes(root)?;
-    let mut caches=CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner());
-    let index=caches.get_mut(root).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"accounting rebuilding"))?;
+    held(root,|held,_|{
+    let index=held.index.as_mut().ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"accounting rebuilding"))?;
     index.db.begin()?;
     let mut result=Ok(());
     for _ in 0..budget {
@@ -443,8 +482,10 @@ pub(crate) fn drive(root:&Path,target:u64,budget:usize)->io::Result<u64>{
         if let Err(e)=index.walk_step(){result=Err(e);break;}
     }
     index.db.commit()?;
-    if let Err(e)=result{caches.remove(root);return Err(e);}
-    Ok(caches.get(root).map_or(0,|i|i.passes))
+    let passes=index.passes;
+    if let Err(e)=result{held.index=None;return Err(e);}
+    Ok(passes)
+    })
 }
 
 #[cfg(test)]
@@ -485,6 +526,28 @@ mod tests {
         fs::create_dir_all(dir.path().join("o/a")).unwrap();for i in 0..entries{fs::write(dir.path().join(format!("o/a/file-{i:05}")),b"data").unwrap();}
         (dir,store)
     }
+    // one lock over every disk's index: a read that never comes back, as of a
+    // disk pulled out of its box, would have held up all the others
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_whose_read_hangs_holds_up_no_other(){
+        let (stuck,well)=(cold_store(1),cold_store(8));
+        // a read of this name waits until somebody writes to it
+        let name=stuck.0.path().join(".retained-v1/names/aa/name");fs::create_dir_all(name.parent().unwrap()).unwrap();
+        rustix::fs::mknodat(rustix::fs::CWD,&name,rustix::fs::FileType::Fifo,rustix::fs::Mode::from_raw_mode(0o600),0).unwrap();
+        std::thread::scope(|s|{
+            let (begun,on)=std::sync::mpsc::channel();
+            s.spawn(||{let _=list_page(&stuck.1,"o/a/","",8);});
+            // a writer gets in once the reader is there: only then is it stuck
+            let writer=loop{use std::os::unix::fs::OpenOptionsExt;match fs::OpenOptions::new().write(true).custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32).open(&name){Ok(f)=>break f,Err(_)=>std::thread::sleep(std::time::Duration::from_millis(5))}};
+            let well=&well.1;s.spawn(move||{let page=loop{match list_page(well,"o/a/","",8){Ok(page)=>break page,Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock)}};let _=begun.send(page.len());});
+            let answered=on.recv_timeout(std::time::Duration::from_secs(1));
+            // what is read next of that name is a file
+            fs::write(stuck.0.path().join("aside"),b"o/a/x").unwrap();fs::rename(stuck.0.path().join("aside"),&name).unwrap();
+            drop(writer);
+            assert_eq!(answered,Ok(8),"the other disk waits for the one that hangs");
+        });
+    }
     // a custody journal file removed between its stat and its read dropped the whole cache
     #[test]
     fn a_file_gone_before_its_owner_is_read_is_not_an_error(){
@@ -520,7 +583,7 @@ mod tests {
         for i in 0..600{fs::write(dir.path().join(format!("o/a/file-{i}")),b"data").unwrap();}
         let ready=|store:&DirStore|{for _ in 0..200{match usage_namespace(store,"o/a"){Ok(row)=>return row,Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock)}}panic!("accounting never became ready")};
         ready(&store);
-        let updates=||CACHES.get().unwrap().lock().unwrap().get(store.root()).unwrap().updates;
+        let updates=||held(store.root(),|held,_|Ok(held.index.as_ref().unwrap().updates)).unwrap();
         let before=updates();
         store.put("o/a/new","small".as_bytes()).unwrap();let row=ready(&store);
         assert!(updates()-before<64,"one small write re-examined {} accounting entries",updates()-before);
