@@ -7,7 +7,7 @@ import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
-import { lineOf, together } from "../shared/file/found.js";
+import { lineOf } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -201,22 +201,19 @@ export const search = {
       icon(name), el("span", { className: "what" }, el("b", { text: title, title }), el("span", { text: sub, title: sub }),
         space && spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
+    // what an app's own part in the one search finds (app/device/src/find.rs)
+    const ask = (app, space = "") => invoke("find", { asked: { app, words: q, space, most: 50, by: "results", turn: 0 } });
+    const open = (space, h) => async () => { await pickSpace(space); go(...h.open); };
     const jobs = [];
+    const mine = own ?? selected[0];
     if (selected.some((s) => !s.id) && status.account && appOn("mail", null)) {
       list("Mail");
-      jobs.push(invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
-        show("Mail", l.entries.slice(0, 50).map((m) => hit(own ?? selected[0], "mail", m.subject || "(no subject)",
-          m.sent ? `To ${m.to}` : m.from || m.fromAddress, when(m.received), async () => {
-            await pickSpace(null); go("mail", { open: m.id, query: q });
-          })));
-      }));
+      jobs.push(ask("mail").then((f) => show("Mail", f.hits.map((h) => hit(mine, "mail", h.title, h.under, when(h.at), open(null, h))))));
     }
     // Photos opens on all of them, so one line says how many
     if (selected.some((s) => !s.id) && appOn("photos", null)) {
-      const view = `search/${q}`;
-      jobs.push(invoke("photos", { action: { do: "open", view } }).then((o) => {
-        const n = o.summary.reduce((sum, m) => sum + m.count, 0);
-        if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
+      jobs.push(ask("photos").then(({ n }) => {
+        if (n) show("Photos", [hit(mine, "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view: `search/${q}`, query: q }))]);
       }));
     }
     // Pages looks through every page there is, of all spaces, at once
@@ -259,27 +256,11 @@ export const search = {
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");
-        const things = invoke("list_things", { space: space.id ?? "" });
-        const rows = (some) => some.slice(0, 50).map((t) => {
-          const cut = t.name.lastIndexOf("/");
-          const row = hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
-            await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
-          });
-          if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }
+        jobs.push(ask("files", space.id ?? "").then((f) => show("Files", f.hits.map((h) => {
+          const row = hit(space, "file", h.title, h.under || "Files", when(h.at, false), open(space.id, h));
+          if (h.line) { row.classList.add("said"); row.append(lineOf({ ...h.line, query: q })); }
           return row;
-        });
-        // by name at once, and the person's own by what is in them once that is looked through
-        let named = [];
-        const first = things.then((l) => { named = rows(together(l, null, q)); show("Files", named); });
-        jobs.push(first);
-        if (!space.id) {
-          jobs.push(Promise.all([things, invoke("files", { action: { do: "search", query: q } }), first]).then(([l, answer]) => {
-            const all = rows(together(l, answer, q));
-            // a row already there stays under the pointer, but for its line
-            named.forEach((r, i) => { if (all[i].classList.contains("said")) r.replaceWith(all[i]); });
-            show("Files", all.slice(named.length));
-          }));
-        }
+        }))));
       }
       if (looks(space, "git")) {
         if (only !== "all") list("Git");
