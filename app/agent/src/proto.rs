@@ -467,6 +467,28 @@ pub enum Request {
     /// a program allowed there may ask
     #[serde(rename = "fonts.list")]
     FontsList,
+    /// the memories of a day ("2026-08-09"; today unless it says), or the
+    /// best photos from one day to another
+    #[serde(rename = "photos.memories")]
+    PhotosMemories {
+        #[serde(default)]
+        day: Option<String>,
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    /// a video of the best photos of these days, put into the library;
+    /// `size` bytes of music follow, none for none
+    #[serde(rename = "photos.video")]
+    PhotosVideo {
+        from: String,
+        to: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        size: u64,
+    },
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -1062,7 +1084,7 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. }
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
@@ -1082,14 +1104,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosMemories { .. } | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_)
+            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1149,6 +1171,8 @@ impl Request {
             PhotosExport { .. } => "photos.export",
             PhotosAlbums => "photos.albums",
             FontsList => "fonts.list",
+            PhotosMemories { .. } => "photos.memories",
+            PhotosVideo { .. } => "photos.video",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
@@ -1194,6 +1218,7 @@ impl Request {
             | Request::GitPackagePublish { size, .. } | Request::PhotosImport { size, .. } => {
                 Some(*size)
             }
+            Request::PhotosVideo { size, .. } => Some(*size).filter(|n| *n > 0),
             _ => None,
         }
     }
@@ -1520,6 +1545,19 @@ impl Request {
             }
             PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
             PhotosAlbums | FontsList => Ok(()),
+            PhotosVideo { from, to, title, size } => {
+                PhotosMemories { day: None, from: Some(from.clone()), to: Some(to.clone()) }.check()?;
+                if title.as_deref().is_some_and(|t| !plain(t, 80)) { return Err("a title of one line, at most 80 bytes".into()); }
+                if *size > 200 << 20 { return Err("music of at most 200 MB".into()); }
+                Ok(())
+            }
+            PhotosMemories { day, from, to } => {
+                let a_day = |d: &str| d.len() == 10 && d.bytes().enumerate().all(|(n, c)| if matches!(n, 4 | 7) { c == b'-' } else { c.is_ascii_digit() });
+                if [day, from, to].into_iter().flatten().any(|d| !a_day(d)) { return Err("a day is YYYY-MM-DD".into()); }
+                // days so written stand in their own order
+                if from.is_some() != to.is_some() || (day.is_some() && from.is_some()) || from > to { return Err("one day, or from a day to a later one".into()); }
+                Ok(())
+            }
             PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
@@ -1885,6 +1923,21 @@ mod tests {
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
+        for good in [json!({}), json!({ "day": "2026-08-09" }), json!({ "from": "2026-06-01", "to": "2026-08-31" })] {
+            let mut v = good; v["do"] = json!("photos.memories");
+            let r = p(v).unwrap();
+            assert!(r.service() == Service::Photos && !r.writes() && r.risk().is_none());
+        }
+        let film = p(json!({ "do": "photos.video", "from": "2026-06-01", "to": "2026-08-31", "size": 7 })).unwrap();
+        assert!(film.writes() && film.risk().is_none() && film.input() == Some(7));
+        for bad in [json!({}), json!({ "from": "2026-08-31", "to": "2026-06-01" }), json!({ "from": "2026-06-01", "to": "2026-08-31", "size": 1u64 << 40 }), json!({ "from": "2026-06-01", "to": "2026-08-31", "title": "a\nb" })] {
+            let mut v = bad; v["do"] = json!("photos.video");
+            assert!(p(v.clone()).is_err(), "{v}");
+        }
+        for bad in [json!({ "day": "today" }), json!({ "day": "2026-8-9" }), json!({ "from": "2026-06-01" }), json!({ "from": "2026-08-31", "to": "2026-06-01" }), json!({ "day": "2026-08-09", "from": "2026-06-01", "to": "2026-08-31" })] {
+            let mut v = bad; v["do"] = json!("photos.memories");
+            assert!(p(v.clone()).is_err(), "{v}");
+        }
         let fonts = p(json!({ "do": "fonts.list" })).unwrap();
         assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
         assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());

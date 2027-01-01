@@ -372,6 +372,17 @@ impl PhotosAgentExt for Device {
                 Ok(Reply::Json(json!(list)))
             }
             Request::FontsList => Ok(Reply::Json(self.fonts_list()?)),
+            Request::PhotosMemories { day, from, to } => {
+                let reach = reach(&p.read(), grant);
+                Ok(Reply::Json(crate::photos_memories::program(self, day.as_deref(), from.as_deref(), to.as_deref(), reach.as_ref())?))
+            }
+            Request::PhotosVideo { from, to, title, .. } => {
+                write_ok(grant)?;
+                if grant.albums.is_some() { return Err("this program was given albums alone, and a video is added to the library".into()); }
+                let music = input.map(std::fs::read).transpose().map_err(|e| e.to_string())?;
+                let id = crate::photos_film::program(self, &from, &to, title, music, || s.now())?;
+                Ok(Reply::Json(json!({ "id": hex::encode(id) })))
+            }
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {
                 write_ok(grant)?;
                 album_ok(grant, &album)?;

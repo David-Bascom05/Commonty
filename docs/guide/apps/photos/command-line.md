@@ -12,6 +12,9 @@ commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
 commonty photos fonts
+commonty photos memories
+commonty photos memories --from 2026-06-01 --to 2026-08-31
+commonty photos video --from 2026-06-01 --to 2026-08-31 --music song.mp3
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos edit <id> --exposure 0.5 --to <album>
@@ -31,6 +34,8 @@ commonty photos hide <id>
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
+- `memories` lists the memories of today with their photos, or the best photos of the days you name.
+- `video` makes a video of the best photos of those days and adds it to Photos. The app must run on a Linux computer with ffmpeg.
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy that is in no album, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` puts back the last thing taken out.

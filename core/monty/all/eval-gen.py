@@ -58,6 +58,7 @@ ARGS={ # text -> x
  "move these three into the wedding album":["album:Wedding","photo:IMG_0412.jpg"],"file these under the Kids album":["album:Kids","photo:IMG_0412.jpg"],"list my albums with counts":[],"how many albums do I have":[],"what are my albums called":[],"list albums":[],"how many photos are in each album":[],
  "take these out of the holiday album":["album:Holiday","photo:IMG_0412.jpg"],"remove the selected from this album":["album:Lisbon 2026","photo:IMG_0412.jpg"],"remove this photo from the album":["album:Lisbon 2026","photo:IMG_0412.jpg"],
  "not in the wedding album":["album:Wedding","photo:IMG_0412.jpg"],"pull these out of the Kids album":["album:Kids","photo:IMG_0412.jpg"],
+ "turn June 2025 into a video":["2025-06-01","2025-06-30"],"best of June 2025":["2025-06-01","2025-06-30"],
  "delete these photos":["photo:IMG_0412.jpg"],"trash the selected photos":["photo:IMG_0412.jpg"],"move this picture to the trash":["photo:IMG_0412.jpg"],"get rid of these":["photo:IMG_0412.jpg"],"delete this photo":["photo:IMG_0412.jpg"],
 }
 pid={p["id"] for p in places};rid={r["id"] for r in routines};aid={a["id"] for a in actions}

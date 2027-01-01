@@ -39,6 +39,8 @@ impl RequestSet {
             ("photos.export", Read),
             ("photos.albums", Read),
             ("fonts.list", Read),
+            ("photos.memories", Read),
+            ("photos.video", Change),
             ("photos.albumAdd", Change),
             ("photos.albumRemove", Change),
             ("photos.trash", Risky),

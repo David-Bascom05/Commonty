@@ -6501,6 +6501,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!(there.iter().enumerate().map(|(n, title)| json!({ "key": title, "kind": if n == 0 { "trips" } else { "onThisDay" }, "title": title, "under": "9 to 16 August 2025", "days": "9 to 16 August 2025", "from": "2025-08-09", "to": "2025-08-16", "seen": false,
                 "place": { "lat": 38.7, "lon": -9.1, "km": 9, "name": "Lisbon" }, "photos": (0..5).map(|i| json!({ "id": photo_id(202512, n as u32 * 5 + i) })).collect::<Vec<_>>() })).collect::<Vec<_>>()))
         }
+        "memoryVideoState" => Ok(json!({ "can": true, "running": false, "done": 0, "total": 0, "made": null, "failed": null })),
         "memorySeen" => Ok(json!({ "ok": true })),
         "memoryAway" => { MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| *t != "Lisbon"); Ok(json!({ "key": "place" })) }
         "memoryBack" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = vec![]; Ok(json!([])) }

@@ -369,6 +369,25 @@ pub const COMMANDS: &[Command] = &[
     },
     Command { group: "photos", verb: "albums", usage: "", note: "", about: "Lists your albums.", opts: &[], does: Does::Reads, prints: "One album a line: its id, how many photos it has, and its name." },
     Command { group: "photos", verb: "fonts", usage: "", note: "", about: "Lists the fonts text can be set in, yours too.", opts: &[], does: Does::Reads, prints: "One font a line: its id, its kind, and its name." },
+    Command {
+        group: "photos", verb: "memories", usage: "[--day <date> | --from <date> --to <date>]", note: "", about: "Lists the memories of a day, or the best photos of the days you name.",
+        opts: &[
+            opt("day", "<date>", "The day to remember on, as YYYY-MM-DD. Today, unless you say."),
+            opt("from", "<date>", "The first of the days to pick from, as YYYY-MM-DD."),
+            opt("to", "<date>", "The last of them."),
+        ],
+        does: Does::Reads, prints: "One memory a line: its days, how many photos it has, and its title; under it the id of each photo. With `--from` and `--to`, one id a line, at most 20.",
+    },
+    Command {
+        group: "photos", verb: "video", usage: "--from <date> --to <date> [--title <text>] [--music <file>]", note: "", about: "Makes a video of the best photos of these days and adds it to your library. The app must run on a Linux computer that has ffmpeg.",
+        opts: &[
+            opt("from", "<date>", "The first of the days, as YYYY-MM-DD."),
+            opt("to", "<date>", "The last of them."),
+            opt("title", "<text>", "What to call it. Its days, unless you say."),
+            opt("music", "<file>", "Music to play under it."),
+        ],
+        does: Does::Changes, prints: "The video's id.",
+    },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
