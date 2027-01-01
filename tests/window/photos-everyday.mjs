@@ -767,6 +767,14 @@ parts.map = async () => {
   await p.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   await p.settles(`innerWidth === 390 && ${seen}.length >= 2 && ${seen}.every((b) => b.querySelector('img, canvas')) && ${seen}.reduce((n, b) => n + Number(b.textContent || 1), 0) === window.__dev.all.filter((e) => e.town && !e.trashed && !e.hidden).length`, "a narrow window has all of them again");
   await p.picture("map-narrow");
+  // one edited elsewhere since the map read its places: it is not shown as it
+  // was before, here or in the grid
+  const now = await p.run(`import('./screens/photos/photos.js').then(({ noted, tileUrl }) => {
+    const all = window.__dev.all.map((e) => e.id);
+    noted(all.map((id) => ({ id, edit: 77 })));
+    return new Promise((done) => { import('./screens/photos/map.js').then((m) => m.lookAt({ center: [-72.5, 41.5], zoom: 6 })); setTimeout(() => done(all.every((id) => tileUrl(id).endsWith('.77'))), 1500); });
+  })`);
+  hold(now, "a later edit stays noted");
   await p.close();
 };
 

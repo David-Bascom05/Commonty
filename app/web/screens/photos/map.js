@@ -8,7 +8,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
-import { ready, side, tileBase } from "./photos.js";
+import { noted, ready, side, tileBase } from "./photos.js";
 import { land, layers } from "./mapstyle.js";
 import { searched } from "./search.js";
 import { pins, groupStrip } from "./mappins.js";
@@ -69,7 +69,12 @@ let parts = null;
 const phases = (window.__mapPhases = {});
 const phase = (k) => { phases[k] ??= Math.round(performance.now()); };
 // the newest first
-const places = () => ready().then(() => invoke("photos", { action: { do: "places" } })).then((l) => l.sort((a, b) => b[3] - a[3]));
+const places = () => ready().then(() => invoke("photos", { action: { do: "places" } })).then((l) => {
+  // with which edits each shows, noted now that it is fresh and not later:
+  // one edited since would show as it was before
+  noted(l.map(([id, , , , , edit]) => ({ id, edit })));
+  return l.sort((a, b) => b[3] - a[3]);
+});
 export const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
 export function load() {
   phase("asked");
@@ -186,7 +191,7 @@ const openOne = (p, among) => go("photo", { id: p.id, month: p.month, view: "tim
 function clusters(it) {
   const { map, box } = it;
   circles(map);
-  const as = ([id, , , taken, month, edit]) => ({ id, taken, month, edit });
+  const as = ([id, , , taken, month]) => ({ id, taken, month });
   const press = async (group, newest) => {
     const [, lat, lon] = it.places[newest];
     it.keep = group === null ? null : [lon, lat];

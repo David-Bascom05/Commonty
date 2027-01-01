@@ -5,7 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { iconButton } from "../../shared/photo/parts.js";
-import { thumb, ownThumbs, tileUrl, noted } from "./photos.js";
+import { thumb, ownThumbs, tileUrl } from "./photos.js";
 import { day } from "./said.js";
 import { pinsOf } from "./pinsof.js";
 
@@ -28,7 +28,6 @@ export function pins(map, over, { photo, open }) {
       const t = { el: b, at: pin.at };
       there.set(key, t);
       over.append(b);
-      noted([p]);
       // the circle under it stands till its picture is there. One of its own:
       // the map is out of the page while a photo is open, and a picture out of
       // the page is taken by whoever needs it
@@ -50,7 +49,6 @@ export function groupStrip(photos, { open, close }) {
     for (const p of photos.slice(n, n += AT_ONCE)) {
       const b = el("button", { type: "button", className: "ph-group-tile", ariaLabel: `Photo, ${day(p)}`, onclick: () => open(p) }); // a tile, as in the grid
       row.append(b);
-      noted([p]);
       thumb(ownThumbs, tileUrl(p.id), () => !gone).then((img) => { if (img) b.append(img.cloneNode()); });
     }
   };
