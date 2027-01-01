@@ -42,6 +42,8 @@ test("files by name come first, each file once, and none that is gone", () => {
   const all = together(things, { hits }, "Lake");
   assert.deepEqual(all.map((t) => [t.name, t.found?.line]), [["lake.txt", "a lake"], ["a.txt", "the lake"]]);
   assert.equal(things[0].found, undefined);
+  // a picture that only looks like it: among them, with no line
+  assert.deepEqual(together(things, { hits: [{ name: "b.txt" }] }, "zebra").map((t) => [t.name, t.found]), [["b.txt", undefined]]);
   assert.deepEqual(together(things, null, "b.").map((t) => t.name), ["b.txt"]);
 });
 

@@ -125,6 +125,13 @@ pub(crate) fn look(d: &Device) {
             if let Err(e) = pass(s) {
                 eprintln!("files: what the search reads waits: {e}");
             }
+            // the pictures after the texts, and only while nothing came meanwhile
+            let again = || s.memory(|r: &mut Reading| r.again) != Some(false);
+            if let Err(e) = crate::pictures::pass(s, &again) {
+                if s.now() {
+                    eprintln!("files: the pictures wait: {e}");
+                }
+            }
         }
     });
     if !begun {
@@ -133,7 +140,7 @@ pub(crate) fn look(d: &Device) {
 }
 
 // asleep, but no longer than the sitting
-fn rest(s: &Sitting, long: Duration) {
+pub(crate) fn rest(s: &Sitting, long: Duration) {
     let until = Instant::now() + long;
     while s.now() {
         let left = until.saturating_duration_since(Instant::now());
@@ -145,7 +152,7 @@ fn rest(s: &Sitting, long: Duration) {
 }
 
 // a phone reads what it holds: the rest would be its owner's data and battery
-const FETCHES: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+pub(crate) const FETCHES: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 
 fn pass(s: &Sitting) -> Result<(), String> {
     let d = s.device();
@@ -344,10 +351,17 @@ pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
     if told.old {
         return Ok(json!({ "hits": [], "left": told.left, "old": true }));
     }
-    let hits: Vec<Value> = told.hits.iter().map(|(file, f)| {
+    let known = told.hits.iter().map(|(f, _)| f.name.as_str()).collect();
+    let s = d.this_sitting().ok_or("locked")?;
+    let like = if Query::of(typed).is_empty() { Vec::new() } else { crate::pictures::like(&s, typed, &known) };
+    let mut hits: Vec<Value> = told.hits.iter().map(|(file, f)| {
         json!({ "name": file.name, "size": file.size, "time": file.time, "line": f.line, "number": f.number, "page": f.page, "sheet": f.sheet, "row": f.row })
     }).collect();
-    Ok(json!({ "hits": hits, "more": told.n > SHOWN, "left": told.left }))
+    // what only looks like the words is last, and has no line
+    let more = told.n > SHOWN || hits.len() + like.len() > SHOWN;
+    let room = SHOWN.saturating_sub(hits.len());
+    hits.extend(like.iter().take(room).map(|f| json!({ "name": f.name, "size": f.size, "time": f.time })));
+    Ok(json!({ "hits": hits, "more": more, "left": told.left }))
 }
 
 fn in_part(shelf: &Shelf, part: usize, list: &Listed, query: &Query, found: &mut Vec<Hit>, said: &mut Vec<Arc<str>>) -> Option<()> {

@@ -10,6 +10,7 @@ mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
 mod find;
+mod pictures;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]

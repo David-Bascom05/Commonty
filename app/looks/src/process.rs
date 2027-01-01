@@ -6,10 +6,13 @@ use commonty_ai_runtime::list::ModelFile;
 use commonty_app_device::sitting::Sitting;
 use commonty_looks::vectors::Small;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct Processes {
     pictures: Worker,
+    /// how many apps look: the last one ends the process
+    eyes: AtomicUsize,
     words: Worker,
     /// the words' file, checked against its hash once a sitting: it is read whole for that
     file: Mutex<Option<PathBuf>>,
@@ -17,7 +20,7 @@ pub(crate) struct Processes {
 
 impl Default for Processes {
     fn default() -> Processes {
-        Processes { pictures: Worker::new(this_program()), words: Worker::new(this_program()), file: Mutex::default() }
+        Processes { pictures: Worker::new(this_program()), eyes: AtomicUsize::new(0), words: Worker::new(this_program()), file: Mutex::default() }
     }
 }
 
@@ -72,6 +75,7 @@ pub struct Eyes {
 
 pub(crate) fn eyes(s: &Sitting, here: Arc<Here>) -> Result<Option<Eyes>, String> {
     let file = LooksFile { path: checked(s, &files().pictures)?, words: false, behind: true };
+    here.processes.eyes.fetch_add(1, Ordering::SeqCst);
     let e = Eyes { here, sitting: s.clone(), file };
     e.ready()?;
     Ok(Some(e))
@@ -101,6 +105,8 @@ impl Eyes {
 
 impl Drop for Eyes {
     fn drop(&mut self) {
-        self.here.processes.pictures.end();
+        if self.here.processes.eyes.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.here.processes.pictures.end();
+        }
     }
 }

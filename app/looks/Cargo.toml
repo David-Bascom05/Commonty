@@ -11,9 +11,11 @@ rust-version = "1.92"
 testing = []
 
 [dependencies]
+base64 = "0.22"
 commonty-app-device = { path = "../device" }
 commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-looks = { path = "../../core/looks" }
+commonty-power = { path = "../../core/power" }
 commonty-storage = { path = "../../core/storage/store" }
 
 # the engine in a process of its own: Linux first

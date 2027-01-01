@@ -157,7 +157,7 @@ export const files = {
       if (!waits) { inFiles = null; return; }
       // until the answer is there, of the last one only what holds for this too
       const said = (p.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      if (inFiles) inFiles = { ...inFiles, hits: said.length ? inFiles.hits.filter((h) => said.every((w) => `${h.name} ${h.line}`.toLowerCase().includes(w))) : [] };
+      if (inFiles) inFiles = { ...inFiles, hits: said.length ? inFiles.hits.filter((h) => said.every((w) => `${h.name} ${h.line ?? ""}`.toLowerCase().includes(w))) : [] };
       again = setTimeout(async () => {
         let next = null;
         try { next = await store.inside(p.query ?? ""); } catch (e) { if (mine === asks) fail(e); }
