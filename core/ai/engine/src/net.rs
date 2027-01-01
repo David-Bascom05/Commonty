@@ -20,13 +20,13 @@ struct Raw {
 
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(commonty_nets)]
         unsafe extern "C" {
             $(fn $name($($arg: $of),*) $(-> $back)?;)*
         }
-        $(#[cfg(target_os = "android")]
+        $(#[cfg(not(commonty_nets))]
         unsafe fn $name($(_: $of),*) $(-> $back)? {
-            unreachable!("the phone's app has no engine")
+            unreachable!("this device has no engine")
         })*
     };
 }
@@ -63,6 +63,10 @@ enum Op {
     Turn,
     Full,
     Softmax,
+    Smooth,
+    Clip,
+    Depth,
+    Sum,
 }
 
 /// Which of what was made, and its shape as ONNX writes it
@@ -258,13 +262,16 @@ impl<'a> Reading<'a> {
                 return Ok(x);
             }
         }
-        // ggml's channels are its third dimension: what is flat has them as its first
-        let flat = x.shape.len() == 2;
-        let wide = if flat { self.plan.shaped(&x, vec![x.shape[0], x.shape[1], 1, 1])? } else { x.clone() };
+        // ggml's channels are its third dimension: whatever has fewer than four is laid out as a picture for it
+        let wide = match *x.shape.as_slice() {
+            [n, c] => self.plan.shaped(&x, vec![n, c, 1, 1])?,
+            [n, c, w] => self.plan.shaped(&x, vec![n, c, 1, w])?,
+            _ => x.clone(),
+        };
         let n = by.len();
         let (by, more) = (self.plan.weight(&[n], by)?, self.plan.weight(&[n], more)?);
         let y = self.plan.step(Op::Scale, &[&wide, &by, &more], P, wide.shape.clone())?;
-        if flat { self.plan.shaped(&y, x.shape) } else { Ok(y) }
+        if x.shape.len() == 4 { Ok(y) } else { self.plan.shaped(&y, x.shape) }
     }
 
     fn conv(&mut self, node: &Node) -> Said<Made> {
@@ -305,6 +312,70 @@ impl<'a> Reading<'a> {
         Ok(y)
     }
 
+    /// A kernel as large as its stride, each place of the smaller picture making a square of its own: what such a square
+    /// holds are channels first, and laid out after
+    fn grow(&mut self, node: &Node) -> Said<Made> {
+        node.is("auto_pad", &["NOTSET", "VALID"])?;
+        let (x, s) = self.picture(node, 0)?;
+        let (k, numbers) = self.given(node, 1)?;
+        let &[each, out, side, across] = k else { return bad(node, "not a flat kernel") };
+        let b = side as i64;
+        if node.whole("group", 1)? != 1 || each != s[1] || out == 0 || side != across || !(1..=8).contains(&side) || node.wholes("strides", [1, 1])? != [b, b]
+            || node.wholes("pads", [0; 4])? != [0; 4] || node.wholes("dilations", [1, 1])? != [1, 1] || node.wholes("output_padding", [0, 0])? != [0, 0] {
+            return bad(node, "its sizes");
+        }
+        let added = if self.has(node, 2) { self.channels(node, 2, out)? } else { vec![0.0; out] };
+        let many = side * side * out;
+        let turned = (0..many).flat_map(|m| (0..each).map(move |e| numbers[(e * out + m % out) * side * side + m / out])).collect();
+        self.plan.effort(&[s[2], s[3], many, each])?;
+        let (kernel, added) = (self.plan.weight(&[many, each, 1, 1], turned)?, self.plan.weight(&[1, many, 1, 1], added.repeat(side * side))?);
+        let y = self.plan.step(Op::Conv, &[&x, &kernel, &added], [1, 1, 0, 0, 1, 1, s[3] as i64, s[2] as i64], vec![s[0], many, s[2], s[3]])?;
+        self.plan.step(Op::Depth, &[&y], [b, 0, 0, 0, 0, 0, 0, 0], vec![s[0], out, s[2] * side, s[3] * side])
+    }
+
+    fn depth(&mut self, node: &Node) -> Said<Made> {
+        let (x, s) = self.picture(node, 0)?;
+        node.is("mode", &["DCR", "CRD"])?;
+        let by = node.whole("blocksize", 0)?;
+        if !(1..=8).contains(&by) || s[0] != 1 || !s[1].is_multiple_of((by * by) as usize) {
+            return bad(node, "its sizes");
+        }
+        let (b, last) = (by as usize, matches!(node.attributes.get("mode"), Some(Attribute::Text(t)) if t == "CRD"));
+        self.plan.step(Op::Depth, &[&x], [by, i64::from(last), 0, 0, 0, 0, 0, 0], vec![s[0], s[1] / (b * b), s[2] * b, s[3] * b])
+    }
+
+    /// Over one dimension, which stays as one
+    fn sum(&mut self, node: &Node) -> Said<Made> {
+        let x = self.made(node, 0)?;
+        let r = x.shape.len();
+        let axes = if self.has(node, 1) { self.whole(node, 1)? } else { node.wholes::<1>("axes", [r as i64])?.to_vec() };
+        let &[axis] = axes.as_slice() else { return bad(node, "more than one dimension") };
+        let axis = usize::try_from(if axis < 0 { axis + r as i64 } else { axis }).ok().filter(|a| *a < r);
+        let Some(axis) = axis.filter(|_| node.attributes.get("keepdims").is_none_or(|k| *k == Attribute::Whole(1))) else { return bad(node, "axis") };
+        // ggml sums its fastest dimension: the two change places, and back
+        let mut p = [0, 1, 2, 3, 0, 0, 0, 0];
+        p.swap(0, r - 1 - axis);
+        let mut shape = x.shape.clone();
+        shape.swap(axis, r - 1);
+        let y = self.plan.step(Op::Turn, &[&x], p, shape.clone())?;
+        shape[r - 1] = 1;
+        let y = self.plan.step(Op::Sum, &[&y], P, shape.clone())?;
+        shape.swap(axis, r - 1);
+        self.plan.step(Op::Turn, &[&y], p, shape)
+    }
+
+    fn clip(&mut self, node: &Node) -> Said<Made> {
+        let x = self.made(node, 0)?;
+        let end = |i: usize, name: &str, otherwise: f32| {
+            if self.has(node, i) { let (_, n) = self.given(node, i)?; if let [v] = n { Ok(*v) } else { bad(node, name) } } else { node.real(name, otherwise) }
+        };
+        let (least, most) = (end(1, "min", f32::MIN)?, end(2, "max", f32::MAX)?);
+        if least.is_nan() || most.is_nan() || least > most {
+            return bad(node, "its ends");
+        }
+        self.plan.step(Op::Clip, &[&x], [i64::from(least.to_bits()), i64::from(most.to_bits()), 0, 0, 0, 0, 0, 0], x.shape.clone())
+    }
+
     /// Two things together: with the same shape, or one of them repeated
     fn both(&mut self, node: &Node, op: Op) -> Said<Made> {
         let (a, b) = (self.get(node, 0)?, self.get(node, 1)?);
@@ -338,9 +409,18 @@ impl<'a> Reading<'a> {
     }
 
     fn resize(&mut self, node: &Node) -> Said<Made> {
-        node.is("mode", &["nearest"])?;
-        node.is("coordinate_transformation_mode", &["asymmetric", "half_pixel"])?;
-        node.is("nearest_mode", &["floor", "round_prefer_floor"])?;
+        node.is("mode", &["nearest", "linear"])?;
+        let smooth = matches!(node.attributes.get("mode"), Some(Attribute::Text(t)) if t == "linear");
+        if smooth {
+            // (an Upsample counts its pixels in another way)
+            node.is("coordinate_transformation_mode", if node.op == "Upsample" { &[] } else { &["half_pixel"] })?;
+            if node.op == "Upsample" || node.whole("antialias", 0)? != 0 {
+                return bad(node, "mode");
+            }
+        } else {
+            node.is("coordinate_transformation_mode", &["asymmetric", "half_pixel"])?;
+            node.is("nearest_mode", &["floor", "round_prefer_floor"])?;
+        }
         let (x, s) = self.picture(node, 0)?;
         // Upsample has its scales second, Resize third, and then sizes
         let scales = if node.op == "Upsample" { 1 } else { 2 };
@@ -352,7 +432,7 @@ impl<'a> Reading<'a> {
         if to.len() != 4 || to[..2] != s[..2] || (2..4).any(|i| to[i] == 0 || !to[i].is_multiple_of(s[i]) || to[i] / s[i] > 64) {
             return bad(node, "its size");
         }
-        self.plan.step(Op::Nearest, &[&x], [to[3] as i64, to[2] as i64, 0, 0, 0, 0, 0, 0], to)
+        self.plan.step(if smooth { Op::Smooth } else { Op::Nearest }, &[&x], [to[3] as i64, to[2] as i64, 0, 0, 0, 0, 0, 0], to)
     }
 
     fn reshape(&mut self, node: &Node) -> Said<Made> {
@@ -537,6 +617,10 @@ impl<'a> Reading<'a> {
                 let (h, w) = (s[2] as i64, s[3] as i64);
                 self.plan.step(Op::Pool, &[&x], [w, h, w, h, 0, 0, 1, 0], vec![s[0], s[1], 1, 1])?
             }
+            "ConvTranspose" => self.grow(node)?,
+            "DepthToSpace" => self.depth(node)?,
+            "ReduceSum" => self.sum(node)?,
+            "Clip" => self.clip(node)?,
             "Resize" | "Upsample" => self.resize(node)?,
             "Pad" => {
                 let (x, s) = self.picture(node, 0)?;
@@ -652,7 +736,10 @@ impl Net {
     /// `input`: the shape of what it is given, as its file says it (pictures, channels, height, width; or the
     /// channels last, where the maker had them so)
     pub fn open(file: &Graph, input: [usize; 4], threads: u32) -> Result<Net, String> {
-        crate::cpu_supported()?;
+        if !cfg!(commonty_nets) {
+            return Err("This device cannot run models.".into());
+        }
+        crate::processor()?;
         let (plan, out) = plan(file, input)?;
         // SAFETY: each pointer is of this call, and every number was checked by `plan`; the weights stay until `ready` has copied them
         unsafe {

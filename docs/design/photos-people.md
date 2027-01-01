@@ -15,8 +15,9 @@ One runner for small networks, in `core/ai/engine`, for People and for whoever e
 A maker's own file is fetched by its hash and read as it is: nothing is converted or kept by us.
 
 **Steps it knows**: Conv (whole or each channel by itself, strides, padding, dilation), BatchNormalization,
-InstanceNormalization, PRelu, Relu, Sigmoid, Softmax, Add, Sub, Mul, MaxPool, AveragePool, GlobalAveragePool, Resize
-(nearest, by whole numbers), Pad, Reshape, Flatten, Transpose, Concat, Gemm, MatMul, and sums of shapes. Any other is
+InstanceNormalization, PRelu, Relu, Sigmoid, Clip, Softmax, Add, Sub, Mul, ReduceSum (one dimension), MaxPool,
+AveragePool, GlobalAveragePool, Resize (up by whole numbers: nearest, or linear by half pixels), ConvTranspose (a kernel as
+large as its stride), DepthToSpace, Pad, Reshape, Flatten, Transpose, Concat, Gemm, MatMul, and sums of shapes. Any other is
 refused by its name. A new one goes into `net.rs` (what it takes and makes) and, if ggml must do it, the shim.
 
 **Why convolutions of our own in ggml's graph.** Middle of nine runs, 4-core cloud computer:
@@ -39,7 +40,16 @@ the four makers' files).
 | A small file asks for huge memory or endless work | both are summed up before any room is made | `a_file_that_asks_for_too_much_is_refused_before_any_room_is_made` |
 | A file brings code, or names another file | only the steps above; functions, graphs inside a step and numbers kept elsewhere are refused | `nothing_in_a_file_is_run_and_nothing_outside_it_is_read` |
 
-**Open**: no Android, as the engine is not built there.
+**On a phone.** Android's app has this runner (64-bit ARM, and the emulator's x86-64) and the ggml it needs, without
+speech and language: `COMMONTY_NETS_ONLY` in `native/CMakeLists.txt`, asked for by `build.rs`. It adds 1.2 MB to the app's
+library, 0.5 MB of it packed (a small library with and without it, built as a release is). A TV of 32 bits has
+none, and says so. `nix build .#android-nets` builds the tests for the phone with the app's own NDK and Rust and runs them
+on its processor by qemu: the four makers' files give the numbers they give on a computer.
+
+An iPhone can take the same way: `build.rs` needs Apple's compiler and system named to CMake there, as `android()` does for
+the NDK, and nothing else. Until then it has none, and says so.
+
+**Open**: how fast it is on a real phone (qemu says nothing about that).
 
 ## The models, and one interface to them
 
@@ -51,6 +61,8 @@ below where they are not; `id()` is the model's hash, without which its numbers 
 - **A file of the person's own**: an ONNX network that turns a face, 112 by 112, into 32 to 2,048 numbers. How it wants
   its colours is told from how it begins; a maker may write it and the likeness into the file (`own.rs`). Where the
   likeness is not said, `likeness()` is `None`: it is to be measured on the person's photos.
+- **Finding alone** is `Finder`, for who draws on faces (Portrait): all 478 points in the photo's pixels, past its edge
+  too, the square round the face cut again until it rests. It opens no model that compares.
 - A face is found by FaceDetector, its eyes, nose and mouth by Face Mesh; turned upright by these, it goes to the
   model that compares.
 

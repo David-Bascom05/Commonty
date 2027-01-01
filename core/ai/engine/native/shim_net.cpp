@@ -21,6 +21,8 @@ namespace {
 
 // how a kernel goes over a picture
 struct Way { int across, down, left, top, apart_x, apart_y; };
+// what `clip` and `depth` are told
+struct Ends { float least, most; int by, last; };
 
 struct Net {
     int threads = 1;
@@ -33,6 +35,7 @@ struct Net {
     std::vector<std::pair<ggml_tensor *, const float *>> given;
     // each stays where it is: a step holds its address
     std::deque<Way> ways;
+    std::deque<Ends> ends;
     ggml_tensor * in = nullptr;
     ~Net() {
         if (room) ggml_gallocr_free(room);
@@ -71,6 +74,30 @@ void scale(ggml_tensor * to, int ith, int nth, void *) {
         const float m = by[c], a = more[c];
         for (int64_t i = 0; i < n; ++i) y[i] = x[i] * m + a;
     });
+}
+
+// held between two numbers, the bits of two floats (ggml's own writes over what it was given)
+void clip(ggml_tensor * to, int ith, int nth, void * held) {
+    const Ends & e = *(const Ends *) held;
+    each_row(to, ith, nth, [&](float * y, const float * x, int64_t, int64_t n) {
+        for (int64_t i = 0; i < n; ++i) y[i] = std::min(std::max(x[i], e.least), e.most);
+    });
+}
+
+// squares of `by` by `by` places from as many channels: a square's channels beside each other (`last`), or each apart
+void depth(ggml_tensor * to, int ith, int nth, void * held) {
+    const Ends & e = *(const Ends *) held;
+    const ggml_tensor * in = to->src[0];
+    const int64_t w = in->ne[0], h = in->ne[1], out = to->ne[2], by = e.by, rows = to->ne[1] * out;
+    for (int64_t r = rows * ith / nth; r < rows * (ith + 1) / nth; ++r) {
+        const int64_t y = r % to->ne[1], c = r / to->ne[1];
+        float * line = (float *) to->data + r * to->ne[0];
+        for (int64_t j = 0; j < by; ++j) {
+            const int64_t at = (y % by) * by + j, from = e.last ? c * by * by + at : at * out + c;
+            const float * x = (const float *) in->data + (from * h + y / by) * w;
+            for (int64_t i = 0; i < w; ++i) line[i * by + j] = x[i];
+        }
+    }
 }
 
 // one after the other in memory, copied only when it is not already
@@ -201,7 +228,7 @@ ggml_tensor * own(ggml_context * c, ggml_custom_op_t f, std::vector<ggml_tensor 
 extern "C" {
 
 // the words of net.rs' `Op`
-enum { CONV, EACH, PRELU, SCALE, ADD, MUL, RELU, SIGMOID, POOL, NEAREST, PAD, NORM, CONCAT, SHAPE, TURN, FULL, SOFTMAX };
+enum { CONV, EACH, PRELU, SCALE, ADD, MUL, RELU, SIGMOID, POOL, NEAREST, PAD, NORM, CONCAT, SHAPE, TURN, FULL, SOFTMAX, SMOOTH, CLIP, DEPTH, SUM };
 
 Net * ce_net_open(int threads, int tensors) {
     ce_quiet();
@@ -269,6 +296,21 @@ int ce_net_step(Net * n, int op, const int * from, int count, const int64_t * p)
         // rows of a times the matrix, and what is added
         case FULL: t = ggml_mul_mat(c, a[1], a[0]); if (count > 2) t = ggml_add(c, t, a[2]); break;
         case SOFTMAX: t = ggml_soft_max(c, flat(c, a[0])); break;
+        case SMOOTH: t = ggml_interpolate(c, flat(c, a[0]), p[0], p[1], a[0]->ne[2], a[0]->ne[3], GGML_SCALE_MODE_BILINEAR); break;
+        case CLIP: {
+            const uint32_t least = (uint32_t) p[0], most = (uint32_t) p[1];
+            n->ends.push_back({0, 0, 0, 0});
+            std::memcpy(&n->ends.back().least, &least, sizeof least); std::memcpy(&n->ends.back().most, &most, sizeof most);
+            a[0] = flat(c, a[0]);
+            t = ggml_custom_4d(c, GGML_TYPE_F32, a[0]->ne[0], a[0]->ne[1], a[0]->ne[2], a[0]->ne[3], a.data(), 1, clip, GGML_N_TASKS_MAX, &n->ends.back());
+            break;
+        }
+        case DEPTH:
+            n->ends.push_back({0, 0, (int) p[0], (int) p[1]});
+            a[0] = flat(c, a[0]);
+            t = ggml_custom_4d(c, GGML_TYPE_F32, a[0]->ne[0] * p[0], a[0]->ne[1] * p[0], a[0]->ne[2] / (p[0] * p[0]), 1, a.data(), 1, depth, GGML_N_TASKS_MAX, &n->ends.back());
+            break;
+        case SUM: t = ggml_sum_rows(c, flat(c, a[0])); break;
         default: return -1;
     }
     n->made.push_back(t);
