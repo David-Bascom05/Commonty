@@ -2,6 +2,8 @@
 //! albums as the index, the program requests of agent.md as actions.
 //! Hidden photos are never in the state or the index, and the Hidden view
 //! shares no photo, count or title (photos.md, Browsing).
+pub mod editor;
+
 use commonty_monty_api::phrasings::{p, Phrasing};
 use commonty_monty_api::rows::{action, control, item, place};
 use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
@@ -42,7 +44,7 @@ pub fn manifest() -> Manifest {
             control("photos.backup-panel", "photos.backup", "Backup"),
             control("photos.empty-trash", "photos.trash", "Empty Trash"),
         ],
-        actions: vec![
+        actions: [vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
@@ -50,7 +52,7 @@ pub fn manifest() -> Manifest {
             // agent.md: asks every time. Its undo is Restore in the Trash view,
             // which is not an agent request, so no undo is published
             action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", None, "photos"),
-        ],
+        ], editor::actions()].concat(),
         routines: vec![
             Routine {
                 id: "photos.tour".into(),
@@ -228,7 +230,8 @@ impl MontyApp for Photos {
 }
 
 pub fn phrasings() -> Vec<Phrasing> {
-    vec![
+    let mut all = editor::phrasings();
+    all.extend([
         p("photos.timeline", "open photos"), p("photos.timeline", "show my pictures"), p("photos.timeline", "go to my photos"),
         p("photos.timeline", "take me to the timeline"), p("photos.timeline", "photos"), p("photos.timeline", "my latest photos"),
         p("photos.favourites", "show my favourites"), p("photos.favourites", "the photos I starred"), p("photos.favourites", "favorites"),
@@ -263,5 +266,6 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "pull these out of the Kids album"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
-    ]
+    ]);
+    all
 }

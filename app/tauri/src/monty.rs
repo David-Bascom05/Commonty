@@ -12,14 +12,15 @@ use commonty_ai::runtime::backend::{Done, Event, Flow, Finish, Job, Level, Limit
 use commonty_app_ai::boxes;
 use commonty_app_ai::by::{self, By};
 use commonty_app_device::sitting::{OfSitting, Sitting};
-use commonty_monty::actions::Choice;
+use commonty_monty::actions::{Choice, Rule, Rules};
+use commonty_monty::decision::Args;
 use commonty_monty::backend::{ask, choice, Generate, GenerateError, GenerateRequest, Generation};
 use commonty_monty::decide::{warm, Settings};
 use commonty_monty::face::{hat_for, Clock, Ctx as FaceCtx, Face, HATS};
 use commonty_monty::extras::NoReference;
 use commonty_monty::persist::{load_corrections, load_memory, save_corrections, save_memory, Store};
 use commonty_monty::route::Route;
-use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
+use commonty_monty::session::{Env, NoRuntime, Session};
 use commonty_monty::types::{AppState, Guide, Registry};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -368,7 +369,7 @@ fn env<'a>(backend: &'a dyn Answers, settings: &'a Settings, registry: &'a Regis
         guides,
         state,
         shortlist: &[],
-        rules: &NoRules,
+        rules: &AtHand,
         reference: &NoReference,
         allowed_tools: &[],
         ctx: Default::default(),
@@ -377,6 +378,15 @@ fn env<'a>(backend: &'a dyn Answers, settings: &'a Settings, registry: &'a Regis
         today: (t / 86_400) as u32,
         roll: t.wrapping_mul(6364136223846793005),
     }
+}
+
+use commonty_monty_all::IN_EDITOR;
+/// Nobody has written rules yet, and what the photo editor does is unsaved and has its Undo
+struct AtHand;
+impl Rules for AtHand {
+    fn check(&self, _: &str, _: &Args) -> Rule { Rule::Unmatched }
+    fn named_allow_for_risky(&self, _: &str, _: &Args) -> bool { false }
+    fn at_hand(&self, action: &str) -> bool { IN_EDITOR.contains(&action) }
 }
 
 /// What the panel asks. `said` is told an answer's words as they are written
@@ -413,6 +423,8 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             if settings.away {
                 r.actions = commonty_monty::does::offered(does);
             }
+            // what the editor does is there only while the window has a photo open in it
+            r.actions.retain(|a| !IN_EDITOR.contains(&a.id.as_str()) || does.contains(&a.id));
             r
         }
         _ => live_registry(&[]),
@@ -442,6 +454,13 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
                 s.did(id, ok);
             }
             s.asks(&by.id(), by.away());
+            // a plain request about the open photo needs no model, and goes to nobody
+            let plain = commonty_monty_all::heard(&text).filter(|(id, _)| registry.action(id).is_some() && IN_EDITOR.contains(id));
+            if let Some((id, args)) = plain {
+                let args = args.into_iter().map(|(k, v)| (k.to_string(), commonty_monty::decision::Value::Str(v))).collect();
+                let events = s.heard(&text, id, args, &env(backend, &settings, &registry, &guides, &state, t));
+                return Ok(serde_json::json!({ "why": null, "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": false }));
+            }
             s.send(&text, &env(backend, &settings, &registry, &guides, &state, t), &mut |words| {
                 let go = talk.turn.load(Ordering::SeqCst) == mine;
                 if go && !words.is_empty() {
@@ -600,6 +619,23 @@ mod t {
         assert_eq!(table, places);
         assert_eq!(super::openable(super::live_registry(&["mail".into()]), &table).places.iter().filter(|p| p.id.starts_with("mail.")).count(), 0);
         assert!(super::openable(super::live_registry(&[]), &["mail.sent".into()]).places.len() == 1);
+    }
+
+    /// Monty in the editor (photos.md): understood with no model, offered only
+    /// while a photo is open, and nothing else is done without a card
+    #[test]
+    fn what_is_asked_of_the_open_photo_is_done_at_once_and_only_there() {
+        let (m, st) = (super::Monty::default(), MemStore::default());
+        let send = |text: &str, does: &[&str]| command(&m, &st, &json!({ "do": "send", "text": text, "does": does })).unwrap()["events"].clone();
+        let open = commonty_monty_all::IN_EDITOR;
+        let ev = send("take out the people behind us", &open);
+        assert!(ev[1]["t"] == "now" && ev[1]["action"] == "photos.take-out" && ev[1]["args"]["what"] == "people behind us" && ev[1]["id"].is_u64(), "{ev}");
+        assert_eq!(send("亮一点", &open)[1]["args"]["how"], "lighter");
+        // no photo is open: no model is there either, and nothing is done
+        for (text, does) in [("take out the people behind us", &[][..]), ("remove these from the album", &open[..]), ("make it brighter", &["photos.sharper"][..])] {
+            let ev = send(text, does);
+            assert!(!ev.as_array().unwrap().iter().any(|e| ["now", "execute", "ask"].iter().any(|t| e["t"] == *t)), "{text}: {ev}");
+        }
     }
 
     #[test]
