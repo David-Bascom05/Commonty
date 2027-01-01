@@ -68,6 +68,7 @@ pub mod photos_memories;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_giving;
 mod photos_copies;
 mod photos_giving;
 mod photos_looked;

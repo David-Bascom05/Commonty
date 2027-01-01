@@ -233,6 +233,7 @@ crate::photos_fit: impl Fitted :: pub fn get(&self, id: &str, size: (u32, u32), 
 crate::photos_fit: impl Fitted :: pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted>
 crate::photos_fit: pub fn from_size((w, h): (u32, u32)) -> Size
 crate::photos_fit: pub struct Fitted
+crate::photos_giving: impl crate::photos_parts::Part for Rounds
 crate::photos_glance: #[derive(Default)] pub struct Glances
 crate::photos_glance: impl Glances
 crate::photos_glance: impl Glances :: pub fn asked(&self)
@@ -295,6 +296,7 @@ crate::photos_look: impl Looks :: pub fn clear(&self)
 crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
 crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
 crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
+crate::photos_look: impl crate::photos_parts::Part for Looks
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Archive(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)

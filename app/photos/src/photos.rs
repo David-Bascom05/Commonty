@@ -22,6 +22,7 @@ use crate::{photos_many, photos_undo};
 use crate::photos_days as days;
 use crate::photos_fit::Fitted;
 use crate::photos_glance::Glances;
+use crate::photos_look::Looks;
 use crate::photos_parts::OfParts;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -54,8 +55,6 @@ struct Opened {
     deleted: Arc<Mutex<Deleted>>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
-    // the editor's photo as its tools leave it (photos_look.rs)
-    looks: Arc<crate::photos_look::Looks>,
     // those being compared, theirs (photos_compare.rs)
     compared: Arc<crate::photos_compare::Compared>,
     // a pass looking at them for memories (photos_memories.rs)
@@ -468,7 +467,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), looks: Arc::default(), compared: Arc::default(), parts: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), parts: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -685,7 +684,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { o.deep.clear(); o.looks.clear(); o.compared.clear(); o.parts.hidden_closed(); }
+            if let Some(o) = open(&s) { o.deep.clear(); o.compared.clear(); o.parts.hidden_closed(); }
             crate::photos_select::leave(self, None);
         }
         Ok(json!({ "ok": true }))
@@ -989,7 +988,7 @@ impl PhotosExt for Device {
             // "/<token>/l/<number>/<id>"
             let (i, o) = (id(action)?, opened(self)?);
             let r = recipe(&action["recipe"])?.unwrap_or_default();
-            let n = o.looks.draw(&i, &r, || {
+            let n = o.parts.of::<Looks>().draw(&i, &r, || {
                     let lib = p.read();
                     let item = lib.get(&i, shown).ok_or("no such photo")?;
                     let whole = (item.width, item.height);
@@ -1073,7 +1072,7 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let (o, edit) = (opened(self)?, action["edit"].as_i64());
             o.deep.leave(&edit.map_or(i, |e| with_edits_id(&i, e)));
-            if edit.is_none() { o.looks.leave(&i); crate::photos_select::leave(self, Some(&i)); }
+            if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
         if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
@@ -1309,7 +1308,7 @@ impl PhotosExt for Device {
             let (n, name) = rest.split_once('/').ok_or("no such picture")?;
             let (i, _) = named(name).ok_or("no such picture")?;
             o.lib.read().check(&[i], self.hidden_open())?;
-            let file = n.parse().ok().and_then(|n| o.looks.file(&i, n)).ok_or("no such picture")?;
+            let file = n.parse().ok().and_then(|n| o.parts.of::<Looks>().file(&i, n)).ok_or("no such picture")?;
             return Ok((file.to_vec(), "image/bmp", false));
         }
         o.parts.of::<Glances>().asked();

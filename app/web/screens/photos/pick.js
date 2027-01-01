@@ -38,7 +38,7 @@ export async function addShared(album, ids) {
   const copies = [];
   for (let i = 0; i < ids.length; i += 1000) {
     said = await ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000) });
-    copies.push(...said?.copies ?? []);
+    copies.push(...(said?.copies ?? []));
     saidUnkept(said);
   }
   return { ...said, copies };
@@ -54,9 +54,9 @@ export async function addTo(to, ids, name = UNTITLED) {
   }
   const had = new Set(made ? [] : to.own ? (await ask({ do: "albums" })).find((a) => a.id === to.key)?.items : (await ask({ do: "sharedOpen", album: to.key }))?.entries?.map((e) => e.id));
   if (to.own) for (let i = 0; i < ids.length; i += 1000) await ask({ do: "albumAdd", album: to.key, ids: ids.slice(i, i + 1000) });
-  // (an edited one is in a shared album as a picture of its own)
-  const drawn = to.own ? [] : (await addShared(to.key, ids)).copies, apart = new Set(drawn.map((c) => c.copy));
-  const added = [...ids.filter((i) => !apart.has(i)), ...drawn.map((c) => c.id)].filter((i) => !had.has(i));
+  // (an edited one is there as the picture drawn of it, which has an id of its own)
+  const drawn = new Map(to.own ? [] : (await addShared(to.key, ids)).copies.map((c) => [c.copy, c]));
+  const added = ids.map((i) => drawn.get(i)?.id ?? i).filter((i) => !had.has(i));
   if (!added.length) { toast(`Already in ${to.name}`); return true; }
   toast(`Added to ${to.name}`, "", async () => {
     try {
