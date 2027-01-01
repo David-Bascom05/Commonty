@@ -4,7 +4,7 @@ use crate::ask::Seen;
 use crate::light::Picture;
 use crate::stages::See;
 use commonty_photos_core::{recipe::{Point, Recipe}, tools::Tool};
-use commonty_photos_remove::{fill, shadow, spot, Gone};
+use commonty_photos_remove::{fill, reflection, shadow, spot, Gone};
 use commonty_photos_select as select;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -68,9 +68,14 @@ pub fn marked(img: &image::RgbImage, mask: &select::Mask, shade: Option<&select:
     Ok(jpeg)
 }
 
-/// The shadow that goes with what is selected, looked for on the photo as it
+/// The shadow and the reflection that go with what is selected, looked for on the photo as it
 /// was taken; None where none is seen.
-pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String> { shadow(p, mask).map_err(|e| e.to_string()) }
+pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String> {
+    Ok(match (shadow(p, mask).map_err(|e| e.to_string())?, reflection(p, mask).map_err(|e| e.to_string())?) {
+        (Some(mut a), Some(b)) => { a.add(&b).map_err(|e| e.to_string())?; Some(a) }
+        (a, b) => a.or(b),
+    })
+}
 
 // `{ selection, which?, shadow? }` takes out what is selected, with its shadow
 // unless that is false, `{ spot: { x, y } }` the

@@ -115,6 +115,13 @@ shadow or the shade under it, in 2 something else dark (a bench by a backpack,
 the trees behind a bird). Some shadows were missed, mostly on rough ground. How
 many was not counted.
 
+**Reflections** in water or on a wet floor go with the thing as its shadow does, and are
+left with it (`core/photos/remove/src/reflection.rs`): what is below its foot has to be
+light and dark as the thing is upside down, and the thing's outline has to be seen there.
+Of about ten clear ones in 24 photos of COCO the rule finds 5, and of 422 other things it
+saw one that was none. 15 to 30 ms. Ones broken by waves, seen from the side, or in a
+mirror on a wall are not found.
+
 Words, on things outlined by people (LVIS, and COCO for people): of 319 things
 81 % were found, 62 % of the finds were right, and a word that names nothing in
 the photo found something in 4 % of 268 cases. Of 82 people 79 % were found, 81 %
@@ -158,7 +165,7 @@ photo's own pixels, and nothing is made up.
 
 ## Left
 
-Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
+Text, once the reader says where its lines are; words in other languages than English; a quicker box;
 sharpening by a model; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.
