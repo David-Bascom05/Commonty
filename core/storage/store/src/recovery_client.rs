@@ -166,6 +166,14 @@ impl Record {
     }
 }
 
+// whether assignment `old` says all that `new` would: the same boxes in the
+// same places and, where homes count, the same of them together
+fn serves(old:&[Binding],new:&[Binding],homes:bool)->bool {
+    let (mut there,mut back)=(BTreeMap::new(),BTreeMap::new());
+    old.len()==new.len() && old.iter().zip(new).all(|(a,b)|a.same_box(b) && (!homes
+        || (*there.entry(a.home).or_insert(b.home)==b.home && *back.entry(b.home).or_insert(a.home)==a.home)))
+}
+
 impl Client {
     fn recovery_metadata_chunk(&self,part:&recovery::MetadataChunk)->Result<Vec<u8>,Error> {
         use std::io::Read;
@@ -203,18 +211,27 @@ impl Client {
     }
 
     /// The account's newest home assignment: this device's, or a newer one a
-    /// box holds, kept here from then on. Whether no other says otherwise
-    /// under the same number (two devices made one at once)
-    fn newest_assignment(&self)->Result<(Option<Assignment>,bool),Error> {
+    /// box holds, kept here from then on. And the number the next one goes
+    /// above, where it may not stand: another says otherwise under the same
+    /// number (two devices made one at once), or a device since removed
+    /// signed a higher one. Of such a device only the number counts, for an
+    /// honest box that took it goes no lower. A number far above ours is a
+    /// box's invention (keeps.rs, `NEAR`)
+    fn newest_assignment(&self)->Result<(Option<Assignment>,Option<u64>),Error> {
         let mut newest:Option<Assignment>=kept::read(&self.dir.join("recovery-assignment"))?
             .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
         if let Some(old)=&newest {old.verify(self.owner())?;}
-        let (mut alone,mut taken)=(true,false);
+        let near=newest.as_ref().map_or(0,|n|n.epoch).saturating_add(crate::keeps::NEAR);
+        let (mut alone,mut taken,mut removed)=(true,false,0);
         for store in self.stores.values() {
             let Ok(bytes)=store.get(ASSIGNMENT_NAME) else {continue};
             let Ok(found)=serde_json::from_slice::<Assignment>(&bytes) else {continue};
             // signed by a device of this account, as it was or as it is now
-            if found.verify(self.owner()).is_err() || !Account::decode(&found.account).is_ok_and(|a|self.account.extends(&a)||a.extends(&self.account)) {continue;}
+            if found.epoch>near || found.verify(self.owner()).is_err() {continue;}
+            let Ok(then)=Account::decode(&found.account) else {continue};
+            if self.account.extends(&then) {
+                if !self.account.signers().accepts(&found.signer) {removed=removed.max(found.epoch);continue;}
+            } else if !then.extends(&self.account) {continue;}
             match newest.as_ref() {
                 Some(n) if found.epoch<n.epoch => {}
                 Some(n) if found.epoch==n.epoch => alone&=found.bindings==n.bindings && found.account==n.account,
@@ -224,11 +241,13 @@ impl Client {
         if let Some(n)=newest.as_ref().filter(|_|taken) {
             atomic_write(&self.dir,"recovery-assignment",&serde_json::to_vec(n).unwrap(),self.faults.as_deref())?;
         }
-        Ok((newest,alone))
+        let same=newest.as_ref().filter(|_|!alone).map(|n|n.epoch);
+        let above=Some(removed).filter(|r|*r>=newest.as_ref().map_or(1,|n|n.epoch)).max(same);
+        Ok((newest,above))
     }
 
     fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
-        let (previous,alone)=self.newest_assignment()?;
+        let (previous,above)=self.newest_assignment()?;
         // Observed homes merge and split (homes.rs): a binding issued before
         // protection promised nothing, so a box's binding follows its home;
         // one issued under it waits for a migration, never best effort
@@ -256,8 +275,13 @@ impl Client {
             bindings.push(kept);
         }}
         bindings.sort_by_key(|b|b.authority);
-        if let Some(old)=previous.as_ref().filter(|old|alone && old.bindings==bindings && old.account==self.account.encode()) {return Ok(old.clone());}
-        let epoch=previous.map_or(Some(1),|a|a.epoch.checked_add(1)).ok_or(Error::Corrupt("home assignment epoch exhausted"))?;
+        // Two devices may see different homes, or other names for the same:
+        // the one that stands is kept where it serves, else each would sign
+        // over the other's at every commit. Best effort counts no homes;
+        // protection counts which boxes share one, not what it is called
+        let counts=established || self.account.protected() || self.can_protect()?;
+        if let Some(old)=previous.as_ref().filter(|old|above.is_none() && old.account==self.account.encode() && serves(&old.bindings,&bindings,counts)) {return Ok(old.clone());}
+        let epoch=previous.map_or(0,|a|a.epoch).max(above.unwrap_or(0)).checked_add(1).ok_or(Error::Corrupt("home assignment epoch exhausted"))?;
         let assignment=Assignment::issue(epoch,&self.account,bindings,self.device.as_ref())?;
         atomic_write(&self.dir,"recovery-assignment",&serde_json::to_vec(&assignment).unwrap(),self.faults.as_deref())?;
         Ok(assignment)
@@ -1370,6 +1394,8 @@ impl Client {
             let mut facts=self.recovery_facts.lock().unwrap();
             if facts.key_state!=Some(key_state){*facts=RecoveryFacts::default();facts.key_state=Some(key_state);}
         }
+        // failed checks run again for boxes or homes they did not run with
+        let checked=self.recovery_checked.take();
         self.recovery_admission = None;
         // what another device held together counts so here too
         self.newest_assignment()?;
@@ -1384,7 +1410,8 @@ impl Client {
             self.stores.get(&p.id).and_then(|s|s.authority_key().ok()).unwrap_or([0;32]),
             self.stores.get(&p.id).is_some_and(|s|s.retention_protected("").unwrap_or(false)))).collect();
         topology.sort();
-        if self.recovery_admission.as_ref().is_none_or(|(_,last)|*last!=topology) { self.check_failed_anew(); }
+        if checked.as_ref()!=Some(&topology) { self.check_failed_anew(); }
+        self.recovery_checked = Some(topology.clone());
         self.recovery_admission = Some((self.recovery_ack_hash()?, topology));
         Ok(self.protection_status())
     }

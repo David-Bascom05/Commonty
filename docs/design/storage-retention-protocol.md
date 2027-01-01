@@ -290,6 +290,15 @@ refuses a lower number, and a different assignment under a number it has. Two
 devices that make one at once are therefore both refused somewhere at worst,
 and the next commit of either goes one above both.
 
+Devices may see different homes for a while, or other names for the same. A
+device signs a new assignment only where the one that stands does not serve:
+another set of boxes, another account chain or, where protection counts homes,
+other boxes together. So two of them settle on one and do not sign over each
+other at every commit. Of an assignment a removed device signed only the number
+counts, for a holder that took it goes no lower; its boxes and homes do not. A
+number more than 2^32 above the newest is refused by holders and passed over by
+devices: no device can leave the others none to use.
+
 What a later assignment may change:
 
 - A box's authority key never moves to another place once a protected save
@@ -299,6 +308,9 @@ What a later assignment may change:
 - Boxes that shared a home in a final protected certificate share one in every
   later one. No statement, pin or device splits them: this is what keeps a box
   from lying itself into a home of its own after something was promised on it.
+  A holder keeps this in `assignments/<owner>/together`. The file `bindings`
+  before it was written only when a certificate was admitted, which no release
+  does, and is not read.
 - Before the first final protected certificate nothing was promised, and the
   assignment follows the homes as they are now learned, splits included.
 

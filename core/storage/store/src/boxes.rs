@@ -1813,6 +1813,7 @@ impl PieceStore for MemStore {
         if epochs.last_key_value().is_some_and(|(newest, _)| certificate.assignment.epoch < *newest) {
             return denied("home assignment epoch cannot roll back");
         }
+        crate::retention::near_enough(certificate.assignment.epoch, epochs.last_key_value().map_or(0, |(newest, _)| *newest))?;
         let mut together = held.clone();
         crate::retention::hold_together(&mut together, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
         if epochs.get(&certificate.assignment.epoch).is_some_and(|old| *old != assignment) {

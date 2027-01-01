@@ -599,6 +599,8 @@ pub struct Client {
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
     recovery_admission: Option<(String, Topology)>,
+    // the boxes and homes the last commit's self-checks ran with
+    recovery_checked: Option<Topology>,
     pub cat: crate::catalog::Shared,
     pub(crate) stores: HashMap<u64, Arc<dyn PieceStore>>,
     // a box's other disks, each a place of its own beside the box's
@@ -1181,6 +1183,7 @@ impl Client {
             respread_began: None,
             respread_left: false,
             recovery_admission: None,
+            recovery_checked: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
             dir: Dir::new(dir),
@@ -2870,6 +2873,7 @@ impl Client {
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc: Mutex::new(None),
             recovery_admission: None,
+            recovery_checked: None,
             observed: self.observed.clone(),
             local: self.local,
             cat: self.cat.clone(),
@@ -5922,6 +5926,13 @@ impl Client {
         // its own saves a flush commits; this is for the others'
         if !crate::protection::ON || self.account.links.is_empty() || self.reading_only || self.cat.index.versions.iter().all(|v| v.id.device == self.cat.device) {
             return Ok(());
+        }
+        // this device's earlier words on a box that was away when they went
+        let (mine, now) = (format!("{MARKS}covered.{:016x}.", self.cat.device), fs::read_to_string(self.dir.join(COVERED)).unwrap_or_default());
+        for (place, names) in listed {
+            for old in names.iter().filter(|n| n.starts_with(&mine) && **n != now) {
+                let _ = self.stores.get(place).map(|s| s.delete(old));
+            }
         }
         let mark = self.covered_mark();
         let hash = mark.rsplit('.').next().unwrap_or_default().to_string();

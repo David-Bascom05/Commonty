@@ -47,6 +47,9 @@ fn the_model_refuses_the_assignments_and_anchors_a_box_refuses() {
         // nothing protected has counted these homes: they are free to change
         admit(&c, &s, 6, 4, 7, &[anchor(7)], &[other(9)]).unwrap_or_else(|e| panic!("real {real}: a home learned later: {e}"));
         refused(admit(&c, &s, 7, 5, 7, &[], &[]), "anchors cannot be dropped");
+        // a device about to be removed leaves the next ones no number
+        refused(admit(&c, &s, 8, u64::MAX, 7, &[anchor(7)], &[]), "leaps ahead");
+        refused(admit(&c, &made(real), 9, u64::MAX, 7, &[anchor(7)], &[]), "");
     }
 }
 

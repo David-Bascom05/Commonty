@@ -173,6 +173,14 @@ pub(crate) fn hold_together(held: &mut Together, bindings: &[crate::recovery_cer
     Ok(())
 }
 
+/// No device leaps so far that none could number an assignment after its own
+pub(crate) fn near_enough(epoch: u64, held: u64) -> io::Result<()> {
+    if epoch > held.saturating_add(crate::keeps::NEAR) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "home assignment epoch leaps ahead"));
+    }
+    Ok(())
+}
+
 /// `hold_together` over the record at `path`: the record to write, when it grew
 fn keep_together(root: &Path, path: &str, bindings: &[crate::recovery_certificate::Binding], count: bool) -> io::Result<Option<Vec<u8>>> {
     let mut held: Together = match read_bounded(checked(root, path)?) {
@@ -232,8 +240,9 @@ pub(crate) fn admit_certificate(store: &DirStore, name: &str, bytes: &[u8]) -> i
             if certificate.assignment.epoch < previous.epoch {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "home assignment epoch cannot roll back"));
             }
+            near_enough(certificate.assignment.epoch, previous.epoch)?;
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => near_enough(certificate.assignment.epoch, 0)?,
         Err(e) => return Err(e),
     }
     let held_path = format!("{DIRECTORY}/assignments/{}/together", hex::encode(certificate.owner));
