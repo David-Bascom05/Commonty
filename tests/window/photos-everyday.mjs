@@ -240,6 +240,7 @@ parts.many = async () => {
     const gap = await n.run("document.querySelector('.ph-many-acts').getBoundingClientRect().top - document.querySelector('.ph-box').getBoundingClientRect().bottom");
     hold(gap >= 0 && gap <= 8, `the photos go down to the bar: ${gap}`);
     await n.press("More");
+    await n.settles("window.__menu()[0]", "More opens");
     hold(/^Hide,(.+,)?Collage,Archive$/.test(await n.run("window.__menu().map((b) => b.textContent.trim()).join()")), "with Hide and what others add");
     await n.picture(`many-more-${width}`);
     await n.run("window.__menu()[0].click()");
