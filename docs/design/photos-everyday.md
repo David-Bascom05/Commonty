@@ -50,6 +50,10 @@ with 20,000 made-up photos.
 - Threats, each with a test: a hidden photo named among others while Hidden is
   locked (refused whole, and nothing changed); a list made long to hold the
   library (1,000); a program restoring or hiding what it may not see.
+- What another part of Photos can do with selected photos it adds itself, from
+  its own file, with `addAct` in `acts.js`: a title, an icon, the views it is
+  for, the fewest and the most photos, and what it does. It is under More; one
+  that asks for it has a button of its own on a computer.
 - Built, but for Share.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
@@ -62,7 +66,7 @@ with 20,000 made-up photos.
 - The month at the top of the grid stands in the head.
 - At the right edge the years, as a scroll bar: dragged, it says the month
   beside the hand; a click goes there. On a phone it shows while scrolling.
-- Days are counted by the device with the months (`days.rs`), so the grid is
+- Days are counted by the device with the months (`photos_days.rs`), so the grid is
   laid out whole before any month is read. Their towns are asked for once the
   first screen has drawn.
 - A day's photos stand together by the day where each was taken, whatever the
