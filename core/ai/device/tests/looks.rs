@@ -7,7 +7,6 @@ use commonty_looks::vectors::{Many, Small};
 use std::path::Path;
 use std::sync::Arc;
 #[path = "../../faces/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 use common::engine::{alone, as_engine, engine_out};
 

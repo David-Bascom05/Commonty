@@ -262,6 +262,9 @@ fn photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes(
     until("gone from the other", || { heard(); ids(&search(&other, "red", vec![])).is_empty() && !kept(&other, &of[0]) });
 }
 
+static BREAKS: std::sync::Mutex<std::collections::BTreeSet<[u8; 32]>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+pub(crate) fn broken(id: &[u8; 32]) -> Option<Vec<u8>> { BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec()) }
+
 /// The threat: one photo that cannot be read, and the rest is never looked at
 #[test]
 fn photos_a_picture_that_cannot_be_read_stops_nothing() {
@@ -270,7 +273,7 @@ fn photos_a_picture_that_cannot_be_read_stops_nothing() {
     let of = add(&d, &[("old", RED), ("new", RED)]);
     // the newest is looked at first: its tile is no picture any more
     let id: [u8; 32] = hex::decode(of[1].as_str().unwrap()).unwrap().try_into().unwrap();
-    photos_look::BREAKS.lock().unwrap().insert(id);
+    BREAKS.lock().unwrap().insert(id);
     looking(&d);
     all_seen(&d, 2);
     assert_eq!(ids(&search(&d, "red", vec![])), [of[0].clone()]);

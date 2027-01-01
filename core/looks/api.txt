@@ -1,9 +1,12 @@
 # commonty-looks: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(test, feature = "testing"))] pub mod made_up
 crate: pub mod index
 crate: pub mod model
+crate: pub mod models
 crate: pub mod picture
 crate: pub mod pieces
 crate: pub mod vectors
+crate::index: #[derive(Clone)] pub struct Index
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model :: pub id: [u8; 8]
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model :: pub wide: u16
@@ -12,6 +15,8 @@ crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub id: Id
 crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub looks: Vec<Small>
 crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub state: u64
 crate::index: impl Index
+crate::index: impl Index :: pub fn any(&self, id: &Id) -> bool
+crate::index: impl Index :: pub fn each(&self) -> impl Iterator<Item = (&Id, u64)>
 crate::index: impl Index :: pub fn has(&self, id: &Id, state: u64) -> bool
 crate::index: impl Index :: pub fn is_empty(&self) -> bool
 crate::index: impl Index :: pub fn len(&self) -> usize
@@ -20,12 +25,13 @@ crate::index: impl Index :: pub fn new(prefix: &str, model: Model) -> Index
 crate::index: impl Index :: pub fn refresh(&mut self, b: &dyn Blobs) -> Result<bool, String>
 crate::index: impl Index :: pub fn sweep(&mut self, b: &dyn Blobs, keep: &dyn Fn(&Id, u64) -> bool) -> Result<usize, String>
 crate::index: impl Index :: pub fn tidy(&mut self, b: &dyn Blobs) -> Result<(), String>
+crate::index: impl Index :: pub fn without(&mut self, ids: &BTreeSet<Id>)
 crate::index: impl Index :: pub fn write(&mut self, b: &dyn Blobs, rows: &[Row]) -> Result<(), String>
 crate::index: pub const FULL: usize
 crate::index: pub fn clear(b: &dyn Blobs, prefix: &str) -> Result<usize, String>
 crate::index: pub fn only(b: &dyn Blobs, prefix: &str, model: &Model) -> Result<usize, String>
-crate::index: pub struct Index
 crate::index: pub type Id = [u8; 32]
+crate::made_up: pub fn model(folder: &Path) -> (PathBuf, PathBuf)
 crate::model: impl Pictures
 crate::model: impl Pictures :: pub fn open(file: &Path, gpu: bool, threads: usize) -> Result<Pictures, String>
 crate::model: impl Pictures :: pub fn vector(&mut self, file: &[u8]) -> Result<Small, String>
@@ -35,6 +41,13 @@ crate::model: impl Words :: pub fn pieces(&self, line: &str) -> Vec<i32>
 crate::model: impl Words :: pub fn vector(&mut self, line: &str) -> Result<Small, String>
 crate::model: pub struct Pictures
 crate::model: pub struct Words
+crate::models: #[derive(Clone, Debug)] pub struct Files
+crate::models: #[derive(Clone, Debug)] pub struct Files :: pub pictures: ModelFile
+crate::models: #[derive(Clone, Debug)] pub struct Files :: pub wide: u16
+crate::models: #[derive(Clone, Debug)] pub struct Files :: pub words: ModelFile
+crate::models: impl Files
+crate::models: impl Files :: pub fn model(&self) -> Model
+crate::models: pub fn files() -> Files
 crate::picture: pub fn decode(bytes: &[u8]) -> Result<RgbImage, String>
 crate::picture: pub fn patches(img: &RgbImage, side: usize, patch: usize) -> Result<Vec<f32>, String>
 crate::pieces: impl Pieces

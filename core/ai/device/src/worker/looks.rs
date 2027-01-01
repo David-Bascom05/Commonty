@@ -31,7 +31,7 @@ pub(super) enum Looking {
     #[default]
     Nothing,
     Pictures(Pictures),
-    Words(Words),
+    Words(Box<Words>),
 }
 
 impl Looking {
@@ -42,7 +42,7 @@ impl Looking {
         if file.behind {
             let _ = rustix::process::nice(19);
         }
-        let opened = if file.words { Words::open(&file.path, threads).map(Looking::Words) } else { Pictures::open(&file.path, false, threads).map(Looking::Pictures) };
+        let opened = if file.words { Words::open(&file.path, threads).map(|w| Looking::Words(Box::new(w))) } else { Pictures::open(&file.path, false, threads).map(Looking::Pictures) };
         match opened {
             Ok(l) => *self = l,
             Err(e) => return Answer::Failed(e),

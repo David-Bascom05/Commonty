@@ -642,6 +642,7 @@ crate::find: pub fn find(d: &Device, a: Asked) -> Result<Found, String>
 crate::find: pub fn find_with(d: &Device, a: Asked, finder: &dyn Finder) -> Result<Found, String>
 crate::find: pub fn for_program(d: &Device, req: commonty_agent::proto::Request, finder: Option<&dyn Finder>) -> Result<serde_json::Value, String>
 crate::find: pub fn narrowing(total: usize, all: impl Iterator<Item = (&'static str, String)>, kinds: &[&'static str], most: usize, chosen: &[Chip]) -> Vec<Chip>
+crate::find: pub fn ready(d: &Device)
 crate::find: pub struct Ask
 crate::find: pub struct Ask :: pub chips: Vec<Chip>
 crate::find: pub struct Ask :: pub most: usize
@@ -649,6 +650,7 @@ crate::find: pub struct Ask :: pub space: String
 crate::find: pub struct Ask :: pub words: String
 crate::find: pub trait Finder: Sync + Send
 crate::find: pub trait Finder: Sync + Send :: fn find(&self, ask: &Ask) -> Result<Found, String>
+crate::find: pub trait Finder: Sync + Send :: fn ready(&self, _: &Device)
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>

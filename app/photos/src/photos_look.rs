@@ -87,7 +87,7 @@ fn seen(index: &Index, i: &Item) -> bool { index.has(&i.id, state_of(i)) || (i.m
 fn may(lib: &Photos) -> Vec<&Item> { lib.timeline().into_iter().filter(|i| !i.hidden && lib.has_tile(&i.id)).collect() }
 
 fn newest(mut all: Vec<&Item>) -> Vec<Item> {
-    all.sort_unstable_by(|a, b| (b.taken, b.id).cmp(&(a.taken, a.id)));
+    all.sort_unstable_by_key(|i| std::cmp::Reverse((i.taken, i.id)));
     all.into_iter().cloned().collect()
 }
 
@@ -290,12 +290,10 @@ impl Learned<'_> {
     }
 }
 
-/// Photos whose tile is no picture, for a test
-#[cfg(test)]
-pub(crate) static BREAKS: std::sync::Mutex<BTreeSet<Id>> = std::sync::Mutex::new(BTreeSet::new());
-#[cfg(test)]
-fn broken(id: &Id) -> Option<Vec<u8>> { BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec()) }
-#[cfg(not(test))]
+// a tile that is no picture, for a test
+#[cfg(all(test, target_os = "linux"))]
+use crate::e2e_look::broken;
+#[cfg(not(all(test, target_os = "linux")))]
 fn broken(_: &Id) -> Option<Vec<u8>> { None }
 
 /// The photos not looked at yet, by their tiles: small, of the grid, and mostly on this device
