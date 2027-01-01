@@ -252,7 +252,13 @@
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
-@media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
+@media (max-width: 1080px) {
+  .ph-ed-strip .ph-ed-line { display: none; }
+  /* the tabs are a row of their own, moved sideways where they don't fit */
+  .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
+  .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; width: 100%; min-width: 0; gap: 0; }
+  .ph-ed-parts button { flex: 1 0 auto; padding-inline: 10px; }
+}
 @media (max-width: 1360px) { .ph-ed-strip > .ph-ed-line:has(+ .ph-shapes) { display: none; } }
 @media (max-width: 720px) {
   .ph-page.ph-full { height: auto; overflow: visible; }
@@ -278,9 +284,6 @@
   .ph-timeline .ph-head > h1 { min-width: 0; font-size: var(--t-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ph-timeline .ph-head > :is(.ph-count, .ph-note):empty { display: none; }
   .ph-timeline .ph-sizer { margin-right: 0; }
-  .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
-  .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; gap: 0; }
-  .ph-ed-parts button { flex: 1; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }
