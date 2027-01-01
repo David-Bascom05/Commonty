@@ -18,6 +18,7 @@ use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_draft;
 use crate::photos_search;
+use crate::{photos_many, photos_undo};
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 #[cfg(not(target_os = "android"))]
@@ -1072,6 +1073,26 @@ impl PhotosExt for Device {
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
+        // one thing to many photos, and what takes the last back (photos_many.rs,
+        // photos_undo.rs): each answers with the word its own undoing needs
+        if matches!(what, "many" | "undo") {
+            let now = commonty_app_device::device::now() as i64;
+            let (done, did, with) = if what == "undo" {
+                let word = action["of"].as_str().ok_or("say what to take back")?;
+                let (back, ids) = photos_undo::take(self, word)?;
+                let did = photos_many::each(&p, &b, back, &ids, now);
+                if did.error.is_some() { photos_undo::left(self, word, back, ids.into_iter().filter(|i| !did.changed.contains(i)).collect()); }
+                (back, did, None)
+            } else {
+                let ids = checked(&p.read(), action, shown)?;
+                let what = photos_many::What::of(action["what"].as_str().unwrap_or_default(), action["on"].as_bool().unwrap_or(true))?;
+                (what, photos_many::many(&p, &b, what, &ids, now, shown)?, action["with"].as_str())
+            };
+            // (it is hidden all the same: the next pass drops its glance)
+            if matches!(done, photos_many::What::Hide(_)) { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
+            let undo = photos_undo::did(self, done.back(), &did.changed, with);
+            return Ok(json!({ "changed": did.changed.iter().map(hex::encode).collect::<Vec<_>>(), "error": did.error, "undo": undo }));
+        }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {

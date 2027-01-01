@@ -6,7 +6,9 @@ description: Move photos to Trash, restore them, or empty it.
 ## Delete
 
 1. Open the photo.
-2. Click **Move to Trash**.
+2. Click **Move to Trash**, or press Delete. The next photo opens.
+
+Click **Undo** to take it back at once.
 
 ## Get it back
 
