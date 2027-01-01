@@ -1260,7 +1260,7 @@ fn a_log_page_after_one_that_waits_is_taken_by_a_new_device() {
     let k = w.keeper();
     let log = w.u.records();
     let half = log.len() / 2;
-    let page = |from: usize, records: &[commonty_accounts_core::log::Record]| Rec::Log { from: from as u64, records: records.to_vec() }.encode();
+    let page = |from: usize, records: &[commonty_accounts_worker::wire::Record]| Rec::Log { from: from as u64, records: records.to_vec() }.encode();
     let head = Rec::Head { head: w.u.signed_head().unwrap() }.encode();
     assert!(k.take(&[page(0, &log[..half]), page(half, &log[half..]), head], now()).1.is_empty());
     assert_eq!(k.counts().0, log.len());
