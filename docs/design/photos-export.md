@@ -1,11 +1,11 @@
-# The export's zip: what is built
+# Exporting the library: what is built
 
-The spec is in [photos.md](photos.md). Each part below says which section of it it belongs to.
+The spec is in [photos.md](photos.md), Exporting the library: the spec. This page says what is
+built of it, and how.
 
-## Exporting the library: the spec
+## What a zip holds
 
-Built: what a zip holds and how it is written (core/photos/core/src/export). Not yet: the export
-itself, reading a zip back, the page and the command. Photos has no people yet, so that field is empty.
+`core/photos/core/src/export` is pure: what a zip holds, each file's form, and how it is written.
 
 - Photos lie in `Photos/2026/12 December/`, as Files shows them; the hidden, when asked for, in
   `Hidden/`. A name is made safe for the strictest system, and two that differ in case or in how an
@@ -15,3 +15,7 @@ itself, reading a zip back, the page and the command. Photos has no people yet, 
 - Each zip's `library.json` has its own photos and every album whole, so each opens by itself. Its
   form is in `READ ME.txt`, and a test holds every field to it.
 - A favourite is five stars in the XMP, which other programs show, and a field of ours.
+
+## Open
+
+- The files opened in Lightroom, digiKam, darktable and Immich, and unpacked on Windows and macOS.
