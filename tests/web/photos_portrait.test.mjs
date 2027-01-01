@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, nearest, put, thinned, valueOf } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
+const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, lookOf, nearest, put, thinned, valueOf, wear } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
 const rust = read("core/photos/core/src/portrait.rs");
 const here = [{ person: 1, found: { face: 1 }, marks: [[0.1, 0.1, 0.01, 1]] }, { person: 2, found: { face: 2 }, marks: [] }];
 const USUAL = { skin: { smooth: 30, blemishes: 50, shine: 30 }, eyes: { iris: 15 } };
@@ -86,4 +86,18 @@ test("a colour and a style stay while the strength changes, and go with it", () 
   put(p, "makeup", "blush", 0);
   put(p, "makeup", "lips", 0);
   assert.deepEqual(p.makeup, {});
+});
+
+test("a slider moved by hand counts over the look, and goes with nothing left behind", () => {
+  const look = { name: "Classic", set: { brows: { fill: 30 }, makeup: { lips: { much: 80, colour: "#a3121f" }, liner: 60 } } }, found = { body: {} };
+  const here = [{ person: 1, found }], on = (set, f) => changed(set, here, [1], f), at = (set, n) => valueOf(set, [1], "makeup", n);
+  let set = on(null, (p) => { put(p, "makeup", "blush", 20); put(p, "makeup", "clear", 90); put(p, "skin", "smooth", 10); });
+  set = on(set, (p) => wear(p, look, 50));
+  assert.deepEqual([at(set, "blush"), at(set, "clear"), at(set, "lips"), valueOf(set, [1], "skin", "smooth"), lookOf(set, [1]).name], [0, 90, 40, 10, "Classic"]);
+  assert.equal(dressOf(set, [1], "makeup", "lips").colour, "#a3121f");
+  set = on(set, (p) => { put(p, "makeup", "lips", 70); put(p, "makeup", "liner", 0); });
+  assert.deepEqual([at(set, "lips"), at(set, "liner"), set.people[0].makeup.lips.colour], [70, 0, "#a3121f"]);
+  set = on(set, (p) => wear(p, null));
+  assert.deepEqual(set.people, [{ person: 1, found, makeup: { clear: 90, lips: { much: 70, colour: "#a3121f" } }, skin: { smooth: 10 } }]);
+  assert.equal(on(on(null, (p) => wear(p, look)), (p) => wear(p, null)), null);
 });

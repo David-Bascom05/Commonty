@@ -13,9 +13,18 @@ function sides(v) {
 }
 const one = (set, n) => set?.people?.find((p) => p.person === n);
 
+// a slider of one person: as it was set by hand, or else as their look has it
+// at its strength (photos-core, portrait_looks.rs)
+function stands(p, group, name) {
+  const own = p?.[group]?.[name], look = p?.look?.set[group]?.[name];
+  if (own !== undefined || look === undefined) return sides(own);
+  const { left, right, ...how } = sides(look), k = (p.look.much ?? 100) / 100;
+  return { left: Math.round(left * k), right: Math.round(right * k), ...how };
+}
+
 // a slider as it stands for the first of `who`; for one side alone if asked
 export function valueOf(set, who, group, name, side = null) {
-  const v = sides(one(set, who[0])?.[group]?.[name]);
+  const v = stands(one(set, who[0]), group, name);
   return side ? v[side] ?? 0 : v.left === 0 || v.left === undefined ? v.right ?? 0 : v.left;
 }
 
@@ -37,24 +46,32 @@ export function changed(set, here, who, change) {
 }
 
 // the shortest way to say it, as the device keeps it
-function keep(g, name, { left, right, ...how }) {
-  const styled = Object.values(how).some((v) => v !== undefined);
-  if (!left && !right) delete g[name];
+function keep(p, group, name, { left, right, ...how }) {
+  const styled = Object.values(how).some((v) => v !== undefined), g = (p[group] ??= {});
+  // (one of the look's is held at 0)
+  if (!left && !right && p.look?.set[group]?.[name] === undefined) delete g[name];
   else if (left !== right) g[name] = { left, right, ...how };
   else g[name] = styled ? { much: left, ...how } : left;
 }
 export function put(p, group, name, v, side = null) {
-  const g = (p[group] ??= {});
-  keep(g, name, { ...sides(g[name]), ...(side ? { [side]: v } : { left: v, right: v }) });
+  keep(p, group, name, { ...stands(p, group, name), ...(side ? { [side]: v } : { left: v, right: v }) });
 }
 // its colour or its style; chosen before how much, it begins at half
 export function dress(p, group, name, how) {
-  const g = (p[group] ??= {}), was = sides(g[name]), to = { ...was, ...how };
+  const was = stands(p, group, name), to = { ...was, ...how };
   if (!was.left && !was.right) to.left = to.right = 50;
   for (const k of ["colour", "style"]) if (!to[k]) delete to[k];
-  keep(g, name, to);
+  keep(p, group, name, to);
 }
-export const dressOf = (set, who, group, name) => { const { colour = null, style = null } = sides(one(set, who[0])?.[group]?.[name]); return { colour, style }; };
+
+// a look put on, or none: the makeup there was goes, but not what mends it
+const WORN = { makeup: (n) => n !== "clear" && n !== "mend", brows: (n) => n === "fill", eyes: (n) => n === "lens" };
+export function wear(p, look, much = 100) {
+  for (const [group, worn] of Object.entries(WORN)) for (const n of Object.keys(p[group] ?? {})) if (look ? worn(n) : !(sides(p[group][n]).left || sides(p[group][n]).right)) delete p[group][n];
+  if (look) p.look = { ...structuredClone(look), much }; else delete p.look;
+}
+export const lookOf = (set, who) => one(set, who[0])?.look ?? null;
+export const dressOf = (set, who, group, name) => { const { colour = null, style = null } = stands(one(set, who[0]), group, name); return { colour, style }; };
 
 // Auto at a strength: `usual` is what it sets at 50 (portrait.rs, auto)
 const autoAt = (v, strength) => Math.min(100, Math.round((v * strength) / 50));

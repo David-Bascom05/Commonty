@@ -7,6 +7,7 @@ crate: pub mod library
 crate: pub mod mp4
 crate: pub mod pack
 crate: pub mod portrait
+crate: pub mod portrait_looks
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
@@ -307,6 +308,9 @@ crate::portrait: pub fn how(s: &Slider, v: &Value, was: How) -> Result<How, Stri
 crate::portrait: pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<(), String>
 crate::portrait: pub fn set(one: &Map<String, Value>) -> bool
 crate::portrait: pub fn slider(group: &str, name: &str) -> Option<&'static Slider>
+crate::portrait_looks: pub fn all() -> impl Iterator<Item = (&'static str, Value)>
+crate::portrait_looks: pub fn given(name: &str) -> Option<(&'static str, Value)>
+crate::portrait_looks: pub fn made_of(one: &Map<String, Value>) -> Result<Value, String>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf

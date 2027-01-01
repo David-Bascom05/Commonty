@@ -216,7 +216,7 @@ pub fn how(s: &Slider, v: &Value, was: How) -> Result<How, String> {
 }
 
 // as it is kept: a number where that is all there is to say
-fn kept(s: &Slider, h: How) -> Value {
+pub(crate) fn kept(s: &Slider, h: How) -> Value {
     let n = |v: f32| crate::tools::tidy(json!((f64::from(v) * 10_000.0).round() / 100.0));
     let mut o = Map::new();
     if h.much.left == h.much.right { o.insert("much".into(), n(h.much.left)); } else { o.insert("left".into(), n(h.much.left)); o.insert("right".into(), n(h.much.right)); }
@@ -231,6 +231,7 @@ const USUAL: f32 = 0.5;
 fn person(v: &Value) -> Result<One, String> {
     let o = v.as_object().ok_or("a person's settings")?;
     let mut one = One { person: o.get("person").and_then(Value::as_u64).filter(|n| (1..=crate::found::MOST_PEOPLE as u64).contains(n)).ok_or("which person, from 1")? as u32, ..One::default() };
+    let mut look = Vec::new();
     for (k, v) in o {
         match k.as_str() {
             "person" => {}
@@ -238,12 +239,15 @@ fn person(v: &Value) -> Result<One, String> {
             "spots" => one.spots = spots(Some(v))?,
             "marks" => one.marks = spots(Some(v))?,
             "conceal" => one.conceal = strokes(Some(v))?,
+            "look" => look = crate::portrait_looks::of(v)?,
             group => for (name, v) in v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))? {
                 let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
                 one.set.push((s, how(s, v, How::default())?));
             },
         }
     }
+    // a slider set by hand counts over the look's
+    for l in look { if !one.set.iter().any(|s| (s.0.group, s.0.name) == (l.0.group, l.0.name)) { one.set.push(l); } }
     Found { v: 1, people: vec![one.found.clone()] }.check()?;
     Ok(one)
 }
@@ -264,11 +268,12 @@ impl Portrait {
 pub fn check(t: &Tool) -> Result<(), String> { Portrait::of(t).map(|_| ()) }
 
 /// `change` laid over what a person's settings were: a slider at 0 or null is
-/// taken out, and so is a group with none left.
+/// taken out, and so is a group with none left; one of the look's stays at 0.
 pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<(), String> {
+    if let Some(look) = change.get("look") { crate::portrait_looks::lay(was, look)?; }
     for (group, v) in change {
         match group.as_str() {
-            "person" => {}
+            "person" | "look" => {}
             "spots" | "conceal" | "marks" => { if v.as_array().is_none_or(Vec::is_empty) { was.remove(group); } else { was.insert(group.clone(), v.clone()); } }
             "found" => return Err("what was found is not set by hand".into()),
             _ => {
@@ -276,10 +281,10 @@ pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<
                 let mut to = was.get(group).and_then(Value::as_object).cloned().unwrap_or_default();
                 for (name, v) in sliders {
                     let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
-                    let before = to.get(name).map_or(Ok(How::default()), |v| how(s, v, How::default()))?;
+                    let (before, in_look) = crate::portrait_looks::before(was, s)?;
                     let mut now = if v.is_null() { How::default() } else { how(s, v, before)? };
                     if v.as_object().is_some_and(|o| !["much", "left", "right"].iter().any(|k| o.contains_key(*k))) && !before.much.any() { now.much = Much { left: USUAL, right: USUAL }; }
-                    if now.much.any() { to.insert(name.clone(), kept(s, now)); } else { to.remove(name); }
+                    if now.much.any() || in_look && !v.is_null() { to.insert(name.clone(), kept(s, now)); } else { to.remove(name); }
                 }
                 if to.is_empty() { was.remove(group); } else { was.insert(group.clone(), Value::Object(to)); }
             }

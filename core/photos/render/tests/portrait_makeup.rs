@@ -27,6 +27,17 @@ fn mean(img: &RgbImage, (x, y): (f32, f32), r: i32) -> [f32; 3] {
     for j in -r..=r { for i in -r..=r { let p = img.get_pixel((x as i32 + i) as u32, (y as i32 + j) as u32); for c in 0..3 { sum[c] += f32::from(p[c]); } } }
     sum.map(|v| v / ((2 * r + 1) * (2 * r + 1)) as f32)
 }
+// how far apart two colours look, in Oklab (Ottosson, 2020), whose steps are as
+// wide to the eye among dark colours as among light ones: 0.02 is just seen
+fn looks(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let lab = |v: [f32; 3]| {
+        let [r, g, b] = v.map(|v| { let v = v / 255.0; if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } });
+        let [l, m, s] = [0.412_221_5 * r + 0.536_332_5 * g + 0.051_446 * b, 0.211_903_5 * r + 0.680_699_5 * g + 0.107_397 * b, 0.088_302_5 * r + 0.281_718_8 * g + 0.629_978_7 * b].map(f32::cbrt);
+        [0.210_454_3 * l + 0.793_617_8 * m - 0.004_072 * s, 1.977_998_5 * l - 2.428_592 * m + 0.450_593_7 * s, 0.025_904 * l + 0.782_771_8 * m - 0.808_675_8 * s]
+    };
+    let (a, b) = (lab(a), lab(b));
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+}
 // how alike two colours are but for how bright they are: the angle between them
 fn angle(a: [f32; 3], b: [f32; 3]) -> f32 {
     let l = |v: [f32; 3]| v.map(|v| (v / 255.0).powf(2.2));
@@ -75,9 +86,9 @@ fn what_is_put_on_is_seen_on_every_tone() {
             let d = drawn(&Look { shine: 0.0, ..face(tone) });
             let (mut p, up) = (at(&d, id), at(&d, 10).1);
             if name == "shadow" { p.1 -= (at(&d, 152).1 - up) * 0.025; }
-            apart(mean(&with(&d, &json!({ "makeup": set })), p, 2), mean(&d.img, p, 2))
+            looks(mean(&with(&d, &json!({ "makeup": set })), p, 2), mean(&d.img, p, 2))
         }).collect();
-        println!("{name:<10} {}", all.iter().map(|v| format!("{v:6.2}")).collect::<String>());
+        println!("{name:<10} {}", all.iter().map(|v| format!("{v:6.3}")).collect::<String>());
         assert!(all.iter().all(|v| *v > least), "{name}: {all:?}");
     }
 }
@@ -134,4 +145,22 @@ fn makeup_is_taken_off_again() {
     }).collect();
     println!("cleared    {}", all.iter().map(|v| format!("{:4.0}", v * 100.0)).collect::<String>());
     assert!(all.iter().all(|v| *v > 0.3), "{all:?}");
+}
+
+// each of the looks the app comes with, on every tone: it is seen, it is
+// weaker at less strength. In the picture's own steps, which are even to the eye
+#[test]
+fn every_look_is_seen_on_every_tone() {
+    for (name, set) in commonty_photos_core::portrait_looks::all() {
+        let mut seen = Vec::new();
+        for tone in 1..=10 {
+            let d = drawn(&Look { tone, width: 420, height: 520, scale: 15.0, ..Look::default() });
+            let of = |much: u32| { let after = with(&d, &json!({ "look": { "name": name, "much": much, "set": set } })); d.img.pixels().zip(after.pixels()).map(|(p, q)| (0..3).map(|c| f32::from(p[c].abs_diff(q[c])) / 255.0).sum::<f32>()).sum::<f32>() / 1000.0 };
+            let (whole, third) = (of(100), of(33));
+            assert!(third > 0.1 * whole && third < 0.7 * whole, "{name}, tone {tone}: {third} of {whole}");
+            assert_eq!(of(0), 0.0);
+            seen.push(whole);
+        }
+        println!("{name:<9} {}", seen.iter().map(|v| format!("{v:6.2}")).collect::<String>());
+    }
 }

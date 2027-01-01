@@ -830,6 +830,11 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
         one.insert(group.into(), sliders.into());
     }
     if let Some(v) = named.get("smooth") { one.entry("skin").or_insert_with(|| json!({}))["smooth"] = number(v)?; }
+    if let Some(v) = named.get("face-look") {
+        // Evening, or Evening/70; "none" takes it off
+        let (name, much) = v.split_once('/').map_or((v.as_str(), None), |(n, k)| (n, Some(k)));
+        one.insert("look".into(), match (name.trim(), much) { ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
+    }
     if let Some(v) = named.get("auto") { one.insert("auto".into(), number(v)?); }
     let numbers = |v: &str| v.split(',').map(number).collect::<Result<Vec<_>, _>>();
     let line = |v: &str| { let n = numbers(v)?; if n.len() < 3 || n.len() % 2 == 0 { return Err("a brush line is r,x,y,...".to_string()); } Ok(json!([{ "r": n[0], "at": n[1..].chunks(2).collect::<Vec<_>>() }])) };
@@ -1361,6 +1366,9 @@ mod tests {
         let named = |o: &[(&str, &str)]| o.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let all = portrait(&named(&[("person", "2"), ("makeup", "lips=40/#a8323e/matt, blush.left=20,blush.right=10/lifted"), ("brows", "fill=30/own")])).unwrap().unwrap();
         assert_eq!(all, json!([{ "person": 2, "makeup": { "lips": { "much": 40.0, "colour": "#a8323e", "style": "matt" }, "blush": { "left": 20.0, "right": 10.0, "style": "lifted" } }, "brows": { "fill": { "much": 30.0, "colour": "own" } } }]));
+        let look = |v: &str| portrait(&named(&[("face-look", v)])).map(|p| p.unwrap()[0]["look"].clone());
+        assert_eq!((look("evening/70").unwrap(), look("none").unwrap(), look("/30").unwrap()), (json!({ "name": "evening", "much": 70.0 }), json!(null), json!({ "much": 30.0 })));
+        assert!(look("evening/much").is_err());
         assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());
     }
 

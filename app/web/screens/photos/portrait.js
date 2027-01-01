@@ -10,7 +10,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { decoded, screenUrl } from "./photos.js";
 import { fromSource, toSource } from "./frame.js";
 import { colours } from "./portrait_colours.js";
-import { auto, autoOf, changed, dress, dressOf, faceOf, nearest, put, thinned, valueOf } from "./portrait_sums.js";
+import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, nearest, put, thinned, valueOf, wear } from "./portrait_sums.js";
 
 // the sliders in the groups they are shown in; one the device has and this
 // list does not is shown under its own name, at the end of its group
@@ -107,9 +107,9 @@ export function portrait(ed) {
     const words = list.map(([n, text]) => word(text, n === now, () => { at[label] = n; side = ""; again(); }, { value: n }));
     const dots = () => { for (const b of words) b.classList.toggle("set", isSet(key, [b.value])); };
     const where = spec.sides ? [el("c-select", { bare: true, size: "small", label: "Side", value: side, options: SIDES.map(([value, text]) => ({ value, label: text })), onchange: (e) => { side = e.detail; again(); } })] : [];
-    const is = dressOf(set(), all(), key, now), wear = (how) => { change((p) => dress(p, key, now, how)); dots(); };
-    const styles = spec.styles?.length ? [el("c-select", { bare: true, size: "small", label: "Style", value: is.style ?? spec.styles[0], options: spec.styles.map((s) => ({ value: s, label: styled(s) })), onchange: (e) => { wear({ style: e.detail === spec.styles[0] ? null : e.detail }); ed.done(); again(); } })] : [];
-    const inks = spec.colours?.length ? [paints.row({ offered: spec.colours, own: spec.own, colour: is.colour, pick(colour, done) { wear({ colour }); if (done) { ed.done(); again(); } } })] : [];
+    const is = dressOf(set(), all(), key, now), dressed = (how) => { change((p) => dress(p, key, now, how)); dots(); };
+    const styles = spec.styles?.length ? [el("c-select", { bare: true, size: "small", label: "Style", value: is.style ?? spec.styles[0], options: spec.styles.map((s) => ({ value: s, label: styled(s) })), onchange: (e) => { dressed({ style: e.detail === spec.styles[0] ? null : e.detail }); ed.done(); again(); } })] : [];
+    const inks = spec.colours?.length ? [paints.row({ offered: spec.colours, own: spec.own, colour: is.colour, pick(colour, done) { dressed({ colour }); if (done) { ed.done(); again(); } } })] : [];
     const slider = el("c-slider", { label: list.find(([n]) => n === now)[1], min: spec.low, max: 100, from: 0, reset: 0, value: valueOf(set(), all(), key, now, spec.sides && side || null),
       oninput: (e) => { change((p) => put(p, key, now, e.detail, spec.sides && side || null)); dots(); }, onchange: () => { ed.done(); groupDots(); } });
     dots();
@@ -119,11 +119,19 @@ export function portrait(ed) {
     if (part === "Auto") {
       return [el("c-slider", { label: "Strength", min: 0, max: 100, from: 0, reset: 0, value: autoOf(set(), all(), said.auto), oninput: (e) => { change((p) => auto(p, said.auto, e.detail)); groupDots(); }, onchange: () => ed.done() })];
     }
+    if (part === "Looks") {
+      const now = lookOf(set(), all()), names = said.looks.map((l) => l.name);
+      // (one that came with the photo's edit from elsewhere)
+      const looks = now && !names.includes(now.name) ? [...said.looks, { name: now.name, set: now.set }] : said.looks;
+      const put = (look) => { change((p) => wear(p, look)); ed.done(); again(); };
+      const row = el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Looks" }, word("None", !now, () => put(null), { value: "" }), ...looks.map((l) => word(l.name, l.name === now?.name, () => put(l), { value: l.name })));
+      return [row, ...(now ? [el("c-slider", { label: "Strength", min: 0, max: 100, from: 0, reset: 100, value: now.much ?? 100, oninput: (e) => change((p) => { if (p.look) p.look.much = e.detail; }), onchange: () => ed.done() })] : [])];
+    }
     if (part in BRUSHES) return [el("c-slider", { label: "Size", min: 1, max: 100, value: size, oninput: (e) => { size = e.detail; } })];
     return group(GROUPS.find(([label]) => label === part));
   }
   let heads = [];
-  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", Boolean(g) && isSet(g[1], Object.keys(g[2]))); b.disabled = b.value === "Keep" && !set(); } };
+  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", g ? isSet(g[1], Object.keys(g[2])) : b.value === "Looks" && Boolean(lookOf(set(), all()))); b.disabled = b.value === "Keep" && !set(); } };
   function open(name) {
     part = name;
     // pressed for someone with nothing set: at its usual strength, a step
@@ -139,7 +147,7 @@ export function portrait(ed) {
     }
     if (!here.length) return note("Nobody found in this photo");
     if (part === "Keep" && !set()) part = "Skin";
-    heads = ["Auto", ...GROUPS.map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
+    heads = ["Auto", "Looks", ...GROUPS.map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
     groupDots();
     const people = here.length > 1 ? [el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "People" }, word("Everyone", !who, () => pick(0)), ...here.map(face))] : [];
     return [...people, el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "Portrait" }, ...heads), ...tools()];
