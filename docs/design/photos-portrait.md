@@ -196,20 +196,20 @@ per cent (`core/photos/render/tests/portrait.rs`).
 
 | Tool | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Blemishes, 100 | 84 | 84 | 84 | 84 | 85 | 85 | 86 | 85 | 84 | 86 |
+| Blemishes, 100 | 84 | 84 | 84 | 84 | 85 | 85 | 86 | 85 | 85 | 86 |
 | Spots found, of 9 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 7 | 7 |
 | Moles taken for a spot, of 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Smooth 80, even 60 | 31 | 31 | 31 | 32 | 34 | 38 | 41 | 43 | 41 | 42 |
-| Lines, 100 | 44 | 44 | 44 | 44 | 46 | 49 | 50 | 52 | 54 | 57 |
-| Shine, 100 | 19 | 35 | 44 | 67 | 72 | 75 | 79 | 82 | 79 | 72 |
-| Under the eyes, 100 | 44 | 44 | 44 | 44 | 44 | 45 | 46 | 47 | 49 | 51 |
+| Smooth 80, even 60 | 31 | 31 | 32 | 32 | 34 | 38 | 42 | 43 | 41 | 42 |
+| Lines, 100 | 45 | 46 | 45 | 46 | 47 | 50 | 52 | 53 | 55 | 58 |
+| Shine, 100 | 52 | 53 | 48 | 67 | 72 | 77 | 79 | 79 | 73 | 66 |
+| Under the eyes, 100 | 46 | 46 | 46 | 46 | 46 | 47 | 48 | 50 | 52 | 54 |
 | Red eyes, 100 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 |
-| Veins in the eyes, 60 | 32 | 33 | 33 | 33 | 32 | 31 | 31 | 30 | 30 | 30 |
+| Veins in the eyes, 60 | 32 | 32 | 33 | 33 | 32 | 31 | 31 | 30 | 30 | 30 |
 | Teeth, 50 | 47 | 47 | 48 | 48 | 48 | 49 | 48 | 47 | 47 | 46 |
 
-- **Shine is weak on the two lightest tones**: there it is mostly past the photo's
+- **Shine is weakest on the lightest tones**: there it is partly past the photo's
   own white, and what lay under it was never recorded.
-- Pores after Smooth at 100: 1.02 to 1.12 times as strong as before.
+- Pores after Smooth at 100: 1.02 to 1.11 times as strong as before.
 - **One photo of a real person** so far: an older woman in Laos (Basile Morin,
   CC BY-SA 4.0), looked at and not measured. Real faces of every tone and age, and
   the comparison with Meitu by people who don't know which is which, are not done.

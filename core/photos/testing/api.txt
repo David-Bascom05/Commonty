@@ -19,6 +19,7 @@ crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub shine: f32
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub spots: f32
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub tone: usize
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub turn: f32
+crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub uneven: f32
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub veins: f32
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub width: usize
 crate::madeup: #[derive(Clone, Debug)] pub struct Look :: pub yellow: f32

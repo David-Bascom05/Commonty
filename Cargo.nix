@@ -12495,6 +12495,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-photos-testing";
+            packageId = "commonty-photos-testing";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }

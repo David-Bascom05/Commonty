@@ -48,9 +48,7 @@ fn taken(name: &str, flaw: &dyn Fn(&mut Look), set: Value, least: f32) {
         out.push(1.0 - far(&after, &b.img, &on) / far(&a.img, &b.img, &on));
     }
     println!("{name:<12} {}", out.iter().map(|v| format!("{:4.0}", v * 100.0)).collect::<String>());
-    // (on the two lightest tones a shine is mostly past the photo's own white)
-    let least = |i: usize| if name == "shine" && i < 2 { 0.15 } else { least };
-    assert!(out.iter().enumerate().all(|(i, v)| *v > least(i)), "{name}: {out:?}");
+    assert!(out.iter().all(|v| *v > least), "{name}: {out:?}");
 }
 
 #[test]
@@ -127,7 +125,7 @@ fn smoothing_keeps_the_pores() {
 // subtle, and never anybody's skin colour or a mole
 #[test]
 fn auto_leaves_the_skin_s_colour_and_moles() {
-    for tone in [1, 3, 5, 7, 8, 10] {
+    for tone in 1..=10 {
         let l = Look { tone, moles: 1.0, shine: 0.0, ..Look::default() };
         let d = drawn(&l);
         let after = with(&d, &Value::Object(commonty_photos_core::portrait::auto(50.0)));

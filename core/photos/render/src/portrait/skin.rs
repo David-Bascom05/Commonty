@@ -6,23 +6,28 @@ use commonty_photos_core::portrait::One;
 
 /// The larger unevenness out, pores and edges kept.
 pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32) {
-    let even = three(|c| {
-        // pores are finer than this and are no part of it
-        let soft = s.now[c].blur(0.013 * e);
-        let edge = [0.11, 0.22, 0.14][c];
-        let calm = soft.calm(skin, 0.10 * e, edge);
-        calm.with(&soft, |a, b| a - b)
-    });
-    // a mole is small, deep and dark: it is theirs, and stays
-    let deep = Plane { w: skin.w, h: skin.h, v: (0..skin.v.len()).map(|i| rise(0.14, 0.30, even[0].v[i] - 0.6 * even[1].v[i])).collect() }.blur(0.012 * e);
-    for i in 0..skin.v.len() { let w = skin.v[i] * k * rise(0.30, 0.05, deep.v[i]); for (now, d) in s.now.iter_mut().zip(&even) { now.v[i] += d.v[i] * w; } }
+    let soft = three(|c| s.now[c].blur(0.011 * e)); // pores are finer, and no part of it
+    let beside = beside_moles(s, e, skin);
+    let even = three(|c| soft[c].calm(&beside, 0.10 * e, [0.11, 0.22, 0.14][c]).with(&soft[c], |a, b| a - b));
+    for i in 0..skin.v.len() { let w = beside.v[i] * k; for (now, d) in s.now.iter_mut().zip(&even) { now.v[i] += d.v[i] * w; } }
+}
+
+// The skin without its moles and what is right beside them. A mole is small,
+// deep and dark: it is theirs, and stays as it is.
+fn beside_moles(s: &Sheet, e: f32, skin: &Plane) -> Plane {
+    let apart = three(|c| if c == 2 { Plane::new(0, 0) } else { s.now[c].blur(0.013 * e).with(&s.now[c].blur_in(skin, 0.045 * e), |a, b| b - a) });
+    // (the rim of a brow is dark too, but has no skin all round it)
+    let within = skin.blur(0.03 * e);
+    let deep = Plane { w: skin.w, h: skin.h, v: (0..skin.v.len()).map(|i| rise(0.19, 0.32, apart[0].v[i] - 0.6 * apart[1].v[i]) * rise(0.75, 0.95, within.v[i])).collect() };
+    skin.with(&deep.blur(0.018 * e), |skin, deep| skin * rise(0.16, 0.03, deep))
 }
 
 /// Blotches of red and brown drawn to the face's own middle; light and shade stay.
 pub fn even(s: &mut Sheet, e: f32, skin: &Skin, k: f32) {
-    let (soft, wide) = two(|| three(|c| s.now[c].blur_in(&skin.face, 0.03 * e)), || s.now[0].blur_in(&skin.face, 0.16 * e));
+    let face = beside_moles(s, e, &skin.face);
+    let (soft, wide) = two(|| three(|c| s.now[c].blur_in(&face, 0.03 * e)), || s.now[0].blur_in(&skin.face, 0.16 * e));
     for i in 0..wide.v.len() {
-        let w = skin.face.v[i] * k * 0.75;
+        let w = face.v[i] * k * 0.75;
         if w == 0.0 { continue; }
         // hair is darker than any blotch, and a light on the skin has less
         // colour by right: colour is not put into either
@@ -69,7 +74,10 @@ pub fn shine(s: &mut Sheet, e: f32, skin: &Skin, k: f32) {
         let to = (lum(p) - much).max(0.05 * lum(p));
         // where the photo itself is white no colour is left: the skin's own
         let lost = rise(0.85, 0.98, p[0].max(p[1]).max(p[2]));
-        let px = [0, 1, 2].map(|c| ((p[c] - much) * (1.0 - lost) + own[c] * to * lost).max(0.02 * p[c]));
+        // a tint that is neither the skin's nor the light's was there under the
+        // whole light: it gets less with it, or it would stand out alone
+        let taken = lum(p) - to;
+        let px = [0, 1, 2].map(|c| (own[c] * to + (p[c] - taken - own[c] * to) * to / lum(p) * (1.0 - lost)).max(0.02 * p[c]));
         let (was, to) = (apart(p), apart(px));
         for c in 0..3 { s.now[c].v[i] += to[c] - was[c]; }
     }

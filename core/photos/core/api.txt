@@ -6,6 +6,7 @@ crate: pub mod kept
 crate: pub mod library
 crate: pub mod mp4
 crate: pub mod pack
+crate: pub mod portrait
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
@@ -254,6 +255,47 @@ crate::pack: pub fn table_len(first: &[u8]) -> Result<usize, String>
 crate::pack: pub fn tiles(pack: &[u8]) -> Result<Tiles, String>
 crate::pack: pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>
 crate::pack: pub type Tiles = Vec<([u8; 32], Vec<u8>)>
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much :: pub left: f32
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much :: pub right: f32
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub group: &'static str
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub low: f32
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub name: &'static str
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub sides: bool
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub r: f32
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub sure: f32
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub x: f32
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub y: f32
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub conceal: Vec<Stroke>
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub found: Person
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub marks: Vec<Spot>
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub person: u32
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub spots: Vec<Spot>
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait :: pub hold: Vec<Stroke>
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait :: pub people: Vec<One>
+crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke
+crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub at: Vec<[f32; 2]>
+crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub r: f32
+crate::portrait: impl Much
+crate::portrait: impl Much :: pub fn any(&self) -> bool
+crate::portrait: impl Much :: pub fn side(&self, right: bool) -> f32
+crate::portrait: impl One
+crate::portrait: impl One :: pub fn any(&self, group: &str) -> bool
+crate::portrait: impl One :: pub fn at(&self, group: &str, name: &str) -> f32
+crate::portrait: impl One :: pub fn much(&self, group: &str, name: &str) -> Much
+crate::portrait: impl Portrait
+crate::portrait: impl Portrait :: pub fn of(t: &Tool) -> Result<Self, String>
+crate::portrait: pub const SLIDERS: &[Slider]
+crate::portrait: pub fn auto(strength: f32) -> Map<String, Value>
+crate::portrait: pub fn check(t: &Tool) -> Result<(), String>
+crate::portrait: pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<(), String>
+crate::portrait: pub fn much(s: &Slider, v: &Value) -> Result<Much, String>
+crate::portrait: pub fn set(one: &Map<String, Value>) -> bool
+crate::portrait: pub fn slider(group: &str, name: &str) -> Option<&'static Slider>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf

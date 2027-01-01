@@ -76,14 +76,23 @@ impl Plane {
     pub fn blur(&self, cells: f32) -> Plane {
         // a wide one needs no fine cells
         let less = (cells / 2.0) as usize;
-        if less > 1 && self.w > 4 * less && self.h > 4 * less { return self.fewer(less).blur(cells / less as f32).more(less, self.w, self.h); }
-        // three running means make a bell
-        let r = (((4.0 * cells * cells + 1.0).sqrt() - 1.0) / 2.0).round() as usize;
-        if r == 0 || self.v.is_empty() { return self.clone(); }
+        if less > 1 && self.w > 4 * less && self.h > 4 * less {
+            // going to fewer cells and back blurs a little by itself
+            let (n, by_itself) = (less as f32, (3.0 * (less * less) as f32 - 1.0) / 12.0);
+            return self.fewer(less).blur((cells * cells - by_itself).sqrt() / n).more(less, self.w, self.h);
+        }
+        // three running means make a bell, some one wider than the others so
+        // that together they are as wide as asked: each adds r (r + 1) / 3
+        let wanted = 3.0 * cells * cells;
+        let low = ((((4.0 * cells * cells + 1.0).sqrt() - 1.0) / 2.0).max(0.0)) as usize;
+        let adds = |r: usize| (r * (r + 1)) as f32;
+        let wider = ((wanted - 3.0 * adds(low)) / (adds(low + 1) - adds(low))).round().clamp(0.0, 3.0) as usize;
+        let reach = [0, 1, 2].map(|i| low + usize::from(i < wider));
+        if reach[0] == 0 || self.v.is_empty() { return self.clone(); }
         let mut v = self.v.clone();
-        for _ in 0..3 { along(&mut v, self.w, r); }
+        for r in reach { if r > 0 { along(&mut v, self.w, r); } }
         let mut t = turned(&v, self.w);
-        for _ in 0..3 { along(&mut t, self.h, r); }
+        for r in reach { if r > 0 { along(&mut t, self.h, r); } }
         Plane { w: self.w, h: self.h, v: turned(&t, self.h) }
     }
     // the mean of each square of `n` cells, and back between them
@@ -347,6 +356,11 @@ mod tests {
         p.v[20 * 61 + 30] = 100.0;
         let b = p.blur(4.0);
         assert!((b.v.iter().sum::<f32>() - 100.0).abs() < 0.5);
+        for cells in [1.5, 2.0, 3.0, 5.0f32] {
+            let b = p.blur(cells);
+            let dev = (b.v.iter().enumerate().map(|(i, v)| { let d = (i % 61) as f32 - 30.0; v * d * d }).sum::<f32>() / 100.0).sqrt();
+            assert!((dev / cells - 1.0).abs() < 0.12, "{cells}: {dev}");
+        }
         let dev = (b.v.iter().enumerate().map(|(i, v)| { let d = (i % 61) as f32 - 30.0; v * d * d }).sum::<f32>() / 100.0).sqrt();
         assert!((dev - 4.0).abs() < 0.5, "{dev}");
         let weight = Plane { w: 61, h: 47, v: (0..61 * 47).map(|i| if i % 61 < 29 { 1.0 } else { 0.0 }).collect() };
