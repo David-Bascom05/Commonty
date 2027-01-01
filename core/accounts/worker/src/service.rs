@@ -267,6 +267,7 @@ impl State {
                 self.names.removed.push(e.account);
             }
             signin::drop_ways(&mut self.signin, &e.account);
+            self.contacts.retain(|c| c.account != e.account);
         }
         Ok(())
     }
@@ -778,6 +779,7 @@ pub struct Service {
     // that read the log know those steps (ROOT_ASK = "open" in wrangler.toml)
     root_ask: bool,
     contacts_open: bool,
+    contact_parts: crate::contact_parts::Parts,
     // removals put on hold from email (held.rs), by when they were held
     pub(crate) held: BTreeMap<u64, crate::held::Held>,
     pub(crate) next_held: u64,
@@ -865,6 +867,7 @@ impl Service {
             tmdb: None,
             root_ask: false,
             contacts_open: false,
+            contact_parts: Default::default(),
             held: BTreeMap::new(),
             next_held: 0,
             prev_emails: BTreeMap::new(),
@@ -1134,6 +1137,9 @@ impl Service {
                 continue;
             }
             if s.mls.restore_one(&k, &v)? {
+                continue;
+            }
+            if s.contact_parts.restore_one(&k, &v).ok_or(Failure::Corrupt(u64::MAX))? {
                 continue;
             }
             if k.starts_with(crate::orgs::STORED)
@@ -1920,6 +1926,7 @@ impl Service {
         }
         self.held_prune(now, &mut w);
         self.drop_stale_notices(&mut w);
+        self.contact_parts.prune(&self.state, &mut w);
         Ok(Reply {
             status: 200,
             body: json!({ "entries": made }).to_string(),
@@ -2217,6 +2224,7 @@ impl Service {
             self.head = head;
             self.records.push(r);
             self.forget_account(&account, &ways, username, index, at, &mut w);
+            self.contact_parts.prune(&self.state, &mut w);
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
         }
@@ -2725,6 +2733,8 @@ impl Service {
             "email" if post => got(self.email(body, now)),
             "invites" if post => got(self.invites(body, now)),
             "tmdb" if post => got(self.tmdb(body, now)),
+            "contacts/part" if post => got(self.contact_parts.put(&self.state, body, now)),
+            "contacts/part/take" if post => got(self.contact_parts.take(&self.state, body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),

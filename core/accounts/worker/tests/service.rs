@@ -4732,4 +4732,101 @@ mod contacts {
         w.one(step(C::No, 4, 4)).unwrap();
         assert!(all(&w, "contact-asked").is_empty());
     }
+
+    use commonty_accounts_worker::contact_parts::{put_bytes, take_bytes, Putting};
+
+    fn put_part(w: &mut World, by: u8, naming: u64, number: u64, part: Option<Key>, at: u64) -> Result<Value, (u16, String)> {
+        let sig = signing(by).sign(&put_bytes(&fleet(), &public(by), &Putting { account: public(2), app: "photos", naming, number, part, at }));
+        w.post("/v1/contacts/part", json!({ "account": hex::encode(public(2)), "by": hex::encode(public(by)), "app": "photos",
+            "naming": naming, "number": number, "part": part.map(hex::encode), "at": at, "signature": hex::encode(sig.to_bytes()) }))
+    }
+
+    fn take_part(w: &mut World, key: u8, account: u8, device: u8, at: u64) -> Result<Value, (u16, String)> {
+        let naming = w.s.state().contact(&public(2)).named.map_or(1, |d| d.m);
+        let msg = take_bytes(&fleet(), &public(2), "photos", naming, at);
+        let p = Proof { account: public(account), salt: SALT, by: public(device),
+            signature: signing(device).sign(&proof_bytes(&fleet(), &public(2), &public(account), &msg)).to_bytes() };
+        w.post("/v1/contacts/part/take", json!({ "account": hex::encode(public(2)), "app": "photos", "naming": naming, "at": at,
+            "signature": hex::encode(signing(key).sign(&msg).to_bytes()), "proof": p }))
+    }
+
+    #[test]
+    fn the_worker_s_part_is_given_to_the_contact_only_while_open() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        w.now += 30 * DAY;
+        // the wait is over, and still nothing before the log says so
+        let now = w.now;
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        as_bob(&mut w, step(C::Take, 21, 4)).unwrap();
+        // not with the first key, another account, another's device, or an old request
+        refused(take_part(&mut w, 20, 10, 12, now), "bad signature");
+        refused(take_part(&mut w, 21, 2, 4, now), "NotContact");
+        refused(take_part(&mut w, 21, 10, 9, now), "NotSpeaker");
+        refused(take_part(&mut w, 21, 10, 12, now - 301), "Replayed");
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap()["part"], hex::encode([1u8; 32]));
+        // a new key while it is open: the old part is nowhere any more
+        put_part(&mut w, 4, m, 2, Some([2; 32]), now).unwrap();
+        assert!(!w.store.0.values().any(|v| v.contains(&hex::encode([1u8; 32]))));
+        w.s = w.restarted();
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap()["part"], hex::encode([2u8; 32]));
+        // closed again: nothing
+        w.one(step(C::Close, 4, 5)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+    }
+
+    #[test]
+    fn a_contact_who_left_takes_no_part_of_what_is_open() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        w.one(step(C::Open, 4, 3)).unwrap();
+        take_part(&mut w, 21, 10, 12, now).unwrap();
+        let close = Act::Closing(commonty_accounts_worker::closing::Entry { account: public(10), by: public(11), seq: 1, change: commonty_accounts_worker::closing::Change::Close, at: 0 });
+        w.one(signed(&close, 11)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotMember");
+    }
+
+    #[test]
+    fn a_part_is_put_by_the_person_s_devices_and_never_an_older_one() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 2, Some([1; 32]), now).unwrap();
+        for number in [1, 2] {
+            refused(put_part(&mut w, 4, m, number, Some([3; 32]), now), "Revision");
+        }
+        refused(put_part(&mut w, 12, m, 3, Some([3; 32]), now), "NotSpeaker");
+        refused(put_part(&mut w, 4, m + 1, 3, Some([3; 32]), now), "NotNamed");
+        refused(put_part(&mut w, 4, m, 3, Some([3; 32]), now - 301), "Replayed");
+        // the app is out: no part, and an older one doesn't come back
+        put_part(&mut w, 4, m, 3, None, now).unwrap();
+        refused(put_part(&mut w, 4, m, 2, Some([1; 32]), now), "Revision");
+        w.one(step(C::Open, 4, 3)).unwrap();
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap_err().0, 404);
+        // the contact ended: the row goes
+        w.one(step(C::End, 4, 4)).unwrap();
+        assert!(!w.store.0.keys().any(|k| k.starts_with("cw:")));
+    }
+
+    #[test]
+    fn an_erased_account_leaves_no_contact_and_no_part() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        w.one(closing(commonty_accounts_worker::closing::Change::Close, 3, 1)).unwrap();
+        w.now += commonty_accounts_worker::closing::CLOSE_SECONDS;
+        let e = w.s.expire_due(w.now);
+        w.keep(&e);
+        assert_eq!(w.s.state().contact(&public(2)).named, None);
+        assert!(!w.store.0.keys().any(|k| k.starts_with("cw:")));
+        assert_eq!(check_log(fleet(), &admins(), &w.records()).unwrap().contact(&public(2)).named, None);
+    }
 }

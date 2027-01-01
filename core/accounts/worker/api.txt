@@ -4,6 +4,7 @@ crate: pub mod allowance
 crate: pub mod answers
 crate: pub mod blobs
 crate: pub mod closing
+crate: pub mod contact_parts
 crate: pub mod content
 crate: pub mod declared
 crate: pub mod fleet
@@ -150,6 +151,25 @@ crate::closing: pub fn advance(old: Closing, e: &Entry, root: &Key, index: u64) 
 crate::closing: pub fn allows(status: Status, purpose: Purpose) -> bool
 crate::closing: pub fn current(all: &[Closing], account: &Key) -> Closing
 crate::closing: pub fn set(all: &mut Vec<Closing>, c: Closing)
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a>
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub account: Key
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub app: &'a str
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub at: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub naming: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub number: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub part: Option<Key>
+crate::contact_parts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Part
+crate::contact_parts: #[derive(Default)] pub struct Parts(BTreeMap<(Key, String), Part>)
+crate::contact_parts: impl Parts
+crate::contact_parts: impl Parts :: pub fn prune(&mut self, state: &State, w: &mut Writes)
+crate::contact_parts: impl Parts :: pub fn put(&mut self, state: &State, body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::contact_parts: impl Parts :: pub fn restore_one(&mut self, k: &str, v: &str) -> Option<bool>
+crate::contact_parts: impl Parts :: pub fn take(&self, state: &State, body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::contact_parts: pub const MOST_APPS: usize
+crate::contact_parts: pub const PREFIX: &str
+crate::contact_parts: pub fn app_name(s: &str) -> bool
+crate::contact_parts: pub fn put_bytes(fleet: &Key, by: &Key, p: &Putting) -> Vec<u8>
+crate::contact_parts: pub fn take_bytes(fleet: &Key, account: &Key, app: &str, naming: u64, at: u64) -> Vec<u8>
 crate::content: #[derive(Clone, Debug)] pub struct Store
 crate::content: #[derive(Clone, Debug)] pub struct Store :: pub lazy: bool
 crate::content: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct List
