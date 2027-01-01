@@ -12,6 +12,7 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
+import { stays } from "./leaves.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -30,8 +31,7 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-many-acts c-iconbutton { flex: 0 1 44px; min-width: 0; }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
@@ -39,8 +39,9 @@ adopt("photos-select", `
 // so near a tile's top left corner is on its ring
 const RING = 42;
 
-// `view()` and `months()` as the grid has them now; `save(ids)` saves them
-export function selecting({ scroller, head, view, months, save }) {
+// `view()` and `months()` as the grid has them now; `save(ids)` saves
+// them; `leave(entries)` takes them out of the grid at once
+export function selecting({ scroller, head, view, months, save, leave }) {
   const chosen = new Map(); // id -> its entry, in the order they were taken
   let on = false, last = null, press = null, hold = 0, strip = null, swallow = false, asked = 0, finger = false, busy = false;
   const tiles = () => scroller.querySelectorAll(".ph-tile");
@@ -54,15 +55,24 @@ export function selecting({ scroller, head, view, months, save }) {
 
   const ids = () => [...chosen.keys()];
   // done to all of them, and the selecting ends with it
-  const does = async (what, more = {}) => {
-    if (busy || !chosen.size) return;
-    const these = ids();
+  const does = async (what, more = {}) => { if (!busy && chosen.size) await put(what, more); };
+  const put = async (what, more) => {
+    const these = ids(), v = view();
     busy = true;
     draw();
-    const did = await many(what, these, { ...more, undone: again, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
+    // those that are not in this view any more are gone with the press
+    let gone;
+    const taken = () => { gone?.done(); again(); };
+    if (!stays(what, v, more.on)) {
+      try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
+      start(false);
+    }
+    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: taken, still: taken, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
     busy = false;
-    start(false);
-    if (did.length) again();
+    gone?.done();
+    if (!gone) start(false); else draw();
+    // as the device has it, and what it could not do there again
+    if (did.length || gone) again();
   };
   const loved = () => chosen.size > 0 && [...chosen.values()].every((e) => e.flags & 1);
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
@@ -72,17 +82,18 @@ export function selecting({ scroller, head, view, months, save }) {
     busy = true;
     draw();
     let done = false;
-    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop }) !== false; } catch (e) { fail(e); }
+    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop, move: async (what, more = {}) => { await put(what, more); return false; } }) !== false; } catch (e) { fail(e); }
     busy = false;
     if (done) start(false); else draw();
   }
-  function others() {
+  // `less`: our own that are under More too
+  function others(less = []) {
     const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
-    if (!rest.length) return buttons;
+    if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) })), { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -93,8 +104,9 @@ export function selecting({ scroller, head, view, months, save }) {
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
+    const narrow = innerWidth <= 720; // no room for them all
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), ...others(), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
   const mark = (t) => {

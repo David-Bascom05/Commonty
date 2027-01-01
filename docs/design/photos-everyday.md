@@ -58,6 +58,16 @@ with 20,000 made-up photos.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
 
+**One photo, and what other parts add to it**
+
+- `one.js`: `addFact` for a row of the details, in its place by number, with a
+  button after it if it can be changed; `addViewAct` for a thing to do with the
+  photo shown. What is for many and for one alike is said once, with `addAct`
+  and `one: true`. None of them stand where a photo is only looked at.
+- `onShown` tells which photo is shown, and `drawAgain(id)` has it read and
+  drawn again. Words being written in its caption are kept first.
+- Built.
+
 **Where one is in time**
 
 - Days have headings, "Mon, Nov 24", with the town most of the day's photos

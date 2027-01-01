@@ -16,6 +16,7 @@ commonty photos album-remove <album> <id>
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
+commonty photos archive <id> <id>
 commonty photos hide <id>
 ```
 
