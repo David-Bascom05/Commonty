@@ -79,3 +79,24 @@ app/photos/src/photos_news.rs.
 | A new device says all an old album has | the first reading is no news | `an_album_read_for_the_first_time_has_no_news` |
 | A locked screen shows a comment's words | the preview has none; a notice is quiet where the computer's lock is not watched (notifications.md) | core/feed's `notify` tests, `a_computer_that_does_not_lock_the_app_is_shown_no_words` |
 | An album turned off is still said, on a locked phone too | asked of the settings at each notice; the phone's store marks it quiet | `what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off`, `the_store_keeps_preview_keys_only_for_services_turned_on` |
+
+## What is new
+
+An album's card and its page show what others added and wrote since the person
+last looked, on any of their devices. The code is
+core/photos/store/src/looked.rs and app/photos/src/photos_looked.rs.
+
+- Looked at is what was on the screen: opening an album marks what is new in
+  it, for as long as the person stays, and it is new no more on any device.
+- An album never opened is said to be new, with no count.
+- A record for each album in the person's own storage,
+  `photos/looked/<album>`, holds a short mark of each thing looked at and not
+  the thing itself. Two devices' marks are joined; marks of what left the album go.
+- How much is new is counted from what the device holds, when the album or
+  the record changed, and kept for the list, so the list waits for nothing.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Looked at on one device, new on the other | the record is the account's | `what_is_new_is_new_until_it_was_looked_at_on_any_device` |
+| Two devices that look at once lose each other's marks | joined | `what_two_devices_saw_apart_is_both_either_way_round` |
+| A record that does not come makes everything new, and is then written over | it is an error, not an empty record | `a_record_that_does_not_come_is_not_an_empty_one`, `a_damaged_record_is_never_taken_for_an_empty_one` |

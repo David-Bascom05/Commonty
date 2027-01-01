@@ -252,14 +252,16 @@ fn does(d: &Device, album: &str, on: &str, action: &Value) -> Result<(), String>
     })?
 }
 
-/// The comments of everybody else in an album: each one's id, who wrote it, as
-/// they are called here, and its words
-pub(crate) fn of_others(d: &Device, album: &str) -> Result<Vec<(String, String, String)>, String> {
+/// A comment of somebody else's: who wrote it, as they are called here
+pub(crate) struct Theirs { pub id: String, pub on: String, pub by: String, pub text: String }
+
+/// The comments of everybody else in an album
+pub(crate) fn of_others(d: &Device, album: &str) -> Result<Vec<Theirs>, String> {
     let known: Known = load(d, &record(album))?;
     let me = d.account_key()?;
     let who = hex::encode(me);
     let called = |k: &String| known.names.get(k).cloned().unwrap_or_else(|| k[..8].to_string());
-    Ok(talk::talk(&known.kept, &me, &[], i64::MAX).lines.into_iter().filter(|l| l.by != who).map(|l| (format!("{}/{}", l.by, l.id), called(&l.by), l.text)).collect())
+    Ok(talk::talk(&known.kept, &me, &[], i64::MAX).lines.into_iter().filter(|l| l.by != who).map(|l| Theirs { id: format!("{}/{}", l.by, l.id), by: called(&l.by), on: l.on, text: l.text }).collect())
 }
 
 fn about(act: &Act, line: &talk::Line) -> bool {

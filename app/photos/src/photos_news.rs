@@ -77,7 +77,7 @@ pub(crate) fn heard(d: &Device, ns: &Namespace, name: &str, me: &Key, entries: &
     let mut there: BTreeMap<String, Item> = entries.iter().filter(|e| e.by != *me)
         .map(|e| (mark(What::Photo, &hex::encode(e.id)), Item { by: name_of(&e.by), what: What::Photo, text: String::new() })).collect();
     match crate::photos_talk::of_others(d, &album) {
-        Ok(lines) => there.extend(lines.into_iter().map(|(id, by, text)| (mark(What::Comment, &id), Item { by, what: What::Comment, text }))),
+        Ok(lines) => there.extend(lines.into_iter().map(|l| (mark(What::Comment, &l.id), Item { by: l.by, what: What::Comment, text: l.text }))),
         Err(e) => return eprintln!("photos: an album's news not gathered: {e}"),
     }
     let _one = turn();
@@ -144,11 +144,16 @@ pub(crate) fn asked(d: &Device, action: &Value) -> Result<Value, String> {
     let album = crate::photos_talk::named(&ns);
     match action["do"].as_str().unwrap_or_default() {
         "sharedLooked" => {
-            let _one = turn();
-            change(d, &album, |k| k.news.looked())?;
+            {
+                let _one = turn();
+                change(d, &album, |k| k.news.looked())?;
+            }
             d.unsay(APP, &[album]);
+            // and on the person's other devices (photos_looked.rs)
+            crate::photos_looked::looked(d, &ns, &action["marks"])?;
             Ok(Value::Null)
         }
+        "sharedFresh" => crate::photos_looked::new(d, &ns),
         "sharedNews" => Ok(json!({ "on": on(d, &ns) })),
         "sharedNewsSet" => {
             let yes = action["on"].as_bool().ok_or("on or off")?;

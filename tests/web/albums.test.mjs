@@ -23,6 +23,7 @@ const stands = {
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
+  "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
   "photos/show.js": `export const slideshow = () => {};`,

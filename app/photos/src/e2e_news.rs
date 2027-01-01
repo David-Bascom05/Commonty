@@ -77,3 +77,54 @@ fn what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off() {
     ann.unlock(Some(PIN)).unwrap();
     assert_eq!(does(&ann, json!({ "do": "sharedNews" })), json!({ "on": false }));
 }
+
+#[test]
+fn what_is_new_is_new_until_it_was_looked_at_on_any_device() {
+    let (w, ann, ravi) = Family::new();
+    let does = |d: &Device, v: serde_json::Value| { let mut a = v; a["album"] = json!(w.album); d.photos(&a).unwrap() };
+    let card = |d: &Device| {
+        let l = d.photos(&json!({ "do": "sharedList" })).unwrap();
+        l.as_array().unwrap().iter().find(|a| a["album"] == w.album.as_str()).unwrap()["new"].clone()
+    };
+    let looks = |d: &Device| { let n = does(d, json!({ "do": "sharedFresh" })); does(d, json!({ "do": "sharedLooked", "marks": n["marks"] })); n };
+    let tablet = w.tablet();
+    let _ = tablet.photos(&json!({ "do": "sharedSync", "album": w.album }));
+    w.sync(&ann);
+
+    // ravi never looked: the album is new to him, and no photo in it by itself
+    for d in [&ravi, &ann, &tablet] { d.photos(&json!({ "do": "sharedRefresh" })).unwrap(); }
+    assert_eq!(card(&ravi), json!({ "first": true, "photos": 1, "comments": 0 }));
+    assert_eq!(looks(&ravi)["first"], true);
+    assert_eq!(card(&ravi), json!({ "first": false, "photos": 0, "comments": 0 }));
+    // ann's own photo is not new to her
+    assert_eq!(card(&ann), json!({ "first": false, "photos": 0, "comments": 0 }));
+
+    // two photos and a comment of ravi's
+    let files = (20..22u8).map(|i| (format!("{i}.jpg"), jpeg(i), 1_700_000_000 + i64::from(i))).collect();
+    let mut ids: Vec<String> = ravi.photos_add(files).unwrap().as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+    does(&ravi, json!({ "do": "sharedAdd", "ids": ids }));
+    does(&ravi, json!({ "do": "sharedTalkDo", "on": w.photo, "act": "say", "text": "lovely" }));
+    ravi.photos_talk_send();
+    for d in [&ann, &tablet] { w.sync(d); }
+    // (the first look on ann's side: a whole album new)
+    assert_eq!(card(&ann), json!({ "first": true, "photos": 2, "comments": 1 }));
+    let n = looks(&ann);
+    let mut new: Vec<String> = n["photos"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    ids.sort(); new.sort();
+    assert_eq!((new, &n["comments"]), (ids, &json!([w.photo])));
+    assert_eq!(card(&ann), json!({ "first": false, "photos": 0, "comments": 0 }));
+    assert_eq!(does(&ann, json!({ "do": "sharedFresh" }))["marks"], json!([]));
+
+    // and her tablet hears that it was looked at
+    assert_eq!(card(&tablet)["photos"], 2);
+    for d in [&ann, &tablet] { d.sync_now().unwrap().unwrap(); }
+    crate::photos_looked::again(&tablet);
+    assert_eq!(card(&tablet), json!({ "first": false, "photos": 0, "comments": 0 }));
+
+    // a mark the album does not have is not remembered
+    does(&ann, json!({ "do": "sharedLooked", "marks": ["ffffffffffff", "../x"] }));
+    let one = ravi.photos_add(vec![("x.jpg".into(), jpeg(77), 1_700_000_099)]).unwrap()[0]["id"].clone();
+    does(&ravi, json!({ "do": "sharedAdd", "ids": [one] }));
+    w.sync(&ann);
+    assert_eq!(card(&ann), json!({ "first": false, "photos": 1, "comments": 0 }));
+}
