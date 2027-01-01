@@ -22,6 +22,8 @@ pub const STAGES: &[Stage] = &[
     Stage { tools: &["exposure"], draw: exposure },
     // 3 looks: Filters
     // 4 what lies over it all: vignette, grain
+    Stage { tools: &["vignette"], draw: crate::over::vignette },
+    Stage { tools: &["grain"], draw: crate::over::grain },
 ];
 
 /// The tools that move pixels and change none: drawn after every stage, by

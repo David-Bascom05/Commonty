@@ -58,3 +58,22 @@ degrees, Auto to within 0.5, and a photo without clear lines is left alone.
 - The lens is not read from the file: a photo is taken to be from a 26 mm one until
   its lines say otherwise.
 - The comparison on real photos is not done.
+
+## Filters
+
+Vignette and grain are two tools of the edit (photos-core, over.rs), drawn last
+(photos-render, over.rs).
+
+- The vignette gives or takes light by stops, up to three at a corner, round what is
+  left of the photo after Crop.
+- Grain is worked out from a place on the photo alone. Its grains are a part of the
+  photo's longer side, and a picture smaller than the original has the mean of those
+  in each pixel. Most is seen in the middle greys, none in black; colours stay.
+- `photos.edit` takes `vignette: { amount, size, soft }` and `grain: { amount, size }`,
+  the CLI `--vignette`, `--vignette-size`, `--vignette-soft`, `--grain`, `--grain-size`.
+  What is not said stays as it is.
+
+**Measured** on a made-up photo of 1600 by 1200, in this session's container: the
+vignette is drawn in 0.06 s, both in 0.17 s.
+
+**Open**: the looks, my looks, Match a photo and presets.

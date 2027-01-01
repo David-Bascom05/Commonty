@@ -5,7 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 
-// `ask(tools)` gives the address of the picture with them; `show(img)` has the
+// `ask(edit)` gives the address of the picture with its tools; `show(img)` has the
 // next one, or null: as it was taken
 export function looked(ask, show, fail) {
   let now = "", wanted = null, busy = false, over = false;
@@ -24,9 +24,9 @@ export function looked(ask, show, fail) {
     busy = false;
   }
   return {
-    // the edit's tools now: nothing is asked where they are the same
-    want(tools) {
-      const key = Object.keys(tools ?? {}).length ? JSON.stringify(tools) : "";
+    // what of the edit is drawn now: nothing is asked where it is the same
+    want(edit) {
+      const key = Object.keys(edit ?? {}).length ? JSON.stringify(edit) : "";
       if (key === now) return;
       now = key;
       if (!key) { wanted = null; show(null); return; }

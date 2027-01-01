@@ -13,7 +13,7 @@ import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, lookUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
-import { left, toSource, css, carried, keptMarks, placeIn, turnedPerspective, mirroredPerspective, seenTools } from "./frame.js";
+import { left, toSource, css, carried, keptMarks, placeIn, turnedPerspective, mirroredPerspective, seenEdit } from "./frame.js";
 import { whole, turnedCrop, mirrored, kept } from "./crop.js";
 import { cropper } from "./cropper.js";
 import { corrector } from "./perspective.js";
@@ -116,6 +116,8 @@ export const photoEdit = {
       // the device's answer: this edit, a step of its own
       take(r) { recipe = { ...plain(), ...r }; paint(); controls(); ed.done(); },
       tools: () => controls(),
+      // the strip is of another height: the photo makes room for it
+      room: () => fit(),
       // and the frame brought to fill the room, smoothly
       settle() {
         const a = ed.hold(), l = left(src, recipe);
@@ -141,7 +143,7 @@ export const photoEdit = {
     const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
     let taken = null;
-    const drawn = looked((tools) => invoke("photos", { action: { do: "look", id: p.id, recipe: { tools } } }).then((l) => lookUrl(p.id, l.n)),
+    const drawn = looked((seen) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen } }).then((l) => lookUrl(p.id, l.n)),
       (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
     // the strip's own place, so it never covers the photo as it is fitted
@@ -169,7 +171,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(seenTools(recipe));
+      drawn.want(seenEdit(recipe));
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;

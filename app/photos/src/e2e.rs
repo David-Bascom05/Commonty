@@ -1305,6 +1305,13 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     let taken = laptop.photos(&json!({ "do": "details", "id": copy })).unwrap();
     assert!(said["crop"] == seen["crop"] && said["crop"]["width"] == taken["height"].as_i64().unwrap().min(taken["width"].as_i64().unwrap()), "{said} {taken}");
     let (said, _) = crop(&said["edit"], json!({ "guides": [], "frame": null }), false).unwrap();
+    // what lies over it, by name; what does not fit is refused
+    let over = |was: &Value, v: Value, g: Value| send(json!({ "do": "photos.edit", "id": copy, "was": was, "vignette": v, "grain": g }), &may);
+    assert!(over(&said["edit"], json!({ "amount": -300 }), Value::Null).is_err());
+    let (said, _) = over(&said["edit"], json!({ "amount": -30 }), json!({ "amount": 20, "size": 40 })).unwrap();
+    assert!(said["vignette"]["amount"] == -30 && said["grain"]["size"] == 40, "{said}");
+    let (said, _) = over(&said["edit"], Value::Null, json!({ "amount": 0 })).unwrap();
+    assert!(said["vignette"].is_null() && said["grain"].is_null(), "{said}");
     let n = said["edit"].as_i64().unwrap();
     // one more of it; and into an album only where it may add to that one
     let album = "ef".repeat(16);

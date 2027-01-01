@@ -15,6 +15,7 @@ mod looked;
 mod seen;
 pub mod light;
 pub mod lines;
+mod over;
 pub mod stages;
 mod text;
 pub mod warp;
