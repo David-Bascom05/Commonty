@@ -22,7 +22,7 @@ pub(crate) fn copy(device: &Device, of: &[u8; 32], recipe: &Recipe, albums: &[St
     lib.check(&[*of], shown)?;
     let id = lib.copy(&b, of, recipe, pictures, now)?;
     drop(lib);
-    crate::photos_giving::stays(device, &id)?;
+    crate::photos_giving::stays(device, &id);
     let mut lib = p.write();
     let mut said = json!({ "id": hex::encode(id), "edit": lib.library().get(&id).and_then(shown_as) });
     for a in albums {

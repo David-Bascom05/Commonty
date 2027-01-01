@@ -101,15 +101,26 @@ fn give(d: &Device, c: &Choice) -> Result<(), String> {
 const COPIES: &str = "copies";
 
 /// A copy was saved: it goes into no library by itself, also once it is a file
-/// of its own and no edit shows that it was one
-pub(crate) fn stays(d: &Device, copy: &Key) -> Result<(), String> { giving::gave(&Store(d), COPIES, &[*copy]) }
+/// of its own and no edit shows that it was one. Saved it is: where this fails
+/// its edit keeps it out, and it is marked below
+pub(crate) fn stays(d: &Device, copy: &Key) {
+    if let Err(e) = giving::gave(&Store(d), COPIES, &[*copy]) { eprintln!("photos: a copy is marked later: {e}"); }
+}
 
-/// Whether this may go in by itself at all
+/// Those of them that may go in by themselves at all; an edited one not marked
+/// yet is marked
 fn by_itself(d: &Device, ids: Vec<Key>) -> Result<Vec<Key>, String> {
     let copies = giving::given(&Store(d), COPIES)?;
-    let lib = library_of(d)?;
-    let l = lib.read();
-    Ok(ids.into_iter().filter(|i| !copies.contains(&giving::marked(i)) && l.get(i, false).is_some_and(|i| i.edits.is_none())).collect())
+    let (mut goes, mut edited) = (Vec::new(), Vec::new());
+    {
+        let lib = library_of(d)?;
+        let l = lib.read();
+        for i in ids.into_iter().filter(|i| !copies.contains(&giving::marked(i))) {
+            match l.get(&i, false) { Some(x) if x.edits.is_none() => goes.push(i), Some(_) => edited.push(i), None => {} }
+        }
+    }
+    if !edited.is_empty() { giving::gave(&Store(d), COPIES, &edited)?; }
+    Ok(goes)
 }
 
 /// The person takes these out of a family library: none goes in by itself again
