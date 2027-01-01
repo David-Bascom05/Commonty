@@ -71,7 +71,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   const press = async (label) => { await p.until(`Boolean(${button(label)})`, `a button ${label}${at}`); await p.run(`${button(label)}.click()`); };
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const types = (text) => p.run(`(() => { const i = ${SAY}.querySelector('c-field input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-  const change = (label) => `[...document.querySelectorAll('.c-popup-foot .primary')].some((x) => x.textContent === ${JSON.stringify(label)} && !x.disabled)`;
+  const change = (label) => `[...document.querySelectorAll('.c-popup-foot button')].some((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled)`;
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
   await p.run("window.__went = import('./app.js').then((m) => m.go('photos', {}))");
@@ -93,7 +93,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await picture("dates-details");
   await press("Change");
   await p.until(`${SAY}?.querySelector('.ph-dates-row')`, "the dialog");
-  hold(await p.run("document.querySelector('.c-popup-foot .primary').disabled"), `nothing to change at first${at}`);
+  hold(await p.run("[...document.querySelectorAll('.c-popup-foot button')].at(-1).disabled"), `nothing to change at first${at}`);
   await types("the day before");
   await settles(`/Write it like/.test(${SAY}.querySelector('c-field .wrong').textContent)`, "what can't be read is said");
   await types("about 1974");

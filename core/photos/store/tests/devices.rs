@@ -825,7 +825,7 @@ fn dates_corrected_apart_are_one_date_and_nothing_is_lost() {
         w.both(|l| {
             let i = l.get(&id).unwrap();
             assert_eq!(dates::words(&dates::date(i)), said[later]);
-            assert_eq!(i.dates.earlier.iter().filter_map(|b| b.date).map(|d| dates::words(&d)).collect::<Vec<_>>(), [said[1 - later]]);
+            assert_eq!(i.dates().earlier.iter().filter_map(|b| b.date).map(|d| dates::words(&d)).collect::<Vec<_>>(), [said[1 - later]]);
             assert_eq!(dates::file_date(i), file);
             assert!(i.favourite && i.place == Some(Place { lat: 48.0, lon: 11.0 }), "{i:?}");
         });
@@ -858,7 +858,7 @@ fn a_corrected_date_is_still_shown_after_an_older_version_wrote_the_entry() {
     w.sync();
     w.both(|l| {
         let i = l.get(&id).unwrap();
-        assert!(i.favourite && i.dates.is_empty());
+        assert!(i.favourite && i.dates().is_empty());
         assert_eq!(dates::words(&dates::date(i)), "1 January 1974, 00:00");
     });
     w.change(1, T + 40, |l, id| l.correct(id, &Change::At(dates::read("about 1974").unwrap()), T + 40)).unwrap();
@@ -875,9 +875,9 @@ fn an_undone_date_is_undone_on_every_device() {
     let was = w.devices[0].1.library().get(&id).unwrap().clone();
     w.change(0, T + 5, |l, id| l.correct(id, &Change::At(dates::read("1974").unwrap()), T + 5)).unwrap();
     w.sync();
-    let made = w.devices[0].1.library().get(&id).unwrap().dates.clone();
+    let made = w.devices[0].1.library().get(&id).unwrap().dates();
     // by a clock that runs behind
-    w.change(0, T + 1, |l, id| l.correct_undo(id, &was.dates, &made, T + 1).map(drop)).unwrap();
+    w.change(0, T + 1, |l, id| l.correct_undo(id, &was.dates(), &made, T + 1).map(drop)).unwrap();
     w.sync();
     w.both(|l| assert_eq!(l.get(&id).unwrap().taken, was.taken));
 }

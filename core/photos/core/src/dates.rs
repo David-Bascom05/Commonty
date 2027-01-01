@@ -316,22 +316,23 @@ impl Dates {
 
 /// The date an entry is shown with.
 pub fn date(i: &Item) -> Date {
-    let sure = i.dates.date.as_ref().and_then(|s| s.to).map_or(Sure::Minute, |d| d.sure);
+    let sure = i.dates().date.and_then(|s| s.to).map_or(Sure::Minute, |d| d.sure);
     Date { taken: i.taken, offset: i.offset_minutes, sure }
 }
 
-fn own(i: &Item) -> Own { i.dates.own.clone().unwrap_or(Own { taken: i.taken, offset: i.offset_minutes, place: i.place.clone() }) }
+fn own(i: &Item) -> Own { i.dates().own.unwrap_or(Own { taken: i.taken, offset: i.offset_minutes, place: i.place.clone() }) }
 
 /// What the file says of when it was taken, whatever was said since.
 pub fn file_date(i: &Item) -> Date { let o = own(i); Date { taken: o.taken, offset: o.offset, sure: Sure::Minute } }
 
 /// The three fields that are shown, worked out from what was said.
 pub fn settle(i: &mut Item) {
-    let Some(own) = i.dates.own.clone() else { return };
-    if let Some(s) = &i.dates.date {
+    let d = i.dates();
+    let Some(own) = d.own else { return };
+    if let Some(s) = &d.date {
         (i.taken, i.offset_minutes) = s.to.map_or((own.taken, own.offset), |d| (d.taken, d.offset));
     }
-    if let Some(s) = &i.dates.place { i.place = s.to.clone(); }
+    if let Some(s) = d.place { i.place = s.to; }
 }
 
 /// The date this photo gets by the change; the same one where the change is
@@ -359,26 +360,26 @@ pub fn planned(i: &Item, change: &Change, now: i64) -> Result<Date, String> {
 /// Make the change. What was said before stays in `earlier`.
 pub fn make(i: &mut Item, change: &Change, now: i64) -> Result<(), String> {
     let to = planned(i, change, now)?;
-    let own = own(i);
+    let (own, mut d) = (own(i), i.dates());
     match change {
         Change::Shift(_) | Change::At(_) | Change::Zone(_) => {
             if to == date(i) { return Ok(()); }
-            said_date(&mut i.dates, Some(to), now);
+            said_date(&mut d, Some(to), now);
         }
         Change::FileDate => {
-            if i.dates.date.as_ref().is_none_or(|s| s.to.is_none()) { return Ok(()); }
-            said_date(&mut i.dates, None, now);
+            if d.date.as_ref().is_none_or(|s| s.to.is_none()) { return Ok(()); }
+            said_date(&mut d, None, now);
         }
-        Change::Right => i.dates.right = true,
+        Change::Right => d.right = true,
         Change::Place(p) => {
             if !(p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0) { return Err("There is no such place".into()); }
-            said_place(i, Some(p.clone()), now);
+            said_place(&mut d, &i.place, Some(p.clone()), now);
         }
-        Change::NoPlace => said_place(i, None, now),
-        Change::FilePlace => { let p = own.place.clone(); said_place(i, p, now); }
+        Change::NoPlace => said_place(&mut d, &i.place, None, now),
+        Change::FilePlace => said_place(&mut d, &i.place, own.place.clone(), now),
     }
-    i.dates.own.get_or_insert(own);
-    settle(i);
+    d.own.get_or_insert(own);
+    i.set_dates(&d);
     Ok(())
 }
 
@@ -387,9 +388,8 @@ fn said_date(d: &mut Dates, to: Option<Date>, now: i64) {
     let at = later(now, d.date.as_ref().map(|s| s.at));
     if let Some(Set { at, to: Some(was) }) = d.date.replace(Set { at, to }) { put_before(&mut d.earlier, Before { at, date: Some(was), place: None }); }
 }
-fn said_place(i: &mut Item, to: Option<Place>, now: i64) {
-    if i.place == to { return; }
-    let d = &mut i.dates;
+fn said_place(d: &mut Dates, was: &Option<Place>, to: Option<Place>, now: i64) {
+    if *was == to { return; }
     let at = later(now, d.place.as_ref().map(|s| s.at));
     if let Some(Set { at, to: Some(was) }) = d.place.replace(Set { at, to }) { put_before(&mut d.earlier, Before { at, date: None, place: Some(was) }); }
 }
@@ -407,24 +407,24 @@ fn put_before(all: &mut Vec<Before>, b: Before) {
 /// put back: what was corrected since stays. What it says counts, not when it
 /// was said: a later change that was undone says the same again, newly.
 pub fn undo(i: &mut Item, was: &Dates, made: &Dates, now: i64) -> bool {
-    let mut back = false;
+    let (mut d, mut back) = (i.dates(), false);
     fn says<T>(s: &Option<Set<T>>) -> Option<&Option<T>> { s.as_ref().map(|s| &s.to) }
-    if says(&i.dates.date) == says(&made.date) && made.date != was.date {
+    if says(&d.date) == says(&made.date) && made.date != was.date {
         let at = later(now, made.date.as_ref().map(|s| s.at));
-        i.dates.date = Some(Set { at, to: was.date.as_ref().and_then(|s| s.to) });
-        if let Some(Set { at, to: Some(d) }) = &was.date { i.dates.earlier.retain(|b| (b.at, b.date.as_ref()) != (*at, Some(d))); }
+        d.date = Some(Set { at, to: was.date.as_ref().and_then(|s| s.to) });
+        if let Some(Set { at, to: Some(x) }) = &was.date { d.earlier.retain(|b| (b.at, b.date.as_ref()) != (*at, Some(x))); }
         back = true;
     }
-    if says(&i.dates.place) == says(&made.place) && made.place != was.place {
+    if says(&d.place) == says(&made.place) && made.place != was.place {
         let at = later(now, made.place.as_ref().map(|s| s.at));
         // none was said: the file's
-        let to = match &was.place { Some(s) => s.to.clone(), None => i.dates.own.as_ref().and_then(|o| o.place.clone()) };
-        i.dates.place = Some(Set { at, to });
-        if let Some(Set { at, to: Some(p) }) = &was.place { i.dates.earlier.retain(|b| (b.at, b.place.as_ref()) != (*at, Some(p))); }
+        let to = match &was.place { Some(s) => s.to.clone(), None => d.own.as_ref().and_then(|o| o.place.clone()) };
+        d.place = Some(Set { at, to });
+        if let Some(Set { at, to: Some(p) }) = &was.place { d.earlier.retain(|b| (b.at, b.place.as_ref()) != (*at, Some(p))); }
         back = true;
     }
-    if made.right && !was.right && i.dates.right { i.dates.right = false; back = true; }
-    settle(i);
+    if made.right && !was.right && d.right { d.right = false; back = true; }
+    if back { i.set_dates(&d); }
     back
 }
 
@@ -556,7 +556,7 @@ mod tests {
         make(&mut i, &Change::At(read("June 1975").unwrap()), NOW + 10).unwrap();
         make(&mut i, &Change::NoPlace, NOW + 11).unwrap();
         assert_eq!((words(&date(&i)).as_str(), &i.place), ("June 1975", &None));
-        assert_eq!(words(&i.dates.earlier[0].date.unwrap()), "about 1974");
+        assert_eq!(words(&i.dates().earlier[0].date.unwrap()), "about 1974");
         // stored and read again
         i = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!(file_date(&i), file_date(&file));
@@ -570,37 +570,37 @@ mod tests {
         let mut i = Item { place: Some(Place { lat: 1.0, lon: 2.0 }), ..item(1, 1_000_000_000) };
         let first = i.clone();
         make(&mut i, &Change::At(read("1974").unwrap()), NOW + 10).unwrap();
-        let (was, before) = (i.dates.clone(), i.clone());
+        let (was, before) = (i.dates(), i.clone());
         make(&mut i, &Change::At(read("1980").unwrap()), NOW + 11).unwrap();
-        let made = i.dates.clone();
+        let made = i.dates();
         let mut undone = i.clone();
         assert!(undo(&mut undone, &was, &made, NOW + 5));
-        assert_eq!((undone.taken, date(&undone).sure, undone.dates.earlier.len()), (before.taken, Sure::Year, 0));
-        assert!(undone.dates.date.as_ref().unwrap().at > made.date.as_ref().unwrap().at, "later than what it undoes, on every device");
+        assert_eq!((undone.taken, date(&undone).sure, undone.dates().earlier.len()), (before.taken, Sure::Year, 0));
+        assert!(undone.dates().date.as_ref().unwrap().at > made.date.as_ref().unwrap().at, "later than what it undoes, on every device");
         // another device said something meanwhile
         make(&mut i, &Change::At(read("1990").unwrap()), NOW + 12).unwrap();
         assert!(!undo(&mut i, &was, &made, NOW + 13));
         assert_eq!(words(&date(&i)), "1990");
         // the later undone first, then the one before it
-        assert!(undo(&mut undone, &first.dates, &was, NOW + 14));
+        assert!(undo(&mut undone, &first.dates(), &was, NOW + 14));
         assert_eq!((undone.taken, date(&undone).sure), (first.taken, Sure::Minute));
         // a place taken away, and the first correction there was
         let mut i = first.clone();
         make(&mut i, &Change::NoPlace, NOW + 10).unwrap();
-        let made = i.dates.clone();
-        assert!(undo(&mut i, &first.dates, &made, NOW + 11));
+        let made = i.dates();
+        assert!(undo(&mut i, &first.dates(), &made, NOW + 11));
         assert_eq!((i.taken, &i.place), (first.taken, &first.place));
     }
 
     #[test]
     fn two_devices_corrections_give_one_date_and_lose_none() {
         let base = item(1, 1_000_000_000);
-        let on = |c: &[(Change, i64)]| { let mut i = base.clone(); for (c, at) in c { make(&mut i, c, *at).unwrap(); } i.dates };
+        let on = |c: &[(Change, i64)]| { let mut i = base.clone(); for (c, at) in c { make(&mut i, c, *at).unwrap(); } i.dates() };
         let at = |t: &str| Change::At(read(t).unwrap());
         let here = Place { lat: 48.0, lon: 11.0 };
         let (a, b) = (on(&[(at("1974"), NOW + 10)]), on(&[(at("1980"), NOW + 20), (Change::Place(here.clone()), NOW + 21)]));
-        let one = join(Some(&base.dates), &a, &b);
-        assert_eq!(one, join(Some(&base.dates), &b, &a), "the same on both");
+        let one = join(Some(&base.dates()), &a, &b);
+        assert_eq!(one, join(Some(&base.dates()), &b, &a), "the same on both");
         assert_eq!(words(&one.date.clone().unwrap().to.unwrap()), "1980");
         assert_eq!(one.earlier.iter().filter_map(|e| e.date).map(|d| words(&d)).collect::<Vec<_>>(), ["1974"]);
         assert_eq!(one.place.as_ref().unwrap().to, Some(here));
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(join(None, &a, &b), join(None, &b, &a));
         assert_eq!(join(None, &a, &b).earlier.len(), 1);
         // only one of them corrected it
-        assert_eq!(join(Some(&base.dates), &a, &base.dates), a);
+        assert_eq!(join(Some(&base.dates()), &a, &base.dates()), a);
     }
 
     #[test]

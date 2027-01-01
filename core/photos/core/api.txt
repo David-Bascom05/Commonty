@@ -238,18 +238,21 @@ crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub of: [u8; 32]
 crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub part: As
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub archived: bool
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub bare: bool
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub import: Option<Import>
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
-crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub archived: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub bare: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub dates: Dates
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub import: Option<Import>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub people: Vec<String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct Facts :: pub with: Option<With>
 crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import
 crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub at: i64
 crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub export: String
 crate::facts: impl Item
+crate::facts: impl Item :: pub fn dates(&self) -> Dates
 crate::facts: impl Item :: pub fn facts(&self) -> Facts
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
+crate::facts: impl Item :: pub fn set_dates(&mut self, d: &Dates)
 crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
 crate::facts: impl Item :: pub fn still_untouched(&mut self)
 crate::facts: impl Item :: pub fn untouched(&self) -> bool
@@ -445,7 +448,6 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub changed: i64
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub content: String
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub dated: bool
-crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub dates: Dates
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub duration_ms: u32
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub edits: Option<Recipe>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub favourite: bool

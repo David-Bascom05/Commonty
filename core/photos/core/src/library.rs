@@ -78,10 +78,6 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
-    // what the person said of when and where, and what the file says: the
-    // three fields above are worked out from it (dates.rs)
-    #[serde(default, skip_serializing_if = "Dates::is_empty")]
-    pub dates: Dates,
     // what a later version keeps here
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -245,20 +241,21 @@ impl Library {
         self.with(id, |i| {
             i.dated = true;
             if let Some((taken, offset)) = own {
-                i.dates.file_only = false;
+                let mut d = i.dates();
+                d.file_only = false;
                 // what the person said stays over it
-                if let Some(file) = &mut i.dates.own {
+                if let Some(file) = &mut d.own {
                     if file.taken > taken.saturating_add(86_400) { (file.taken, file.offset) = (taken, offset.unwrap_or(file.offset)); }
                 }
-                if i.dates.own.is_none() && i.taken > taken.saturating_add(86_400) {
+                if d.own.is_none() && i.taken > taken.saturating_add(86_400) {
                     i.taken = taken;
                     if let Some(o) = offset { i.offset_minutes = o; }
                     moved = true;
                 }
+                let before = i.taken;
+                i.set_dates(&d);
+                moved |= i.taken != before;
             }
-            let before = i.taken;
-            dates::settle(i);
-            moved |= i.taken != before;
         })?;
         Ok(moved)
     }
@@ -404,7 +401,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, dates: Dates::default(), other: Default::default() }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false, other: Default::default() }
 }
 
 #[cfg(test)]

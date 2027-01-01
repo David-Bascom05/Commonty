@@ -62,8 +62,8 @@ export async function correctDates(ids, { done = null } = {}) {
   const zones = el("c-select", { label: "Taken in", options: [{ value: "", label: `As it is (${zone(was.offset)})` }, ...towns(was.taken)], value: "" });
   const tabs = el("c-tabs", { tabs: many ? [{ key: "first", label: "Move together" }, { key: "date", label: "One date" }, { key: "zone", label: "Time zone" }] : [{ key: "date", label: "Date" }, { key: "zone", label: "Time zone" }], active: way });
   const shown = el("div", { className: "ph-dates-plan", ariaLive: "polite" });
-  const go = el("button", { type: "button", className: "c-btn primary", text: "Change", disabled: true, onclick: () => set(change()) });
-  const file = first.corrected ? el("button", { type: "button", className: "c-btn quiet ph-dates-file", text: many ? "Back to the files' dates" : "Back to the file's date", onclick: () => set({ fileDate: true }) }) : null;
+  const go = el("c-button", { label: "Change", size: "small", disabled: true, onclick: () => set(change()) });
+  const file = first.corrected ? el("c-button", { className: "ph-dates-file", size: "small", variant: "quiet", label: many ? "Back to the files' dates" : "Back to the file's date", onclick: () => set({ fileDate: true }) }) : null;
 
   const change = () => {
     if (way === "zone") return zones.value ? { zone: offsetAt(zones.value, was.taken) } : null;
@@ -83,7 +83,7 @@ export async function correctDates(ids, { done = null } = {}) {
     if (way === "zone" && zones.value && offsetAt(zones.value, p.last.was.taken) !== offsetAt(zones.value, was.taken)) note.push("The clocks there changed between the first and the last. All get the first one's time zone");
     shown.replaceChildren(row(p.first), ...(many ? [row(p.last)] : []), ...note.map((t) => el("div", { className: "ph-dates-note", text: t })));
     go.disabled = !plan?.count;
-    go.textContent = many && plan?.count ? `Change ${counted(plan.count)}` : "Change";
+    go.label = many && plan?.count ? `Change ${counted(plan.count)}` : "Change";
   };
   const look = () => {
     clearTimeout(soon);
@@ -130,7 +130,7 @@ export async function correctDates(ids, { done = null } = {}) {
   zones.addEventListener("change", look);
   const p = popup({ title: many ? `Date of ${counted(ids.length)}` : "Date", className: "small", onclose: () => { asked++; clearTimeout(soon); },
     body: el("div", { className: "ph-dates" }, tabs, field, zones, shown),
-    foot: [file, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), go].filter(Boolean) });
+    foot: [file, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => p.close() }), go].filter(Boolean) });
   draw();
   field.focus();
   field.input.select();
