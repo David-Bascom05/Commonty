@@ -7,7 +7,6 @@
 "use strict";
 
 import "../../kit/button.js";
-import "../../kit/iconbutton.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
@@ -16,6 +15,7 @@ import { month, hiddenView, again } from "./photos.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
+import { actsFor, fits, said } from "./acts.js";
 
 adopt("photos-select", `
 /* as high as the head it stands in for: the grid stays where it is */
@@ -65,15 +65,35 @@ export function selecting({ scroller, head, view, months, save }) {
   };
   const loved = () => chosen.size > 0 && [...chosen.values()].every((e) => e.flags & 1);
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
+  // what the other parts of Photos add (acts.js): buttons of their own, and More
+  async function added(a) {
+    if (busy || !fits(a, chosen.size)) return;
+    busy = true;
+    draw();
+    let done = false;
+    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop }) !== false; } catch (e) { fail(e); }
+    busy = false;
+    if (done) start(false); else draw();
+  }
+  function others() {
+    const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
+    const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
+    if (!rest.length) return buttons;
+    const more = act("More", "more", async () => {
+      const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
+      menu(more, rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) })), { label: "More" });
+    });
+    return [...buttons, more];
+  }
   // what can be done where these are
   function offered() {
     const v = view();
-    if (v === "trash" || v === "hiddenTrash") return [el("c-button", { label: "Restore", icon: "undo", size: "small", onclick: () => does("restore") })];
+    if (v === "trash" || v === "hiddenTrash") return [el("c-button", { label: "Restore", icon: "undo", size: "small", onclick: () => does("restore") }), ...others()];
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
-    if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), trash];
+    if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Hide", "lock", () => does("hide")), ...others(), trash];
   }
 
   const mark = (t) => {
@@ -84,7 +104,10 @@ export function selecting({ scroller, head, view, months, save }) {
   function draw() {
     for (const t of tiles()) mark(t);
     if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
-    for (const b of acts.children) b.disabled = busy || !chosen.size;
+    for (const b of acts.children) {
+      b.disabled = busy || (b.act ? !fits(b.act, chosen.size) : !chosen.size);
+      if (b.act) { b.label = said(b.act.title, [...chosen.values()]); b.icon = said(b.act.icon, [...chosen.values()]); }
+    }
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
     if (heart) heart.icon = loved() ? "heart-full" : "heart";
   }
