@@ -133,8 +133,9 @@ export const photo = {
     // what another app showed it among
     const first = { id: p.id, media: p.media ?? 0, w: p.w, h: p.h };
     const whole = p.among ? async () => p.among : from ? () => albumPhotos(from.album) : p.month === undefined ? async () => [] : null;
-    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), near: () => sides(innerWidth), came: () => { ends(); } });
+    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), near: () => (strips ? sides(innerWidth) : undefined), came: () => { ends(); } });
     let left = false; // another screen is shown
+    let strips = false; // the strip is there: as many are read as fill it
     let gone = 0; // the way last gone: more is read ahead there
     // the stop of the video playing now, if one is
     let stopVideo = null;
@@ -234,7 +235,10 @@ export const photo = {
       // what is in Trash has nowhere further to go by a key
       keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) { gone = way; show(); } },
-      small: (n) => { const e = line.beside(n); return e?.taken === undefined ? null : { id: e.id, small: (wanted) => ready().then(() => thumb(ownThumbs, tileUrl(e.id), wanted)) }; },
+      small: (n) => {
+        if (!strips) { strips = true; line.more().catch(fail); }
+        const e = line.beside(n); return e?.taken === undefined ? null : { id: e.id, small: (wanted) => ready().then(() => thumb(ownThumbs, tileUrl(e.id), wanted)) };
+      },
       go: (n, quick) => {
         for (let k = Math.abs(n); k && line.step(Math.sign(n)); k--) gone = Math.sign(n);
         if (quick) glimpse(); else show();
