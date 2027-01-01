@@ -405,12 +405,17 @@ impl Feed {
     }
 
     /// The phone's push handle: kept, and told to the box followed
-    #[cfg(target_os = "android")]
+    #[cfg(any(test, target_os = "android"))]
     pub fn set_push(&self, handle: Vec<u8>) {
         *self.push.lock().unwrap_or_else(|e| e.into_inner()) = handle.clone();
         if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r.follower.set_push(handle);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_now(&self) -> Vec<u8> {
+        self.push.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// a signal as if a box had sent it (tests, and an FCM wake: what
@@ -426,19 +431,22 @@ impl Feed {
     }
 }
 
+/// The phone's FCM token: waits for Google's services, up to 20 s
+#[cfg(target_os = "android")]
+pub fn push_token() -> Option<String> {
+    crate::android::fcm_token(&crate::signin::fleet().get("fcm")?.to_string())
+}
+
 /// The phone's FCM handle, asked of the storage Worker when its FCM token or
 /// its notify key is new (docs/design/feed.md, Push handles, Notify-only
 /// key): kept beside the device's files with the token and key it is for, so
 /// an unchanged pair costs nothing
 #[cfg(target_os = "android")]
-pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
-    let fleet = crate::signin::fleet();
-    let config = fleet.get("fcm")?.to_string();
-    let token = crate::android::fcm_token(&config)?;
+pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>, token: &str) -> Option<Vec<u8>> {
     let notify = notify.unwrap_or_default();
     let file = dir.join("feed-push.json");
     let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
+    if kept["token"].as_str() == Some(token) && kept["notify"].as_str().unwrap_or_default() == notify {
         return hex::decode(kept["handle"].as_str()?).ok();
     }
     let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);

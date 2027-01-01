@@ -303,6 +303,9 @@ pub struct Parts {
     // the sitting whose keep records are being signed, and one more: they
     // are counted from 0; 0: none
     keeping: std::sync::atomic::AtomicU64,
+    // the same, for the phone's push handle being asked for
+    #[cfg(any(test, target_os = "android"))]
+    pushing: std::sync::atomic::AtomicU64,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -697,6 +700,8 @@ impl Device {
             sender: Default::default(),
             homes_short: Default::default(),
             keeping: Default::default(),
+            #[cfg(any(test, target_os = "android"))]
+            pushing: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
             lost: Default::default(),
             views: Default::default(),
@@ -1419,7 +1424,7 @@ impl Device {
             Err(e) => eprintln!("sync: {e}"),
         }
         steps.done("finished");
-        // asked before the feed follows with it, nobody kept from the client
+        // the feed follows with the one it has, and is told of a new one
         #[cfg(target_os = "android")]
         self.push_handle();
         let after = self.client_away(wait, |client| self.after_sync(client))?;
@@ -1581,19 +1586,50 @@ impl Device {
     }
 
     // the notify-only key for this device key, its previews' keys as followed
-    // now, and the handle the storage Worker seals both in
+    // now, and the handle the storage Worker seals both in. The phone's token
+    // first, with no key held: Google's services may take many seconds to say
+    // they have none
     #[cfg(target_os = "android")]
     fn push_handle(&self) {
-        let Ok(view) = self.read_copy() else { return };
-        let device = view.device_key();
-        let me = device.public();
-        if view.account().member(&me).is_none() {
+        self.push_behind(crate::feed::push_token, |d, token| {
+            let view = d.read_copy().ok()?;
+            let device = view.device_key();
+            let me = device.public();
+            view.account().member(&me)?;
+            let settings = d.settings();
+            let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &d.feed.readers());
+            crate::feed::push_handle(&d.dir, d.cfg.storage_url.as_deref(), device, notify.as_deref(), &token)
+        });
+    }
+
+    // the box followed is told of the handle once it is known; no sync waits
+    // for it. One at a time in a sitting, and none for one that is over
+    #[cfg(any(test, target_os = "android"))]
+    fn push_behind(&self, token: impl FnOnce() -> Option<String> + Send + 'static, handle: impl FnOnce(&Device, String) -> Option<Vec<u8>> + Send + 'static) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(sitting) = self.sitting() else { return };
+        // sittings are counted from 0; 0: none
+        let mine = sitting + 1;
+        if self.pushing.swap(mine, SeqCst) == mine {
             return;
         }
-        let settings = self.settings();
-        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
-        if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
-            self.feed.set_push(handle);
+        let d = self.clone();
+        let begun = std::thread::Builder::new().name("push handle".into()).spawn(move || {
+            struct Ends(Device, u64);
+            impl Drop for Ends {
+                fn drop(&mut self) {
+                    let _ = self.0.pushing.compare_exchange(self.1, 0, SeqCst, SeqCst);
+                }
+            }
+            let ends = Ends(d, mine);
+            let here = || ends.0.sitting() == Some(sitting);
+            let Some(token) = token().filter(|_| here()) else { return };
+            if let Some(handle) = handle(&ends.0, token).filter(|_| here()) {
+                ends.0.feed.set_push(handle);
+            }
+        });
+        if begun.is_err() {
+            let _ = self.pushing.compare_exchange(mine, 0, SeqCst, SeqCst);
         }
     }
 
@@ -4300,6 +4336,55 @@ pub(crate) mod tests {
 
     // A change asked during a sync waits for the sync's step, not the whole
     // sync (the sync's next step waits for it), and is never refused for one
+    // Google's services take up to 20 s to say they have no token (no network,
+    // none signed in): a sync went on only then, and with it all that waits
+    // for a sync
+    #[test]
+    fn nothing_waits_for_the_phones_push_token() {
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        let wait = Duration::from_secs(10);
+        let asked = |d: &Device| {
+            let ((say, late), (tell, begun)) = (std::sync::mpsc::channel::<Option<String>>(), std::sync::mpsc::channel());
+            let at = Instant::now();
+            d.push_behind(move || { let _ = tell.send(()); late.recv().ok().flatten() }, |_, t| Some(t.into_bytes()));
+            assert!(at.elapsed() < Duration::from_secs(1), "waited {:?}", at.elapsed());
+            (say, begun)
+        };
+        let over = |d: &Device| {
+            let at = Instant::now();
+            while d.pushing.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                assert!(at.elapsed() < wait, "still asking");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // locked: not asked
+        assert!(asked(&d).1.recv_timeout(wait).is_err());
+        d.unlock(Some("654321")).unwrap();
+        let (say, begun) = asked(&d);
+        begun.recv_timeout(wait).unwrap();
+        // asked once at a time, whatever syncs come meanwhile
+        assert!(asked(&d).1.recv_timeout(wait).is_err());
+        say.send(Some("one".into())).unwrap();
+        over(&d);
+        assert_eq!(d.feed.push_now(), b"one");
+        // none: the one it had stays
+        let (say, begun) = asked(&d);
+        begun.recv_timeout(wait).unwrap();
+        say.send(None).unwrap();
+        over(&d);
+        assert_eq!(d.feed.push_now(), b"one");
+        // an answer after the lock is of no use to the next sitting
+        let (say, begun) = asked(&d);
+        begun.recv_timeout(wait).unwrap();
+        d.lock(Why::Asked);
+        say.send(Some("two".into())).unwrap();
+        over(&d);
+        assert_eq!(d.feed.push_now(), b"one");
+    }
+
     #[test]
     fn a_change_waits_one_sync_step_at_most() {
         let tmp = tempfile::tempdir().unwrap();
