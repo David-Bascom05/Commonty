@@ -476,7 +476,7 @@ export const photoAlbum = {
 
     ready().then(async () => {
       a = await opened();
-      if (status?.account?.contact) kept = (await ask({ do: "albumKeepBack", album: id })).on;
+      if (status?.account?.contact) kept = await ask({ do: "albumKeepBack", album: id }).then((r) => r.on, () => null);
       if (left) return;
       drawAlbum();
       if (p.at) document.getElementById("view").scrollTop = p.at;
