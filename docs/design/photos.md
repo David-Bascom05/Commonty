@@ -105,7 +105,7 @@ Version one backs up from Android and from computers. iPhone comes later.
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
   last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/tauri/src/photos_backup.rs`).
+  again (`app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
@@ -764,9 +764,20 @@ Built:
   where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
-- Not yet: links for people without Commonty.
+Not yet, set against what people have in other photo apps (2026-12-26):
 
-Not yet: everything from the library on.
+| Gap | Today | State |
+| --- | --- | --- |
+| A phone's new photos upload by themselves (Backup) | On a phone, photos are picked by hand. Only a computer watches folders. | Next |
+| The same while the app is locked | A locked device can seal a save for itself but reach no box: the key it signs in with is only there while it is unlocked. | Needs a key that can only add; its design is written and agreed first |
+| Free up space on the phone (Backup) | Nothing. Photos never deletes a phone's own copy. | After uploads; only for photos read back whole from storage |
+| A family library (Sharing) | Shared albums only: each is made and filled by hand. | After the phone |
+| Faces (Search) | Nothing. | After the family library |
+| Search by what is in a picture (Search) | Nothing. | With faces |
+| Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
+| Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
+| Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
+| iPhone | Nothing. | Later (Open) |
 
 ## What a device keeps
 
