@@ -279,8 +279,12 @@ fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
         bundles.iter().filter(|b| ann.users().unwrap().content_granted(&ns, &e.storage, b).unwrap()).count() == bundles.len()
     };
     let drawn = || named(album::files(&commonty_photos_store::drawn::all(&crate::photos::Store(&ann), &w.album).unwrap()[0].item));
-    let mine = [(key(&w.photo), e.storage), (key(&entry), e.storage), (item.id, e.storage)];
-    assert!(drawn() && !open_again(&ann, &ns, &mine).unwrap(), "nothing is missing, and nothing done");
+    let mine = || {
+        let mut all = Vec::new();
+        crate::photos_albums::in_space(&ann, &ns, |s, _| { all = album::entries(s); Ok(()) }).unwrap();
+        all
+    };
+    assert!(drawn() && !open_again(&ann, &ns, &mine()).unwrap(), "nothing is missing, and nothing done");
 
     for (what, change) in [("added", &adds_it as &dyn Fn()), ("taken out", &takes_it)] {
         change();
@@ -295,7 +299,7 @@ fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
             assert!(start.elapsed() < std::time::Duration::from_secs(20), "{what}: members still cannot open it");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert!(!open_again(&ann, &ns, &mine).unwrap(), "{what}: once is enough");
+        assert!(!open_again(&ann, &ns, &mine()).unwrap(), "{what}: once is enough");
         let original = library(&key(&id)).unwrap();
         assert!(!named(album::files(&original)), "{what}: and nothing of the original is named");
     }
@@ -308,5 +312,14 @@ fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
     // hidden since: it is not opened to anybody again
     ann.photos(&json!({ "do": "hide", "id": id, "on": true })).unwrap();
     adds_it();
-    assert!(!open_again(&ann, &ns, &mine).unwrap() && !drawn());
+    assert!(!open_again(&ann, &ns, &mine()).unwrap() && !drawn());
+
+    // an album of 5,000: what is asked about is found from what was read
+    let one = mine().into_iter().find(|e| e.id == key(&w.photo)).unwrap();
+    let many: Vec<_> = (0..5000u32).map(|n| { let mut e = one.clone(); e.id[..4].copy_from_slice(&n.to_be_bytes()); e }).chain(mine()).collect();
+    ann.photos_open_hidden(&Some(zeroize::Zeroizing::new(commonty_app_device::testing::PIN.into()))).unwrap();
+    ann.photos(&json!({ "do": "hide", "id": id, "on": false })).unwrap();
+    let start = std::time::Instant::now();
+    assert!(open_again(&ann, &ns, &many).unwrap() && drawn());
+    eprintln!("5,000 photos looked at and the album opened again in {:?}", start.elapsed());
 }

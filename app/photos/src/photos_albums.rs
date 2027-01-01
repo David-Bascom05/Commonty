@@ -463,7 +463,7 @@ impl PhotosAlbumsExt for Device {
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
         crate::photos_looked::count(self, &album);
-        if v["canAdd"] == true { crate::photos_copies::heard(self, ns, entries.iter().filter(|e| e.by == account).map(|e| (e.id, e.storage)).collect()); }
+        if v["canAdd"] == true { crate::photos_copies::heard(self, ns, &account, &entries); }
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
         s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
         Ok(v)
