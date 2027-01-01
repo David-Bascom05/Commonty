@@ -379,7 +379,7 @@ function hardware() {
     let list;
     try { list = await invoke("control", { action: { do: "joined" } }); }
     catch (e) { joined.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
-    if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "No boxes added by code yet" })); return; }
+    if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "You have added no boxes to the fleet yet" })); return; }
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
         icon: "box", title: shortKey(b.key),
@@ -407,9 +407,20 @@ function hardware() {
   };
   draw();
   drawJoined();
+  // a claim ticket for `commonty stick --claim`: the box installed from
+  // that stick is added to this account when this app is next unlocked
+  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
+  ticket.onaction = async () => {
+    try {
+      const path = await invoke("control", { action: { do: "claimTicket" } });
+      toast(`Saved ${path}: commonty stick --claim ${path}`);
+    } catch (e) { fail(e); }
+  };
   return el("c-sections", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
-    section("In the fleet", joined));
+    section("Boxes you added to the fleet", joined),
+    // (made by the program in a terminal, so where there is one)
+    status.developer ? section("Install sticks", rows(ticket)) : null);
 }
 
 async function setting(name, value) {
@@ -650,19 +661,9 @@ function developer() {
   };
   devRedraw = draw;
   draw();
-  // a claim ticket for `commonty stick --claim`: the box installed from
-  // that stick is added to this account when this app is next unlocked
-  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
-  ticket.onaction = async () => {
-    try {
-      const path = await invoke("control", { action: { do: "claimTicket" } });
-      toast(`Saved ${path}: commonty stick --claim ${path}`);
-    } catch (e) { fail(e); }
-  };
   return el("c-sections", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
     services,
-    section("Install sticks", rows(ticket)),
     left, programs);
 }
 
@@ -680,13 +681,13 @@ const FIND = {
   apps: () => built().map((a) => a.name),
   admin: () => [["Invites", "email people"], "Members", ["Boxes in the fleet", "key records owner"]],
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
-  hardware: () => ["Your boxes", ["In the fleet", "boxes"]],
+  hardware: () => ["Your boxes", ["Boxes you added to the fleet", "code pause retire"], ...(status?.developer ? [["Claim ticket for an install stick", "box"]] : [])],
   monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
   device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
     ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
   network: () => [["Forwards", "port localhost"], ["Join through the system", "vpn"]],
   keys: () => [["New key", "programs s3 buckets git repositories access token secret deploy"]],
-  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services", ["Claim ticket for an install stick", "box"]],
+  developer: () => [["Let programs on this computer use Commonty", "terminal ssh"], "Services"],
 };
 
 export const settings = {
