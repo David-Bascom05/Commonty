@@ -12,6 +12,7 @@ pub mod ask;
 mod deep;
 mod edit;
 pub mod light;
+pub mod lines;
 pub mod stages;
 mod text;
 pub use deep::Deep;

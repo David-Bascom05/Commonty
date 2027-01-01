@@ -13,6 +13,7 @@ crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod ask
 crate: pub mod light
+crate: pub mod lines
 crate: pub mod stages
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
@@ -59,6 +60,9 @@ crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
 crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::lines: pub fn corrected(img: &RgbImage, flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
+crate::lines: pub fn lines(img: &RgbImage) -> Vec<Seen>
+crate::lines: pub fn straightened(img: &RgbImage, flip: bool, turns: u8) -> Option<f64>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
