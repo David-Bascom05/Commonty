@@ -4,8 +4,8 @@ The spec is in photos.md, Search by what is in a photo. This page says what
 there is, what was measured, and what is open.
 
 Built: the model on our own engine, in a crate of its own (`core/looks`), which
-knows of no app, no account and no disk. Not built: the index of pictures, the
-look at the library behind the window, the download of the model.
+knows of no app and no account, and the index of what it saw (`index.rs`). Not
+built: the look at the library behind the window, the download of the model.
 
 ## How it works
 
@@ -23,6 +23,32 @@ picture and takes the nearest.
 - `core/looks/vectors.rs` holds the bytes and finds the nearest.
 - The words' network is mostly a table with a row for each piece. Rows are read from the
   file as a line needs them, so it takes little memory and opens fast.
+
+## The index
+
+What a picture shows is kept as files in the app's own storage, which seals them as it
+seals the pictures and brings them to the person's other devices. So a picture
+is looked at once, and no box sees more than sealed bytes.
+
+- `<prefix>/<model>/<name>`, up to 512 pictures a file. The name is made from what is in
+  it, so two devices never write over each other.
+- A file is never changed. To take a picture out, the file is written anew without it
+  and the old one deleted. What storage holds of a deleted file, and how long, is
+  storage's own rule.
+- A row has the picture, which state of it was looked at (its edits), and one vector, or
+  several for a video. A picture whose state is another now is looked at again.
+- Two devices that looked at the same picture do no harm: the file whose name comes first
+  counts, and a sweep takes the picture out of both.
+- A file that does not read is left out and its pictures are looked at again. One of a
+  later version is left as it is, and so is a part of a row that is not known here.
+- 20,000 pictures take about 16 MB, in storage and in memory while the app is open.
+
+| Threat | What stops it | Test (`core/looks/src/index/tests.rs`) |
+|---|---|---|
+| A hidden or deleted photo is found still | its rows leave memory at once and every file they are in | `a_hidden_or_deleted_picture_leaves_nothing_in_any_file`, `a_sweep_that_failed_is_done_by_the_next` |
+| Numbers made by another model are compared | each file names its model, and its folder does | `another_models_numbers_are_never_compared` |
+| A damaged file stops the search | every length is checked, the file is left out | `a_damaged_file_is_left_out_and_a_later_versions_is_left_alone` |
+| An older app breaks what a newer one wrote | a later version's file and a part it does not know are kept | the same, `what_a_later_version_says_of_a_picture_outlives_a_sweep` |
 
 ## The model
 

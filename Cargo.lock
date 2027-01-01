@@ -2729,8 +2729,11 @@ name = "commonty-looks"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "commonty-ai-engine",
+ "commonty-storage-media",
  "fast_image_resize",
+ "hex",
  "image",
  "serde",
  "serde_json",

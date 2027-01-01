@@ -7,6 +7,8 @@
 //! - `picture`: a picture as the model sees it
 //! - `vectors`: one byte a number, and the nearest of many
 //! - `model`: the two networks together
+//! - `index`: the vectors of an app's pictures, in its storage
+pub mod index;
 pub mod model;
 pub mod picture;
 pub mod pieces;

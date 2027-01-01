@@ -11016,12 +11016,24 @@ rec {
         libName = "commonty_looks";
         dependencies = [
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "commonty-ai-engine";
             packageId = "commonty-ai-engine";
           }
           {
+            name = "commonty-storage-media";
+            packageId = "commonty-storage-media";
+          }
+          {
             name = "fast_image_resize";
             packageId = "fast_image_resize";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "image";
