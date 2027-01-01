@@ -24,7 +24,7 @@ away (`photos/memories-away`) and which were seen in the last 60 days (`photos/m
 A video (app/photos/src/photos_film.rs) is 1080 lines, lying or standing as most of its photos do,
 3.2 seconds a photo. The app draws every picture of it (core/photos/render/src/show.rs); ffmpeg
 only puts them together with the music, contained as it is over a film, and writes into memory,
-so that nothing of it is unsealed on a disk. It is added to Photos. For programs: `photos.video`,
+so that nothing of it is unsealed on a disk. It is added to Photos. No music comes with it: the person picks a file of their own, or there is none. For programs: `photos.video`,
 `commonty photos video`, of the best photos of the days named.
 
 | Threat | Met by | Tested |
@@ -45,7 +45,7 @@ their width, five of them have under 100. A tile is small, so a slight blur does
 
 ## Left open
 
-- The collage, and a small free set of music: for now the music is a file the person picks.
+- The collage.
 - A video is made on Linux alone, where the app finds ffmpeg and can contain it. Elsewhere it is not offered.
 - Nothing tells whether eyes are open: `eyes` (core/photos/render/src/seen.rs) is where a model
   would be asked. Receipts are told by how a tile looks, tried on drawn pictures only.

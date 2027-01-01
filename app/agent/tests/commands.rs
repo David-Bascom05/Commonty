@@ -123,3 +123,13 @@ fn what_the_table_says_a_command_does_is_what_the_app_holds_it_to() {
         assert_eq!(does, c.does, "{}", c.line());
     }
 }
+
+// --to is where something goes: a folder, a member
+#[test]
+fn the_last_day_has_one_name_in_photos() {
+    for verb in ["list", "memories", "video"] {
+        let c = COMMANDS.iter().find(|c| (c.group, c.verb) == ("photos", verb)).unwrap();
+        let has = |name| c.opts.iter().any(|o| o.name == name);
+        assert!(has("from") && has("until") && !has("to"), "{verb}");
+    }
+}
