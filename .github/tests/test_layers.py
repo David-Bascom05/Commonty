@@ -121,6 +121,7 @@ KEEPS = {
     "app/tauri/src/clipboard.rs": (["HELD", "HELD", "HELD"], "yes: on Linux the one copied password, which the app itself hands to whoever pastes, for 90 seconds; elsewhere a count"),
     "app/tauri/src/webprocess.rs": (["ENDS"], "no: when the page's own process ended, to load it again only so often"),
     "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "core/passwords/src/recent.rs": (["TURN"], "no: a turn, and nothing in it"),
     "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
     "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
