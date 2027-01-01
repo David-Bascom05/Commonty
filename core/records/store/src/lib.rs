@@ -4,10 +4,12 @@
 //! key. [`chain`]: who may write, as a signed chain the boxes order.
 //! [`seal`]: the store's keys. [`journal`]: the device's file. [`store`]: a
 //! store opened, synced and read. [`app`]: what an app uses.
+//! [`home`]: one store lent to every app of a device.
 pub mod app;
 pub mod chain;
 pub mod envelope;
 pub mod files;
+pub mod home;
 mod journal;
 mod pages;
 pub mod rejoin;

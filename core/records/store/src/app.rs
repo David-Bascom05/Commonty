@@ -79,6 +79,10 @@ impl Table {
         assert!(own_name(name), "a table name the store keeps for itself");
         Table { name, version }
     }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
 }
 
 macro_rules! field {
@@ -213,6 +217,42 @@ impl Edit<'_> {
         self.ops.retain(|o| !(o.record == id && o.field == DELETED));
         self.ops.append(&mut back);
     }
+}
+
+/// What takes one change back ([`Db::edit_undo`]), in memory only
+#[derive(Clone)]
+pub struct Undo {
+    table: Table,
+    was: Vec<Was>,
+    /// the records the change made
+    made: BTreeSet<RecordId>,
+}
+
+impl Undo {
+    pub fn table(&self) -> &Table {
+        &self.table
+    }
+}
+
+#[derive(Clone)]
+struct Was {
+    record: RecordId,
+    field: String,
+    kind: Kind,
+    member: Vec<u8>,
+    before: Option<Vec<u8>>,
+    after: Option<Vec<u8>>,
+}
+
+/// What a cell shows; `Err` where it holds more than one value
+fn cell(cells: &Cells, table: &str, record: &RecordId, field: &str, kind: Kind, member: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    let key = commonty_records::state::Key { table: table.into(), record: *record, field: field.into(), member: member.to_vec(), kind };
+    let Some(values) = cells.get(&key) else { return Ok(None) };
+    if kind == Kind::Both && values.len() > 1 {
+        return Err(());
+    }
+    // an empty value reads as none, but for a set, whose members are all empty
+    Ok(commonty_records::state::shown(kind, &values).map(|v| v.bytes.clone()).filter(|b| kind == Kind::Member || !b.is_empty()))
 }
 
 /// Seals the read copy's pages with the device's local key
@@ -404,6 +444,12 @@ impl Db {
 
     /// Reads from here on what a [`Syncer`] brought
     pub fn refresh(&mut self) -> Result<(), Error> {
+        self.refresh_told().map(drop)
+    }
+
+    /// The same, and the tables in which something may differ since it last
+    /// followed; none: any of them
+    pub fn refresh_told(&mut self) -> Result<Option<BTreeSet<String>>, Error> {
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
         self.follow(&mut store, BTreeSet::new(), MOST_LAID)
@@ -430,6 +476,47 @@ impl Db {
     /// Writes what `change` does as one batch: on this device when it returns,
     /// on the boxes at the next sync
     pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
+        self.edit_with(table, change, None)
+    }
+
+    /// [`Db::edit`], and what takes it back
+    pub fn edit_undo<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<(T, Undo), Error> {
+        let mut undo = Undo { table: *table, was: Vec::new(), made: BTreeSet::new() };
+        let out = self.edit_with(table, change, Some(&mut undo))?;
+        Ok((out, undo))
+    }
+
+    /// Puts back what a change wrote over, as a new change, and gives what takes
+    /// that back. What was written over since, here or on another device, stays
+    /// as it is, and so does a count, and a field that held several values.
+    pub fn undo(&mut self, undo: &Undo) -> Result<Undo, Error> {
+        let mut again = Undo { table: undo.table, was: Vec::new(), made: BTreeSet::new() };
+        self.edit_with(
+            &undo.table,
+            |e| {
+                // one it made goes whole, where nobody wrote in it since
+                let whole: BTreeSet<&RecordId> = undo.made.iter().filter(|id| e.cells.record(e.table, id).iter().all(|(k, v)| {
+                    let shown = commonty_records::state::shown(k.kind, v).map(|v| &v.bytes).filter(|b| k.kind == Kind::Member || !b.is_empty());
+                    undo.was.iter().any(|w| w.record == **id && *w.field == *k.field && w.member == k.member && w.after.as_ref() == shown)
+                })).collect();
+                whole.iter().for_each(|id| e.delete(**id));
+                for w in undo.was.iter().filter(|w| !whole.contains(&w.record)) {
+                    if cell(e.cells, e.table, &w.record, &w.field, w.kind, &w.member) != Ok(w.after.clone()) {
+                        continue;
+                    }
+                    match (w.field == DELETED, w.before.as_deref() == Some(&[1])) {
+                        (true, true) => e.delete(w.record),
+                        (true, false) => e.restore(w.record),
+                        _ => e.push(w.record, &w.field, w.kind, &w.member, w.before.as_deref()),
+                    }
+                }
+            },
+            Some(&mut again),
+        )?;
+        Ok(again)
+    }
+
+    fn edit_with<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T, undo: Option<&mut Undo>) -> Result<T, Error> {
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
         // a sync may have gone on to a new log since this copy last followed
@@ -447,6 +534,15 @@ impl Db {
         if ops.is_empty() {
             return Ok(out);
         }
+        if let Some(undo) = undo {
+            undo.made = ops.iter().map(|o| o.record).filter(|id| store.replica.cells().record(table.name, id).is_empty()).collect();
+            // what a record brought back repeats is no change of its own
+            for o in ops.iter().filter(|o| o.kind != Kind::Counter && o.extra.is_none()) {
+                if let Ok(before) = cell(store.replica.cells(), &o.table, &o.record, &o.field, o.kind, &o.member) {
+                    undo.was.push(Was { record: o.record, field: o.field.clone(), kind: o.kind, member: o.member.clone(), before, after: o.value.clone() });
+                }
+            }
+        }
         let touched: BTreeSet<(String, RecordId)> = ops.iter().map(|o| (o.table.clone(), o.record)).collect();
         if needed < table.version {
             ops.push(set(TABLES, Self::table_id(table), VERSION, Kind::Both, b"", Some(&table.version.to_le_bytes())));
@@ -460,7 +556,7 @@ impl Db {
     /// Lays what changed over the read copy, keeping both on the device: the
     /// records `wrote` names and those that arrived since it last followed.
     /// With no saying what changed, or too long a list, the copy is built again
-    fn follow(&mut self, store: &mut Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
+    fn follow(&mut self, store: &mut Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<Option<BTreeSet<String>>, Error> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         // a device that joined again writes under its new log
         let log = store.log();
@@ -472,6 +568,7 @@ impl Db {
             t
         });
         self.log = log;
+        let tables = touched.as_ref().map(|t| t.iter().map(|(table, _)| table.clone()).collect());
         match touched {
             Some(touched) if self.view.laid() + touched.len() <= most && !self.view.damaged() => {
                 for (table, id) in &touched {
@@ -485,7 +582,7 @@ impl Db {
         }
         self.mended = OnceLock::new();
         *seen = Some(Mark::of(store, log));
-        Ok(())
+        Ok(tables)
     }
 
     /// Both ways with the boxes; what arrived is read from here on. An app
@@ -546,7 +643,7 @@ impl Db {
     }
 
     pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>> {
-        self.read(|v| v.get(table.name, &id, field.spec().0))
+        self.read(|v| v.get(table.name, &id, field.spec().0)).filter(|b| !b.is_empty())
     }
 
     pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String> {

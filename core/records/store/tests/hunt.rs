@@ -5483,3 +5483,40 @@ fn a_play_made_again_is_not_made_again_for_a_checkpoint_of_others() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// The one exception to "several changes made in one edit are seen as one"
+/// (records-safety.md, C6): a device away for more than half a year changed two
+/// fields in one edit, and another changed one of them meanwhile. The other
+/// field is made again, and that one is put to the person, both as written
+#[test]
+fn part_of_an_edit_is_made_again_and_the_rest_asked_about() {
+    const B: Text = Text::new("b");
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    let id = add(&mut a, "first");
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    a.edit(&T, |e| {
+        e.put(id, A, "a's");
+        e.put(id, B, "a's too");
+    })
+    .unwrap();
+    b.edit(&T, |e| e.put(id, A, "b's")).unwrap();
+    for day in [2, 100, 190, 191] {
+        sync(&mut b, &boxes, days(day));
+        b.checkpoint(&boxes).unwrap();
+    }
+    for day in [192, 193] {
+        sync(&mut a, &boxes, days(day));
+        sync(&mut b, &boxes, days(day));
+    }
+    for (who, db) in [("a", &a), ("b", &b)] {
+        assert_eq!((db.text(&T, id, A).as_deref(), db.text(&T, id, B).as_deref()), (Some("b's"), Some("a's too")), "{who}");
+    }
+    let asked: Vec<_> = a.unsent().into_iter().map(|u| (u.field, u.value)).collect();
+    assert_eq!(asked, [("a".to_string(), Some(b"a's".to_vec()))]);
+}

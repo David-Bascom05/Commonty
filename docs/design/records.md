@@ -219,7 +219,11 @@ new first box; the others then go on. It takes:
 - **Tests first:** the control plane giving two devices two different names; the
   old first box coming back; a removal on it racing the move.
 
-Terms have to be in the link names before a release writes any.
+Names need nothing now. The links of today, `access/<number>`, are those of term
+0; a later term's go under `access/<term>-<number>`. The move is a link of a new
+kind that must be understood, put at the next number of every box that still has
+the old list, so an app that knows no terms stops writing there and says so
+(`a_link_of_an_unknown_kind_is_a_no`) and never goes on beside the others.
 
 ### Checkpoints and clean-up
 
@@ -364,8 +368,9 @@ older apps show it read-only.
 A sync cuts the log of a member or device no longer listed, at what the
 syncing device has of it; rotating the key (storage.md, Keys) keeps what comes
 after from them. A link a removed writer left unread is followed only if it
-can hurt no one; one that removes a writer still listed, read by nobody else
-before its author was removed, still blocks the chain (open). Reading alone is the one limit built; a
+can hurt no one. One that can (it removes a writer still listed, or cuts off
+what was sent) is taken off the first box, so it blocks nobody
+(`a_removal_by_one_who_left_blocks_nobody`). Reading alone is the one limit built; a
 limit on how much a member may write is not.
 
 **The device's files.** The proofs cover merging and what may be forgotten.

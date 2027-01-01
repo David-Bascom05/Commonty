@@ -38,6 +38,10 @@ pub enum Error {
     InUse,
     /// a newer app has taken the table over: this one shows it read-only
     NewerApp,
+    /// the app locked, or this device left the account
+    Closed,
+    /// an app wrote a table that is not its own
+    NotItsTable,
 }
 
 impl From<io::Error> for Error {
@@ -57,6 +61,8 @@ impl std::fmt::Display for Error {
             Error::Keys => write!(f, "this device cannot seal for the store"),
             Error::Missing(what) => write!(f, "the store lacks its {what}: it was not started over"),
             Error::FirstBoxAway => write!(f, "sent, but this device cannot join until the store's first box answers"),
+            Error::Closed => write!(f, "locked"),
+            Error::NotItsTable => write!(f, "a table of another app"),
             Error::InUse => write!(f, "another window or program has this open"),
             Error::NewerApp => write!(f, "a newer version of the app writes this: update to change it"),
         }

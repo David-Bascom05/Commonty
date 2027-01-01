@@ -293,12 +293,22 @@ only tested: that some sync does have the batch, that where the log ends is told
 each batch the rule names is then written or asked about, and that just those are noted as
 made. Tested beside that
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` and `between.rs` for
-counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 122, 123, 107, 113, 118 (the last three: asked needlessly). **Known and open**: a
-device silent for 180 days is closed while it is sending. Its next sync makes that part
-again; if its folder is lost whole before then, nobody does. And where a checkpoint
-settles without a device that joined just then, and that device leaves the account before
-its next sync, nobody makes its changes again. A device whose first sync falls into a
-clean-up is asked about the notes it wrote before, though nobody touched them.
+counts). **Was false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103, 105, 115, 122, 123, 107, 113, 118 (the last three: asked needlessly).
+
+Three cases stay as they are, each for a reason:
+
+- *A device silent for 180 days is closed in the very moment it sends again, and its
+  folder is lost before its next sync.* What it sent past the closing then counts for
+  nobody. All three have to come together. Nothing is destroyed: a box drops a batch only
+  under a settled checkpoint (D4), and these are under none, so they lie on the box,
+  signed and readable. To count them would be to believe a batch nobody can place, which
+  is what F1 rests on not doing.
+- *A checkpoint settles without a device that joined just then, and that device leaves the
+  account before its next sync.* The same case with a shorter way to it, and the same
+  answer.
+- *A device whose first sync falls into a clean-up is asked about the notes it wrote
+  before, though nobody touched them.* It loses nothing and shows its notes. To tell this
+  from a real doubt it would need the history that the clean-up has just forgotten.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
@@ -412,8 +422,21 @@ Rests on *Crypto*. Code: `Replica::waits`, `sync_at`, `withheld`. Today: tested
 (`deletes.rs`) for two: changes that others here build on and no box has given for a
 day, and a settled checkpoint without all its pages, said at once. It says that a box
 lost it or holds it back, for a device cannot tell which. **Not built**: that a box no
-longer gives what it gave before is put right and not said, for a box has no name here
-to remember it by. No app shows it yet.
+longer gives what it gave before is put right and not said. That can stay: a device that
+holds the batch or page puts it back at the same sync, so nothing is lacking when it ends;
+where no device here holds it, others build on it and it is said as above; and whether a
+disk is failing is the box's own report, which Storage shows.
+
+**G5. A device can ask whether all that the others sent is here and was read.**
+Exactly: `heard` is yes only if every one of the boxes it is given answered just now and
+keeps records, and of all they hold for the store nothing is unread here: no link of who
+may write, no batch that counts, no settled checkpoint. A batch that is damaged, of an
+unknown form, under keys not held, or waiting for another is unread; so is a link that
+was passed over. It changes nothing and keeps no answer. It cannot tell of what a box
+hides (G3), nor of what a device has not sent. Whoever lets something go for good asks it
+right before.
+Rests on *Crypto*. Code: `Store::heard`. Today: tested (`heard.rs`, one test for each
+doubt).
 
 **G4. A box reads nothing and learns only sizes and times.**
 Exactly: it sees the scrambled name of the store and of each log, how many objects
@@ -480,8 +503,9 @@ Exactly: unknown tables and fields are kept, merged and passed on byte for byte;
 batch, link or journal entry of an unknown form is never dropped as if it were
 nothing, and nothing is agreed to be cleaned up over it.
 Rests on nothing. Code: `decode`, `Replica::open`, `Chain::take`. Today: tested for
-fields and for what a change carries besides (`hostile.rs`); that a newer app's writer is not taken for silent (`hunt.rs`). Not shown: a
-batch of an unknown form is not taken, and nobody is told. **Was false**: 27.
+fields and for what a change carries besides (`hostile.rs`); that a newer app's writer is not taken for silent (`hunt.rs`). A batch of an
+unknown form is not taken, is asked for again at each sync, and the person is told to
+update (`Withheld::Newer`, `heard.rs`). **Was false**: 27.
 
 **K2. An app writes records only to boxes that keep them.**
 Exactly: a box that did not say so is given no batch and counted on for nothing.
