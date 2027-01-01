@@ -508,8 +508,8 @@ function photoScope(albums, people) {
     ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const names = people ? el("input", { type: "checkbox" }) : null;
-  const node = el("div", { className: "ask-scope" }, how, where, list, names && el("div", { className: "ask-choice" }, el("label", {}, names, el("span", { text: "Names of people" }))));
+  const names = people ? el("c-check", { label: "Names of people" }) : null;
+  const node = el("div", { className: "ask-scope" }, how, where, list, names);
   return {
     node,
     value() {
