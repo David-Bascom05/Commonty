@@ -16,13 +16,12 @@ use crate::photos_adding::{say_later, PhotosAddingExt};
 use crate::photos_import::Pending;
 #[allow(unused_imports)]
 use crate::prelude::*;
-#[cfg(any(target_os = "ios", test))]
-use crate::photos_phone::{Listed, Now, Phone, Picking};
+use crate::photos_phone::Listed;
 use commonty_app_device::device::Device;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 // PHAssetResourceType's numbers for what is as it looks now, not as it was taken
 const EDITED: [u64; 3] = [5, 6, 10];
@@ -131,6 +130,10 @@ fn gone(dir: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(dir) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
 }
 
+// Every file is in the library, each with its entry's id: a file that failed has
+// none, and no answer is no yes
+fn all_in(became: &[Value]) -> bool { !became.is_empty() && became.iter().all(|r| r["id"].is_string()) }
+
 /// Photos and videos another app's share sheet gave Commonty: iOS puts a copy
 /// of each in `inbox`, locked or not. They go into the library once Photos is
 /// open to it. A copy is gone once the library holds its photo; one that did
@@ -149,10 +152,10 @@ pub fn shared_in(device: &Device, inbox: &Path) {
         if !there {
             let became = match device.photos_add_paths(vec![f.clone()]) {
                 Ok(v) => v.as_array().cloned().unwrap_or_default(),
-                // locked meanwhile
-                Err(_) => return,
+                // locked meanwhile, or the library does not open: after the next unlock
+                Err(e) => return eprintln!("photos: what was shared with Commonty waits: {e}"),
             };
-            let went = !became.is_empty() && became.iter().all(|r| r["id"].is_string());
+            let went = all_in(&became);
             say_later(device, became);
             if !went { continue; }
         }
@@ -165,8 +168,9 @@ pub use here::{send, ThisPhone};
 #[cfg(target_os = "ios")]
 mod here {
     use super::*;
-    use crate::photos_phone::PhotosPhoneExt;
+    use crate::photos_phone::{Now, Phone, PhotosPhoneExt, Picking};
     use commonty_app_device::ios;
+    use std::sync::Arc;
 
     static COPY: Copy = Copy(Mutex::new(None));
     fn dir() -> PathBuf { std::env::temp_dir().join("photo-going-up") }
@@ -244,38 +248,45 @@ mod tests {
     fn a_shared_photo_waits_for_the_unlock_goes_in_once_and_its_copy_is_gone() {
         use commonty_app_core::lock::Why;
         use commonty_app_device::testing::{alone, PIN};
+        crate::register();
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(&tmp.path().join("phone"));
         d.unlock(Some(PIN)).unwrap();
-        // Photos is used here: a library is on this device
-        crate::photos::library_of(&d).unwrap();
         let inbox = tmp.path().join("Inbox");
         std::fs::create_dir(&inbox).unwrap();
-        let photo = || {
+        let photo = |n: u8| {
             let mut out = Vec::new();
-            image::RgbImage::from_pixel(64, 48, image::Rgb([9, 120, 30])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).unwrap();
+            image::RgbImage::from_pixel(64, 48, image::Rgb([n, 120, 30])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).unwrap();
             out
         };
-        std::fs::write(inbox.join("shared.jpg"), photo()).unwrap();
+        std::fs::write(inbox.join("shared.jpg"), photo(9)).unwrap();
+        shared_in(&d, &inbox);
+        assert!(inbox.join("shared.jpg").exists(), "Photos is not used here yet: it waits");
+        // it is, once something is in it
+        std::fs::write(tmp.path().join("first.jpg"), photo(200)).unwrap();
+        d.photos_add_paths(vec![tmp.path().join("first.jpg")]).unwrap();
         d.lock(Why::SystemLocked);
         shared_in(&d, &inbox);
         assert!(inbox.join("shared.jpg").exists(), "locked, nothing is taken and nothing lost");
         d.unlock(Some(PIN)).unwrap();
         shared_in(&d, &inbox);
-        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
         let said = d.photos_added_later();
+        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0, "{said}");
         assert_eq!(said.as_array().unwrap().len(), 1, "{said}");
         assert!(said[0]["id"].is_string(), "{said}");
         // stopped after it went in and before its copy was gone: no second one
-        std::fs::write(inbox.join("shared.jpg"), photo()).unwrap();
+        std::fs::write(inbox.join("shared.jpg"), photo(9)).unwrap();
         shared_in(&d, &inbox);
         let many = crate::photos::library_of(&d).unwrap().read().library().items.len();
-        assert_eq!((many, std::fs::read_dir(&inbox).unwrap().count()), (1, 0));
-        // one that does not go in is said, and its copy stays
-        std::fs::write(inbox.join("odd.jpg"), b"no picture").unwrap();
-        shared_in(&d, &inbox);
-        assert!(inbox.join("odd.jpg").exists());
-        assert!(d.photos_added_later()[0]["id"].is_null());
+        assert_eq!((many, std::fs::read_dir(&inbox).unwrap().count()), (2, 0));
+    }
+
+    #[test]
+    fn a_shared_photo_s_copy_goes_only_once_the_library_holds_it() {
+        assert!(all_in(&[json!({ "id": "ab", "shared": false })]));
+        for not in [vec![], vec![json!({ "error": "no room", "name": "a.jpg" })], vec![json!({ "id": null })], vec![json!({ "id": "ab" }), json!({ "error": "no room" })]] {
+            assert!(!all_in(&not), "{not:?}");
+        }
     }
 
     #[test]
