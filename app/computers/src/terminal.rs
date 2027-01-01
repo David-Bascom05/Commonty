@@ -117,6 +117,36 @@ fn sized(of: &impl AsRawFd, cols: u16, rows: u16) -> std::io::Result<()> {
 }
 
 /// Both ends of a new terminal, neither passed on to other programs
+// Each end is close-on-exec from the moment it is open: a program started
+// just then, for another terminal or by any other part of the app, would keep
+// it, and this terminal's end would not be read until that one is over too
+#[cfg(target_os = "linux")]
+fn pair() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    // SAFETY: opens a new terminal; the file owns it from here
+    let master = unsafe {
+        let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    // SAFETY: asked of the terminal just opened, which `master` holds
+    let slave = unsafe {
+        let fd = master.as_raw_fd();
+        if libc::grantpt(fd) < 0 || libc::unlockpt(fd) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let slave = libc::ioctl(fd, libc::TIOCGPTPEER as _, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        if slave < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::fs::File::from_raw_fd(slave)
+    };
+    Ok((master, slave))
+}
+
+// macOS has no way to open the program's end so: it is set right after
+#[cfg(not(target_os = "linux"))]
 fn pair() -> std::io::Result<(std::fs::File, std::fs::File)> {
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: two places for the ends; no name, modes or size asked for
@@ -233,6 +263,11 @@ pub fn run(mut command: Command, cols: u16, rows: u16) -> Result<(Arc<One>, Typi
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            // an app started in the background by a script ignores ^C, and
+            // what it starts would too
+            for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGCHLD, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU] {
+                libc::signal(signal, libc::SIG_DFL);
+            }
             Ok(())
         });
     }
@@ -297,6 +332,41 @@ mod tests {
         });
         assert_eq!(code, Some(3));
         one.typed(b"to nobody\n".to_vec()).unwrap();
+    }
+
+    // a program started while a terminal is being opened keeps no end of it
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_other_program_gets_an_end_of_it() {
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opening: Vec<_> = (0..4).map(|_| {
+            let over = over.clone();
+            std::thread::spawn(move || while !over.load(std::sync::atomic::Ordering::SeqCst) { drop(pair().unwrap()); })
+        }).collect();
+        // what each of these programs has open, as it says itself
+        let kept: Vec<String> = (0..300).filter_map(|_| {
+            let o = Command::new("ls").args(["-l", "/proc/self/fd"]).stdin(Stdio::null()).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).lines().find(|l| l.contains("/dev/ptmx") || l.contains("/dev/pts/")).map(String::from)
+        }).collect();
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        for t in opening { t.join().unwrap(); }
+        assert!(kept.is_empty(), "{} of 300: {}", kept.len(), kept[0]);
+    }
+
+    // ^C and the like end what runs in it however the app was started
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn it_ignores_no_signal_the_app_does() {
+        // SAFETY: a signal no test here uses, put back below
+        let before = unsafe { libc::signal(libc::SIGQUIT, libc::SIG_IGN) };
+        let one = sh("grep SigIgn /proc/self/status; echo said");
+        let said = until(&one, "said");
+        // SAFETY: as it was
+        unsafe { libc::signal(libc::SIGQUIT, before) };
+        let ignored = u64::from_str_radix(said.split("SigIgn:").nth(1).unwrap().split_whitespace().next().unwrap(), 16).unwrap();
+        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
+            assert_eq!(ignored >> (signal - 1) & 1, 0, "signal {signal}: {said}");
+        }
     }
 
     #[test]
