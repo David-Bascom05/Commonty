@@ -6753,6 +6753,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         }
         "sharedNews" => Ok(json!({ "on": true })),
         "sharedNewsSet" => Ok(json!({ "on": action["on"] == true })),
+        "sharedFresh" => Ok(json!({ "first": false, "photos": [], "comments": [], "marks": [] })),
         "sharedLooked" => Ok(json!({ "ok": true })),
         "sharedTalkCounts" => {
             let mut all = serde_json::Map::new();
