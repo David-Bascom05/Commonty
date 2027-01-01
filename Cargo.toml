@@ -83,6 +83,8 @@ members = [
     "core/photos/remove",
     "core/photos/portrait",
     "core/photos/testing",
+    "core/photos/pieces",
+    "core/photos/collage",
     "core/photos/store",
     "core/photos/import",
     "core/movies/core",
@@ -397,6 +399,12 @@ opt-level = 3
 [profile.dev.package.commonty-photos-portrait]
 opt-level = 3
 [profile.dev.package.commonty-photos-testing]
+opt-level = 3
+[profile.dev.package.commonty-photos-pieces]
+opt-level = 3
+[profile.dev.package.commonty-photos-collage]
+opt-level = 3
+[profile.dev.package.commonty-fonts]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):
