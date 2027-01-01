@@ -13,12 +13,18 @@ commonty photos export backup-folder --all
 commonty photos albums
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
+commonty photos edit <id> --exposure 0.5
+commonty photos faces <id>
+commonty photos edit <id> --person 1 --smooth 30 --eyes under=40
+commonty photos edit <id> --person 1 --makeup lips=40/#a8323e/matt,blush=20 --hair strays=60,colour=50/#8a4a2a/tips
 commonty photos trash <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
+- `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
+- `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `trash` asks you in the app first.
 
 `list` shows each photo's id, and `albums` shows each album's.

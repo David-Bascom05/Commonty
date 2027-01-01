@@ -10,6 +10,8 @@ const box = (points) => {
   const x = Math.min(...xs), y = Math.min(...ys);
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 };
+// a mark this version can draw: one of a later kind is kept, and left alone
+export const known = (m) => ["pen", "arrow", "text", "blur", "rect", "ellipse"].includes(m.kind);
 // a line is a pen's stroke of two points, as is an arrow with its ends to hold
 export const isLine = (m) => m.kind === "pen" && m.points.length === 2;
 export function bounds(m, size, wide) {
@@ -26,6 +28,7 @@ function apart(p, a, b) {
 // whether a press at `p` is on the mark, give or take `near` (both in the
 // picture's own measure: `near` a fraction of its width)
 export function on(m, p, size, near, wide) {
+  if (!known(m)) return false;
   const s = (q) => ({ x: q.x, y: (q.y * size.h) / size.w });
   const at = s(p), reach = (m.width ?? 0) / 2 + near;
   if (m.kind === "pen") return m.points.some((q, i) => apart(at, s(m.points[Math.max(0, i - 1)]), s(q)) <= reach);

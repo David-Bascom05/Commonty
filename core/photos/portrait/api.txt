@@ -1,0 +1,45 @@
+# commonty-photos-portrait: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod find
+crate: pub mod models
+crate: pub mod run
+crate::find: impl Finder for Models
+crate::find: impl Models
+crate::find: impl Seen<'_>
+crate::find: impl Square
+crate::find: impl<'a> Halves<'a>
+crate::find: pub const LOOK: u32
+crate::find: pub const OVAL: [usize; 36]
+crate::find: pub const VERSION: u32
+crate::find: pub struct Models
+crate::find: pub struct Models :: pub bodies: Model
+crate::find: pub struct Models :: pub faces: Model
+crate::find: pub struct Models :: pub joints: Model
+crate::find: pub struct Models :: pub near: Model
+crate::find: pub struct Models :: pub parts: Model
+crate::find: pub struct Models :: pub points: Model
+crate::find: pub struct Seen<'a>
+crate::find: pub struct Seen<'a> :: pub h: usize
+crate::find: pub struct Seen<'a> :: pub rgb: &'a[u8]
+crate::find: pub struct Seen<'a> :: pub w: usize
+crate::find: pub trait Finder: Send + Sync
+crate::find: pub trait Finder: Send + Sync :: fn find(&self, picture: &Seen) -> Result<Found, String>
+crate::models: #[derive(Clone, Copy, Debug)] pub struct File
+crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub name: &'static str
+crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub sha256: &'static str
+crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub size: u64
+crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub url: &'static str
+crate::models: impl File
+crate::models: impl File :: pub fn holds(&self, bytes: &[u8]) -> Result<(), String>
+crate::models: impl Models
+crate::models: impl Models :: pub fn read(files: [&[u8]; 4]) -> Result<Models, String>
+crate::models: pub const ALL: [File; 4]
+crate::models: pub const BODY: File
+crate::models: pub const FACE: File
+crate::models: pub const FACES: File
+crate::models: pub const PARTS: File
+crate::models: pub fn within<'a>(zip: &'a[u8], name: &str) -> Result<&'a[u8], String>
+crate::run: impl Model
+crate::run: impl Model :: pub fn input(&self) -> &[usize]
+crate::run: impl Model :: pub fn run(&self, x: &[f32]) -> Result<Vec<Vec<f32>>, String>
+crate::run: pub fn open(file: &[u8]) -> Result<Model, String>
+crate::run: pub struct Model
