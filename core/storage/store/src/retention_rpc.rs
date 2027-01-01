@@ -554,6 +554,10 @@ impl Drop for Place {
 struct Turns { most: usize, all: usize, at: Mutex<Vec<(u64, std::time::Instant)>>, next: std::sync::Condvar }
 #[cfg(unix)]
 const LENT: std::time::Duration = std::time::Duration::from_millis(500);
+/// A disk silent this long is not waited for: whoever asks one disk after
+/// another gets on to the next.
+#[cfg(unix)]
+const STUCK: std::time::Duration = std::time::Duration::from_secs(20);
 #[cfg(unix)]
 struct Turn<'a>(&'a Turns, (u64, std::time::Instant));
 #[cfg(unix)]
@@ -571,9 +575,13 @@ impl Turns {
                 at.push((disk, now));
                 return Ok(Turn(self, (disk, now)));
             }
+            if at.iter().filter(|(d, since)| *d == disk && now - *since >= STUCK).count() >= self.most {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "that disk does not answer"));
+            }
             if now >= until { return Err(io::Error::new(io::ErrorKind::TimedOut, if at.len() < self.all { "that disk does not answer" } else { "busy: too many disks are slow" })); }
             // until one ends, or the next of them no longer counts
-            let wake = live.iter().map(|(_, since)| *since + LENT).min().unwrap_or(until).min(until);
+            let stuck = at.iter().filter(|(d, _)| *d == disk).map(|(_, since)| *since + STUCK).filter(|t| *t > now);
+            let wake = live.iter().map(|(_, since)| *since + LENT).chain(stuck).min().unwrap_or(until).min(until);
             at = self.next.wait_timeout(at, wake.saturating_duration_since(now)).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
@@ -683,6 +691,21 @@ mod resource_tests {
             for one in hung {one.join().unwrap().unwrap();}
             assert_eq!(answered.expect("the other disk waits for the one that hangs"),["o/a/x"]);
         });
+    }
+    // a key looked up on each disk in turn waited a minute for the one that hangs
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_that_hung_a_while_is_refused_at_once(){
+        let turns=Turns::new(2,5);
+        let soon=||std::time::Instant::now()+std::time::Duration::from_secs(60);
+        let long_ago=std::time::Instant::now()-STUCK;
+        turns.at.lock().unwrap().push((0,long_ago));
+        assert!(turns.take(0,soon()).is_ok(),"it may hold two");
+        turns.at.lock().unwrap().push((0,long_ago));
+        let asked=std::time::Instant::now();
+        assert!(turns.take(0,soon()).is_err());
+        assert!(asked.elapsed()<std::time::Duration::from_secs(1));
+        assert!(turns.take(1,soon()).is_ok());
     }
     // each disk that is slow would have held bodies of its own, until the
     // service was out of memory and every disk stopped
