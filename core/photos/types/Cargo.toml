@@ -19,3 +19,14 @@ heifer-av1-dec = "=1.11.0"
 heifer-av1-enc = "=1.11.1"
 rawler = { version = "=0.9.0", default-features = false, features = ["crx"] }
 tiff = "0.11"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+commonty-storage-ffmpeg = { path = "../../storage/ffmpeg" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "objc2-core-graphics"] }

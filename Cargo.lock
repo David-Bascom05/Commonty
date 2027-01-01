@@ -3416,15 +3416,20 @@ name = "commonty-photos-types"
 version = "0.1.0"
 dependencies = [
  "commonty-photos-core",
+ "commonty-storage-ffmpeg",
  "heifer-av1-dec",
  "heifer-av1-enc",
  "image",
  "jpeg-encoder",
  "jxl-oxide",
  "moxcms",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-image-io",
  "png",
  "rawler",
  "tiff",
+ "windows",
 ]
 
 [[package]]
@@ -9718,6 +9723,16 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

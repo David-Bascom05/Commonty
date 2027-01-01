@@ -19,7 +19,8 @@ let
         COMMONTY_TEST_OWL_PIECES = models.owlPieces;
       }
     else
-      (rust.tested m).test;
+      # HEIC on Linux is decoded by the person's own ffmpeg (types/src/system/linux.rs)
+      ((rust.tested m).override { testInputs = [ pkgs.ffmpeg-headless ]; }).test;
   members =
     lib.getAttrs [
       "commonty-photos-core"
