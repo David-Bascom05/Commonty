@@ -97,7 +97,7 @@ impl PhotosMendExt for Device {
                 continue;
             };
             let _one = crate::photos::writer();
-            match p.write().add_frame(&b, &id, &jpeg) {
+            match p.add_frame(&b, &id, &jpeg) {
                 Ok(()) => made += 1,
                 Err(e) => { eprintln!("photos: frames stopped, {made} made: {e}"); return; }
             }
@@ -130,7 +130,7 @@ impl PhotosMendExt for Device {
                 continue;
             };
             let _one = crate::photos::writer();
-            match p.write().add_raw(b, &id, &pic, &r, commonty_app_device::device::now() as i64) {
+            match p.add_raw(b, &id, &pic, &r, commonty_app_device::device::now() as i64) {
                 Ok(()) => made += 1,
                 Err(e) => { eprintln!("photos: raw pictures stopped, {made} made: {e}"); return false; }
             }

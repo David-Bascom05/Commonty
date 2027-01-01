@@ -264,10 +264,15 @@ crate::shared: impl DerefMut for Change<'_>
 crate::shared: impl Drop for Change<'_>
 crate::shared: impl Read<'_>
 crate::shared: impl Shared
+crate::shared: impl Shared :: pub fn add_frame(&self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String>
+crate::shared: impl Shared :: pub fn add_raw(&self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
+crate::shared: impl Shared :: pub fn finish(&self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::shared: impl Shared :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
+crate::shared: impl Shared :: pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String>
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
+crate::shared: impl Shared :: pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared

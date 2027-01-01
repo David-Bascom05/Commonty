@@ -8,7 +8,8 @@ use commonty_storage::boxes::MemStore;
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::merged;
-use std::sync::{Arc, Mutex, MutexGuard};
+use commonty_storage::VersionId;
+use std::sync::{atomic::Ordering::SeqCst, Arc, Mutex, MutexGuard};
 use tempfile::TempDir;
 
 const T: i64 = 1_700_000_000;
@@ -31,9 +32,18 @@ impl Blobs for Device {
     fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         merged::update(&mut self.client(), n, join, change)
     }
+    fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        merged::update_here(&mut self.client(), n, join, change)
+    }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        let seen = seen.and_then(|s| s.split_once('.')).map(|(d, n)| VersionId { device: d.parse().unwrap(), seq: n.parse().unwrap() });
+        merged::change_on(&mut self.client(), n, join, seen, before, mine).map(|(id, now)| (Some(stamp(id)), now))
+    }
+    fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.client().put(n, b).map(|id| Some(stamp(id))).map_err(|e| e.to_string()) }
 }
+fn stamp(id: VersionId) -> String { format!("{}.{}", id.device, id.seq) }
 
-struct World { _dir: TempDir, devices: Vec<(Device, Photos)>, id: [u8; 32], other: [u8; 32] }
+struct World { _dir: TempDir, store: Arc<MemStore>, devices: Vec<(Device, Photos)>, id: [u8; 32], other: [u8; 32] }
 
 fn jpeg(seed: u32) -> Vec<u8> {
     let px: Vec<u8> = (0..32u32 * 32 * 3).map(|i| (i.wrapping_mul(seed) >> 3) as u8).collect();
@@ -50,6 +60,8 @@ fn world() -> World {
     let mut devices = Vec::new();
     for (i, mut c) in [first, second].into_iter().enumerate() {
         c.attach(1, "r", "h", "b", store.clone());
+        // what is read of the library's records stays on the device
+        c.keep_prefixes = vec!["photos/e/".into(), "photos/a/".into(), "photos/marks/".into()];
         c.sync().unwrap();
         devices.push((Device(Mutex::new(c)), Photos::open(&dir.path().join(format!("p{i}")), [1; 32], [2; 32]).unwrap()));
     }
@@ -57,7 +69,7 @@ fn world() -> World {
     let (b, p) = &mut devices[0];
     let ids: Vec<[u8; 32]> = p.add(b, vec![up("a.jpg", 7), up("b.jpg", 13)], T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect();
     p.album(b, "summer", |l| l.album_new("summer", "Summer", T)).unwrap();
-    let mut w = World { _dir: dir, devices, id: ids[0], other: ids[1] };
+    let mut w = World { _dir: dir, store, devices, id: ids[0], other: ids[1] };
     w.sync();
     w
 }
@@ -101,16 +113,158 @@ fn a_favourite_on_one_device_and_a_caption_on_another_are_both_kept() {
     }
 }
 
+// What another device changed is known of and is only on the box: the
+// change is taken and shown with the box not asked, and both are kept
+#[test]
+fn a_change_asks_no_box_and_is_joined_with_another_devices_later() {
+    for seen in [true, false] {
+        let mut w = world();
+        let id = w.id;
+        w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
+        w.album(0, |l| l.album_add("summer", &[id]));
+        w.devices[0].0.client().sync().unwrap();
+        // only on the box, for this device; its Photos has looked, or not yet
+        let c1 = w._dir.path().join("c1");
+        w.devices[1].0.client().sync().unwrap();
+        if seen { let (b, p) = &mut w.devices[1]; p.refresh(b).unwrap(); }
+        for kept in ["cache", "keep"] { for f in std::fs::read_dir(c1.join(kept)).into_iter().flatten().flatten() { if f.path().is_file() { std::fs::remove_file(f.path()).unwrap(); } } }
+        let reads = w.store.reads.load(SeqCst);
+        let other = w.other;
+        w.change(1, T + 9, |l, id| l.hide(id, true)).unwrap();
+        w.change(1, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+        w.album(1, |l| l.album_add("summer", &[other]));
+        let (b, p) = &mut w.devices[1];
+        let turned = commonty_photos_core::recipe::Recipe { turns: 1, ..Default::default() };
+        assert_eq!(p.edit_over(b, &id, T + 10, Some(turned.clone()), None, &[], &[]).unwrap(), None);
+        let i = p.library().get(&id).unwrap();
+        assert!(i.hidden && i.caption.is_some() && i.edits.is_some(), "shown at once: {i:?}");
+        assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked");
+        w.sync();
+        w.sync();
+        w.both(|l| {
+            let i = l.get(&id).unwrap();
+            assert!(i.favourite && i.hidden && i.caption.as_deref() == Some("Lake") && i.edits.as_ref() == Some(&turned), "{i:?}");
+            assert_eq!(l.albums["summer"].items.iter().collect::<std::collections::BTreeSet<_>>(), [&id, &other].into());
+        });
+        for prefix in ["photos/e/", "photos/a/", "photos/marks/"] {
+            assert!(w.devices[0].0.list(prefix).unwrap().iter().all(|(n, _)| !n.contains("conflict")), "one copy is left");
+        }
+    }
+}
+
+// what this device has of storage's content, gone: only the list is left
+fn let_go(w: &World, device: usize) {
+    for kept in ["cache", "keep"] {
+        for f in std::fs::read_dir(w._dir.path().join(format!("c{device}")).join(kept)).into_iter().flatten().flatten() {
+            if f.path().is_file() { std::fs::remove_file(f.path()).unwrap(); }
+        }
+    }
+}
+
+// A later version's fields of an entry and an album: a change made here
+// leaves them, whether what it is made on is on this device or not
+#[test]
+fn a_change_leaves_what_a_later_version_wrote() {
+    for here in [true, false] {
+        let mut w = world();
+        let names = [format!("photos/e/{}", hex::encode(w.id)), "photos/a/summer".into()];
+        for name in &names {
+            let b = &w.devices[0].0;
+            let mut now: serde_json::Value = serde_json::from_slice(&b.get(name).unwrap()).unwrap();
+            now["later"] = serde_json::json!({ "a": [1] });
+            b.put(name, &serde_json::to_vec(&now).unwrap()).unwrap();
+        }
+        w.sync();
+        if !here { let_go(&w, 1); }
+        w.change(1, T + 9, |l, id| l.favourite(id, true)).unwrap();
+        let id = w.id;
+        w.album(1, |l| l.album_add("summer", &[id]));
+        w.sync();
+        for (b, _) in &w.devices {
+            for name in &names {
+                let now: serde_json::Value = serde_json::from_slice(&b.get(name).unwrap()).unwrap();
+                assert_eq!(now["later"], serde_json::json!({ "a": [1] }), "{name}, here {here}");
+            }
+        }
+        w.both(|l| assert!(l.get(&id).unwrap().favourite && l.albums["summer"].items == [id]));
+    }
+}
+
+// a device whose copies cannot be joined now: a version they were made from
+// is not on it, and no box answers
+struct Apart<'a>(&'a Device);
+impl Blobs for Apart<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn update(&self, _: &str, _: merged::Join, _: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Err("no box answers".into()) }
+    fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update_here(n, join, change) }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.0.change(n, join, seen, before, mine) }
+    fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.0.put_stamped(n, b) }
+}
+
+// Two copies that cannot be joined yet, the one shown not the one that has
+// the name: a change made then is made on the one shown, and the other's stays
+#[test]
+fn a_change_made_on_a_copy_not_joined_yet_loses_nothing_of_the_other() {
+    let mut w = world();
+    let id = w.id;
+    // the first device's is saved later by its clock, and so has the name
+    w.devices[0].0.client().clock = Some(4_000_000_000);
+    w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
+    w.change(1, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+    for d in [0, 1, 0, 1] { w.devices[d].0.client().sync().unwrap(); }
+    let_go(&w, 1);
+    let (b, p) = &mut w.devices[1];
+    let copies = b.list("photos/e/").unwrap().into_iter().filter(|(n, _)| n.contains(&hex::encode(id))).collect::<Vec<_>>();
+    assert_eq!(copies.len(), 2);
+    for (n, _) in &copies { b.get(n).unwrap(); }
+    p.refresh(&Apart(b)).unwrap();
+    let shown = p.library().get(&id).unwrap();
+    assert!(shown.caption.is_some() && !shown.favourite, "nothing tested: the one with the name is shown");
+    p.change(&Apart(b), &id, T + 20, |l| l.hide(&id, true)).unwrap();
+    w.sync();
+    w.sync();
+    w.both(|l| { let i = l.get(&id).unwrap(); assert!(i.favourite && i.hidden && i.caption.is_some(), "{i:?}"); });
+}
+
+// The app stopped after a change that was noted alone: the next one is still
+// made on that, not on what the record as a whole had before it
+#[test]
+fn a_change_after_a_restart_is_made_on_the_one_before_it() {
+    let mut w = world();
+    let id = w.id;
+    w.devices[0].1.note().keep().unwrap();
+    w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
+    w.devices[0].1 = Photos::open(&w._dir.path().join("p0"), [1; 32], [2; 32]).unwrap();
+    for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
+    { let (b, p) = &mut w.devices[1]; p.refresh(b).unwrap(); }
+    w.change(1, T + 6, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+    for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
+    // the other's is only on the box
+    let_go(&w, 0);
+    w.change(0, T + 9, |l, id| l.favourite(id, false)).unwrap();
+    w.sync();
+    w.sync();
+    w.both(|l| { let i = l.get(&id).unwrap(); assert!(!i.favourite && i.caption.is_some(), "{i:?}"); });
+}
+
 #[test]
 fn a_change_made_before_the_app_looked_again_keeps_what_storage_already_has() {
-    let mut w = world();
-    w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
-    // storage on the second device has it, its Photos has not looked yet
-    for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
-    w.change(1, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
-    assert!(w.devices[1].1.library().get(&w.id).unwrap().favourite, "the change shows what it joined");
-    w.sync();
-    w.both(|l| assert!(l.get(&w.id).unwrap().favourite && l.get(&w.id).unwrap().caption.is_some()));
+    // on this device by then, or only on the box: a change waits for no box
+    for here in [true, false] {
+        let mut w = world();
+        w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
+        // storage on the second device has it, its Photos has not looked yet
+        for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
+        if here { bring(&w.devices[1], &w.id); }
+        w.change(1, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+        assert_eq!(w.devices[1].1.library().get(&w.id).unwrap().favourite, here, "the change shows what it joined");
+        w.sync();
+        w.both(|l| assert!(l.get(&w.id).unwrap().favourite && l.get(&w.id).unwrap().caption.is_some()));
+    }
 }
 
 #[test]
@@ -283,6 +437,69 @@ fn a_filter_stays_through_an_older_version() {
     }
 }
 
+// what the app reads behind every sync of the records it keeps on the device
+fn keep((b, _): &(Device, Photos)) {
+    let c = b.client();
+    for name in c.kept_missing().iter().filter(|n| n.starts_with("photos/marks/")) { c.get(name).unwrap(); }
+}
+
+// what storage has of a photo's entry and edits, on this device; its Photos
+// has not looked
+fn bring((b, p): &(Device, Photos), id: &[u8; 32]) {
+    b.update(&format!("photos/e/{}", hex::encode(id)), joined::entry, &mut |_| Ok(None)).unwrap();
+    marks::read(b, p.library().get(id).unwrap()).unwrap();
+}
+
+// the record of another device's edit is here and its entry is not, as the
+// app keeps them: the edit made here is not lost behind the other's, however
+// far behind this device's clock is
+#[test]
+fn an_edit_made_with_only_the_record_of_another_here_is_kept() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns| Recipe { turns, ..Default::default() };
+    for clock in [1, 50] {
+        let mut w = world();
+        let id = w.id;
+        { let (b, p) = &mut w.devices[0]; p.edit(b, &id, T + 20, Some(turned(1))).unwrap(); }
+        for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
+        keep(&w.devices[1]);
+        { let (b, p) = &mut w.devices[1]; p.edit(b, &id, T + clock, Some(turned(2))).unwrap(); }
+        w.sync();
+        for (b, p) in &w.devices {
+            let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+            assert_eq!(e.edits, Some(turned(2)), "the later one, made by who had the other: {clock}, {e:?}");
+        }
+    }
+}
+
+// another device's edit is only on the box: Save waits for no box and asks
+// nothing, and both edits are there once this device has heard of it
+#[test]
+fn an_edit_over_one_that_is_not_on_this_device_is_saved_and_both_are_kept() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns| Some(Recipe { turns, ..Default::default() });
+    for clock in [86_400, 1] {
+        let mut w = world();
+        let id = w.id;
+        { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + clock, turned(1), None, &[], &[]).unwrap(), None); }
+        for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
+        let reads = w.store.reads.load(SeqCst);
+        let (b, p) = &mut w.devices[0];
+        assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, &[], &[]).unwrap(), None);
+        assert_eq!(p.library().get(&id).unwrap().edits, turned(2), "shown at once");
+        assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked");
+        w.sync();
+        let has: Vec<_> = w.devices.iter().map(|(b, p)| marks::read(b, p.library().get(&id).unwrap()).unwrap()).collect();
+        assert_eq!(has[0], has[1], "the same on both");
+        let mut both = has[0].unseen(&[]);
+        both.sort_by_key(|r| r.turns);
+        assert_eq!(both, [turned(1).unwrap(), turned(2).unwrap()], "{clock}: {has:?}");
+        // the editor, opened now, says so
+        let (b, p) = &mut w.devices[0];
+        assert!(p.edit_over(b, &id, T + 90_000, turned(3), None, &[], &[]).unwrap().is_some(), "asked about both");
+    }
+}
+
 // another device saved since this one's editor opened: nothing is saved
 // until the person chose, also where Photos here has not looked yet
 #[test]
@@ -294,6 +511,7 @@ fn an_edit_over_another_devices_is_asked_about() {
     // its clock runs a day ahead
     { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + 86_400, turned(1), None, &[], &[]).unwrap(), None); }
     for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
+    bring(&w.devices[0], &id);
     let (b, p) = &mut w.devices[0];
     assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, &[], &[]).unwrap().unwrap().there, turned(1));
     assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, turned(1), "nothing saved");
@@ -371,6 +589,8 @@ fn edits_that_come_while_the_editor_is_open_are_each_asked_about() {
             let (b, p) = &mut w.devices[1];
             p.edit(b, &id, T + clock + n, Some(turned(n as u8))).unwrap();
             for d in [1, 0, 1] { w.devices[d].0.client().sync().unwrap(); }
+            for d in [0, 1] { keep(&w.devices[d]); }
+            bring(&w.devices[0], &id);
             // no look at Photos in between: Save meets what is stored
             let (b, p) = &mut w.devices[0];
             let asked = p.edit_over(b, &id, T + 100, Some(last.clone()), over.clone(), &seen, &[]).unwrap();

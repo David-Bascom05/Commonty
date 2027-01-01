@@ -149,17 +149,17 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
-    // read, changed and written with the client held, so nothing arrives between
-    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_core::apps::declared("photos", name)?;
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("photos").update(name, join, change) }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("photos").update_here(name, join, change) }
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        self.0.by("photos").change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now))
     }
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { self.0.by("photos").put_stamped(name, bytes).map(Some) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // its own names only: any other file there is the person's, never read,
         // joined or freed as the app's
         self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+            .map(|l| (l.name, merged::stamp(l.version))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
@@ -224,6 +224,9 @@ impl Blobs for Sending<'_> {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { Store(self.d).put(name, bytes) }
     fn delete(&self, name: &str) -> Result<(), String> { Store(self.d).delete(name) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Store(self.d).update(name, join, change) }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Store(self.d).update_here(name, join, change) }
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { Store(self.d).change(name, join, seen, before, mine) }
+    fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { Store(self.d).put_stamped(name, bytes) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Store(self.d).list(prefix) }
     fn age(&self) -> Option<i64> { Store(self.d).age() }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { Store(self.d).get_range(name, offset, len) }
@@ -509,11 +512,10 @@ impl PhotosExt for Device {
         // it frees originals: only on what the others wrote, taken in lately
         if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
-        let mut lib = p.write();
-        match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
+        match p.weekly(&Store(self), commonty_app_device::device::now() as i64) {
             Ok(Some(f)) => {
                 eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals);
-                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
+                if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
             }
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
@@ -537,7 +539,7 @@ impl PhotosExt for Device {
         let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
             let before = self.refused_for_room();
-            let added = p.write().finish(&b, rs, now)?;
+            let added = p.finish(&b, rs, now)?;
             let full = self.refused_for_room() != before;
             out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
@@ -807,6 +809,11 @@ impl PhotosExt for Device {
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };
         }
+        if what == "emptyTrash" {
+            let gone = p.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
+            if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); }
+            return Ok(json!({ "gone": gone }));
+        }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
@@ -844,11 +851,6 @@ impl PhotosExt for Device {
                 let days = action["days"].as_u64().and_then(|d| u32::try_from(d).ok()).ok_or("say how many days")?;
                 lib.set_trash_days(&b, days)?;
                 Ok(json!({ "ok": true }))
-            }
-            "emptyTrash" => {
-                let gone = lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
-                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
-                Ok(json!({ "gone": gone }))
             }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" => {
                 let album = action["album"].as_str().filter(|a| a.len() == 32 && a.bytes().all(|c| c.is_ascii_hexdigit())).ok_or("say which album")?.to_string();

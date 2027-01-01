@@ -97,6 +97,7 @@ crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserializ
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub created: i64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub items: Vec<[u8; 32]>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub name: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lat: f64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lon: f64
@@ -119,6 +120,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub media: u8
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub name: String
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub offset_minutes: i16
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub other: serde_json::Map<String, serde_json::Value>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub place: Option<Place>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub screenshot: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub taken: i64
