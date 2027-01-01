@@ -296,6 +296,30 @@ fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
     assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
 }
 
+// Otherwise: a photo deleted or put in Trash elsewhere is back, as an import or
+// a pass that had not heard of it wrote it once more
+#[test]
+fn a_change_that_is_no_persons_brings_nothing_back() {
+    for purged in [true, false] {
+        let b = Mem::default();
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+        let x = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+        two.refresh(&b).unwrap();
+        one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
+        if purged { one.purge(&b, T + 2, true, false).unwrap(); }
+        // two has not read that, and writes later
+        let wrote = two.change_own(&b, &x, T + 9, |l| l.caption(&x, Some("from its details".into())));
+        assert_eq!(wrote.is_err(), purged, "{wrote:?}");
+        let d3 = tempfile::tempdir().unwrap();
+        let mut new = device(d3.path());
+        for d in [&mut one, &mut two, &mut new] {
+            d.refresh(&b).unwrap();
+            assert_eq!(d.library().get(&x).map(|i| i.trashed), (!purged).then_some(Some(T + 1)), "deleted for good: {purged}");
+        }
+    }
+}
+
 // Otherwise: a photo its person shows is hidden by an import, as if nobody had
 // said anything of it
 #[test]
