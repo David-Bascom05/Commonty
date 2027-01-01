@@ -17,12 +17,17 @@ commonty photos edit <id> --exposure 0.5 --to <album>
 commonty photos edit <id> --straighten auto --shape 4:5
 commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
 commonty photos trash <id>
+commonty photos restore <id>
+commonty photos favourite <id> <id>
+commonty photos hide <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
-- `trash` asks you in the app first.
+- `trash` and `hide` ask you in the app first.
+- `restore` takes back only what this program moved to Trash since you unlocked the app.
+- `favourite --off` takes photos out of Favourites.
 
 `list` shows each photo's id, and `albums` shows each album's.
