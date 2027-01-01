@@ -31,8 +31,8 @@
   ../docs/guide
   ./isolation
   ../fleet/fleet.json
-  # the export renderer's font, compiled in (photos-render text.rs)
-  ../core/photos/render/fonts
+  # the fonts every app shares, compiled in (core/fonts list.rs)
+  ../core/fonts/files
   # the PDF library's stand-in fonts, compiled in (core/pdf fonts.rs)
   ../core/pdf/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)

@@ -95,7 +95,7 @@ Reads: `git.repos`, `git.list`, `git.fetch`, `git.lfsDownload`,
 `git.releaseDownload`, `git.packages`, `git.packageDownload`,
 `git.caches`, `git.actions`, `git.actionUpdates`, `files.list`,
 `files.get`, `mail.list`, `mail.read`, `photos.list`, `photos.get`,
-`photos.export`, `photos.albums`, `computers.list`, `computers.reach`,
+`photos.export`, `photos.albums`, `photos.collages`, `photos.stickers`, `fonts.list`, `computers.list`, `computers.reach`,
 `computers.key`. Everything else is a change.
 
 ## What must allow a request
@@ -176,7 +176,7 @@ mail list | read <id> | send (asks)
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+photos list | get | import | export (--all asks) | albums | collages | collage | stickers | fonts | album-add | album-remove | edit | trash (asks)
 ```
 
 Movies (all new; the same rules as the Movies screen: Write to add, rename

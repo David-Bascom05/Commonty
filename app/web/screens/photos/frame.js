@@ -5,6 +5,8 @@
 // its size { w, h }), or of what the edit leaves.
 "use strict";
 
+import { isPut, putCarried } from "./put.js";
+
 const whole = { x: 0, y: 0, w: 1, h: 1 };
 // the size turned by the quarter turns, before the crop
 export const turned = (src, r) => (r.turns % 2 ? { w: src.h, h: src.w } : { w: src.w, h: src.h });
@@ -65,6 +67,7 @@ export function carried(marks, src, from, to) {
   const wide = (v) => ((v * a.w) / b.w) * grow;
   const across = (to.turns - from.turns) % 2 !== 0;
   return marks.map((m) => {
+    if (isPut(m)) return putCarried(m, p(m.at), wide, from, to);
     const n = { ...m };
     if (m.width) n.width = wide(m.width);
     if (m.points) n.points = m.points.map(p);
@@ -75,8 +78,8 @@ export function carried(marks, src, from, to) {
       const [pw, ph] = [m.rect.w * a.w * grow, m.rect.h * a.h * grow];
       const w = (across ? ph : pw) / b.w, h = (across ? pw : ph) / b.h;
       n.rect = { x: o.x - w / 2, y: o.y - h / 2, w, h };
-      if (m.kind === "blur") {
-        n.size = wide(m.size);
+      if (m.kind === "blur" || m.kind === "cover") {
+        if (m.size) n.size = wide(m.size);
         // over all it hid, whatever the angle: as large as its turned corners reach
         if (to.straighten !== from.straighten) {
           const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => p({ x: m.rect.x + x * m.rect.w, y: m.rect.y + y * m.rect.h })), xs = c.map((q) => q.x), ys = c.map((q) => q.y);
@@ -94,6 +97,7 @@ export function carried(marks, src, from, to) {
 export function keptMarks(marks, crop) {
   const most = 0.5 / (crop?.w ?? 1);
   return marks.map((m) => {
+    if (isPut(m)) return m;
     if (m.kind === "blur") return { ...m, size: Math.min(most, Math.max(0.005, m.size)) };
     return { ...m, ...(m.width ? { width: Math.min(most, m.width) } : {}), ...(m.size ? { size: Math.min(most, m.size) } : {}) };
   });

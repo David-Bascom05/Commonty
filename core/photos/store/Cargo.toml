@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 commonty-photos-core = { path = "../core" }
 commonty-photos-codecs = { path = "../codecs" }
+commonty-photos-collage = { path = "../collage" }
+commonty-photos-pieces = { path = "../pieces" }
 commonty-photos-render = { path = "../render" }
 commonty-storage-media = { path = "../../storage/media" }
 commonty-storage = { path = "../../storage/store" }
@@ -30,5 +32,5 @@ commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-storage-net = { path = "../../storage/net" }
 ed25519-dalek = "2"
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jpeg-encoder = "0.7"

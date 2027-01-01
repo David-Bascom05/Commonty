@@ -18,8 +18,13 @@ Your original is never changed, so you can always go back to it.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
 5. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.
-   - **Eraser** cuts lines you drew and takes shapes, text and blurs away whole.
-   - **Blur** makes a part unreadable. Drag over it.
+   - **Eraser** cuts lines you drew and takes shapes, text, stickers, covers and blurs away whole.
+   - Give text another font, a style or an outline in the row below. **Styles** has ready ones, and **Style** keeps yours.
+   - **Sticker** puts on a sticker, an emoji or a picture of yours. Drag its corner to turn it and change its size.
+   - To make a sticker of something in a photo, select it with **Remove**, then press **Sticker**. It is then among your stickers, for photos and collages.
+   - **Cover** hides a part for good, such as a number or an address. Drag over it. **Blend in** makes it look like what is round it, **Colour** fills it.
+   - **Blur** makes a part unreadable. Drag over it. For numbers and addresses take **Cover**, as a blur can at times be read back.
+   - With something selected, you can also bring it **Forward**, send it **Backward**, **Duplicate** it or **Lock** it in place.
 6. Click **Save**.
 
 Point at a symbol to see its name.
@@ -32,9 +37,9 @@ To go back, open the editor, click **Reset**, then **Save**.
 
 Saving replaces an edit you made before.
 
-## A blur does not hide the original
+## A blur or a cover does not hide the original
 
-You see the blur wherever you look through your photos, and it is in photos you download or export with their edits. Shared albums still give the whole photo. Photos asks before it adds a photo with a blur to a shared album. If you blur a photo that is already in one, take it out of the album.
+You see it wherever you look through your photos, and it is in photos you download or export with their edits. Shared albums still give the whole photo. Photos asks before it adds such a photo to a shared album. If you hide something in a photo that is already in one, take it out of the album.
 
 ## Related
 
