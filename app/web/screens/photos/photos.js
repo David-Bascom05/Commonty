@@ -1311,6 +1311,7 @@ export const photoImport = {
         el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
       card("Commonty",
         row("Exported library", own, btn("Choose zips", () => pick("own")), btn("Choose folder", () => pick("ownFolder"))),
+        el("p", { text: "Photos others shared with you come in as your own copies." }),
         el("div", { className: "ph-tools" }, btn("Import from Commonty", () => start("own"), true))),
       runBox, last)));
   },
