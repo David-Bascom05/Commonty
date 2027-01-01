@@ -539,9 +539,18 @@ fn photos_a_device_just_added_shows_the_library_while_it_syncs() {
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&img).unwrap();
     laptop.photos_add(vec![("beach.jpg".into(), jpeg, 1_700_000_000)]).unwrap();
-    assert_eq!(laptop.sync_steps(), Some(Ok(())));
+    laptop.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
     let phone = w.device("phone");
     phone.sign_in(&SignIn::Recovery { name: "david".into(), key: Zeroizing::new(recovery), pin: pin() }).unwrap();
+    // the account's list comes, Photos never opened; the photo's own file is
+    // what the library is read from
+    let began = std::time::Instant::now();
+    let listed = || phone.read_copy().unwrap().list().iter().filter(|l| l.name.starts_with("photos/e/")).count();
+    while listed() == 0 {
+        assert!(began.elapsed() < std::time::Duration::from_secs(15), "the list never came");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        phone.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    }
     // only its key's file could tell that Photos was used here
     assert!(!crate::photos::used_here(&phone));
     let (open, _, _) = with_a_sync_out(&phone, || phone.photos(&serde_json::json!({ "do": "open", "view": "timeline" })).unwrap());
