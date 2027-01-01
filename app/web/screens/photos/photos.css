@@ -1,6 +1,6 @@
 /* Photos: the timeline, viewer, editor, albums and settings */
 .ph-page { display: flex; flex: none; min-height: calc(100vh - var(--header)); }
-.ph-nav { flex: 0 0 240px; padding: 20px 12px; background: var(--paper); border-right: 1px solid var(--line); }
+.ph-nav { flex: 0 0 200px; padding: 20px 8px; background: var(--paper); border-right: 1px solid var(--line); }
 .ph-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
@@ -12,7 +12,7 @@
 .ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
 .ph-btn.primary { border: 0; background: var(--green); color: #fff; }
 /* its bar is always there: the rows are laid out for the width beside it */
-.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; }
+.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; touch-action: pan-y; } /* (a pinch is the size of its tiles, sizes.js, not the window's zoom) */
 .ph-sizer { position: relative; width: 100%; }
 /* the timeline fills the window: its scroll bar is the window's right edge,
    the photos keep their margin inside it */
@@ -24,7 +24,7 @@
 .ph-note { color: var(--ink-4); font-size: 14px; }
 .ph-trouble { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: var(--t-sm); }
 .ph-add[hidden] { display: none; }
-@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 12px; right: 12px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
+@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 8px; right: 8px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
 .ph-far { display: flex; flex-direction: column; gap: 8px; }
 .ph-far:empty { display: none; }
 .ph-far b { font-size: var(--t-lg); }
@@ -38,6 +38,9 @@
 .ph-date > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ph-date small { margin-left: 6px; color: var(--ink-4); font-size: var(--t-sm); font-weight: 400; }
 .ph-row { position: absolute; left: 0; right: 0; display: flex; gap: 4px; contain: strict; content-visibility: auto; }
+/* a finger is on the tile, not on its picture: that is taken out when a sharper
+   one comes, and the finger's moves would go with it */
+.ph-tile > :is(canvas, img) { pointer-events: none; }
 .ph-tile { position: relative; flex: none; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: transparent; cursor: pointer; }
 /* the keyboard's place, drawn inside the tile: seen on any photo, cut by no edge */
 .ph-tile:focus-visible { outline: 0; border-radius: 4px; }

@@ -93,6 +93,10 @@ export function walks({ scroller, layout, row, draw }) {
   return {
     // the photo last looked at: the keys go on from there
     at(month, index) { now = { month, index, want: 0 }; const r = layout()[rowOf(now)]; if (r) now.want = index - r.start; },
+    // the photo with the focus, { month, index }, and the focus to it again
+    // once the rows are others
+    held() { const f = document.activeElement?.closest?.(".ph-tile") && from(), r = f && layout()[f.i]; return r ? { month: r.month, index: r.start + f.c } : null; },
+    hold(p) { const i = rowOf(p), r = layout()[i]; if (r) to({ i, c: p.index - r.start }, p.index - r.start); },
     leave() { left = true; document.removeEventListener("keydown", keys); },
   };
 }

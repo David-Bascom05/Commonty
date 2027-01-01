@@ -229,6 +229,8 @@ export function selecting({ scroller, head, view, months, save }) {
   const under = (x, y) => { const t = document.elementFromPoint(x, y)?.closest(".ph-tile"); return t?.entry && scroller.contains(t) ? t : null; };
 
   scroller.addEventListener("pointerdown", (e) => {
+    // a second finger: a pinch, which takes nothing
+    if (!e.isPrimary) { clearTimeout(hold); if (!press?.paint) press = null; return; }
     const t = e.target.closest(".ph-tile");
     swallow = false;
     finger = e.pointerType === "touch";
