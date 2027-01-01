@@ -138,6 +138,24 @@ fn photos_people_are_named_found_and_told_apart() {
     assert!(cards(&d).iter().any(|c| c.0 == "Bo"));
 }
 
+/// What is being worked out as a photo is hidden ends, and is begun again: what came in since is shown
+#[test]
+fn photos_hiding_one_loses_nothing_that_came_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    assert_eq!(cards(&d), [(String::new(), 3)]);
+    // looked at, and the working out that follows it was ended
+    let new = add(&d, &[&[RED], &[RED]], 3);
+    let (b, squares) = (Store(&d), Squares::new(1, 8).id);
+    let face = people::faces(&b, &squares).unwrap().into_values().next().unwrap();
+    for id in crate::photos_after::tests::ids(&new) {
+        let month = commonty_photos_core::library::entry(library_of(&d).unwrap().read().get(&id, false).unwrap()).month();
+        people::keep(&b, &squares, month, &[(hex::encode(id), face.clone())]).unwrap();
+    }
+    ask(&d, json!({ "do": "hide", "id": ids[0], "on": true }));
+    until("those that came in are there", || cards(&d) == [(String::new(), 4)]);
+}
+
 // Threat: a face that was blurred or drawn over is shown as it was taken, in a circle
 #[test]
 fn photos_a_face_that_was_covered_is_in_no_circle() {

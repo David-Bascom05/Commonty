@@ -390,6 +390,8 @@ pub(crate) fn after(a: &After) -> Result<(), String> {
         let mut shown = s.shown.clone();
         shown.without(&|p| ids.contains(p));
         held.put(Some(State { shown, said: s.said.clone() }));
+        // what was being worked out meanwhile was ended by this
+        again(a.device);
     }
     let gone = (a.now == Now::Gone).then(|| ids.clone());
     a.device.behind("photos", move |s: &commonty_app_device::sitting::Sitting| {
