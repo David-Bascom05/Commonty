@@ -21,7 +21,8 @@ const APP = `(() => {
   const answers = {
     apps: () => ({ apps: {}, running: {} }),
     org: (a) => (a.do === "read" ? org : a.do === "list" && full() ? [{ id: "o", title: org.title, kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
-    my_boxes: () => (full() ? [{ id: "a", name: "home", up: true }, { id: "b", name: "cabin", up: false }] : []),
+    my_boxes: () => (full() ? [{ id: "a", name: "home", up: true }, { id: "b", name: "cabin", up: false }].filter((b) => b.id !== window.__removed) : []),
+    remove_box: () => { window.__removed = window.__removes; return null; },
     control: (a) => ({ joined: full() ? [box("a1b2c3d4")] : [], adminBoxesKept: null, adminBoxes: { published: false, boxes: full() ? [box("a1b2c3d4"), box("e5f6a7b8", { owner: "bo" })] : [] }, claimTicket: "/home/ann/ticket" })[a.do],
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, ...(full() ? [{ name: "bo", key: "2" }] : [])], invites: full() ? [{ key: "1", email: "sam@example.com", sent: now }] : [] })[a.do],
     monty: (a) => { window.__asked.push(a); return { on: true, notes: full() ? [{ id: 1, text: "Short answers, and never more than three points in a list unless asked for more" }, { id: 2, text: "Anna is my cousin", new: true }] : [] }; },
@@ -31,6 +32,7 @@ const APP = `(() => {
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve(status());
+    if (name === "remove_box") window.__removes = args.id;
     if (["my_boxes", "control", "admin", "monty", "agent", "org", "storage_usage", "manage"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
@@ -93,6 +95,18 @@ await look({
       await p.run(width < 720 ? "window.__back()" : "document.querySelector('.flow .back-link').click()");
       await p.until("document.querySelector('c-settings')", `${screen}: Settings again`);
     }
+    // a box taken off the account leaves the list, and nothing is said but that
+    await p.run(`import("./app.js").then((m) => { m.go("settings", { tab: "hardware" }); })`);
+    const cabin = `[...document.querySelectorAll(".page c-row")].find((r) => r.title === "cabin" && r.action === "Remove")`;
+    await p.until(cabin, "the box to remove");
+    await p.run(`[...(${cabin}).querySelectorAll("button")].find((b) => b.textContent.trim() === "Remove").click()`);
+    await p.until(`(${cabin})?.querySelector(".ask")`, "whether to remove it");
+    await p.run(`[...(${cabin}).querySelectorAll("button")].find((b) => b.textContent.trim() === "Remove").click()`);
+    await p.until("window.__removes === 'b'", "the box removed");
+    await p.until(`!(${cabin})`, "the list without it");
+    await p.rest();
+    const told = await p.run("[...document.querySelectorAll('.c-toast')].map((t) => t.textContent.trim()).join(' | ')");
+    if (!told.includes("cabin removed") || /not defined|drawUsage/.test(told)) found.push(`a box removed, and said: ${told}`);
     // every licence that is shipped can be picked, and shows its words
     const shipped = (await readdir(join(process.argv[2], "licences"))).sort().join();
     await p.run(`import("./app.js").then((m) => { m.go("licences"); })`);
