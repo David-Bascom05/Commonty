@@ -8934,6 +8934,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
@@ -8962,6 +8966,12 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
 
@@ -12302,6 +12312,20 @@ rec {
             name = "proptest";
             packageId = "proptest";
           }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
         ];
 
       };
@@ -12317,6 +12341,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "chacha20";
             packageId = "chacha20 0.9.1";
           }
@@ -12325,12 +12353,20 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "crc32fast";
+            packageId = "crc32fast";
+          }
+          {
             name = "crypto_secretbox";
             packageId = "crypto_secretbox";
           }
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.9.1";
           }
           {
             name = "poly1305";
@@ -12350,8 +12386,19 @@ rec {
             packageId = "sha2 0.10.9";
           }
           {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
           {
             name = "zstd";

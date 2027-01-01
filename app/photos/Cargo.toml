@@ -7,6 +7,8 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+# an exported photo's sum, which other programs check too (photos_export.rs)
+sha2 = "0.10"
 commonty-shared-take = { path = "../shared/take" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
@@ -39,4 +41,5 @@ commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

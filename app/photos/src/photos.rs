@@ -391,6 +391,12 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
     Ok(Bring::Big(file, up))
 }
 
+/// After photos were hidden: nothing small is kept of them here. (Where that
+/// fails they are hidden all the same, and the next pass drops it.)
+pub fn hidden_now(device: &Device) {
+    if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&o.lib.read())) { eprintln!("photos: glances not tidied: {e}"); }
+}
+
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
@@ -1075,22 +1081,23 @@ impl PhotosExt for Device {
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
-            "favourite" | "hide" | "trash" | "restore" | "caption" => {
+            "hide" | "trash" | "restore" => {
+                let (i, on, now) = (id(action)?, action["on"].as_bool().unwrap_or(true), commonty_app_device::device::now() as i64);
+                lib.change_all(&b, &i, now, |l, i| match what { "hide" => l.hide(i, on), "trash" => l.trash(i, now), _ => l.restore(i) })?;
+                // in place first, so that a pass making glances meanwhile keeps none of it
+                drop(lib);
+                if what == "hide" { hidden_now(self); }
+                Ok(json!({ "ok": true }))
+            }
+            "favourite" | "caption" => {
                 let i = id(action)?;
                 let on = action["on"].as_bool().unwrap_or(true);
                 let now = commonty_app_device::device::now() as i64;
                 let caption = action["text"].as_str().map(str::to_string);
                 lib.change(&b, &i, now, |l| match what {
                     "favourite" => l.favourite(&i, on),
-                    "hide" => l.hide(&i, on),
-                    "trash" => l.trash(&i, now),
-                    "restore" => l.restore(&i),
                     _ => l.caption(&i, caption),
                 })?;
-                // in place first, so that a pass making glances meanwhile keeps none of it
-                drop(lib);
-                // (it is hidden all the same: the next pass drops it)
-                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {

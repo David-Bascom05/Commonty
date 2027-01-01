@@ -19,4 +19,4 @@ This works without a connection too: the photos show at once and are sent when y
 ## Related
 
 - [Back up a phone or a folder](backup.md), so you do not add by hand
-- [Import from Ente or Google Photos](import.md)
+- [Import from Google Photos, Ente or Commonty](import.md)
