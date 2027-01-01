@@ -73,7 +73,7 @@ export function portrait(ed) {
   }
   const pick = (n) => { who = n; again(); show(); };
 
-  const word = (text, on, onclick, more = {}) => el("button", { type: "button", className: "ph-act ph-word", text, ariaPressed: String(on), onclick, ...more });
+  const word = (text, on, onclick, more = {}) => el("button", { type: "button", className: "ph-act ph-word", text, ariaPressed: String(on), onclick, ...more }); // a word in the strip, pressed or not
   function face(p) {
     const b = iconButton(`Person ${p.person}`, "person", () => pick(p.person), { className: "ph-face" }), f = p.face;
     b.ariaPressed = String(who === p.person);

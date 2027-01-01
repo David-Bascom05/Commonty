@@ -16,7 +16,7 @@ class Node {
 }
 const el = (tag, props, ...children) => new Node(tag, props, children);
 globalThis.page = { ...frame, el, iconButton: (label, icon, onclick) => el("button", { label, onclick }), menu: (_, items) => { page.items = items; }, dropper: (_, done) => { page.drop = done; return { stop: () => done(null) }; } };
-const code = readFileSync(new URL("../../app/web/screens/photos/masks.js", import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+const code = readFileSync(new URL("../../app/web/screens/photos/masks.js", import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replace('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
 const { masks } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 const turns = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
@@ -31,7 +31,7 @@ async function editor(more = {}) {
   await turns();
   const find = (f) => e.box.all().find(f);
   return Object.assign(e, { ed, m, list: () => e.recipe.tools.masks?.list, press: async (label) => { find((n) => n.label === label).onclick(); await turns(); },
-    add: async (label) => { find((n) => n.label === "Add a mask").onclick(); page.items.find((i) => i.label === label).onpick(); await turns(); },
+    add: async (label) => { find((n) => n.label === "Add a mask").onclick(); await turns(); page.items.find((i) => i.label === label).onpick(); await turns(); },
     tab: async (t) => { find((n) => n.tag === "c-tabs").onchange({ detail: t }); await turns(); }, slider: (label) => find((n) => n.tag === "c-slider" && n.label === label),
     drag(...at) { at.forEach(([clientX, clientY], i) => ed.stage.on[i ? "pointermove" : "pointerdown"]({ button: 0, pointerId: 1, clientX, clientY })); ed.stage.on.pointerup({}); } });
 }

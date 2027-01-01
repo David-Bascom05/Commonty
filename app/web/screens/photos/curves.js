@@ -16,7 +16,7 @@ export function curves(ed) {
   return {
     tools(changed) {
       const canvas = el("canvas", {}), board = el("div", { className: "ph-curve" }, canvas);
-      const picks = EACH.map(([key, label]) => el("button", { type: "button", className: `ph-act ph-dot ${key}`, ariaLabel: label, title: label, onclick: () => { which = key; show(); } }, el("i")));
+      const picks = EACH.map(([key, label]) => el("button", { type: "button", className: `ph-act ph-dot ${key}`, ariaLabel: label, title: label, onclick: () => { which = key; show(); } }, el("i"))); // a dot of the line's colour, which no kit button has
       const set = (p) => {
         const all = { ...ed.tool("curves") };
         delete all.v;
@@ -71,7 +71,7 @@ export function curves(ed) {
         board.dataset.of = which;
         // the same buttons stay while one is in hand
         const now = board.querySelectorAll("button");
-        for (let i = now.length; i < p.length; i++) board.append(el("button", { type: "button", onkeydown: (e) => pressed(e, i) }));
+        for (let i = now.length; i < p.length; i++) board.append(el("button", { type: "button", onkeydown: (e) => pressed(e, i) })); // a point of the line, moved by hand or keys
         for (let i = p.length; i < now.length; i++) now[i].remove();
         p.forEach(([x, y], i) => { const b = point(i); b.style.left = `${x * 100}%`; b.style.top = `${(1 - y) * 100}%`; b.ariaLabel = `From ${Math.round(x * 100)} to ${Math.round(y * 100)}`; });
       }
