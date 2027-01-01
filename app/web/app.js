@@ -498,25 +498,27 @@ async function agentChanged() {
   const q = st?.question ?? null;
   if (q?.id !== asked?.id) renderAsk(q);
 }
-// Read, or read and add; the whole library, or only the albums ticked
+// Read, and add or edit with it; the whole library, or only the albums ticked
 function photoScope(albums) {
   const choice = (name, options) => el("div", { className: "ask-choice", role: "radiogroup" },
     ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
+  // a permission of its own beside either (photos.md, photos.edit)
+  const edits = el("c-check", { label: "Edit photos" });
   const where = choice("photos-where", [["all", "Whole library"], ["albums", "These albums"]]);
   const list = el("div", { className: "ask-albums", hidden: true },
     ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, where, list);
+  const node = el("div", { className: "ask-scope" }, how, edits, where, list);
   return {
     node,
     value() {
-      const write = how.querySelector("input:checked").value === "write";
-      if (where.querySelector("input:checked").value === "all") return { write };
+      const write = how.querySelector("input:checked").value === "write", edit = edits.checked;
+      if (where.querySelector("input:checked").value === "all") return { write, edit };
       const picked = [...list.querySelectorAll("input:checked")].map((x) => x.value);
       if (!picked.length) { toast("Tick the albums it may use", "error"); return null; }
-      return { write, albums: picked };
+      return { write, edit, albums: picked };
     },
   };
 }

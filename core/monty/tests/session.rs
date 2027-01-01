@@ -209,3 +209,25 @@ fn finishing_a_chat_runs_the_pass_over_the_members_words() {
     assert!(p.contains("favourite programming language") && !p.contains("Python, naturally"), "Monty's own words are not in it");
     assert!(sess.memory.notes()[0].new);
 }
+
+/// What the open screen does and can take back needs no card; after words
+/// somebody else wrote it does, and a risky thing always
+#[test]
+fn what_is_at_hand_is_done_at_once_unless_foreign_words_were_read() {
+    use commonty_monty::actions::{gate, AskWhy, Gate, Mode, Rule, Rules};
+    use commonty_monty::types::{Action, Effect};
+    struct Hand(Rule);
+    impl Rules for Hand {
+        fn check(&self, _: &str, _: &commonty_monty::decision::Args) -> Rule { self.0 }
+        fn named_allow_for_risky(&self, _: &str, _: &commonty_monty::decision::Args) -> bool { false }
+        fn at_hand(&self, id: &str) -> bool { id == "a.near" }
+    }
+    let of = |id: &str, effect| Action { id: id.into(), title: "x".into(), description: String::new(), params: vec![], effect };
+    let g = |id: &str, effect, rule, tainted| gate(&of(id, effect), &vec![], &Hand(rule), tainted, Mode::Default);
+    assert_eq!(g("a.near", Effect::Change, Rule::Unmatched, false), Gate::Now);
+    assert_eq!(g("a.near", Effect::Change, Rule::Unmatched, true), Gate::Ask { why: AskWhy::Foreign });
+    assert_eq!(g("a.near", Effect::Change, Rule::Deny, false), Gate::Refuse);
+    assert_eq!(g("a.near", Effect::Change, Rule::Ask, false), Gate::Ask { why: AskWhy::ByRule });
+    assert_eq!(g("a.near", Effect::Risky, Rule::Unmatched, false), Gate::Ask { why: AskWhy::Risky });
+    assert_eq!(g("a.far", Effect::Change, Rule::Unmatched, false), Gate::Ask { why: AskWhy::ByMode });
+}

@@ -14,7 +14,7 @@ import { guides } from "../screens/docs/stub.js";
 import { unpack } from "../screens/docs/guide.js";
 import { able, asks, card, run } from "./does.js";
 import { runnable, stops, label, here as toursHere, offered, ring } from "./tours.js";
-import { findControl } from "../kit/monty.js";
+import { findControl, monty } from "../kit/monty.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
@@ -144,6 +144,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     st = { ...st, lines: end.text ? [...st.lines, { who: "monty", text: end.text }] : st.lines, open: end.open ?? null, working: false };
     draw();
     if (end.go) lead(end.go);
+    // in a narrow window the panel would lie over the photo it was done to
+    else if (ok && innerWidth < WIDE && monty.can().includes(action)) toggle(false);
   }
 
   async function call(action) {
@@ -159,6 +161,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         st = { ...st, others };
       }
       if (st.execute) { const what = st.execute; st = { ...st, execute: null, working: true }; draw(); await done(what, offer); return; }
+      if (st.now) { const n = st.now; st = { ...st, now: null, working: true }; draw(); await done(n.action, { id: n.id, a: n }); return; }
       if (st.go) { document.dispatchEvent(new CustomEvent("monty-go", { detail: st.go })); st = { ...st, go: null }; }
     } catch (e) {
       if (mine !== turn) return;
@@ -180,7 +183,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     preparing = false;
     if (who) st = asked(st, who);
     draw();
-    call({ do: "send", text: t, state: where(), page: page(), guides: told, off: off(), can: can(), does: who?.away ? able(...Object.values(has())) : [] });
+    call({ do: "send", text: t, state: where(), page: page(), guides: told, off: off(), can: can(), does: [...(who?.away ? able(...Object.values(has())) : []), ...monty.can()] });
   }
   // another one, by the person's press: his from now on
   async function instead(o) {
