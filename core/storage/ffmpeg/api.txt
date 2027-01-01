@@ -1,7 +1,18 @@
 # commonty-storage-ffmpeg: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod film
 crate: pub mod sandbox
 crate: pub mod serve
 crate: pub mod still
+crate::film: #[cfg(not(target_os = "linux"))] pub fn film(s: Shape, music: Option<Vec<u8>>, _: impl FnMut(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String>
+crate::film: #[cfg(target_os = "linux")] pub fn film(s: Shape, music: Option<Vec<u8>>, mut picture: impl FnMut(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String>
+crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape
+crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub fps: u32
+crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub high: u32
+crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub pictures: u32
+crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub wide: u32
+crate::film: impl Drop for Reaped
+crate::film: pub const MUSIC_MOST: usize
+crate::film: pub const NOT_HERE: &str
 crate::sandbox: #[cfg(all(unix, not(target_os = "linux")))] pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command
 crate::sandbox: #[cfg(not(target_os = "linux"))] pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool
 crate::sandbox: #[cfg(target_os = "linux")] pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command

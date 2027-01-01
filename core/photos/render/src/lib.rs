@@ -11,6 +11,7 @@ use std::io::Cursor;
 mod deep;
 mod edit;
 mod seen;
+pub mod show;
 mod text;
 pub use deep::Deep;
 pub use edit::edited;
