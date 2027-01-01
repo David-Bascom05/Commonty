@@ -188,7 +188,7 @@ let
           dev = "/dev/disk/by-id/virtio-${p}";
         in
         ''
-          zpool create -f -o ashift=12 -o failmode=continue -O mountpoint=none ${p} ${dev}
+          zpool create -f -o ashift=12 -o failmode=continue -O atime=off -O mountpoint=none ${p} ${dev}
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/${p}.key
           zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/${p}.key \
             -o mountpoint=none ${p}/enc
@@ -304,7 +304,10 @@ let
       environment.systemPackages = [
         pkgs.python3
         pkgs.tpm2-tools
+        pkgs.gdb
+        pkgs.procps
       ];
+      environment.etc."disk-writes.py".source = ./disk-writes.py;
       environment.variables.TPM2TOOLS_TCTI = "device:/dev/tpmrm0";
       systemd.services.test-pool = {
         wantedBy = [ "multi-user.target" ];
