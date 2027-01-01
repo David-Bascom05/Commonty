@@ -75,8 +75,8 @@ impl Query {
         Query { words, has_month }
     }
 
-    /// `town`: the one it was taken near; `albums`: those it is in
-    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
+    /// `town`: the one it was taken near; `albums`: those it is in; `people`: who is in it, by name
+    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String]) -> bool {
         let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
         !self.words.is_empty() && self.words.iter().all(|w| {
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
@@ -89,6 +89,7 @@ impl Query {
                 || (w.len() >= 7 && w.as_bytes()[4] == b'-' && format!("{y:04}-{m:02}-{d:02}").starts_with(w.as_str()))
                 || town.is_some_and(|t| says(t, w))
                 || albums.iter().any(|a| says(a, w))
+                || people.iter().any(|p| says(p, w))
                 || i.camera.as_deref().is_some_and(|c| says(c, w))
                 || i.caption.as_deref().is_some_and(|c| says(c, w))
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
@@ -98,21 +99,25 @@ impl Query {
     }
 }
 
+/// A photo, its town, its albums and who is in it
+pub type Given<'a> = (&'a Item, Option<&'a str>, &'a [&'a str], &'a [String]);
+
 /// What the last word typed may be the beginning of, each with how many
 /// photos it leaves: [(what it is, its name, the search with it, how many)]
-pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)> {
+pub fn suggest(typed: &str, photos: &[Given]) -> Vec<(&'static str, String, String, usize)> {
     let typed = typed.trim_start();
     // after a space the next word has not begun
     let Some(last) = typed.rsplit(char::is_whitespace).next().filter(|w| !w.is_empty()) else { return Vec::new() };
     let before = typed[..typed.len() - last.len()].trim();
     let (word, rest) = (last.to_lowercase(), Query::of(before));
     let mut all: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
-    for (i, town, albums) in photos {
-        if !before.is_empty() && !rest.finds(i, *town, albums) { continue; }
+    for (i, town, albums, people) in photos {
+        if !before.is_empty() && !rest.finds(i, *town, albums, people) { continue; }
         let mut add = |what: &'static str, name: &str| {
             // what is typed whole already is no suggestion
             if says(name, &word) && name.to_lowercase() != typed.trim().to_lowercase() { *all.entry((what, name.to_string())).or_default() += 1; }
         };
+        for p in *people { add("person", p); }
         if let Some(t) = town { add("place", t); }
         for a in *albums { add("album", a); }
         if let Some(c) = &i.camera { add("camera", c); }
@@ -144,7 +149,7 @@ mod tests {
         for (k, x) in more.as_object().unwrap() { v[k] = x.clone(); }
         serde_json::from_value(v).unwrap()
     }
-    fn found(typed: &str, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { Query::of(typed).finds(i, town, albums) }
+    fn found(typed: &str, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { Query::of(typed).finds(i, town, albums, &[]) }
 
     #[test]
     fn a_photo_is_found_by_its_day_place_album_camera_and_kind() {
@@ -178,7 +183,7 @@ mod tests {
     fn suggestions_finish_the_word_and_count_what_they_leave() {
         let (a, b, c) = (item(1, T, serde_json::json!({ "camera": "NIKON Z 50" })), item(2, T, serde_json::json!({})), item(3, T - 40 * 86_400, serde_json::json!({ "media": 1 })));
         let (none, trip): (&[&str], &[&str]) = (&[], &["New trip"]);
-        let all = [(&a, Some("New York"), trip), (&b, Some("New York"), none), (&c, Some("Boston"), none)];
+        let all = [(&a, Some("New York"), trip, &[][..]), (&b, Some("New York"), none, &[]), (&c, Some("Boston"), none, &[])];
         let of = |q: &str| suggest(q, &all).into_iter().map(|(w, n, s, k)| format!("{w}|{n}|{s}|{k}")).collect::<Vec<_>>();
         assert_eq!(of("new"), ["place|New York|New York|2", "album|New trip|New trip|1"]);
         assert_eq!(of("new york nik"), ["camera|NIKON Z 50|new york NIKON Z 50|1"]);
@@ -187,7 +192,7 @@ mod tests {
         assert!(of("").is_empty() && of("new ").is_empty() && of("Boston").is_empty() && of("zz").is_empty());
         // a suggestion taken finds as many as it said
         for (_, _, search, n) in ["new", "bos", "dec", "nik"].iter().flat_map(|q| suggest(q, &all)) {
-            assert_eq!(all.iter().filter(|(i, t, a)| Query::of(&search).finds(i, *t, a)).count(), n, "{search}");
+            assert_eq!(all.iter().filter(|(i, t, a, w)| Query::of(&search).finds(i, *t, a, w)).count(), n, "{search}");
         }
     }
 
@@ -205,12 +210,22 @@ mod tests {
         let _ = crate::map::near(0.0, 0.0);
         for q in ["d", "december", "new york dec", "iphone 2024", "zebra"] {
             let t = std::time::Instant::now();
-            let all: Vec<_> = items.iter().map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), &[][..])).collect();
+            let all: Vec<_> = items.iter().map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), &[][..], &[][..])).collect();
             let query = Query::of(q);
-            let n = all.iter().filter(|(i, t, a)| query.finds(i, *t, a)).count();
+            let n = all.iter().filter(|(i, t, a, w)| query.finds(i, *t, a, w)).count();
             let s = suggest(q, &all).len();
             eprintln!("{q}: {n} photos, {s} suggestions, {:?}", t.elapsed());
         }
+    }
+
+    #[test]
+    fn people_are_found_by_name_with_a_place_and_together() {
+        let (ada, both) = (["Ada Example".to_string()], ["Ada Example".to_string(), "Bo".to_string()]);
+        let (i, j) = (item(1, T, serde_json::json!({})), item(2, T, serde_json::json!({})));
+        let finds = |q: &str, who: &[String]| Query::of(q).finds(&i, Some("Brighton"), &[], who);
+        assert!(finds("ada brighton", &ada) && finds("bo, ada", &both) && !finds("bo ada", &ada) && !finds("ada", &[]));
+        let all = [(&i, None, &[][..], &ada[..]), (&j, None, &[], &both)];
+        assert_eq!(suggest("ad", &all), [("person", "Ada Example".to_string(), "Ada Example".to_string(), 2)]);
     }
 
     #[test]
@@ -218,7 +233,7 @@ mod tests {
         let i = item(1, T, serde_json::json!({}));
         for q in ["\u{0}", "%", "99999999999999999999999", "0", "-------", "éééé-é", "😀😀😀😀-", "a\u{301}", &"x ".repeat(5000)] {
             let _ = found(q, &i, Some("Åre"), &["日本"]);
-            let _ = suggest(q, &[(&i, Some("Åre"), &["日本"])]);
+            let _ = suggest(q, &[(&i, Some("Åre"), &["日本"], &[])]);
         }
         assert!(found("日", &i, None, &["日本"]) && found("åre", &i, Some("Åre"), &[]));
     }

@@ -1168,6 +1168,20 @@ in
     cat log
     mv log $out
   '';
+  # Photos used every day: through the library, taken back, many at once
+  # (tests/window/photos-everyday.mjs)
+  photos-everyday-window = inBrowser "photos-everyday-window" [ ] ''
+    node ${./window}/photos-everyday.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # People: the page, a name, somebody taken out, and "Same person?"
+  # (tests/window/photos-people.mjs)
+  photos-people-window = inBrowser "photos-people-window" [ ] ''
+    node ${./window}/photos-people.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''
