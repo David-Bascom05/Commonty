@@ -252,6 +252,7 @@ mod tests {
         }
         // names of its own, which a reader could be made to fetch or to multiply
         assert!(preset(format!("<!DOCTYPE a [<!ENTITY b SYSTEM 'file:///etc/passwd'>]>{}", file(one, "")).as_bytes()).is_err());
+        assert!(preset(format!("<!DOCTYPE SYSTEM='http://example.com/a.dtd'/>{}", file(one, "")).as_bytes()).is_err());
         assert!(preset(format!("<!DOCTYPE a SYSTEM 'http://example.com/a.dtd'>{}", file(one, "")).as_bytes()).is_err());
     }
 
