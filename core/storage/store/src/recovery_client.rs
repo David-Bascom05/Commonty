@@ -2203,6 +2203,8 @@ mod resource_tests {
         value["summary"]["envelope"]["protected"]=serde_json::Value::Bool(false);
         fs::write(&path,serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(client.load_summary(&record.name).is_none());
+        // as after a restart: within a session the notes are not read again
+        *client.recovery_facts.lock().unwrap()=RecoveryFacts::default();
         client.recovery_records().unwrap();assert!(client.load_summary(&record.name).is_some());
         fs::write(&record.path,b"corrupt encrypted journal").unwrap();
         assert!(client.verify_recovery_ciphertext().is_err());
