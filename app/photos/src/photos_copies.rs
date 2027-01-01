@@ -141,9 +141,9 @@ pub(crate) fn let_go(d: &Device, ns: &Namespace, ids: &[Key]) {
     }
 }
 
-/// An album was read, `entries` of it. An app from before `photos/drawn/` that
-/// changes the album names what members may open without the pictures drawn for
-/// it; they are named again, behind the window
+/// An album was read, `entries` of it. Another device of this person that had
+/// not heard of a picture drawn for it, and changed the album, left it out of
+/// what members may open; they are named again, behind the window
 pub(crate) fn heard(d: &Device, ns: &Namespace, me: &Key, entries: &[Shared]) {
     match of_album(d, ns) {
         Ok(drawn) if drawn.iter().any(|(id, _)| entries.iter().any(|e| e.id == *id && e.by == *me)) => {}
@@ -168,8 +168,7 @@ fn bundles(e: &Shared) -> Result<BTreeSet<Key>, String> {
 }
 
 /// The same now, of this account's entries `mine`: whether any was missing. One
-/// is asked about, the last drawn: an app that knows of none leaves out all, one
-/// that is behind the last
+/// is asked about, the last drawn: what a device that is behind leaves out
 pub(crate) fn open_again(d: &Device, ns: &Namespace, mine: &[Shared]) -> Result<bool, String> {
     // what this device was last told may lack what another of the person's drew
     if !d.view_age().is_some_and(|a| a <= crate::photos_giving::FRESH) { return Ok(false); }
@@ -179,7 +178,7 @@ pub(crate) fn open_again(d: &Device, ns: &Namespace, mine: &[Shared]) -> Result<
     drawn.retain(|e| !hidden.contains(&e.id));
     drawn.sort_by_key(|e| std::cmp::Reverse(when[&e.id]));
     // a bundle only a drawn picture is in: one a photo of the album is in too
-    // is named for that photo, by any app
+    // is named for that photo, by any device
     let mut others = BTreeSet::new();
     for e in plain { others.extend(bundles(e)?); }
     for e in drawn {

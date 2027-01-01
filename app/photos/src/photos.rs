@@ -1143,6 +1143,8 @@ impl PhotosExt for Device {
             }
             "edit" => {
                 let i = id(action)?;
+                // (put into one on another device while the editor was open)
+                if lib.get(&i, shown).is_some_and(|it| commonty_photos_core::copies::original_of(it).is_some() && crate::photos_saved::anew(&lib, it)) { return Err("this copy is in an album by now: open it again to save one more".into()); }
                 let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
                 // `seen`: every edit the editor has shown; `instead`: those of
                 // another device this one was chosen over

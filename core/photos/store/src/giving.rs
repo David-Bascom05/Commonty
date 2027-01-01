@@ -9,7 +9,6 @@ use crate::news::{mark, What};
 use crate::Blobs;
 use commonty_photos_core::library::Library;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Id = [u8; 32];
@@ -27,9 +26,6 @@ pub struct Choice {
     pub albums: Vec<String>,
     // when it was chosen, in milliseconds: the later of two devices' counts
     pub at: i64,
-    // what a later version keeps here
-    #[serde(flatten)]
-    pub more: Map<String, Value>,
 }
 
 const GIVING: &str = "photos/giving/";
@@ -62,7 +58,6 @@ pub fn choose(b: &dyn Blobs, mut c: Choice) -> Result<(), String> {
             let was = parsed(was)?;
             // by a clock that is behind too
             c.at = c.at.max(was.at + 1);
-            for (k, v) in was.more { c.more.entry(k).or_insert(v); }
         }
         serde_json::to_vec(&c).map(Some).map_err(|e| e.to_string())
     }).map(|_| ())
@@ -137,12 +132,6 @@ mod tests {
         }
         // a damaged one decides nothing
         assert!(later(None, b"?", &raw(&choice(1, true))).is_none());
-    }
-
-    #[test]
-    fn what_a_later_version_keeps_in_a_choice_stays() {
-        let c = parsed(br#"{"album":"a","on":true,"at":1,"people":["x"]}"#).unwrap();
-        assert!(String::from_utf8(raw(&c)).unwrap().contains(r#""people":["x"]"#));
     }
 
     #[test]
