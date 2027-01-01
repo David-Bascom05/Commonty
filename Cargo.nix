@@ -9267,6 +9267,10 @@ rec {
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
           }
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -9306,6 +9310,10 @@ rec {
           {
             name = "commonty-photos-pieces";
             packageId = "commonty-photos-pieces";
+          }
+          {
+            name = "commonty-photos-portrait";
+            packageId = "commonty-photos-portrait";
           }
           {
             name = "commonty-photos-render";
@@ -9387,6 +9395,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-photos-testing";
+            packageId = "commonty-photos-testing";
           }
           {
             name = "image";

@@ -27,6 +27,8 @@ pub trait Seen {
     fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
     /// Whether a sticker of the person's own has its picture here.
     fn sticker(&self, _of: &str) -> Result<(), String> { Err("no such sticker".into()) }
+    /// The people in the photo as taken, by place, from the left, and never by name
+    fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Err("finding people is not ready on this device".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -48,6 +50,7 @@ pub const ASKS: &[Ask] = &[
     Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },
     Ask { name: "grain", apply: |r, v, _| crate::over::ask(r, "grain", v) },
     Ask { name: "marks", apply: crate::put::ask },
+    Ask { name: "portrait", apply: crate::portrait::ask::portrait },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it

@@ -27,6 +27,8 @@ mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_memories;
 #[cfg(all(test, unix))]
+mod e2e_portrait;
+#[cfg(all(test, unix))]
 mod e2e_used;
 #[cfg(all(test, unix))]
 mod e2e_family;
@@ -87,6 +89,7 @@ mod photos_undo;
 pub mod photos_named;
 mod photos_news;
 mod photos_saved;
+pub mod photos_portrait;
 pub mod photos_search;
 mod photos_series;
 pub mod photos_days;

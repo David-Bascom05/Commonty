@@ -596,6 +596,9 @@ pub enum Request {
         #[serde(default)]
         change: Option<LookChange>,
     },
+    /// the people in one photo, by place and never by name
+    #[serde(rename = "photos.faces")]
+    PhotosFaces { id: String },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -1173,7 +1176,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosLooks { .. } => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1191,7 +1194,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosSelect(_) | PhotosFaces { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1275,6 +1278,7 @@ impl Request {
             PhotosHide { .. } => "photos.hide",
             PhotosSelect(_) => "photos.select",
             PhotosLooks { .. } => "photos.looks",
+            PhotosFaces { .. } => "photos.faces",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1681,6 +1685,7 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
+            PhotosFaces { id } => photo_ids(std::slice::from_ref(id)),
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }

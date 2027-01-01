@@ -33,6 +33,8 @@ commonty photos looks import preset.xmp
 commonty photos edit <id> <id> --auto 80
 commonty photos edit <id> <id> --like <id>
 commonty photos edit <id> --cover 0.1,0.2,0.3,0.05
+commonty photos faces <id>
+commonty photos edit <id> --person 1 --smooth 30 --eyes under=40
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -43,6 +45,7 @@ commonty photos hide <id>
 - `list` also takes `--album`, `--from`, `--until`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
+- `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
 - `memories` lists the memories of today with their photos, or the best photos of the days you name.
 - `video` makes a video of the best photos of those days and adds it to Photos. The app must run on a Linux computer with ffmpeg.

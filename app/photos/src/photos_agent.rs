@@ -198,6 +198,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         Ok(commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default())
     }
     fn sticker(&self, of: &str) -> Result<(), String> { commonty_photos_store::stickers::picture(&self.b, of).map(|_| ()).ok_or_else(|| "no such sticker".into()) }
+    fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Ok(crate::photos_portrait::people(self.b.0, &self.id, false)?.people.clone()) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
@@ -491,6 +492,14 @@ impl PhotosAgentExt for Device {
                 let bytes = commonty_photos_render::marked(&commonty_photos_render::source(&bytes)?, &mask, shade.as_ref())?;
                 said["size"] = bytes.len().into();
                 Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
+            }
+            Request::PhotosFaces { id } => {
+                let i = id_of(&id)?;
+                let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).map(|_| ()).ok_or("no such photo") };
+                may()?;
+                let here = crate::photos_portrait::people(self, &i, false)?;
+                may()?;
+                Ok(Reply::Json(crate::photos_portrait::faces(&here)))
             }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;

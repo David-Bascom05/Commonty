@@ -708,6 +708,7 @@ impl PhotosExt for Device {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
             if let Some(o) = open(&s) { o.deep.clear(); o.compared.clear(); o.parts.hidden_closed(); }
             crate::photos_select::leave(self, None);
+            crate::photos_portrait::leave(self, None);
         }
         Ok(json!({ "ok": true }))
     }
@@ -1026,6 +1027,7 @@ impl PhotosExt for Device {
                 || p.read().check(&[i], self.hidden_open()).is_ok());
         }
         if let Some(r) = crate::photos_select::window(self, what, action, shown) { return r; }
+        if let Some(r) = crate::photos_portrait::window(self, what, action, shown) { return r; }
         if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
             // the editor's, a record of its own: the library is not held for it
             use commonty_photos_store::colours::{self, Change};
@@ -1100,7 +1102,7 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let (o, edit) = (opened(self)?, action["edit"].as_i64());
             o.deep.leave(&edit.map_or(i, |e| with_edits_id(&i, e)));
-            if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); }
+            if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); crate::photos_portrait::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
         if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {

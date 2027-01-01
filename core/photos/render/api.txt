@@ -225,6 +225,7 @@ crate::ask: pub trait Seen :: fn look(&self, name: &str) -> Result<Recipe, Strin
 crate::ask: pub trait Seen :: fn edit(&self, _id: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
+crate::ask: pub trait Seen :: fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
@@ -278,6 +279,7 @@ crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
 crate::matching: pub const NAME: &str
 crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
 crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
 crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob

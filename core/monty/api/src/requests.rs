@@ -54,6 +54,7 @@ impl RequestSet {
             ("photos.hide", Risky),
             ("photos.select", Read),
             ("photos.looks", Change),
+            ("photos.faces", Read),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),
