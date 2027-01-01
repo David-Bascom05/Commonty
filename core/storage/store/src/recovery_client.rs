@@ -1926,6 +1926,7 @@ impl Client {
         // with a piece goes its group: one that no box has any more is no
         // fault while the others still make the whole
         type What=(Hash,Option<PathBuf>,Option<Arc<RequiredGroup>>);
+        type Push<'a>=&'a mut dyn FnMut(String,Hash,Option<PathBuf>,Option<&Arc<RequiredGroup>>);
         let plan=|after:&str|->Result<Vec<(String,What)>,Error> {
             let mut window=BTreeMap::<String,What>::new();
             let mut push=|name:String,digest:Hash,local:Option<PathBuf>,group:Option<&Arc<RequiredGroup>>|{
@@ -1934,7 +1935,7 @@ impl Client {
                 if window.len()>max_objects {window.pop_last();}
             };
             let mut bundles=HashMap::<Hash,Hash>::new();let mut seen=HashSet::<Hash>::new();
-            let mut group=|group:RequiredGroup,push:&mut dyn FnMut(String,Hash,Option<PathBuf>,Option<&Arc<RequiredGroup>>)|->Result<(),Error> {
+            let mut group=|group:RequiredGroup,push:Push|->Result<(),Error> {
                 let mut all=blake3::Hasher::new();for d in &group.digests{all.update(d);}
                 let all=*all.finalize().as_bytes();
                 match bundles.insert(group.bundle,all) {

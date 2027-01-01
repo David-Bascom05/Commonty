@@ -278,3 +278,36 @@ fn every_box_replaced_over_the_years_leaves_saves_committed() {
     let s = c.commit_recovery().unwrap();
     assert!(s.established && s.current_protected, "{s:?}");
 }
+
+// every box full: what is there is read and can be deleted, a save waits on
+// the device and is not lost, and goes once there is room
+#[test]
+fn full_boxes_keep_what_they_have_and_a_save_waits_for_room() {
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &ONE);
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut c, &all);
+    c.put("there", &vec![1; 30_000]).unwrap();
+    c.put("unwanted", &vec![2; 30_000]).unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    let held: Vec<u64> = all.iter().map(|b| b.bytes()).collect();
+    let full: Vec<_> = (0..3).map(|i| house::keeping(t.path(), i, "here", u64::MAX / 2)).collect();
+    attach(&mut c, &full);
+    c.put("later", &vec![3; 30_000]).unwrap();
+    c.delete("unwanted").unwrap();
+    for _ in 0..2 {
+        let r = c.sync();
+        eprintln!("full: {r:?}; {} waiting; {:?}", c.waiting_uploads(), c.status().warnings);
+    }
+    assert!(c.waiting_uploads() > 0 || c.unsent(), "nobody may think it is sent");
+    assert_eq!(c.get("there").unwrap(), vec![1; 30_000]);
+    drop(c);
+    let mut c = Client::open(&t.path().join("laptop")).unwrap();
+    assert_eq!(c.get("later").unwrap(), vec![3; 30_000], "kept over a restart");
+    let room = boxes(t.path(), &ONE);
+    for (b, before) in room.iter().zip(held) { assert!(b.bytes() >= before, "what was held stays held"); }
+    attach(&mut c, &room);
+    for _ in 0..2 { assert_eq!(wrong(&c.sync().unwrap()), None); }
+    assert_eq!(c.waiting_uploads(), 0);
+    assert!(c.get("unwanted").is_err());
+}

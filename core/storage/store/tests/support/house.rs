@@ -224,12 +224,18 @@ pub fn boxes(dir: &Path, homes: &[&str]) -> Vec<House> {
 }
 
 pub fn one(dir: &Path, i: usize, home: &str) -> House {
+    keeping(dir, i, home, 0)
+}
+
+/// a box that keeps `reserve` bytes of its disk free: more than it has, and
+/// it is full
+pub fn keeping(dir: &Path, i: usize, home: &str, reserve: u64) -> House {
     let (root, at) = (dir.join(format!("box{i}")), dir.join(format!("at{i}")));
     std::fs::create_dir_all(at.join("state")).unwrap();
     let authority = Arc::new(DirStore::create_local(&root).unwrap().with_retention_policy(fake::policy(SEED)).unwrap());
     let _ = std::fs::remove_file(at.join("sock"));
     let listener = UnixListener::bind(at.join("sock")).unwrap();
-    let disk = Arc::new(Disk::new(authority.clone(), 0));
+    let disk = Arc::new(Disk::new(authority.clone(), reserve));
     std::thread::spawn(move || serve_listener(listener, vec![Some(disk)]).unwrap());
     let held = Arc::new(DirStore::remote(&at.join("state"), &at.join("sock"), 0));
     let store = Arc::new(Reached { held, on: AtomicBool::new(true), asked: Mutex::default() });
