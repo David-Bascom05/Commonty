@@ -23,4 +23,18 @@
     url = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf";
     sha256 = "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d";
   };
+  # Photos' selecting: Meta's SAM 2.1 (tiny), as Meta gives it out (core/ai/engine/src/sam.rs)
+  sam = fetchurl {
+    url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt";
+    sha256 = "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69";
+  };
+  # and Google's OWLv2 (base), which finds what words name, with its list of pieces (core/ai/engine/src/owl.rs)
+  owl = fetchurl {
+    url = "https://huggingface.co/google/owlv2-base-patch16-ensemble/resolve/cfd3195ba4ea9592eec887ded089f4c08eff231d/model.safetensors";
+    sha256 = "e1e130b9e404cf91a75ad45644c1da9d7fa5284085eecc864266a6923efb99e7";
+  };
+  owlPieces = fetchurl {
+    url = "https://huggingface.co/google/owlv2-base-patch16-ensemble/resolve/cfd3195ba4ea9592eec887ded089f4c08eff231d/merges.txt";
+    sha256 = "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a";
+  };
 }

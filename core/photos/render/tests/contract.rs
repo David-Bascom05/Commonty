@@ -98,3 +98,33 @@ fn a_sheet_holds_each_tile_in_its_place_and_leaves_a_missing_one_grey() {
     assert!(sheet(&[]).is_err());
     assert!(sheet(&vec![None; SHEET_MOST + 1]).is_err());
 }
+
+// The editor's preview and the export are the same sums (photos.md, Adjust)
+#[test]
+fn the_preview_and_the_export_are_drawn_alike() {
+    use commonty_photos_core::{recipe::{Rect, Recipe}, tools::Tool};
+    use image::{Rgb, RgbImage};
+    let img = RgbImage::from_fn(300, 200, |x, y| Rgb([(x * 255 / 299) as u8, (y * 255 / 199) as u8, ((x + y) % 256) as u8]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut r = Recipe::default();
+    r.set("exposure", Some(Tool::new(1, serde_json::json!({ "amount": 0.8 }))));
+    let seen = commonty_photos_render::Photo::of(&img, (300, 200)).draw(&r).unwrap();
+    // `Deep` is the export before its JPEG
+    let all = |r: &Recipe| commonty_photos_render::Deep::edited(png.get_ref(), r).unwrap().pixels(0, 0, &Recipe::default()).unwrap().2;
+    let square = |img: &RgbImage, x0: u32, y0: u32| (0..64).flat_map(|y| (0..64).map(move |x| (x, y))).flat_map(|(x, y)| img.get_pixel(x0 + x, y0 + y).0).collect::<Vec<u8>>();
+    assert_eq!(all(&r), square(&seen, 0, 0));
+    assert_ne!(seen, img);
+    // cropped, every pixel left is the one seen there before
+    r.crop = Some(Rect { x: 0.5, y: 0.25, w: 0.5, h: 0.5 });
+    assert_eq!(all(&r), square(&seen, 150, 50));
+    // and the eyedropper reads what is seen
+    r.crop = None;
+    assert_eq!(commonty_photos_render::Deep::open(png.get_ref()).unwrap().pixels(1, 1, &r).unwrap().2, square(&seen, 64, 64));
+}
+
+#[test]
+fn a_photo_is_not_shown_where_what_it_hides_cannot_be_drawn() {
+    let r: commonty_photos_core::recipe::Recipe = serde_json::from_str(r#"{"tools":{"cover":{"v":1,"hides":true}}}"#).unwrap();
+    assert!(commonty_photos_render::edited(&commonty_photos_render::sample(64, 64, 9), &r).unwrap_err().contains("newer version"));
+}

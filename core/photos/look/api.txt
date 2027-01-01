@@ -1,0 +1,16 @@
+# commonty-photos-look: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Finder for Model
+crate: impl Model
+crate: impl Model :: pub fn open(path: &Path, threads: usize, words: Opens) -> Result<Model, Why>
+crate: impl Read
+crate: impl Reading for Read
+crate: pub mod words
+crate: pub struct Model(Arc<Both>)
+crate: pub type Opens = Box<dyn Fn() -> Option<Words> + Send + Sync>
+crate: pub use commonty_ai_engine::sam::
+crate::words: impl Looked
+crate::words: impl Read
+crate::words: impl Words
+crate::words: impl Words :: pub fn open(model: &Path, pieces: &Path, threads: usize) -> Result<Words, Why>
+crate::words: pub struct Words
+crate::words: pub use commonty_ai_engine::owl::
