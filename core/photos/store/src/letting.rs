@@ -5,6 +5,7 @@
 use crate::cache::Disk;
 use crate::facts::{originals, Facts, Original};
 use crate::library::{original, CODECS};
+use crate::parts::{self, Needs, Part};
 use crate::Blobs;
 use commonty_photos_core::{fingerprint, kept, mp4};
 use commonty_storage::held::{self, Watch};
@@ -21,6 +22,11 @@ const PART: u64 = 4 << 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Old { pub version: String, pub size: u64 }
 
+/// An original in the library's files: this version, and when it was saved by
+/// the clock of the device that saved it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct There { pub version: String, pub saved: i64 }
+
 /// What a freeing pass asks of storage, beyond its files
 pub trait Originals: Blobs {
     /// One sync, now, that had every box of the account and read the newest of
@@ -29,12 +35,12 @@ pub trait Originals: Blobs {
     fn heard_all(&self) -> bool;
     /// Whether that still stands: asked right before each original goes
     fn heard(&self) -> bool;
-    /// The entries this person has in shared albums and family libraries,
-    /// which read the original where it lies. An error, where one of them
-    /// could not be read
-    fn shared(&self) -> Result<BTreeSet<[u8; 32]>, String>;
+    /// What the app knows to need an original: the entries this person has in
+    /// shared albums and family libraries, which read it where it lies. An
+    /// error, where one of them could not be read
+    fn needs(&self) -> Result<Needs, String>;
     /// The versions that are this file now, conflict copies too
-    fn versions(&self, name: &str) -> Result<Vec<String>, String>;
+    fn versions(&self, name: &str) -> Result<Vec<There>, String>;
     /// This very version goes into the history, or nothing does
     fn let_go(&self, name: &str, version: &str) -> Result<bool, String>;
     /// What the history has of it, the newest first
@@ -91,6 +97,9 @@ pub struct Letting {
     pub(crate) fp_key: [u8; 32],
     // one at a time: two would each count what the other watched
     pub(crate) one: Arc<Mutex<()>>,
+    // one thing of the library, a pack of tiles too, that did not read
+    pub(crate) unread: Option<String>,
+    pub(crate) parts: Vec<Arc<dyn Part>>,
 }
 
 impl Letting {
@@ -106,33 +115,36 @@ impl Letting {
         let (turn, mut all) = self.judged()?;
         let mut done = Freed::default();
         if heard { self.back(b, &all, &mut done)?; }
+        if let Some(name) = &self.unread { return Err(format!("{name} could not be read, so no original goes")); }
 
         let clock = u64::try_from(now).map_err(|_| "this device's clock is not set")?;
         let mut dates: BTreeMap<String, u64> = BTreeMap::new();
-        let mut of: BTreeMap<String, String> = BTreeMap::new();
+        let mut of: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+        let files: BTreeSet<String> = b.list("photos/o/")?.into_iter().map(|(n, _)| n).collect();
         for (content, o) in &all {
             if o.gone.iter().any(|g| g.0 > now) { return Err("a photo was deleted by a device whose clock is ahead, so no original goes".into()); }
             if o.needed { continue; }
+            let (Some(last), true) = (o.gone.last(), files.contains(&original(content))) else { continue };
+            // what was deleted: one saved since is another device's, whose
+            // photo may not have come yet
+            let mut versions: Vec<String> = b.versions(&original(content))?.into_iter().filter(|v| v.saved <= last.0).map(|v| v.version).collect();
+            if versions.is_empty() { continue; }
+            versions.sort_unstable();
             // the deletion, not the original: put back and deleted again it is
-            // another, and the same one on two devices is the later
-            let Some(last) = o.gone.last() else { continue };
-            let key = format!("{content} {}", o.gone.iter().map(|g| format!("{} {}", g.0, g.1)).collect::<Vec<_>>().join(","));
+            // another, and the same one on two devices is the later. With
+            // another file come it waits anew: what goes was there all along
+            let gone = o.gone.iter().map(|g| format!("{} {}", g.0, g.1)).collect::<Vec<_>>();
+            let key = format!("{content} {} {}", gone.join(","), versions.join(","));
             dates.insert(key.clone(), u64::try_from(last.0).unwrap_or(0));
-            of.insert(key, content.clone());
+            of.insert(key, (content.clone(), versions));
         }
         let goes = Watching::of(&self.disk, "photos/watch/gone").look(&dates, clock)?.goes(heard);
         if goes.is_empty() { return Ok(done); }
 
-        let shared = b.shared()?;
-        let mut judged: Vec<(&String, Vec<String>)> = Vec::new();
-        for key in &goes {
-            let content = &of[key];
-            if all[content].of.iter().any(|id| shared.contains(id)) { continue; }
-            judged.push((content, b.versions(&original(content))?));
-        }
+        let needs = parts::needs(&self.parts, b, b.needs()?)?;
         let mut at = turn;
-        for (content, versions) in judged {
-            if versions.is_empty() { continue; }
+        for (content, versions) in goes.iter().map(|k| &of[k]) {
+            if needs.contents.contains(content) || all.get(content).is_none_or(|o| o.of.iter().any(|id| needs.photos.contains(id))) { continue; }
             if !b.heard() { return Ok(done); }
             // a change since, of this device or another: judged again
             if self.facts.turn()? != at {
@@ -142,7 +154,7 @@ impl Letting {
             }
             if !all.contains_key(content) { continue; }
             let mut went = false;
-            for v in &versions { went |= b.let_go(&original(content), v)?; }
+            for v in versions { went |= b.let_go(&original(content), v)?; }
             done.originals += usize::from(went);
         }
         Ok(done)

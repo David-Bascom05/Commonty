@@ -169,7 +169,7 @@ mod tests {
         fn age(&self) -> Option<i64> { Some(0) }
     }
     const T: i64 = 1_790_000_000;
-    fn open(dir: &std::path::Path) -> Photos { Photos::open(dir, [1; 32], [2; 32]).unwrap() }
+    fn open(dir: &std::path::Path) -> Photos { crate::alone::library(dir) }
     // three photos over two months, in storage
     fn world(b: &Mem) -> (tempfile::TempDir, Shared, Vec<[u8; 32]>) {
         let dir = tempfile::tempdir().unwrap();

@@ -42,11 +42,27 @@ impl Items {
     pub fn is_empty(&self) -> bool { self.0.iter().all(|p| p.is_empty()) }
 }
 
+fn trees(parts: Vec<Vec<(Id, Arc<Item>)>>) -> Vec<Arc<Part>> { parts.into_iter().map(|p| Arc::new(p.into_iter().collect())).collect() }
+
 impl FromIterator<Arc<Item>> for Items {
     fn from_iter<T: IntoIterator<Item = Arc<Item>>>(items: T) -> Self {
         let mut parts: Vec<Vec<(Id, Arc<Item>)>> = vec![Vec::new(); PARTS];
         for i in items { parts[part(&i.id)].push((i.id, i)); }
-        Items(parts.into_iter().map(|p| Arc::new(p.into_iter().collect())).collect())
+        Items(std::thread::scope(|s| {
+            // on every core, once that is less than a thread costs
+            let each = if parts[0].len() < 32 { PARTS } else { PARTS / 8 };
+            let mut made = Vec::with_capacity(PARTS);
+            let mut left = parts.into_iter();
+            let (mut rest, here): (Vec<_>, Vec<_>) = (Vec::new(), left.by_ref().take(each).collect());
+            loop {
+                let some: Vec<_> = left.by_ref().take(each).collect();
+                if some.is_empty() { break; }
+                rest.push(s.spawn(move || trees(some)));
+            }
+            made.extend(trees(here));
+            for t in rest { made.extend(t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))); }
+            made
+        }))
     }
 }
 

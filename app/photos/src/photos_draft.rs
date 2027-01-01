@@ -99,7 +99,7 @@ mod tests {
     // two photos in a library, the first with a draft, and the draft's files
     fn world() -> (tempfile::TempDir, Photos, Vec<PathBuf>, [[u8; 32]; 2]) {
         let dir = tempfile::tempdir().unwrap();
-        let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+        let mut p = crate::alone::library(dir.path());
         let ids = [40, 90].map(|side| {
             let up = commonty_photos_store::library::Upload { name: "a.jpg".into(), bytes: commonty_photos_render::sample(side, 40, 80), from: None, modified: 1_790_000_000, given: Default::default() };
             match &p.add(&Mem::default(), vec![up], 1_790_000_000).unwrap()[0] { commonty_photos_store::Added::Entry { id, .. } => *id, _ => panic!("not added") }

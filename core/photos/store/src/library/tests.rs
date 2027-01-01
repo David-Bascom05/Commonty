@@ -623,6 +623,7 @@ fn a_restart_opens_the_library_as_it_was_after_any_change() {
                 None => { let album = format!("{i:032x}"); who.album(&b, &album, |l| { l.album_new(&album, "an album", now)?; l.album_add(&album, &all[..i as usize % 6]) }) }
             }),
             5 => who.set_trash_days(&b, 7 + (i as u32) % 20).unwrap(),
+            6 if there && i % 4 == 1 => drop(who.change(&b, &id, now, |l| { let on = !l.get(&id).unwrap().hidden; l.hide(&id, on) })),
             6 if there && i % 4 == 0 => drop(who.change(&b, &id, now, |l| l.trash(&id, now))),
             7 if i % 5 == 0 => { who.purge(&b, now, true, true).unwrap(); who.tidy(&b).unwrap(); }
             8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
@@ -631,14 +632,35 @@ fn a_restart_opens_the_library_as_it_was_after_any_change() {
         let dir = who.dir.clone();
         b.world.stop(&dir);
         let again = device(&b, &dir);
-        assert!(*again.lib == *who.lib && *again.packs == *who.packs, "step {i}, {what}");
+        // what the records answer before the library is read is what it says
+        for view in [View::Timeline, View::Favourites, View::Hidden, View::HiddenTrash, View::Trash] {
+            for open in [false, true] {
+                let quick = again.facts.first(view, open).unwrap();
+                assert!(quick == who.first(view, open).unwrap(), "step {i}, {view:?} {open}");
+            }
+        }
+        assert!(again.library() == who.library() && **again.packs == **who.packs, "step {i}, {what}");
         *who = again;
         if i % 40 == 0 {
             p.refresh(&b).unwrap();
             other.refresh(&b).unwrap();
-            assert_eq!(*p.lib, *other.lib, "step {i}");
+            assert_eq!(p.library(), other.library(), "step {i}");
         }
     }
+}
+
+// the newest month has only photos that do not read: it is not in the list
+#[test]
+fn the_first_list_leaves_out_what_does_not_read() {
+    let (b, d) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut p = device(&b, d.path());
+    let all = ids(&p.add(&b, (0..4).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + [0, 0, 90, 90][i as usize] * core::DAY)).collect(), T).unwrap());
+    let app = b.world.home(d.path()).app(facts::APP);
+    app.edit(&facts::ENTRIES, |e| for i in &all[1..] { e.put(facts::record(i), facts::FILE, "no file"); }).unwrap();
+    let (months, newest) = b.world.facts(d.path()).first(View::Timeline, false).unwrap();
+    assert_eq!((months.len(), months[0].count, newest[0].id), (1, 1, all[0]));
+    p.refresh(&b).unwrap();
+    assert_eq!((p.summary(View::Timeline, false), p.unread()), (months, 3));
 }
 
 // Storage is asked as often for many photos as for few

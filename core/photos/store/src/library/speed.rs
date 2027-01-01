@@ -29,7 +29,7 @@ fn filled(n: u32, world: &World, dir: &Path) -> Vec<Item> {
     for part in all.chunks(2000) { facts.add(&part.iter().collect::<Vec<_>>()).unwrap(); }
     for (i, was) in all.iter().enumerate().filter(|(i, _)| i % 200 == 7) {
         facts.change(was, &Item { trashed: Some(T), ..was.clone() }).unwrap();
-        if i % 400 == 7 { facts.delete(&[was.id], T).unwrap(); }
+        if i % 400 == 7 { facts.delete(&[facts::Leaves { id: was.id, since: T, hidden: false }], T).unwrap(); }
     }
     for i in all.iter().skip(3).step_by(100) { facts.save_edit(&i.id, Some(&Recipe { turns: 1, ..Recipe::default() }), None, &[], &[]).unwrap(); }
     let some: Vec<[u8; 32]> = all.iter().skip(1).step_by(50).map(|i| i.id).collect();
@@ -56,10 +56,11 @@ fn a_library_opens_and_changes_at_once_however_large() {
             b.world.stop(&dir);
             let t = Instant::now();
             let p = Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap();
-            let shown = p.summary(View::Timeline, false);
-            let first = p.month(View::Timeline, shown[0].month, false);
+            let (shown, first) = p.first(View::Timeline, false).unwrap();
+            // and which have a tile, as the window is told
+            assert!(first.iter().all(|i| p.has_tile(&i.id)));
             let took = t.elapsed();
-            assert!(!first.is_empty() && shown.iter().map(|m| m.count).sum::<u32>() >= n - n / 100 - 1);
+            assert!(first.len() == shown[0].count as usize && !first.is_empty() && shown.iter().map(|m| m.count).sum::<u32>() >= n - n / 100 - 1);
             took
         }).collect());
         let p = crate::Shared::new(Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap());

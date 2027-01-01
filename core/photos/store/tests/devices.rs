@@ -579,3 +579,127 @@ fn a_photo_deleted_for_good_does_not_come_back_with_the_others_pack() {
         }
     }
 }
+
+// What later parts of Photos know of a photo (`Item::other`)
+fn fact(w: &mut World, d: usize, id: &[u8; 32], name: &str, v: Option<serde_json::Value>) -> Result<(), String> {
+    let (b, p) = &mut w.devices[d];
+    p.change(b, id, T, |l| {
+        let all = &mut l.items.get_mut(id).unwrap().other;
+        match v { Some(v) => { all.insert(name.into(), v); } None => { all.remove(name); } }
+        Ok(())
+    })
+}
+
+#[test]
+fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
+    use serde_json::json;
+    let mut w = world();
+    let id = w.id;
+    let known = [("people", json!(["Ana"])), ("archived", json!(true)), ("with", json!({ "of": hex::encode(w.other), "as": "motion" })), ("bare", json!(true)),
+        ("import", json!({ "export": "x", "at": 5 })), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "said": "1974" }))];
+    for (n, (name, v)) in known.iter().enumerate() { fact(&mut w, n % 2, &id, name, Some(v.clone())).unwrap(); }
+    w.change(0, T, |l, id| l.favourite(id, true)).unwrap();
+    w.sync();
+    w.both(|l| {
+        let i = l.get(&id).unwrap();
+        assert!(i.favourite);
+        for (name, v) in &known { assert_eq!(i.other.get(*name), Some(v), "{name}"); }
+    });
+    // taken off on one, it is off on both, and the rest stays
+    fact(&mut w, 1, &id, "archived", None).unwrap();
+    w.sync();
+    w.both(|l| assert!(!l.get(&id).unwrap().other.contains_key("archived") && l.get(&id).unwrap().other.len() == known.len() - 1));
+    // one Photos has no field for would be lost at the next opening
+    assert!(fact(&mut w, 0, &id, "unheard", Some(json!(1))).is_err());
+    w.both(|l| assert!(!l.get(&id).unwrap().other.contains_key("unheard")));
+}
+
+#[test]
+fn a_copy_says_what_it_is_of_on_every_device_and_keeps_the_original_its_photo_leaves() {
+    let mut w = world();
+    let of = w.id;
+    use commonty_photos_core::recipe::Recipe;
+    let edit = Recipe { turns: 1, ..Recipe::default() };
+    let (b, p) = &mut w.devices[0];
+    let up = Upload { name: "a.jpg".into(), bytes: jpeg(7), from: None, modified: T, given: Given::default() };
+    let Added::Entry { id: copy, .. } = p.add(b, vec![up], T).unwrap()[0] else { panic!("not added") };
+    p.edit(b, &copy, T, Some(edit.clone())).unwrap();
+    fact(&mut w, 0, &copy, "copyOf", Some(hex::encode(of).into())).unwrap();
+    // the other device deletes the photo for good, knowing of no copy
+    w.change(1, T + 1, |l, id| l.trash(id, T + 1)).unwrap();
+    { let (b, p) = &mut w.devices[1]; assert_eq!(p.purge(b, T + 2, true, true).unwrap(), 1); }
+    w.sync();
+    w.both(|l| {
+        assert!(l.get(&of).is_none());
+        let c = l.get(&copy).unwrap();
+        assert_eq!((c.other["copyOf"].as_str(), c.edits.as_ref()), (Some(hex::encode(of).as_str()), Some(&edit)));
+        assert!(!l.items.values().any(|i| i.content == c.content && i.id != copy));
+    });
+    let (b, p) = &w.devices[1];
+    assert_eq!(p.original(b, &copy, false).unwrap(), jpeg(7));
+}
+
+// Two approvals at once, each keeping the photo the other lets go: what each
+// went for is on both photos on both devices, so that none is lost to them
+#[test]
+fn approvals_made_apart_are_both_there_with_what_each_went_for() {
+    let mut w = world();
+    let (a, b) = (w.id, w.other);
+    let approve = |w: &mut World, d: usize, go: [u8; 32], kept: [u8; 32], at: i64| {
+        let (s, p) = &mut w.devices[d];
+        p.change(s, &go, at, |l| {
+            l.trash(&go, at)?;
+            l.items.get_mut(&go).unwrap().other.insert("approved".into(), serde_json::json!({ "at": at, "for": [hex::encode(kept)] }));
+            Ok(())
+        }).unwrap();
+    };
+    approve(&mut w, 0, a, b, T + 5);
+    approve(&mut w, 1, b, a, T + 3);
+    w.sync();
+    w.both(|l| for (id, kept, at) in [(a, b, T + 5), (b, a, T + 3)] {
+        let i = l.get(&id).unwrap();
+        assert_eq!((i.trashed, &i.other["approved"]), (Some(at), &serde_json::json!({ "at": at, "for": [hex::encode(kept)] })));
+    });
+    // both put back by both, whatever each knew: in the library
+    for d in [0, 1] { for id in [a, b] { let (s, p) = &mut w.devices[d]; p.change(s, &id, T + 9, |l| l.restore(&id)).unwrap(); } }
+    w.sync();
+    w.both(|l| assert!([a, b].iter().all(|i| l.get(i).unwrap().trashed.is_none())));
+}
+
+#[test]
+fn a_place_put_right_stands_beside_what_another_device_wrote_of_the_photo() {
+    use commonty_photos_core::library::Place;
+    let mut w = world();
+    let id = w.id;
+    let here = Some(Place { lat: 48.0, lon: 11.0 });
+    w.change(0, T + 1, |l, id| { l.items.get_mut(id).unwrap().place = here.clone(); Ok(()) }).unwrap();
+    w.change(1, T + 2, |l, id| { l.items.get_mut(id).unwrap().width = 99; Ok(()) }).unwrap();
+    w.sync();
+    w.both(|l| { let i = l.get(&id).unwrap(); assert_eq!((&i.place, i.width), (&here, 99)); });
+    // none at all is said too, and both can go on writing
+    w.change(1, T + 3, |l, id| { let i = l.items.get_mut(id).unwrap(); (i.place, i.width) = (None, 98); Ok(()) }).unwrap();
+    w.sync();
+    w.both(|l| { let i = l.get(&id).unwrap(); assert_eq!((&i.place, i.width), (&None, 98)); });
+}
+
+// Emptying Trash takes what it showed, as it was shown
+#[test]
+fn one_put_back_and_deleted_again_or_hidden_since_is_not_in_what_trash_showed() {
+    for hides in [false, true] {
+        let mut w = world();
+        let id = w.id;
+        w.change(0, T, |l, id| l.trash(id, T)).unwrap();
+        w.sync();
+        if hides { w.change(1, T + 1, |l, id| l.hide(id, true)).unwrap(); }
+        else { w.change(1, T + 1, |l, id| l.restore(id)).unwrap(); w.change(1, T + 90, |l, id| l.trash(id, T + 90)).unwrap(); }
+        // the records came, the screen has not shown it yet
+        w.records.sync_all();
+        let (b, p) = &mut w.devices[0];
+        assert_eq!(p.library().get(&id).unwrap().trashed, Some(T));
+        assert_eq!(p.purge(b, T + 100, true, false).unwrap(), 0, "hidden since: {hides}");
+        p.refresh(b).unwrap();
+        assert!(p.library().get(&id).unwrap().trashed.is_some());
+        // with Hidden open, or as it is now: it goes
+        assert_eq!(p.purge(b, T + 100, true, true).unwrap(), 1);
+    }
+}

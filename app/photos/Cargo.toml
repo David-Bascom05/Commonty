@@ -35,6 +35,7 @@ serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-records-store = { path = "../../core/records/store" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }

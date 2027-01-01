@@ -6,7 +6,8 @@
 //! the packs of grid tiles are files in their storage. When an original may
 //! go is letting.rs's.
 use crate::cache::{Disk, Memory, Recent};
-use crate::facts::{self, Edits, Facts};
+use crate::facts::{self, Edits, Facts, Leaves};
+use crate::parts::{self, Part};
 use crate::joined;
 use crate::packs::Packs;
 use commonty_photos_core::index::{self, Entry};
@@ -20,7 +21,7 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 mod here;
 pub use here::Kept;
@@ -90,9 +91,35 @@ impl<T> std::ops::Deref for Shared<T> { type Target = T; fn deref(&self) -> &T {
 impl<T: Clone> std::ops::DerefMut for Shared<T> { fn deref_mut(&mut self) -> &mut T { Arc::make_mut(&mut self.0) } }
 impl<T> Shared<T> { fn is(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) } }
 
+/// A part that is read when it is first asked for, or behind what is shown.
+/// Whoever asks meanwhile waits for it.
+struct Later<T> { read: Arc<dyn Fn() -> T + Send + Sync>, held: OnceLock<T> }
+impl<T> Later<T> {
+    fn of(read: impl Fn() -> T + Send + Sync + 'static) -> Shared<Later<T>> { Shared(Arc::new(Later { read: Arc::new(read), held: OnceLock::new() })) }
+    fn ready(&self) -> bool { self.held.get().is_some() }
+}
+impl<T: Clone> Shared<Later<T>> {
+    /// The same part with something else in it
+    fn now(&self, held: T) -> Self { Shared(Arc::new(Later { read: self.read.clone(), held: held.into() })) }
+}
+impl<T: Send + Sync + 'static> Shared<Later<T>> {
+    fn behind(&self) {
+        let part = self.0.clone();
+        std::thread::spawn(move || { let _: &T = &part; });
+    }
+}
+impl<T: Clone> Clone for Later<T> { fn clone(&self) -> Self { Later { read: self.read.clone(), held: T::clone(self).into() } } }
+impl<T> std::ops::Deref for Later<T> { type Target = T; fn deref(&self) -> &T { self.held.get_or_init(|| (self.read)()) } }
+impl<T> std::ops::DerefMut for Later<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        let _: &T = self;
+        self.held.get_mut().expect("read just now")
+    }
+}
+
 /// Which pictures the packs hold, as it stands, to be written down (`keep`)
 /// with the library let go.
-pub struct Note { n: u64, packs: Shared<Packs>, disk: Arc<Disk>, written: Arc<Mutex<u64>> }
+pub struct Note { n: u64, packs: Shared<Later<Packs>>, disk: Arc<Disk>, written: Arc<Mutex<u64>> }
 
 impl Note {
     pub fn keep(self) -> Result<(), String> {
@@ -109,12 +136,11 @@ impl Note {
 /// the records and storage with the library let go; `Photos::take` puts it in
 /// its place.
 pub struct Look {
-    was: (Shared<Library>, Shared<Packs>),
+    was: (Shared<Later<facts::Read>>, Shared<Later<Packs>>),
     facts: Facts,
-    turn: Option<u64>,
-    lib: Shared<Library>,
-    packs: Shared<Packs>,
-    // packs that changed
+    lib: Shared<Later<facts::Read>>,
+    packs: Shared<Later<Packs>>,
+    // packs that changed, and those that do not read
     changed: Vec<String>,
     unread: BTreeSet<String>,
 }
@@ -163,16 +189,14 @@ pub struct Photos {
     fp_key: [u8; 32],
     locals: Arc<Locals>,
     facts: Facts,
-    lib: Shared<Library>,
-    // what the records said of themselves when `lib` was read: none, where it
-    // is older than a change made here since
-    facts_turn: Option<u64>,
-    packs: Shared<Packs>,
+    lib: Shared<Later<facts::Read>>,
+    packs: Shared<Later<Packs>>,
     // counts what is written down (`Note`), over every copy: one of a change
     // that broke off is not used again
     notes: Arc<AtomicU64>,
     written: Arc<Mutex<u64>>,
     letting: Arc<Mutex<()>>,
+    parts: Vec<Arc<dyn Part>>,
     unread: BTreeSet<String>,
 }
 
@@ -225,7 +249,7 @@ fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// on: a quarter of the machine, so an import never takes it from the
 /// window.
 pub fn import_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).max(1);
         rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("photos-import-{i}")).build()
@@ -475,12 +499,9 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
 impl Look {
     /// The records and storage as they are now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
-        // the records that do not read, as long as these are the same records
-        let mut unread = std::mem::take(&mut self.unread);
-        if self.turn.is_none() || self.facts.turn().ok() != self.turn {
-            let read = self.facts.library()?;
-            (self.lib, self.turn, unread) = (Shared(Arc::new(read.lib)), Some(read.turn), read.unread);
-        }
+        let mut unread = BTreeSet::new();
+        let had = self.lib.turn;
+        if had.is_none() || self.facts.turn().ok() != had { self.lib = self.lib.now(self.facts.library()?); }
         // which pictures each pack holds, from its table alone: a pack's
         // pictures are read when they are looked at (photos.md, Browsing)
         let listed = Photos::folded(b, "photos/p/", joined::pack)?;
@@ -504,7 +525,7 @@ impl Look {
                     },
                 }
             }
-            self.packs = Shared(Arc::new(Packs::of(all)));
+            self.packs = self.packs.now(Packs::of(all));
         }
         self.unread = unread;
         Ok(self)
@@ -517,14 +538,16 @@ impl Photos {
     /// Opened with the recent cache's cap, in bytes (0 keeps none).
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64, facts: Facts) -> Result<Photos, String> {
         let disk = Arc::new(Disk::new(dir, key)?);
-        // side by side: Photos opens on these
-        let (read, packs) = std::thread::scope(|s| {
-            let packs = s.spawn(|| disk.get(PACKS).and_then(|b| Packs::decode(&b)).unwrap_or_default());
-            (facts.library(), packs.join().unwrap_or_default())
-        });
-        let read = read?;
+        facts.turn()?;
+        // closed meanwhile (a lock): nothing is shown and, one thing unread,
+        // nothing is let go; the next look reads it again
+        let from = facts.clone();
+        let lib = Later::of(move || from.library().unwrap_or_else(|e| facts::Read { lib: Library::default(), turn: None, unread: [format!("the library: {e}")].into() }));
+        let from = disk.clone();
+        let packs = Later::of(move || from.get(PACKS).and_then(|b| Packs::decode(&b)).unwrap_or_default());
+        packs.behind();
         Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }),
-            facts, lib: Shared(Arc::new(read.lib)), facts_turn: Some(read.turn), packs: Shared(Arc::new(packs)), notes: Arc::default(), written: Arc::default(), letting: Arc::default(), unread: read.unread, disk })
+            lib, facts, packs, notes: Arc::default(), written: Arc::default(), letting: Arc::default(), parts: parts::all(), unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -582,7 +605,8 @@ impl Photos {
     pub fn library(&self) -> &Library { &self.lib }
 
     /// Entries and packs the last refresh could not read
-    pub fn unread(&self) -> usize { self.unread.len() }
+    pub fn unread(&self) -> usize { self.unreads().count() }
+    fn unreads(&self) -> impl Iterator<Item = &String> { self.lib.unread.iter().chain(&self.unread) }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
@@ -609,8 +633,7 @@ impl Photos {
     /// `Look::read` holding nothing, then `take`.
     pub fn look(&self) -> Look {
         let was = (self.lib.clone(), self.packs.clone());
-        Look { lib: was.0.clone(), packs: was.1.clone(), was, facts: self.facts.clone(), turn: self.facts_turn, changed: Vec::new(),
-            unread: self.unread.iter().filter(|n| !n.starts_with("photos/")).cloned().collect() }
+        Look { lib: was.0.clone(), packs: was.1.clone(), was, facts: self.facts.clone(), changed: Vec::new(), unread: BTreeSet::new() }
     }
 
     /// Whether the packs are to be written down; none when the library changed
@@ -619,7 +642,7 @@ impl Photos {
         if !(self.lib.is(&l.was.0) && self.packs.is(&l.was.1)) { return None; }
         let new = !l.packs.is(&l.was.1);
         for name in &l.changed { self.let_go(name); }
-        (self.lib, self.facts_turn, self.packs, self.unread) = (l.lib, l.turn, l.packs, l.unread);
+        (self.lib, self.packs, self.unread) = (l.lib, l.packs, l.unread);
         Some(new)
     }
 
@@ -656,7 +679,7 @@ impl Photos {
             None => { self.lib.drop_entry(id); }
         }
         // what another device did came with the change, and is read next time
-        self.facts_turn = None;
+        self.lib.turn = None;
         Ok(())
     }
 
@@ -904,22 +927,33 @@ impl Photos {
 
     /// The photos in Trash that go for good now: all of them (emptying it;
     /// those hidden only while Hidden is open), or those whose time is over.
-    pub fn leaving(&self, now: i64, all: bool, open: bool) -> Result<Vec<[u8; 32]>, String> {
-        let trash = self.lib.items.values().filter_map(|i| Some((i, i.trashed?)));
-        if all { return Ok(trash.filter(|(i, _)| self.shown(i, open)).map(|(i, _)| i.id).collect()); }
-        crate::letting::over(&self.disk, trash.map(|(i, at)| (i.id, at)), self.lib.trash_days, now)
+    pub(crate) fn leaving(&self, now: i64, all: bool, open: bool) -> Result<Vec<Leaves>, String> {
+        let trash: Vec<Leaves> = self.lib.items.values().filter_map(|i| Some(Leaves { id: i.id, since: i.trashed?, hidden: i.hidden })).collect();
+        if all { return Ok(trash.into_iter().filter(|l| open || !l.hidden).map(|l| Leaves { hidden: open, ..l }).collect()); }
+        let over: BTreeSet<[u8; 32]> = crate::letting::over(&self.disk, trash.iter().map(|l| (l.id, l.since)), self.lib.trash_days, now)?.into_iter().collect();
+        // its time takes one that was hidden meanwhile as well
+        Ok(trash.into_iter().filter(|l| over.contains(&l.id)).map(|l| Leaves { hidden: true, ..l }).collect())
     }
 
     /// Deleted for good, which is a fact of its own (photos-records.md);
     /// how many were. Their pictures are `tidy`'s, their originals `letting`'s.
-    pub fn purge(&mut self, _b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        let gone = self.facts.delete(&self.leaving(now, all, open)?, now)?;
+    pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
+        let due = self.leaving(now, all, open)?;
+        let stays = parts::stays(&self.parts, b, &self.lib, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
+        let gone = self.purged(due.into_iter().filter(|l| !stays.contains(&l.id)).collect(), now)?;
+        for p in &self.parts { p.gone(b, &gone); }
+        Ok(gone.len())
+    }
+
+    // those of `due` that are still what was judged
+    pub(crate) fn purged(&mut self, due: Vec<Leaves>, now: i64) -> Result<Vec<[u8; 32]>, String> {
+        let gone = self.facts.delete(&due, now)?;
         let out: BTreeSet<&[u8; 32]> = gone.iter().collect();
         for id in &gone { self.lib.drop_entry(id); }
         let held: Vec<String> = self.lib.albums.iter().filter(|(_, a)| a.items.iter().any(|i| out.contains(i))).map(|(k, _)| k.clone()).collect();
         for k in held { if let Some(a) = self.lib.albums.get_mut(&k) { a.items.retain(|i| !out.contains(i)); } }
-        self.facts_turn = None;
-        Ok(gone.len())
+        self.lib.turn = None;
+        Ok(gone)
     }
 
     /// The pictures of photos deleted for good leave storage, those a pass
@@ -943,7 +977,10 @@ impl Photos {
     }
 
     /// The pass over the originals, run with the library let go.
-    pub fn letting(&self) -> crate::letting::Letting { crate::letting::Letting { facts: self.facts.clone(), disk: self.disk.clone(), fp_key: self.fp_key, one: self.letting.clone() } }
+    pub fn letting(&self) -> crate::letting::Letting { crate::letting::Letting { facts: self.facts.clone(), disk: self.disk.clone(), fp_key: self.fp_key, one: self.letting.clone(), unread: self.unreads().next().cloned(), parts: self.parts.clone() } }
+    /// Asks one more part of Photos what it needs (parts.rs).
+    pub fn ask(&mut self, part: Arc<dyn Part>) { self.parts.push(part); }
+    pub(crate) fn parts(&self) -> Vec<Arc<dyn Part>> { self.parts.clone() }
 
     /// Whether the records say anything of a photo, one deleted too: none do
     /// on a device that has not heard any other yet.
@@ -962,7 +999,7 @@ impl Photos {
     pub fn unpictured(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String> {
         let drawn = ["jpeg", "png", "gif", "webp"];
         let without: Vec<&Item> = self.lib.items.values().filter(|i| i.trashed.is_none() && drawn.contains(&i.kind.as_str()) && !self.has_tile(&i.id)).collect();
-        if without.is_empty() || !self.unread.is_empty() { return Ok(Vec::new()); }
+        if without.is_empty() || self.unread() > 0 { return Ok(Vec::new()); }
         let screens: BTreeSet<String> = b.list("photos/s/")?.into_iter().map(|(n, _)| n).collect();
         let there: BTreeSet<String> = b.list("photos/o/")?.into_iter().map(|(n, _)| n).collect();
         Ok(without.into_iter().filter(|i| !screens.contains(&screen_name(&i.id)) && there.contains(&original(&i.content))).map(|i| i.id).collect())
@@ -999,7 +1036,7 @@ impl Photos {
     pub fn undrawn(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String> {
         let without: Vec<[u8; 32]> = self.lib.items.values().filter(|i| i.trashed.is_none() && !(self.packed(Size::Grid, &i.id) && self.packed(Size::Grid2x, &i.id))).map(|i| i.id).collect();
         // a pack not read may be the one that holds it
-        if without.is_empty() || !self.unread.is_empty() { return Ok(Vec::new()); }
+        if without.is_empty() || self.unread() > 0 { return Ok(Vec::new()); }
         let screens: BTreeSet<String> = b.list("photos/s/")?.into_iter().map(|(n, _)| n).collect();
         Ok(without.into_iter().filter(|id| screens.contains(&screen_name(id))).collect())
     }
@@ -1277,24 +1314,34 @@ impl Photos {
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
     fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
-    fn visible(&self, view: View, open: bool) -> Vec<Entry> {
-        if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
-            View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
-            View::Hidden => i.hidden && i.trashed.is_none(),
-            View::HiddenTrash => i.hidden && i.trashed.is_some(),
-            View::Trash => i.trashed.is_some(),
-        }).map(core::entry).collect()
+    fn visible(&self, view: View, open: bool) -> impl Iterator<Item = &Item> {
+        let closed = matches!(view, View::Hidden | View::HiddenTrash) && !open;
+        self.lib.items.values().filter(move |i| !closed && self.shown(i, open) && view.holds(i.hidden, i.favourite, i.trashed.is_some()))
     }
 
-    pub fn summary(&self, view: View, open: bool) -> Vec<index::Month> {
-        let (summary, _) = index::build(&self.visible(view, open));
-        index::read_summary(&summary).unwrap_or_default()
+    /// The first screen: the months, and the newest one's photos. Answered
+    /// from the records alone while the library is not read yet: that goes on
+    /// behind it, for what is asked next
+    pub fn first(&self, view: View, open: bool) -> Result<(Vec<index::Count>, Vec<Item>), String> {
+        if !self.lib.ready() {
+            let first = self.facts.first(view, open)?;
+            self.lib.behind();
+            return Ok(first);
+        }
+        let months = self.summary(view, open);
+        let newest = months.first().map_or(Vec::new(), |m| self.month(view, m.month, open));
+        Ok((months, newest.iter().filter_map(|e| self.lib.get(&e.id).cloned()).collect()))
+    }
+
+    /// Newest month first
+    pub fn summary(&self, view: View, open: bool) -> Vec<index::Count> {
+        let mut months: BTreeMap<u32, u32> = BTreeMap::new();
+        for i in self.visible(view, open) { *months.entry(index::month_of(i.taken, i.offset_minutes)).or_default() += 1; }
+        months.into_iter().rev().map(|(month, count)| index::Count { month, count }).collect()
     }
 
     pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry> {
-        let mut out: Vec<Entry> = self.visible(view, open).into_iter().filter(|e| e.month() == month).collect();
+        let mut out: Vec<Entry> = self.visible(view, open).filter(|i| index::month_of(i.taken, i.offset_minutes) == month).map(core::entry).collect();
         out.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
         out
     }
@@ -1307,7 +1354,7 @@ impl Photos {
     /// A view's photos in the grid's order, each with its month: `summary`
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
-        let mut all = self.visible(view, open);
+        let mut all: Vec<Entry> = self.visible(view, open).map(core::entry).collect();
         all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
@@ -1394,7 +1441,7 @@ impl Photos {
     pub fn album(&mut self, _b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         let before = self.lib.albums.get(album).cloned();
         let wrote = f(&mut self.lib).and_then(|()| self.facts.album(album, before.as_ref(), self.lib.albums.get(album)));
-        self.facts_turn = None;
+        self.lib.turn = None;
         // what is shown is what is stored: a change not written is taken back
         if wrote.is_err() {
             match before {
@@ -1408,7 +1455,7 @@ impl Photos {
 
     /// An album and its details as the records have them now.
     pub fn album_kept(&mut self, album: &str) -> Result<Option<(core::Album, core::Details)>, String> {
-        if Some(self.facts.turn()?) != self.facts_turn { self.again_all()?; }
+        if Some(self.facts.turn()?) != self.lib.turn { self.again_all()?; }
         Ok(self.lib.albums.get(album).map(|a| (a.clone(), self.lib.details.get(album).cloned().unwrap_or_default())))
     }
 
@@ -1420,10 +1467,7 @@ impl Photos {
     }
 
     fn again_all(&mut self) -> Result<(), String> {
-        let read = self.facts.library()?;
-        (self.lib, self.facts_turn) = (Shared(Arc::new(read.lib)), Some(read.turn));
-        self.unread.retain(|n| n.starts_with("photos/"));
-        self.unread.extend(read.unread);
+        self.lib = self.lib.now(self.facts.library()?);
         Ok(())
     }
 
@@ -1434,7 +1478,7 @@ impl Photos {
         let mut mine = before.clone();
         f(&mut mine);
         self.facts.album_details(album, &before, &mine)?;
-        self.facts_turn = None;
+        self.lib.turn = None;
         self.lib.details.insert(album.to_string(), mine);
         Ok(())
     }
@@ -1453,7 +1497,7 @@ impl Photos {
     pub fn set_trash_days(&mut self, _b: &dyn Blobs, days: u32) -> Result<(), String> {
         let was = self.lib.trash_days;
         self.lib.set_trash_days(days)?;
-        self.facts_turn = None;
+        self.lib.turn = None;
         self.facts.set_trash_days(days).inspect_err(|_| self.lib.trash_days = was)
     }
 

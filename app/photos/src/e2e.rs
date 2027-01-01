@@ -51,17 +51,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
     assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
-    // Files, or anything else that is not Photos, changes one of its files:
-    // Photos shows it without being asked to read again
+    // one deleted for good is in no count
     let third = laptop.photos_add(vec![("third.jpg".into(), jpeg(120), 1_700_000_200)]).unwrap()[0]["id"].as_str().unwrap().to_string();
     let count = || ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"].clone();
     assert_eq!(count(), 3);
-    laptop.with_client_mut(|c| c.delete(&format!("photos/e/{third}")).map_err(|e| e.to_string())).unwrap();
-    let t = std::time::Instant::now();
-    while count() != 2 {
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "Photos was not told");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    ask(serde_json::json!({ "do": "trash", "id": third })).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
+    assert_eq!(count(), 2);
     let (bytes, kind, keep) = pic("g", &id).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
     // fitted to the viewer: asked ahead, then opened at that size
@@ -106,11 +102,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let mark = |x: f32, o: Option<f32>| { let mut m = serde_json::json!({ "kind": "rect", "rect": { "x": x, "y": 0.1, "w": 0.5, "h": 0.5 }, "color": "#ff0000", "width": 0.01 }); if let Some(o) = o { m["opacity"] = o.into(); } m };
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "markup": [mark(0.1, None), mark(0.2, Some(0.25))] } })).unwrap();
     let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
-    assert!(kept["made"].is_null(), "nothing was saved over it");
     let marks = kept["edits"]["markup"].clone();
     assert!(marks[0].get("opacity").is_none() && marks[1]["opacity"] == 0.25, "{marks}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": kept["edits"] })).unwrap();
-    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null, "apart": [], "draft": null }));
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "apart": [], "draft": null }));
     // edits not saved are kept on this device through a lock, and end when saved
     let half = serde_json::json!({ "markup": [mark(0.3, Some(0.5))] });
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": half, "over": null })).unwrap();
@@ -186,35 +181,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
     // edits that cannot be read now: said, never the original in their place
-    use commonty_photos_store::Blobs as _;
-    let (store, record) = (crate::photos::Store(&laptop), format!("photos/marks/{id}"));
-    let kept = store.get(&record).unwrap();
-    store.put(&record, b"not a record").unwrap();
+    let kept = crate::alone::edits(&laptop, &id, Some("no edit")).remove(0);
     assert!(laptop.photos_download(&serde_json::json!({ "id": id })).is_err());
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original);
-    store.put(&record, &kept).unwrap();
+    crate::alone::edits(&laptop, &id, Some(&kept));
     // taken off again, all is as taken
     assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
     assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
     assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
-    // an older version left the filter out of the entry (0.14 does, whatever it
-    // writes it for): it shows all the same, by the record beside it
-    let mono = serde_json::json!({ "filter": { "name": "Mono", "strength": 1.0 } });
-    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": mono })).unwrap();
-    let at = format!("photos/e/{id}");
-    let mut poorer: serde_json::Value = serde_json::from_slice(&store.get(&at).unwrap()).unwrap();
-    poorer["edits"].as_object_mut().unwrap().remove("filter");
-    poorer["changed"] = (poorer["changed"].as_i64().unwrap() + 1).into();
-    store.put(&at, &serde_json::to_vec(&poorer).unwrap()).unwrap();
-    crate::photos::read_again(&laptop);
-    let named = format!("{id}.{}", entry(&id)["edit"]);
-    for kind in ["g", "v/160x100"] {
-        let i = image::load_from_memory(&pic(kind, &named).unwrap().0).unwrap().into_rgb8();
-        assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} is without its filter");
-    }
-    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"]["filter"]["name"] == "Mono");
-    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": mono })).unwrap();
-    assert!(entry(&id)["edit"].is_null());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -687,83 +661,9 @@ fn photos_marks_and_albums_wait_for_no_sync() {
     d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
     ask(serde_json::json!({ "do": "refresh" }));
     shows("in storage");
-    let stored = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with("photos/a/")).count())).unwrap();
-    assert_eq!(stored, 1);
-}
-
-// The release and this version changed photos and albums in turn in one folder
-#[test]
-fn photos_a_folder_two_versions_worked_in_has_every_change() {
-    crate::register();
-    commonty_app_device::testing::between(|d| {
-        let ask = |v: serde_json::Value| d.photos(&v).unwrap();
-        ask(serde_json::json!({ "do": "open", "view": "timeline" }));
-        let mut all = vec![];
-        for m in ask(serde_json::json!({ "do": "summary" })).as_array().unwrap() {
-            for e in ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap() {
-                let one = ask(serde_json::json!({ "do": "details", "id": e["id"] }));
-                all.push(format!("{} {} {}", one["name"], one["favourite"], one["caption"]));
-            }
-        }
-        all.sort();
-        assert_eq!(all, [r#""0.png" false "the lake""#, r#""1.png" true "back""#]);
-        let mut albums: Vec<String> = ask(serde_json::json!({ "do": "albums" })).as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
-        albums.sort();
-        assert_eq!(albums, [r#""Later" 0"#, r#""Trip" 2"#]);
-    });
-}
-
-// Each kind of change, by an app that ends at every step; a star also while
-// a sync has the storage
-#[test]
-fn photos_a_change_is_there_whichever_step_the_app_ends_at() {
-    use commonty_app_device::device::Device;
-    use commonty_app_device::testing::{ended_at_every_step, hold_client};
-    crate::register();
-    let (old, new) = ("a".repeat(32), "b".repeat(32));
-    let ids = |d: &Device| {
-        let mut all: Vec<String> = vec![];
-        for view in ["timeline", "trash"] {
-            d.photos(&serde_json::json!({ "do": "open", "view": view })).unwrap();
-            for m in d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap() {
-                for e in d.photos(&serde_json::json!({ "do": "month", "month": m["month"] })).unwrap().as_array().unwrap() {
-                    all.push(format!("{view} {}", e["id"].as_str().unwrap()));
-                }
-            }
-        }
-        all.sort();
-        all
-    };
-    let first = |d: &Device| ids(d).iter().find_map(|i| i.strip_prefix("timeline ").map(String::from)).unwrap();
-    let shows = |d: &Device| {
-        let all = ids(d);
-        let details: Vec<String> = all.iter().map(|i| {
-            let one = d.photos(&serde_json::json!({ "do": "details", "id": i.split_once(' ').unwrap().1 })).unwrap();
-            format!("{} {}", one["favourite"], one["caption"])
-        }).collect();
-        let albums = d.photos(&serde_json::json!({ "do": "albums" })).unwrap();
-        let albums: Vec<String> = albums.as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
-        format!("{all:?} {details:?} {albums:?}")
-    };
-    let before = |d: &Device| {
-        d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
-        d.photos(&serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" })).unwrap();
-    };
-    let ask = |d: &Device, v: serde_json::Value| d.photos(&v).map(drop);
-    type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
-    let star: Step = &|d| ask(d, serde_json::json!({ "do": "favourite", "id": first(d), "on": true }));
-    let changes: [Step; 7] = [
-        star,
-        &|d| { let id = first(d); let _sync = hold_client(d); ask(d, serde_json::json!({ "do": "favourite", "id": id, "on": true })) },
-        &|d| ask(d, serde_json::json!({ "do": "caption", "id": first(d), "text": "the lake" })),
-        &|d| ask(d, serde_json::json!({ "do": "trash", "id": first(d), "on": true })),
-        &|d| ask(d, serde_json::json!({ "do": "albumNew", "album": new, "name": "New" })),
-        &|d| ask(d, serde_json::json!({ "do": "albumAdd", "album": old, "ids": [first(d)] })),
-        &|d| ask(d, serde_json::json!({ "do": "albumDelete", "album": old })),
-    ];
-    for change in changes {
-        ended_at_every_step(&before, change, &shows);
-    }
+    // in the records alone
+    let stored = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| ["photos/a/", "photos/e/"].iter().any(|f| n.starts_with(f))).count())).unwrap();
+    assert_eq!(stored, 0);
 }
 
 // Backup from this computer: new photos in a watched folder go up once; a

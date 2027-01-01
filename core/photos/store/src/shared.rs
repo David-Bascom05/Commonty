@@ -111,9 +111,19 @@ impl Shared {
     /// `Photos::purge`, then `tidy` with the packs read before the library is
     /// held. Deleted is deleted: pictures left now go with a later pass.
     pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        let gone = self.write().purge(b, now, all, open)?;
+        let gone = self.purged(b, now, all, open)?;
         if gone > 0 { if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); } }
         Ok(gone)
+    }
+    // every part is asked with the library let go; what changed meanwhile is
+    // judged again as each goes (Facts::delete)
+    fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
+        let (mut due, lib, parts) = { let p = self.read(); (p.leaving(now, all, open)?, p.library().clone(), p.parts()) };
+        let stays = crate::parts::stays(&parts, b, &lib, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
+        due.retain(|l| !stays.contains(&l.id));
+        let gone = self.write().purged(due, now)?;
+        for p in &parts { p.gone(b, &gone); }
+        Ok(gone.len())
     }
     fn tidy(&self, b: &dyn Blobs) -> Result<(), String> { self.made_of(b, PASS_TRIES, |p, _| p.tidy_reads(), |p, read| p.tidy(read)) }
 
@@ -122,7 +132,7 @@ impl Shared {
     pub fn daily(&self, b: &dyn Originals, now: i64) -> Result<Option<Freed>, String> {
         if !self.read().pass_due(now) { return Ok(None); }
         self.refresh(b)?;
-        let left_trash = self.write().purge(b, now, false, true)?;
+        let left_trash = self.purged(b, now, false, true)?;
         if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); }
         let p = self.read();
         let freed = p.letting().run(b, now)?;

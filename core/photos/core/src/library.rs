@@ -145,6 +145,19 @@ pub enum View {
     Trash,
 }
 
+impl View {
+    /// Whether a photo that is so is in this view
+    pub fn holds(self, hidden: bool, favourite: bool, trashed: bool) -> bool {
+        match self {
+            View::Timeline => !hidden && !trashed,
+            View::Favourites => favourite && !hidden && !trashed,
+            View::Hidden => hidden && !trashed,
+            View::HiddenTrash => hidden && trashed,
+            View::Trash => trashed,
+        }
+    }
+}
+
 fn key(fp: &Fingerprint) -> String { hex::encode(fp) }
 
 impl Library {
@@ -319,13 +332,7 @@ impl Library {
     }
 
     fn shows(&self, i: &Item, view: View) -> bool {
-        match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
-            View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
-            View::Hidden => i.hidden && i.trashed.is_none(),
-            View::HiddenTrash => i.hidden && i.trashed.is_some(),
-            View::Trash => i.trashed.is_some(),
-        }
+        view.holds(i.hidden, i.favourite, i.trashed.is_some())
     }
 
     pub fn entries(&self, view: View) -> Vec<Entry> {

@@ -97,7 +97,7 @@ fn a_photo_sent_while_locked_and_deleted_since_stays_gone() {
     p.unlocked();
     assert_eq!((count(p.d()), p.uploads()), (0, 1));
     p.filed_in();
-    for e in p.t.other.with_client(|c| Ok(c.list_under("photos/e/"))).unwrap() { p.t.other.with_client_mut(|c| c.delete(&e.name).map_err(|e| e.to_string())).unwrap(); }
+    crate::alone::delete_all(&p.t.other);
     for _ in 0..3 { let _ = p.t.other.sync_now(); let _ = p.d().sync_now(); crate::photos::read_again(p.d()); }
     p.unlocked();
     p.unlocked();

@@ -233,6 +233,7 @@ fn an_edit_looks_before_it_writes_and_columns_are_whole() {
     other.sync(&boxes).unwrap().ended.unwrap();
     db.syncer().unwrap().sync(&boxes).unwrap();
     assert!(db.edit(&PHOTOS, |e| e.holds(id, TAGS, "kept") && !e.holds(id, TAGS, "other")).unwrap());
+    assert_eq!(db.edit(&PHOTOS, |e| (e.bytes(id, A), e.bytes(id, B))).unwrap(), (Some(b"x".to_vec()), None));
 
     // in the pages, over them, changed and without a value
     let ids: Vec<[u8; 16]> = db.edit(&PHOTOS, |e| (0..6000u32).map(|n| { let id = e.new_record(); e.put(id, A, n.to_string()); if n % 3 == 0 { e.add(id, TAGS, "three"); } id }).collect()).unwrap();

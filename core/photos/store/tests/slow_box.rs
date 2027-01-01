@@ -6,7 +6,6 @@ use commonty_photos_core::pack::Size;
 use commonty_photos_store::letting::{Old, Originals};
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::{Added, Blobs, Given, Photos, Shared};
-use std::collections::BTreeSet;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -137,8 +136,8 @@ impl Blobs for Overtaken<'_> {
 impl Originals for Overtaken<'_> {
     fn heard_all(&self) -> bool { self.mem.heard_all() }
     fn heard(&self) -> bool { self.mem.heard() }
-    fn shared(&self) -> Result<BTreeSet<[u8; 32]>, String> { self.mem.shared() }
-    fn versions(&self, n: &str) -> Result<Vec<String>, String> { self.mem.versions(n) }
+    fn needs(&self) -> Result<commonty_photos_store::parts::Needs, String> { self.mem.needs() }
+    fn versions(&self, n: &str) -> Result<Vec<commonty_photos_store::letting::There>, String> { self.mem.versions(n) }
     fn let_go(&self, n: &str, v: &str) -> Result<bool, String> { self.mem.let_go(n, v) }
     fn history(&self, n: &str) -> Result<Vec<Old>, String> { self.mem.history(n) }
     fn old_range(&self, n: &str, v: &str, o: u64, l: u64) -> Result<Vec<u8>, String> { self.mem.old_range(n, v, o, l) }

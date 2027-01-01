@@ -6609,7 +6609,7 @@ fn walk_import(on: bool) {
             // a fresh library every so often: the walk keeps no 100 GB
             let dir = std::env::temp_dir().join(format!("walk-import-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let Ok(mut lib) = commonty_photos_store::Photos::open(&dir, [7; 32], [9; 32]) else { return };
+            let Ok(mut lib) = commonty_photos_store::facts::Facts::alone(&dir.join("records")).and_then(|f| commonty_photos_store::Photos::open(&dir, [7; 32], [9; 32], f)) else { return };
             let blobs = MemBlobs::default();
             for k in 0..40 {
                 if !IMPORTING.load(Ordering::SeqCst) { break; }

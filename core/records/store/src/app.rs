@@ -95,6 +95,9 @@ macro_rules! field {
                 assert!(own_name(name), "a field name the store keeps for itself");
                 $name(name)
             }
+            pub const fn name(self) -> &'static str {
+                self.0
+            }
         }
     };
 }
@@ -208,6 +211,14 @@ impl Edit<'_> {
     /// did and no screen showed yet included; not what this change does to it
     pub fn holds(&self, id: RecordId, set: Set, member: &str) -> bool {
         cell(self.cells, self.table, &id, set.0, Kind::Member, member.as_bytes()).is_ok_and(|v| v.is_some())
+    }
+
+    /// What a field shows, the same way: what a change is judged by
+    pub fn bytes(&self, id: RecordId, field: impl Single) -> Option<Vec<u8>> {
+        let (name, kind) = field.spec();
+        let cells = self.cells.record(self.table, &id);
+        let (_, values) = cells.iter().find(|(k, _)| &*k.field == name && k.kind == kind)?;
+        commonty_records::state::shown(kind, values).map(|v| v.bytes.clone()).filter(|b| !b.is_empty())
     }
 
     /// Every value a [`Kept`] field holds, the same way: what a `put` replaces
@@ -706,8 +717,7 @@ impl Db {
 
     pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String> {
         let held = self.read(|v| v.get(table.name, &id, set.0)).unwrap_or_default();
-        let mut r = Reader(&held);
-        std::iter::from_fn(|| r.bytes().map(|m| String::from_utf8_lossy(m).into_owned())).collect()
+        members(&held).map(|m| String::from_utf8_lossy(m).into_owned()).collect()
     }
 
     pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64 {
@@ -739,11 +749,19 @@ impl Db {
     /// The same of a set: `read` is given the members of one record
     pub fn column_of<T: Send>(&self, table: &Table, set: Set, read: impl Fn(&mut dyn Iterator<Item = &[u8]>) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
         self.read(|v| {
-            v.column(table.name, set.0, |_, held| {
-                let mut r = Reader(held);
-                read(&mut std::iter::from_fn(|| r.bytes()))
-            })
+            v.column(table.name, set.0, |_, held| read(&mut members(held)))
         })
+    }
+
+    /// What `read` makes of each record from these of its fields, by name, as
+    /// `bytes` gives them and a set as `members` reads it; empty for none
+    pub fn rows<T: Send>(&self, table: &Table, fields: &[&str], read: impl Fn(&RecordId, &[&[u8]]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        self.read(|v| v.rows(table.name, fields, &read))
+    }
+
+    /// These fields of one record, in the same form
+    pub fn row(&self, table: &Table, id: RecordId, fields: &[&str]) -> Vec<Vec<u8>> {
+        self.read(|v| fields.iter().map(|f| v.get(table.name, &id, f).unwrap_or_default()).collect())
     }
 
     /// This device, as the others know it
@@ -760,6 +778,12 @@ impl Db {
     pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId> {
         self.read(|v| v.search(table.name, text))
     }
+}
+
+/// The members of a set, as `Db::rows` gives it
+pub fn members(held: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut r = Reader(held);
+    std::iter::from_fn(move || r.bytes())
 }
 
 /// The read copy as the device keeps it: one file, the image and then what

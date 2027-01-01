@@ -112,10 +112,8 @@ fn photos_an_upload_filed_in_before_never_brings_a_deleted_photo_back() {
     let (_, all) = t.send(&phone, "IMG_1.jpg", &jpeg(10));
     t.until(&t.laptop, "never filed in", || t.left() == 0);
     // deleted for good by the person: no trace of it in the library
-    let entries = t.laptop.with_client(|c| Ok(c.list_under("photos/e/"))).unwrap();
-    for e in entries { t.laptop.with_client_mut(|c| c.delete(&e.name).map_err(|e| e.to_string())).unwrap(); }
-    t.until(&t.laptop, "still shown", || count(&t.laptop) == 0);
-    t.until(&t.laptop, "the deletion never left", || !t.laptop.with_client(|c| Ok(c.unsent())).unwrap());
+    crate::alone::delete_all(&t.laptop);
+    t.until(&t.laptop, "the deletion never left", || crate::photos::library_of(&t.laptop).unwrap().read().sent());
     // a box that was away brings the parts back, and the other device, which
     // has not synced since, finds them first
     t.put(&all);
@@ -170,7 +168,7 @@ fn photos_a_large_upload_is_filed_in_byte_for_byte() {
     file.extend((0..commonty_photos_store::library::BIG).map(|i| (i * 7 + i / 251) as u8));
     t.send(&phone, "IMG_1.jpg", &file);
     t.until(&t.laptop, "the parts never went", || t.left() == 0);
-    let id = t.laptop.with_client(|c| Ok(c.list_under("photos/e/"))).unwrap()[0].name["photos/e/".len()..].to_string();
+    let id = crate::alone::ids(&t.laptop).remove(0);
     let (name, bytes) = t.laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(name == "IMG_1.jpg" && bytes == file);
 }

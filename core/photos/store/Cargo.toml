@@ -19,6 +19,7 @@ blake3 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1"
+ed25519-dalek = "2"
 # the map's PMTiles directories and tiles are gzipped
 flate2 = "1"
 
@@ -30,7 +31,6 @@ commonty-accounts-keys = { path = "../../accounts/keys" }
 commonty-accounts-testing = { path = "../../accounts/testing" }
 commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-storage-net = { path = "../../storage/net" }
-ed25519-dalek = "2"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jpeg-encoder = "0.7"

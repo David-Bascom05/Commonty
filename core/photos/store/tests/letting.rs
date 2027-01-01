@@ -2,8 +2,9 @@
 //! docs/design/photos-records.md, Attacked before it was built.
 mod common;
 use common::{device, jpeg, Device, Mem};
-use commonty_photos_store::letting::{Freed, Old, Originals};
+use commonty_photos_store::letting::{Freed, Old, Originals, There};
 use commonty_photos_store::library::{Added, Given, Upload};
+use commonty_photos_store::parts::{Needs, Part};
 use commonty_photos_store::{Blobs, Photos};
 use commonty_records_store::app::{Set, Table, Text};
 use std::collections::BTreeSet;
@@ -133,8 +134,8 @@ impl Blobs for Then<'_> {
 impl Originals for Then<'_> {
     fn heard_all(&self) -> bool { self.b.heard_all() }
     fn heard(&self) -> bool { if let Some(f) = self.then.lock().unwrap().take() { f() } self.b.heard() }
-    fn shared(&self) -> Result<BTreeSet<Id>, String> { self.b.shared() }
-    fn versions(&self, n: &str) -> Result<Vec<String>, String> { self.b.versions(n) }
+    fn needs(&self) -> Result<Needs, String> { self.b.needs() }
+    fn versions(&self, n: &str) -> Result<Vec<There>, String> { self.b.versions(n) }
     fn let_go(&self, n: &str, v: &str) -> Result<bool, String> { self.b.let_go(n, v) }
     fn history(&self, n: &str) -> Result<Vec<Old>, String> { self.b.history(n) }
     fn old_range(&self, n: &str, v: &str, o: u64, l: u64) -> Result<Vec<u8>, String> { self.b.old_range(n, v, o, l) }
@@ -329,4 +330,118 @@ fn a_deleted_photos_pictures_go_and_come_again() {
     let bytes = one.original(&b, &x, false).unwrap();
     one.add_frame(&b, &x, &bytes).unwrap();
     assert!(one.has_tile(&x) && one.unpictured(&b).unwrap().is_empty());
+}
+
+// A pack of tiles that is there and does not read says nothing of originals,
+// and still nothing goes while this device cannot read all there is
+#[test]
+fn while_anything_of_the_library_does_not_read_nothing_goes() {
+    let Two { b, mut one, .. } = two();
+    let (x, _) = (add(&mut one, &b, 1), add(&mut one, &b, 2));
+    delete(&mut one, &b, &x, T);
+    assert_eq!(daily(&one, &b, T, 32).0, 0);
+    b.put("photos/p/g/202311-9", b"broken").unwrap();
+    one.refresh(&b).unwrap();
+    assert_eq!(one.unread(), 1);
+    assert!(run(&one, &b, T + 40 * DAY).unwrap_err().contains("could not be read"));
+    b.delete("photos/p/g/202311-9").unwrap();
+    one.refresh(&b).unwrap();
+    assert_eq!(run(&one, &b, T + 41 * DAY).unwrap().originals, 1);
+    // so does a photo's place in an album that does not read
+    let y = add(&mut one, &b, 3);
+    delete(&mut one, &b, &y, T + 50 * DAY);
+    assert_eq!(daily(&one, &b, T + 50 * DAY, 32).0, 0);
+    b.world.home(&one.dir).app("photos").edit(&Table::new("photos.in", 1), |e| { e.put([9; 16], Text::new("album"), "no id"); e.add([9; 16], Set::new("in"), "kept"); }).unwrap();
+    assert!(run(&one, &b, T + 90 * DAY).is_err());
+}
+
+// The same file imported here between the judging and the letting go: it is
+// never the file that goes
+#[test]
+fn the_same_file_imported_while_the_pass_runs_keeps_an_original() {
+    let Two { b, mut one, .. } = two();
+    let x = add(&mut one, &b, 1);
+    delete(&mut one, &b, &x, T);
+    assert_eq!(daily(&one, &b, T, 32).0, 0);
+    let (pass, mut y) = (one.letting(), None);
+    let at = Then { b: &b, then: Mutex::new(Some(Box::new(|| y = Some(add(&mut one, &b, 1))))) };
+    assert_eq!(pass.run(&at, T + 40 * DAY).unwrap().originals, 1);
+    drop(at);
+    assert_eq!(one.original(&b, &y.unwrap(), false).unwrap(), jpeg(1));
+    // and once the first is freed, under its name again
+    let z = add(&mut one, &b, 1);
+    assert_eq!(daily(&one, &b, T + 41 * DAY, 60).0, 0);
+    assert_eq!(one.original(&b, &z, false).unwrap(), jpeg(1));
+}
+
+// Another device, which never heard of the photo, imported the same file under
+// the same name. Its file came, and what it says of it did not: nothing tells
+// this device that anybody wants the file but that it was not there before
+#[test]
+fn another_devices_original_that_came_before_its_fact_stays() {
+    // saved after the deletion; and by a clock that is years behind, a day
+    // before the hold ends
+    for (came, saved) in [(10, T + 10 * DAY), (32, T - 1000 * DAY)] {
+        let Two { b, mut one, mut two } = two();
+        let x = add(&mut one, &b, 1);
+        let name = b.names().into_iter().find(|n| n.starts_with("photos/o/")).unwrap();
+        delete(&mut one, &b, &x, T);
+        assert_eq!(daily(&one, &b, T, came).0, 0);
+        b.now.store(saved, SeqCst);
+        b.put(&name, &b.get(&name).unwrap()).unwrap();
+        // one saved after the deletion never goes, however long that lasts
+        let days = if saved > T { 90 } else { 29 };
+        assert_eq!(daily(&one, &b, T + came * DAY, days).0, 0, "{came}");
+        // its storage, as it was when it added the photo
+        let apart = Mem { world: b.world.clone(), ..Mem::default() };
+        let y = add(&mut two, &apart, 1);
+        assert!(apart.names().contains(&name));
+        one.refresh(&b).unwrap();
+        assert_eq!(daily(&one, &b, T + (came + days + 1) * DAY, 60).0, 0);
+        assert_eq!(one.original(&b, &y, false).unwrap(), jpeg(1));
+    }
+}
+
+// What a part of Photos says is asked before a photo leaves Trash and before
+// an original goes, and what it cannot say stops both
+#[derive(Default)]
+struct Says { stays: Mutex<Option<BTreeSet<Id>>>, needs: Mutex<Option<BTreeSet<String>>>, gone: Mutex<Vec<Id>> }
+impl Part for Says {
+    fn stays(&self, _: &dyn Blobs, _: &commonty_photos_core::library::Library, leaving: &[Id]) -> Result<BTreeSet<Id>, String> {
+        self.stays.lock().unwrap().clone().map(|s| leaving.iter().copied().filter(|i| s.contains(i)).collect()).ok_or("its picture was not kept".into())
+    }
+    fn gone(&self, _: &dyn Blobs, ids: &[Id]) { self.gone.lock().unwrap().extend(ids); }
+    fn needs(&self, _: &dyn Blobs) -> Result<Needs, String> { self.needs.lock().unwrap().clone().map(|contents| Needs { contents, ..Needs::default() }).ok_or("a collage does not read".into()) }
+}
+
+#[test]
+fn every_part_is_asked_before_a_photo_leaves_trash_and_before_an_original_goes() {
+    let b = Mem::default();
+    let says = std::sync::Arc::new(Says::default());
+    let mut p = device(&b, &b.world.dir()).p;
+    p.ask(says.clone());
+    let (x, y) = (add(&mut p, &b, 1), add(&mut p, &b, 2));
+    for i in [x, y] { p.change(&b, &i, T, |l| l.trash(&i, T)).unwrap(); }
+    let p = commonty_photos_store::Shared::new(p);
+    assert!(p.purge(&b, T, true, true).is_err() && p.write().purge(&b, T, true, true).is_err());
+    assert_eq!(p.read().library().items.len(), 2);
+    *says.stays.lock().unwrap() = Some([x].into());
+    assert_eq!(p.purge(&b, T, true, true).unwrap(), 1);
+    assert_eq!(*says.gone.lock().unwrap(), [y]);
+    assert!(p.read().library().get(&x).unwrap().trashed.is_some());
+    // the once a day pass asks too, when its time is over
+    *says.needs.lock().unwrap() = Some(BTreeSet::new());
+    for day in 0..=31 { assert_eq!(p.daily(&b, T + day * DAY).unwrap().unwrap().left_trash, 0); }
+    *says.stays.lock().unwrap() = Some(BTreeSet::new());
+    assert_eq!(p.write().purge(&b, T, true, true).unwrap(), 1);
+
+    let l = p.read().letting();
+    *says.needs.lock().unwrap() = None;
+    for day in 32..70 { assert!(day < 66 || l.run(&b, T + day * DAY).is_err()); let _ = l.run(&b, T + day * DAY); }
+    assert_eq!(originals(&b), 2);
+    let all = || b.names().into_iter().filter_map(|n| n.strip_prefix("photos/o/").map(String::from)).collect::<BTreeSet<_>>();
+    *says.needs.lock().unwrap() = Some(all());
+    assert_eq!(l.run(&b, T + 71 * DAY).unwrap().originals, 0);
+    *says.needs.lock().unwrap() = Some(BTreeSet::new());
+    assert_eq!(l.run(&b, T + 72 * DAY).unwrap().originals, 2);
 }

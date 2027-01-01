@@ -83,7 +83,7 @@ impl commonty_photos_store::Blobs for Held<'_> {
     fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.store.put(n, b) }
     fn delete(&self, n: &str) -> Result<(), String> { self.store.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
-        if p == "photos/e/" && self.asked.try_send(()).is_ok() { let _ = self.go.lock().unwrap().recv(); }
+        if p == "photos/p/" && self.asked.try_send(()).is_ok() { let _ = self.go.lock().unwrap().recv(); }
         self.store.list(p)
     }
     fn age(&self) -> Option<i64> { self.store.age() }

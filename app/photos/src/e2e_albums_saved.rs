@@ -1,4 +1,4 @@
-//! A person's own albums are saved on the device first (core's saves): a
+//! A person's own albums are saved on the device first (its records): a
 //! sync holding the client neither refuses nor delays them, they are there
 //! after the library is closed and opened again, and the other device gets
 //! them.
@@ -65,7 +65,7 @@ fn photos_albums_never_wait_for_a_sync_and_reach_the_other_device() {
         ask(json!({ "do": "albumEdit", "album": gone, "about": "x" }));
         ask(json!({ "do": "albumDelete", "album": gone }));
         assert_eq!(ask(json!({ "do": "albums" })).as_array().unwrap().len(), 1);
-        assert!(!laptop.saves("photos").waiting().is_empty(), "nothing has been sent");
+        assert!(!sent(&laptop), "nothing has been sent");
         // closed and opened again, and read again from storage, before
         // anything is sent: still as it was left
         crate::photos::close_library(&laptop);
@@ -231,7 +231,6 @@ fn photos_a_download_holds_nothing_up_and_says_what_it_did_not_save() {
 // its edits, and named as not saved where they cannot be read
 #[test]
 fn photos_an_album_is_downloaded_with_its_edits() {
-    use commonty_photos_store::Blobs as _;
     let (w, laptop, _, ids) = laptop_with_photos();
     let recipe = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5 }, "filter": { "name": "Mono", "strength": 1.0 } });
     laptop.photos(&json!({ "do": "edit", "id": ids[1], "recipe": recipe })).unwrap();
@@ -254,8 +253,7 @@ fn photos_an_album_is_downloaded_with_its_edits() {
     assert_eq!((names, failed), (["0.jpg", "1-edited.jpg", "2.jpg"].map(String::from).to_vec(), json!([])));
     let i = image::open(into.join("1-edited.jpg")).unwrap();
     assert_eq!((i.width(), i.height()), (32, 24));
-    let (store, record) = (crate::photos::Store(&laptop), format!("photos/marks/{}", ids[1]));
-    store.put(&record, b"not a record").unwrap();
+    crate::alone::edits(&laptop, &ids[1], Some("no edit"));
     let (_, names, failed) = save("second");
     assert_eq!((names, failed), (["0.jpg", "2.jpg"].map(String::from).to_vec(), json!(["1.jpg"])));
 }
@@ -308,7 +306,7 @@ fn photos_an_album_changed_on_two_devices_is_never_refused() {
 
 /// A laptop and a phone of one person, both holding the album "Start" of the
 /// first two of three photos, and sending only when told.
-struct Two { w: World, laptop: Device, phone: Device, ids: Vec<String>, album: String }
+struct Two { _w: World, laptop: Device, phone: Device, ids: Vec<String>, album: String }
 
 impl Two {
     fn new() -> Two {
@@ -341,7 +339,7 @@ impl Two {
         take(&phone);
         phone.photos(&json!({ "do": "refresh" })).unwrap();
         assert_eq!(phone.photos(&json!({ "do": "album", "album": album })).unwrap()["name"], "Start");
-        Two { w, laptop, phone, ids, album }
+        Two { _w: w, laptop, phone, ids, album }
     }
 
     fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{v}: {e}")) }
@@ -361,10 +359,15 @@ impl Two {
     }
 }
 
+// its files, and then its records
 fn send(d: &Device) {
     d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
     d.with_client_mut(|c| { c.flush().map_err(|e| e.to_string())?; c.sync().map(drop).map_err(|e| e.to_string()) }).unwrap();
+    d.records_sync().unwrap();
+    assert!(sent(d));
 }
+
+fn sent(d: &Device) -> bool { crate::photos::library_of(d).unwrap().read().sent() }
 
 fn take(d: &Device) {
     d.sync_on_signal(&commonty_app_device::feed::Pending { gap: true, ..Default::default() }, &|| {});
@@ -375,7 +378,7 @@ fn a_rename_not_yet_sent_stays_when_the_other_device_adds_a_photo() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(!sent(a), "the change here is not sent yet");
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
     send(&two.phone);
     take(a);
@@ -396,7 +399,7 @@ fn a_photo_the_other_device_adds_is_shown_while_a_change_here_waits() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(!sent(a), "the change here is not sent yet");
     crate::photos::read_again(a);
     assert_eq!(two.shows(a), two.want("Mine", &[0, 1]));
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
@@ -410,7 +413,7 @@ fn a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumRemove", "album": album, "ids": [ids[0]] }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(!sent(a), "the change here is not sent yet");
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
     send(&two.phone);
     take(a);
@@ -421,68 +424,4 @@ fn a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one() {
     take(&two.phone);
     Two::ask(&two.phone, json!({ "do": "refresh" }));
     assert_eq!(two.shows(&two.phone), two.want("Later", &[1, 2]));
-}
-
-#[test]
-fn an_album_of_sixteen_thousand_photos_can_still_be_changed() {
-    use commonty_photos_store::{joined, library::Blobs};
-    let two = Two::new();
-    let store = crate::photos::Store(&two.laptop);
-    let name = format!("{}{}", commonty_photos_store::library::ALBUMS, "d4".repeat(16));
-    let album = |title: &str, n: usize| serde_json::to_vec(&json!({ "name": title, "created": 1,
-        "items": (0..n).map(|i| format!("{i:064x}")).collect::<Vec<_>>() })).unwrap();
-    let is = |title: &str, n: usize| {
-        let v: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
-        assert_eq!((v["name"].as_str(), v["items"].as_array().unwrap().len()), (Some(title), n));
-    };
-    store.put(&name, &album("small", 10)).unwrap();
-    // large, over a small one; then changed again
-    for title in ["large", "renamed"] {
-        let new = album(title, 16_000);
-        store.update(&name, joined::album, &mut |now| { assert!(now.is_some()); Ok(Some(new.clone())) }).unwrap();
-        is(title, 16_000);
-    }
-    // and small again
-    store.update(&name, joined::album, &mut |_| Ok(Some(album("small again", 10)))).unwrap();
-    is("small again", 10);
-}
-
-/// What core's saves holds on this device, by file.
-fn save_files(d: &Device) -> std::collections::BTreeSet<std::path::PathBuf> {
-    // none yet before the first that waited
-    std::fs::read_dir(d.storage_dir().join("saves")).map(|all| all.map(|e| e.unwrap().path()).collect()).unwrap_or_default()
-}
-
-#[test]
-fn an_undo_that_failed_can_be_tried_again() {
-    let two = Two::new();
-    let (a, album) = (&two.laptop, &two.album);
-    // a sync has the client: each goes through the saves
-    with_a_sync_out(a, || {
-        let before = save_files(a);
-        Two::ask(a, json!({ "do": "albumEdit", "album": album, "about": "Cabin" }));
-        let details = save_files(a).difference(&before).next().cloned().expect("the details' save");
-        Two::ask(a, json!({ "do": "albumDelete", "album": album }));
-        // nothing can be written for a moment
-        let (saves, away) = (a.storage_dir().join("saves"), two.w.tmp.path().join("saves-away"));
-        std::fs::rename(&saves, &away).unwrap();
-        std::fs::write(&saves, b"in the way").unwrap();
-        assert!(a.photos(&json!({ "do": "albumRestore", "album": album })).is_err());
-        std::fs::remove_file(&saves).unwrap();
-        std::fs::rename(&away, &saves).unwrap();
-        Two::ask(a, json!({ "do": "albumRestore", "album": album }));
-        let v = Two::ask(a, json!({ "do": "album", "album": album }));
-        assert_eq!((v["name"].as_str(), v["about"].as_str()), (Some("Start"), Some("Cabin")));
-        // the album goes, but its details cannot be let go: Undo is still there
-        let aside = two.w.tmp.path().join("details-aside");
-        std::fs::rename(&details, &aside).unwrap();
-        std::fs::create_dir(&details).unwrap();
-        assert!(a.photos(&json!({ "do": "albumDelete", "album": album })).is_err());
-        assert!(Two::ask(a, json!({ "do": "albums" })).as_array().unwrap().is_empty());
-        std::fs::remove_dir(&details).unwrap();
-        std::fs::rename(&aside, &details).unwrap();
-        Two::ask(a, json!({ "do": "albumRestore", "album": album }));
-        let v = Two::ask(a, json!({ "do": "album", "album": album }));
-        assert_eq!((v["name"].as_str(), v["about"].as_str()), (Some("Start"), Some("Cabin")));
-    });
 }

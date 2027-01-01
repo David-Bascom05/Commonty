@@ -25,6 +25,7 @@ pub mod joined;
 pub mod letting;
 pub mod library;
 mod packs;
+pub mod parts;
 pub mod pmtiles;
 pub mod shared;
 mod turns;

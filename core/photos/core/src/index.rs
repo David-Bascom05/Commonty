@@ -44,11 +44,7 @@ pub struct Entry {
 
 impl Entry {
     /// The month it shows under, where it was taken: 202612 for December 2026.
-    pub fn month(&self) -> u32 {
-        let local = self.taken + i64::from(self.offset_minutes) * 60;
-        let (y, m, _) = civil(local.div_euclid(86_400));
-        (y * 100 + m) as u32
-    }
+    pub fn month(&self) -> u32 { month_of(self.taken, self.offset_minutes) }
     // newest first; equal times by fingerprint, so every device orders alike
     fn order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
         b.taken.cmp(&a.taken).then(a.id.cmp(&b.id))
@@ -120,6 +116,17 @@ pub struct Month {
     pub count: u32,
     pub hash: [u8; 32],
 }
+
+/// The month of a moment, where it was
+pub fn month_of(taken: i64, offset_minutes: i16) -> u32 {
+    let local = taken + i64::from(offset_minutes) * 60;
+    let (y, m, _) = civil(local.div_euclid(86_400));
+    (y * 100 + m) as u32
+}
+
+/// A month of a view, and how many of its photos are in it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count { pub month: u32, pub count: u32 }
 
 /// Every month's shard and the summary, newest month first.
 pub fn build(entries: &[Entry]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {

@@ -14,7 +14,8 @@ use commonty_shared_take::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::facts::{self, Facts};
-use commonty_photos_store::letting::{Old, Originals};
+use commonty_photos_store::letting::{Old, Originals, There};
+use commonty_photos_store::parts::Needs;
 use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
@@ -220,9 +221,9 @@ fn version(v: &str) -> Result<commonty_storage::VersionId, String> {
 impl Originals for Store<'_> {
     fn heard_all(&self) -> bool { self.0.heard_all() }
     fn heard(&self) -> bool { self.0.records_heard() }
-    fn shared(&self) -> Result<std::collections::BTreeSet<[u8; 32]>, String> { self.0.shared_mine() }
-    fn versions(&self, name: &str) -> Result<Vec<String>, String> {
-        self.0.with_client(|c| Ok(c.heads_of(name).iter().map(|v| stamp(&v.id)).collect()))
+    fn needs(&self) -> Result<Needs, String> { self.0.shared_mine().map(|photos| Needs { photos, ..Needs::default() }) }
+    fn versions(&self, name: &str) -> Result<Vec<There>, String> {
+        self.0.with_client(|c| Ok(c.heads_of(name).iter().map(|v| There { version: stamp(&v.id), saved: i64::try_from(v.time).unwrap_or(i64::MAX) }).collect()))
     }
     fn let_go(&self, name: &str, v: &str) -> Result<bool, String> {
         let v = version(v)?;
@@ -515,10 +516,12 @@ fn id(v: &Value) -> Result<[u8; 32], String> {
 // `edit`: a photo that shows with edits; another number is another picture,
 // and its size is what the edits leave
 fn entry(lib: &Photos, e: &index::Entry) -> Value {
-    let of = lib.library().get(&e.id).filter(|i| i.media != 1);
-    let edit = of.and_then(shown_as);
-    let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
-    json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
+    lib.library().get(&e.id).map_or_else(|| json!({ "id": hex::encode(e.id) }), |i| entry_of(lib, i))
+}
+fn entry_of(lib: &Photos, i: &commonty_photos_core::library::Item) -> Value {
+    let e = commonty_photos_core::library::entry(i);
+    let (_, _, w, h) = i.edits.as_ref().filter(|_| i.media != 1).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
+    json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": shown_as(i),
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
 }
 // none for one shown as it was taken. An edit with nothing in it is one this
@@ -1011,7 +1014,7 @@ impl PhotosExt for Device {
             let lib = p.read();
             // one hidden or put in Trash since is not shown
             let month = |m: u32| found.0.iter().filter(|(of, _)| *of == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
-                .map(|i| entry(&lib, &commonty_photos_core::library::entry(i))).collect::<Vec<_>>();
+                .map(|i| entry_of(&lib, i)).collect::<Vec<_>>();
             if what == "month" {
                 return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
             }
@@ -1032,9 +1035,8 @@ impl PhotosExt for Device {
                 // the newest month's photos, from this device's records alone;
                 // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
-                    let v = view(action)?;
-                    let months = lib.summary(v, shown);
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
+                    let (months, newest) = lib.first(view(action)?, shown)?;
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": newest.iter().map(|i| entry_of(&lib, i)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
                         "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
                     settle(self, &lib);
@@ -1675,7 +1677,7 @@ mod kept_when_busy {
             image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&image::RgbImage::from_pixel(640, 480, image::Rgb([shade, 90, 90]))).unwrap();
             out
         };
-        let library = |dir: &str| Photos::open(&tmp.path().join(dir), [1; 32], [2; 32]).unwrap();
+        let library = |dir: &str| Photos::open(&tmp.path().join(dir), [1; 32], [2; 32], Facts::new(d.records_lent(facts::APP))).unwrap();
 
         let sync = hold_client(&d);
         let photo = jpeg(60);

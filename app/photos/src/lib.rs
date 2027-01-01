@@ -1,6 +1,8 @@
 //! The app's Photos (docs/design/photos.md): the library opened on this
 //! device, its pictures and videos, albums and shared albums, import,
 //! backup of watched folders, mending, and the map
+#[cfg(all(test, unix))]
+mod alone;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;

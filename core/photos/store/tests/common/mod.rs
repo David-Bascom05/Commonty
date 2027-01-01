@@ -2,7 +2,8 @@
 //! and the person's records on a box, with every device of a test in one world.
 #![allow(dead_code)]
 use commonty_photos_store::facts::{indexes, Facts, APP};
-use commonty_photos_store::letting::{Old, Originals};
+use commonty_photos_store::letting::{Old, Originals, There};
+use commonty_photos_store::parts::Needs;
 use commonty_photos_store::{Blobs, Photos};
 use commonty_records_store::app::Indexes;
 use commonty_records_store::home::Home;
@@ -14,7 +15,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A test's devices, each in a folder of its own, and the box their records go over
@@ -58,20 +59,22 @@ impl World {
 }
 
 #[derive(Clone)]
-pub struct Version { pub id: String, pub bytes: Vec<u8> }
+pub struct Version { pub id: String, pub bytes: Vec<u8>, pub saved: i64 }
 #[derive(Default)]
 pub struct File { pub now: Option<Version>, pub old: Vec<Version> }
 
 pub struct Mem {
     pub files: Mutex<BTreeMap<String, File>>,
-    n: AtomicU64,
+    pub n: AtomicU64,
+    /// the clock its files are saved by
+    pub now: AtomicI64,
     pub world: Arc<World>,
     /// what `Originals` answers
     pub deaf: AtomicBool,
     pub shared: Mutex<Result<BTreeSet<[u8; 32]>, String>>,
 }
 
-impl Default for Mem { fn default() -> Mem { Mem { files: Mutex::default(), n: AtomicU64::new(1), world: Arc::default(), deaf: AtomicBool::new(false), shared: Mutex::new(Ok(BTreeSet::new())) } } }
+impl Default for Mem { fn default() -> Mem { Mem { files: Mutex::default(), n: AtomicU64::new(1), now: AtomicI64::new(0), world: Arc::default(), deaf: AtomicBool::new(false), shared: Mutex::new(Ok(BTreeSet::new())) } } }
 
 impl Mem {
     pub fn of(&self) -> MutexGuard<'_, BTreeMap<String, File>> { self.files.lock().unwrap() }
@@ -86,7 +89,7 @@ impl Blobs for Mem {
         let id = self.n.fetch_add(1, SeqCst).to_string();
         let mut all = self.of();
         let f = all.entry(name.into()).or_default();
-        f.old.extend(f.now.replace(Version { id, bytes: bytes.to_vec() }));
+        f.old.extend(f.now.replace(Version { id, bytes: bytes.to_vec(), saved: self.now.load(SeqCst) }));
         Ok(())
     }
     fn delete(&self, name: &str) -> Result<(), String> { if let Some(f) = self.of().get_mut(name) { f.old.extend(f.now.take()); } Ok(()) }
@@ -99,8 +102,10 @@ impl Blobs for Mem {
 impl Originals for Mem {
     fn heard_all(&self) -> bool { self.world.sync_all(); !self.deaf.load(SeqCst) }
     fn heard(&self) -> bool { !self.deaf.load(SeqCst) }
-    fn shared(&self) -> Result<BTreeSet<[u8; 32]>, String> { self.shared.lock().unwrap().clone() }
-    fn versions(&self, name: &str) -> Result<Vec<String>, String> { Ok(self.stamp(name).into_iter().collect()) }
+    fn needs(&self) -> Result<Needs, String> { self.shared.lock().unwrap().clone().map(|photos| Needs { photos, ..Needs::default() }) }
+    fn versions(&self, name: &str) -> Result<Vec<There>, String> {
+        Ok(self.of().get(name).and_then(|f| f.now.as_ref()).map(|v| There { version: v.id.clone(), saved: v.saved }).into_iter().collect())
+    }
     fn let_go(&self, name: &str, version: &str) -> Result<bool, String> {
         if self.stamp(name).as_deref() != Some(version) { return Ok(false); }
         self.delete(name).map(|()| true)
