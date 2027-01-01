@@ -30,6 +30,7 @@ import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
+import { photoTogether, togetherButton } from "./collage/together.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -1058,6 +1059,7 @@ export const photoShared = {
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
+        !selecting && entries.length ? togetherButton(act, album, p) : null,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
@@ -1297,4 +1299,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };

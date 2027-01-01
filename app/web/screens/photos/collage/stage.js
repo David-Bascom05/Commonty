@@ -9,8 +9,8 @@
 import { el } from "../../../kit/dom.js";
 import { cells, lines, dragged, sides, viewBox, viewed } from "./cells.js";
 import { pieceDrawn } from "../pieces.js";
+import { ask } from "./ask.js";
 
-const ask = (action) => window.__TAURI__.core.invoke("photos", { action });
 const FAR = 5; // px a press may move and still be a press
 const NEAR = 7; // px from a line it snaps to
 const SIZES = [240, 480, 960, 1600, 2560];

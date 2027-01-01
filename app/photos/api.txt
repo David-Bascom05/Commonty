@@ -156,6 +156,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_family(&self, recor
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_space<T>(&self, album: &str, writing: bool, f: &mut dyn FnMut(&mut dyn album::Space) -> Result<T, String>) -> Result<T, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8])
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep_named(&self, name: &str, bytes: &[u8])
@@ -213,6 +214,23 @@ crate::photos_collage_film: pub struct Film
 crate::photos_collage_film: pub struct Film :: pub music: Option<Vec<u8>>
 crate::photos_collage_film: pub struct Film :: pub page: Option<u64>
 crate::photos_collage_film: pub struct Film :: pub small: bool
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub h: u32
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub taken: i64
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub video: bool
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub w: u32
+crate::photos_collage_together: impl In
+crate::photos_collage_together: impl In :: pub fn new(d: &Device, album: &str) -> Result<In, String>
+crate::photos_collage_together: impl In :: pub fn picture(&self, d: &Device, photo: &str, large: bool) -> Result<Vec<u8>, String>
+crate::photos_collage_together: impl In :: pub fn sticker(&self, d: &Device, of: &str) -> Option<Vec<u8>>
+crate::photos_collage_together: impl OfSitting for Hand
+crate::photos_collage_together: pub fn list(d: &Device, album: &str, fresh: bool) -> Result<Value, String>
+crate::photos_collage_together: pub fn read(d: &Device, album: &str, id: &str) -> Result<Collage, String>
+crate::photos_collage_together: pub fn remove(d: &Device, album: &str, id: &str) -> Result<(), String>
+crate::photos_collage_together: pub fn save(d: &Device, album: &str, id: &str, was: Option<&Collage>, mut to: Collage) -> Result<Collage, String>
+crate::photos_collage_together: pub struct In
+crate::photos_collage_together: pub struct In :: pub album: String
+crate::photos_collage_together: pub struct In :: pub photos: HashMap<String, Its>
 crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
 crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
 crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>

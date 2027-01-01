@@ -7,8 +7,8 @@ import { iconButton } from "../../../shared/photo/parts.js";
 import { colourChip, popover } from "../pieces.js";
 import { FILTERS } from "../filters.js";
 import { leastZoom } from "./cells.js";
+import { ask } from "./ask.js";
 
-const ask = (action) => window.__TAURI__.core.invoke("photos", { action });
 const act = (label, name, onclick, key) => iconButton(label, name, onclick, { key });
 const line = () => el("i", { className: "ph-ed-line" });
 let parts = null;

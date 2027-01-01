@@ -7,6 +7,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use crate::photos_collage_film as film;
+use crate::photos_collage_together::{self as together, Its};
 use crate::photos::{library_of, save_new, whole_edit, Sending, Store, WRITERS};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use commonty_app_device::device::{now, Device};
@@ -37,7 +38,9 @@ struct Held(Small);
 impl OfSitting for Held { const APP: &'static str = "photos"; }
 
 /// The photos, fonts and stickers of a collage, as this person may see them.
-pub struct From<'a> { d: &'a Device, lib: Arc<Photos>, shared: Arc<Shared>, open: bool, small: Small }
+pub struct From<'a> { d: &'a Device, lib: Arc<Photos>, shared: Arc<Shared>, open: bool, small: Small,
+    // a collage of a shared album's: its photos are the album's
+    of: Option<together::In> }
 
 fn named(photo: &str) -> Result<[u8; 32], String> { fingerprint::parse(photo).ok_or_else(|| "not a photo's id".into()) }
 fn edit_key(r: Option<&Recipe>) -> u64 { r.map_or(0, |r| { let h = blake3::hash(&serde_json::to_vec(r).unwrap_or_default()); u64::from_le_bytes(h.as_bytes()[..8].try_into().unwrap_or_default()) }) }
@@ -46,13 +49,19 @@ impl<'a> From<'a> {
     pub fn new(d: &'a Device, open: bool) -> Result<Self, String> {
         let shared = library_of(d)?;
         let small = d.this_sitting().and_then(|s| s.memory(|h: &mut Held| h.0.clone())).ok_or("locked")?;
-        Ok(From { d, lib: shared.read(), shared, open, small })
+        Ok(From { d, lib: shared.read(), shared, open, small, of: None })
+    }
+    /// For what the window asks: in the album it names, if it names one.
+    fn asked(d: &'a Device, a: &Value, open: bool) -> Result<Self, String> {
+        let of = a["together"].as_str().map(|album| together::In::new(d, album)).transpose()?;
+        Ok(From { of, ..From::new(d, open)? })
     }
 
     // a photo this person may see now: asked before any picture of it is given,
     // one held here too. None for one that is gone
     fn seen(&self, t: &Tile) -> Result<Option<&Item>, String> {
         self.d.photos_unlocked()?;
+        if let Some(of) = &self.of { return if of.photos.contains_key(&t.photo) && t.kept.is_none() { Ok(None) } else { Err("no such photo".into()) }; }
         let id = named(&t.photo)?;
         if !self.open && self.lib.collage_hidden(&Store(self.d), &only(t))? { return Err("no such photo".into()); }
         Ok(self.lib.library().get(&id))
@@ -62,6 +71,18 @@ impl<'a> From<'a> {
     // has as much, as it is edited there
     fn drawn(&self, t: &Tile, long: u32) -> Result<RgbImage, String> {
         let (i, b, edit) = (self.seen(t)?, Store(self.d), t.edit.as_ref());
+        if let Some(of) = &self.of {
+            let Its { w, h, video, .. } = of.photos.get(&t.photo).copied().ok_or("no such photo")?;
+            let (_, _, cw, ch) = edit.map_or((0, 0, w, h), |e| e.frame(w, h));
+            let whole = u64::from(long) * u64::from(w.max(h)) / u64::from(cw.max(ch).max(1));
+            if whole > u64::from(pack::Size::Screen.pixels()) && !video {
+                match of.picture(self.d, &t.photo, true).and_then(|o| commonty_photos_render::drawn_with(&o, edit.unwrap_or(&Recipe::default()), None, self)) {
+                    Ok(img) => return Ok(collage::smaller(img, long.saturating_mul(2))),
+                    Err(e) => eprintln!("photos: a collage takes a shared photo's screen picture: {e}"),
+                }
+            }
+            return self.with(&of.picture(self.d, &t.photo, false)?, edit, Some((w, h)), long);
+        }
         if let Some(k) = &t.kept { return self.with(&collages::picture(&b, k)?, edit, None, long); }
         let i = i.ok_or("no such photo")?;
         // what is cut away was drawn too: as much more of the whole is read
@@ -91,7 +112,7 @@ impl<'a> From<'a> {
 
     fn small(&self, t: &Tile) -> Result<Arc<RgbImage>, String> {
         self.seen(t)?;
-        let key = (t.kept.clone().unwrap_or_else(|| t.photo.clone()), edit_key(t.edit.as_ref()));
+        let key = (self.of.as_ref().map(|o| format!("{}/{}", o.album, t.photo)).or_else(|| t.kept.clone()).unwrap_or_else(|| t.photo.clone()), edit_key(t.edit.as_ref()));
         let held = || self.small.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = held().get(&key) { return Ok(i.clone()); }
         let img = Arc::new(collage::smaller(self.drawn(t, SMALL)?, SMALL));
@@ -104,6 +125,13 @@ impl<'a> From<'a> {
     /// These photos on their way into a collage, with the edits they have.
     fn fresh(&self, ids: &[[u8; 32]]) -> Result<Vec<Fresh>, String> {
         let one = |id: &[u8; 32]| -> Result<Fresh, String> {
+            if let Some(of) = &self.of {
+                let photo = hex::encode(id);
+                let i = of.photos.get(&photo).copied().ok_or("no such photo")?;
+                let small = self.small(&Tile { w: i.w, h: i.h, ..tile_of(&photo) })?;
+                let (w, h) = if i.w == 0 || i.h == 0 { small.dimensions() } else { (i.w, i.h) };
+                return Ok(Fresh { photo, edit: None, w, h, taken: i.taken, favourite: false, seen: collage::see(&small), faces: Vec::new() });
+            }
             let i = self.lib.get(id, self.open).filter(|i| i.trashed.is_none()).ok_or("no such photo")?;
             let edit = whole_edit(self.d, i)?;
             let (_, _, w, h) = edit.as_ref().map_or((0, 0, i.width, i.height), |r| r.frame(i.width, i.height));
@@ -122,6 +150,7 @@ impl<'a> From<'a> {
     }
 
     fn dates(&self, c: &Collage) -> Option<(i64, i64)> {
+        if let Some(of) = &self.of { let all = || c.photos().into_iter().filter_map(|p| of.photos.get(p)).map(|i| i.taken); return Some((all().min()?, all().max()?)); }
         let all: Vec<i64> = c.photos().into_iter().filter_map(|p| self.lib.library().get(&fingerprint::parse(p)?)).map(|i| i.taken).collect();
         Some((*all.iter().min()?, *all.iter().max()?))
     }
@@ -129,6 +158,7 @@ impl<'a> From<'a> {
     // (a collage that came from the window names photos: each must be shown)
     pub(crate) fn may(&self, c: &Collage) -> Result<(), String> {
         c.check()?;
+        if let Some(of) = &self.of { return if c.kept().is_empty() && c.photos().iter().all(|p| of.photos.contains_key(*p)) { Ok(()) } else { Err("no such photo".into()) }; }
         if !self.open && self.lib.collage_hidden(&Store(self.d), c)? { return Err("no such photo".into()); }
         Ok(())
     }
@@ -144,7 +174,7 @@ fn tile_of(photo: &str) -> Tile {
 
 impl Shelf for From<'_> { fn read(&self, id: &str, file: &str) -> Option<Arc<[u8]>> { self.d.read(id, file) } }
 impl Kept for From<'_> {
-    fn sticker(&self, of: &str) -> Option<Arc<[u8]>> { sticker(self.d, of) }
+    fn sticker(&self, of: &str) -> Option<Arc<[u8]>> { match &self.of { Some(album) => album.sticker(self.d, of).map(Into::into), None => sticker(self.d, of) } }
 }
 pub(crate) fn sticker(d: &Device, of: &str) -> Option<Arc<[u8]>> {
     if let Some(id) = of.strip_prefix("own:") { return d.emoji_picture(id).ok().map(|(_, b)| b.into()); }
@@ -278,6 +308,11 @@ pub(crate) fn read(d: &Device, id: &str, open: bool) -> Result<Collage, String> 
     Ok(c)
 }
 
+// the one the window names: the library's, or a shared album's
+fn of(d: &Device, a: &Value, id: &str, open: bool) -> Result<Collage, String> {
+    match a["together"].as_str() { Some(album) => together::read(d, album, id), None => read(d, id, open) }
+}
+
 /// One change that moves photos, `photos` those it brings.
 pub(crate) fn change(from: &From, c: &mut Collage, what: &Change, photos: &[[u8; 32]]) -> Result<(), String> {
     let dates = from.dates(c);
@@ -298,32 +333,44 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
     let now = now() as i64;
     match what {
         "collages" => Ok(json!(list(d, open)?)),
+        // those of a shared album: as last seen, and as they are
+        "collagesTogether" => together::list(d, a["together"].as_str().ok_or("say which shared album")?, a["now"] == true),
         "collageParts" => Ok(json!({ "templates": templates(), "sizes": sizes() })),
         "collagesWith" => Ok(json!(having(d, &ids(&a["ids"])?, open)?)),
         "collageNew" => {
-            let c = begin(&From::new(d, open)?, &ids(&a["ids"])?, a["template"].as_str(), a["size"].as_str(), a["title"].as_str().unwrap_or_default())?;
+            let c = begin(&From::asked(d, a, open)?, &ids(&a["ids"])?, a["template"].as_str(), a["size"].as_str(), a["title"].as_str().unwrap_or_default())?;
             Ok(json!({ "id": collages::new_id()?, "collage": c }))
         }
-        "collageOpen" => { let id = id_of(&a["id"])?; Ok(json!({ "id": id, "collage": read(d, id, open)? })) }
+        "collageOpen" => { let id = id_of(&a["id"])?; Ok(json!({ "id": id, "collage": of(d, a, id, open)? })) }
         "collageChange" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let mut c: Collage = given(&a["collage"], "a collage")?;
             from.may(&c)?;
             let what: Change = given(&a["change"], "a change")?;
             change(&from, &mut c, &what, &ids(&a["ids"])?)?;
             Ok(json!({ "collage": c }))
         }
+        // an older step of it with what others did since (collage/carry.js)
+        "collageMend" => {
+            let from = From::asked(d, a, open)?;
+            let mut c: Collage = given(&a["collage"], "a collage")?;
+            c.mend()?;
+            from.may(&c)?;
+            Ok(json!({ "collage": c }))
+        }
         "collageSave" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let c: Collage = given(&a["collage"], "a collage")?;
             from.may(&c)?;
             let was: Option<Collage> = if a["was"].is_null() { None } else { Some(given(&a["was"], "a collage")?) };
+            if let Some(album) = a["together"].as_str() { return Ok(json!({ "collage": together::save(d, album, id_of(&a["id"])?, was.as_ref(), c)? })); }
             Ok(json!({ "collage": keep(d, id_of(&a["id"])?, was.as_ref(), c, now)? }))
         }
         "collageShow" => { let id = id_of(&a["id"])?; Ok(json!({ "entry": hex::encode(show(d, id, &read(d, id, open)?, open)?) })) }
         // one that is in the library goes to Trash as its picture does
         "collageRemove" => {
             let id = id_of(&a["id"])?;
+            if let Some(album) = a["together"].as_str() { together::remove(d, album, id)?; return Ok(json!({ "ok": true })); }
             read(d, id, open)?;
             let p = library_of(d)?;
             let entry = p.read().collage_entry(id).map(|i| i.id);
@@ -333,20 +380,20 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
         // what lies under a page, a photo with its edit, a thing put on it:
         // the same pixels a file of it has
         "collageGround" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let page: Page = given(&a["page"], "a page")?;
             let n = |k: &str| a[k].as_u64().filter(|n| (1..=4096).contains(n)).map(|n| n as u32).ok_or("no such size");
             let (w, h) = (n("width")?, n("height")?);
             picture(&collage::draw_ground(&page, w, h, w.min(h) as f32, &from)?)
         }
         "collagePhoto" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let t: Tile = given(&a["tile"], "a photo")?;
             let long = a["long"].as_u64().filter(|n| (1..=4096).contains(n)).ok_or("no such size")? as u32;
             picture(&collage::smaller(from.photo(&t, long)?, long))
         }
         "collagePiece" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let p: Piece = given(&a["piece"], "a thing put there")?;
             let side = a["side"].as_f64().filter(|s| (1.0..=8192.0).contains(s)).ok_or("no such size")? as f32;
             let g = p.draw(side, &from)?;
@@ -354,6 +401,7 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             Ok(json!({ "left": g.left, "top": g.top, "width": g.width, "height": g.height, "png": B64.encode(collage::png_over(g.width, g.height, g.rgba)?) }))
         }
         // what of it plays, and a small video of a page to look at
+        "collageMoves" if a["together"].is_string() => Ok(json!({ "moves": 0, "can": false })),
         "collageMoves" => { let (n, can) = film::moves(d, &given(&a["collage"], "a collage")?, open); Ok(json!({ "moves": n, "can": can })) }
         "collagePlay" => {
             let c: Collage = given(&a["collage"], "a collage")?;
@@ -362,7 +410,7 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
         }
         // a small one of a page, as it is or as another template makes it
         "collagePreview" => {
-            let from = From::new(d, open)?;
+            let from = From::asked(d, a, open)?;
             let mut c: Collage = given(&a["collage"], "a collage")?;
             from.may(&c)?;
             if !a["change"].is_null() { c.change(&given(&a["change"], "a change")?, &[], from.dates(&c), now)?; }
@@ -398,7 +446,7 @@ fn kind(a: &Value) -> Result<&'static str, String> {
 }
 
 pub fn file_name(d: &Device, a: &Value) -> Result<String, String> {
-    named_file(&read(d, id_of(&a["collage"])?, d.hidden_open())?, a)
+    named_file(&of(d, a, id_of(&a["collage"])?, d.hidden_open())?, a)
 }
 fn named_file(c: &Collage, a: &Value) -> Result<String, String> {
     Ok(format!("{}{}.{}", title(c), a["page"].as_u64().filter(|_| c.pages.len() > 1).map_or(String::new(), |n| format!(" {n}")), kind(a)?))
@@ -407,14 +455,17 @@ fn named_file(c: &Collage, a: &Value) -> Result<String, String> {
 /// It as a file: every page as a PDF, or one (`page`, from 1) as a picture.
 pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String> { file_open(d, a, d.hidden_open()) }
 pub(crate) fn file_open(d: &Device, a: &Value, open: bool) -> Result<(String, Vec<u8>), String> {
-    let c = read(d, id_of(&a["collage"])?, open)?;
+    let c = of(d, a, id_of(&a["collage"])?, open)?;
+    if a["together"].is_string() && kind(a)? == "mp4" { return Err(film::STILL.into()); }
     if kind(a)? == "mp4" { return Ok((named_file(&c, a)?, film::make(d, &c, film::Film { page: a["page"].as_u64(), music: None, small: false }, open)?)); }
-    Ok((named_file(&c, a)?, made(d, &c, kind(a)?, a["page"].as_u64(), open)?))
+    Ok((named_file(&c, a)?, made_from(d, &c, kind(a)?, a["page"].as_u64(), &From::asked(d, a, open)?)?))
 }
 
 /// The same of a collage at hand.
 pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String> {
-    let from = From::new(d, open)?;
+    made_from(d, c, kind, page, &From::new(d, open)?)
+}
+fn made_from(d: &Device, c: &Collage, kind: &str, page: Option<u64>, from: &From) -> Result<Vec<u8>, String> {
     from.may(c)?;
     let (w, h) = c.size.pixels();
     // a strip for a chat may be longer than a file of a picture can be
@@ -426,13 +477,13 @@ pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) 
         let mut pages = Vec::new();
         for p in &c.pages {
             d.photos_unlocked()?;
-            let img = collage::draw(c, p, width, true, &from)?;
+            let img = collage::draw(c, p, width, true, from)?;
             pages.push((img.width(), img.height(), collage::jpeg(&img, 92, dpi)?));
         }
         return collage::pdf(title(c), &c.size, &pages);
     }
     let p = c.pages.get(page.unwrap_or(1).max(1) as usize - 1).ok_or("no such page")?;
-    let img = collage::draw(c, p, width, false, &from)?;
+    let img = collage::draw(c, p, width, false, from)?;
     if kind == "png" { collage::png(&img) } else { Ok(exif::with_taken(&collage::jpeg(&img, 92, dpi)?, c.made, 0)) }
 }
 
@@ -449,11 +500,11 @@ pub fn film_with(d: &Device, a: &Value, music: &std::path::Path) -> Result<Vec<u
 /// Nothing there is written over. How many.
 #[cfg(not(target_os = "android"))]
 pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String> {
-    let c = read(d, id_of(&a["collage"])?, d.hidden_open())?;
+    let (c, from) = (of(d, a, id_of(&a["collage"])?, d.hidden_open())?, From::asked(d, a, d.hidden_open())?);
     let kind = kind(a)?;
     for n in 1..=c.pages.len() {
         d.photos_unlocked()?;
-        save_new(folder, &format!("{} {n}.{kind}", title(&c)), &made(d, &c, kind, Some(n as u64), d.hidden_open())?)?;
+        save_new(folder, &format!("{} {n}.{kind}", title(&c)), &made_from(d, &c, kind, Some(n as u64), &from)?)?;
     }
     Ok(c.pages.len())
 }

@@ -21,6 +21,8 @@ mod e2e_collage_film;
 #[cfg(all(test, unix))]
 mod e2e_collage_agent;
 #[cfg(all(test, unix))]
+mod e2e_together;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -38,6 +40,7 @@ pub mod photos_backup;
 pub mod photos_collage;
 mod photos_collage_agent;
 mod photos_collage_film;
+mod photos_collage_together;
 mod photos_cutout;
 mod photos_markup;
 pub mod photos_phone;

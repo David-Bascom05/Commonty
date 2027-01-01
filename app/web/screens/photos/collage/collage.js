@@ -9,6 +9,7 @@ import { go, fail, toast, invoke } from "../../../app.js";
 import { forgetMonths, nowIn, leftHidden } from "../photos.js";
 import { iconButton } from "../../../shared/photo/parts.js";
 import { forgetPieces, forgetStickers, newPieceId, pickStyle, pieceTools, plainWords, stickerStrip, stickerTools, wordsTools } from "../pieces.js";
+import { asks, within } from "./ask.js";
 import { held } from "./model.js";
 import { moving } from "./moving.js";
 import { stage as makeStage, forgetPhotos } from "./stage.js";
@@ -75,7 +76,6 @@ adopt("ph-collage", `
 
 const PARTS = [["Layout", "grid"], ["Shape", "rect"], ["Look", "fill"], ["Text", "text"], ["Stickers", "smile"], ["Photos", "photos"]];
 const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
-const ask = (action) => invoke("photos", { action });
 let open = null; // the collage on the page
 
 export const photoCollage = {
@@ -84,10 +84,13 @@ export const photoCollage = {
   sub: true,
   // what was done is kept as it is done: a lock waits for the last of it
   flush: () => open?.flush(),
-  // { id } one that is kept; { ids, template, size, title } a new one; `hidden`: from Hidden
+  // { id } one that is kept; { ids, template, size, title } a new one; `hidden`:
+  // from Hidden; `together`: the shared album it is made in, by all who may add there
   render(p) {
     nowIn(Boolean(p.hidden));
-    let it = null, at = null, part = "Layout", st = null, over = false, tools = false;
+    const ask = asks(p.together);
+    within(p.together);
+    let others = 0, it = null, at = null, part = "Layout", st = null, over = false, tools = false;
     const page = () => it.now.pages.find((x) => x.id === at) ?? it.now.pages[0];
     const wrong = (e) => { if (!over) fail(e); };
     const waits = el("div", { className: "ph-ed-waits", role: "status" });
@@ -99,7 +102,7 @@ export const photoCollage = {
     const out = el("c-button", { label: "Save as", size: "tiny", variant: "secondary", onclick: () => saveAs() });
     const done = el("c-button", { label: "Done", size: "tiny", onclick: () => back() });
     const buttons = () => { undo.disabled = !it?.canUndo; redo.disabled = !it?.canRedo; out.disabled = done.disabled = !it; };
-    const back = () => (p.back ? go(p.back.name, p.back.params) : go("photoCollages"));
+    const back = () => (p.back ? go(p.back.name, p.back.params) : p.together ? go("photoTogether", { album: p.together }) : go("photoCollages"));
     photoCollage.back = () => { back(); return true; };
 
     // drawn anew, and the strip where what it says has changed
@@ -167,7 +170,7 @@ export const photoCollage = {
 
     // the photos for it, picked from the library as for an album
     async function choose(title) {
-      const { picker } = await import("../albums.js"), { popup } = await import("../../../kit/popup.js");
+      const picker = p.together ? (await import("./together.js")).picker(p.together) : (await import("../albums.js")).picker, { popup } = await import("../../../kit/popup.js");
       return new Promise((got) => {
         const main = el("div", { className: "ph-main co-choose" });
         const box = popup({ title, className: "co-chooser", body: main, onclose: () => got([]) });
@@ -234,6 +237,7 @@ export const photoCollage = {
     photoCollage.leave = () => {
       over = true;
       open = null;
+      clearInterval(others);
       document.removeEventListener("keydown", keys);
       film?.stop();
       st?.leave();
@@ -241,6 +245,7 @@ export const photoCollage = {
       // its picture in the library is made behind the next screen
       it?.leave().then((made) => { if (made) { forgetMonths(); window.dispatchEvent(new CustomEvent("ph-collages")); } }, fail).finally(leftHidden);
       if (!it) leftHidden();
+      within(null);
       forgetPhotos();
       forgetPieces();
       forgetStickers();
@@ -249,7 +254,7 @@ export const photoCollage = {
     const late = setTimeout(() => { waits.textContent = p.id ? "Opening" : "Arranging"; }, 250);
     (p.id ? ask({ do: "collageOpen", id: p.id }).then((r) => ({ ...r, kept: true })) : ask({ do: "collageNew", ids: p.ids ?? [], template: p.template, size: p.size, title: p.title })).then((got) => {
       if (over) return;
-      it = held(got, { drawn, fail: wrong });
+      it = held(got, { drawn, fail: wrong, ask, together: Boolean(p.together) });
       open = it;
       // a lock brings the same collage back, not another one
       if (!p.id) { p.id = got.id; if (p.ids?.length) it.begin(); }
@@ -257,6 +262,8 @@ export const photoCollage = {
       middle.prepend(st.root);
       film = moving({ ask, it, page, button: play, middle, waits, wrong, over: () => over });
       film.look();
+      // what the others do comes in while it is open
+      if (p.together) others = setInterval(() => { if (!document.hidden) it.look().catch(() => { /* asked again soon; a save that fails says so */ }); }, 5000);
       // the strip is as high as what is in it: the page has the rest
       strips.observe(strip);
       controls();

@@ -197,6 +197,7 @@ pub trait PhotosAlbumsExt {
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String>;
     fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
     fn photos_shared(&self, action: &Value) -> Result<Value, String>;
+    fn shared_space<T>(&self, album: &str, writing: bool, f: &mut dyn FnMut(&mut dyn album::Space) -> Result<T, String>) -> Result<T, String>;
     fn shared_card(&self, v: &Value) -> Value;
     fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value;
     fn shared_family(&self, record: &str) -> Result<Value, String>;
@@ -229,6 +230,13 @@ impl PhotosAlbumsExt for Device {
     // the organisation's record as checked, and this account
     fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> { self.thing_access(ns) }
 
+    /// An album's space, for what else an album holds (photos_collage_together.rs).
+    fn shared_space<T>(&self, album: &str, writing: bool, f: &mut dyn FnMut(&mut dyn album::Space) -> Result<T, String>) -> Result<T, String> {
+        let (ns, account, users) = (parse(album)?, self.account_key()?, self.users()?);
+        let kept = Entries::load(self, &named(&ns));
+        self.with_shared_client(ns, writing, |c, _, device| f(&mut Space { c, users: &users, account, way: &Speak(device.as_ref()), kept: &kept }))
+    }
+
     /// The window's shared-album requests (photos.js, Albums and a shared album).
     fn photos_shared(&self, action: &Value) -> Result<Value, String> {
         self.photos_unlocked()?;
@@ -256,17 +264,13 @@ impl PhotosAlbumsExt for Device {
                 let mut nonce = [0u8; 32];
                 getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
                 let account = self.account_key()?;
-                let users = self.users()?;
                 let before = self.shared_unkept();
                 // the album's thing, made from this account: its name is taken from it
                 let (thing, nonce) = album::make_thing(&account, nonce);
                 let ns = Namespace { record: hex::encode(record), service: "photos".into(), thing: hex::encode(thing) };
-                self.with_shared_client(ns.clone(), true, |c, _, device| {
-                    let way = Speak(device.as_ref());
-                    let kept = Entries::default();
-                    let mut space = Space { c, users: &users, account, way: &way, kept: &kept };
-                    album::put_name(&mut space, &name, Some(nonce))?;
-                    album::Space::commit(&mut space)
+                self.shared_space(&named(&ns), true, &mut |space| {
+                    album::put_name(space, &name, Some(nonce))?;
+                    space.commit()
                 })?;
                 let mut v = self.after_change(&ns, before, &[]);
                 if v["name"].is_null() { v["name"] = json!(name); }

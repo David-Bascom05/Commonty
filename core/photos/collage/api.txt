@@ -11,6 +11,7 @@ crate: pub use pdf::pdf
 crate: pub use see::
 crate: pub use size::
 crate: pub use template::
+crate: pub use together::
 crate::arrange: #[derive(Clone, Debug)] pub struct Want
 crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub aspect: f32
 crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub color: [f32; 3]
@@ -52,6 +53,7 @@ crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Template { page: String, template: Option<String> }
 crate::change: impl Collage
 crate::change: impl Collage :: pub fn change(&mut self, what: &Change, photos: &[Fresh], dates: Option<(i64, i64)>, now: i64) -> Result<(), String>
+crate::change: impl Collage :: pub fn mend(&mut self) -> Result<(), String>
 crate::change: impl Collage :: pub fn new(title: &str, size: Size, with: Option<&str>, photos: &[Fresh], now: i64) -> Result<Collage, String>
 crate::change: pub const MOST_PAGES: usize
 crate::change: pub const MOST_TILES: usize
@@ -207,3 +209,12 @@ crate::template: impl Facts
 crate::template: impl Template
 crate::template: pub fn template(id: &str) -> Option<&'static Template>
 crate::template: pub fn templates() -> &'static[Template]
+crate::together: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Book
+crate::together: impl Book
+crate::together: impl Book :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::together: impl Book :: pub fn collage(&self, has: &dyn Fn(&str) -> bool) -> Result<Collage, String>
+crate::together: impl Book :: pub fn join(&mut self, other: &Book)
+crate::together: impl Book :: pub fn read(bytes: &[u8], now: i64) -> Result<Book, String>
+crate::together: impl Book :: pub fn set(&mut self, was: Option<&Collage>, to: &Collage, by: &str, now: i64) -> Result<bool, String>
+crate::together: pub const MOST_BOOK: usize
+crate::together: pub const SEEN: &str

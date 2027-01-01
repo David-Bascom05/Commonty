@@ -107,5 +107,34 @@ Threats, each with a test (`e2e_collage_film.rs`, `clip.rs`, `film.rs`):
 - A photo that is Hidden or gone is in no video; asked again when it is done.
 - A file that says it is a video and names other files or addresses gets nothing.
 
+## One collage made together
+
+In a shared album, "Collages" has those its people make there. Who may add photos may
+make and change them; who may look sees them and saves them as a file.
+
+- **Nothing is written over** (`core/photos/collage/src/together.rs`). Each person has a
+  book of a collage: for every part of it, who set it last, when, and to what. Each writes
+  their own alone (`core/photos/store/src/album_collages.rs`), and a collage is all the books
+  together. They can be put together in any order, any number of times, with the same answer.
+- **Of a part two people set, the later is shown.** What one takes away goes, unless another
+  changed it since and the first had not seen that: then it stays.
+- While a collage is open, what others do comes in every five seconds, and with every save.
+  Undo takes back what was done here and leaves what others did.
+- Its photos are the album's, read as the album reads them. The person's own stickers go
+  into the album with it. It is not in anyone's library; "Save as" makes a file.
+- Two who save in the same moment: the users service takes one, and the other is put
+  together with it and saved again.
+
+Threats, each with a test (`tests/together.rs`, `album_collages.rs`, `e2e_together.rs`):
+
+- A member writes another's book: it is not read, as its author is not the one in its name.
+- A clock set far ahead would win for ever: what is dated past tomorrow is not read.
+- A part that is no such part is left out, and the rest stays.
+- A photo that is not in the album is in no collage of it, and one taken out is out of them.
+- A sticker is only the picture its name says.
+
+Left here: videos stand still in one made together; programs reach no shared album yet
+(photos.md), so none of these either.
+
 Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
 the whole editor for it waits for the editor to open on an edit that is handed to it.
