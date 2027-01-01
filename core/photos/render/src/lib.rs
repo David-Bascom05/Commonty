@@ -7,6 +7,7 @@ use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
 use image::DynamicImage;
 
+pub mod adjust;
 pub mod ask;
 mod crop;
 mod deep;

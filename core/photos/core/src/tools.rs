@@ -48,6 +48,21 @@ pub struct Spec {
 pub const TOOLS: &[Spec] = &[
     // in stops
     Spec { name: "exposure", version: 1, check: |t| slider(t, 5.0) },
+    Spec { name: "contrast", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "highlights", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "shadows", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "whites", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "blacks", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "temperature", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "tint", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "vibrance", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "saturation", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "clarity", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "dehaze", version: 1, check: |t| slider(t, 100.0) },
+    Spec { name: "sharpen", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
+    Spec { name: "noise", version: 1, check: |t| slider(t, 100.0).and_then(|()| up(t)) },
+    Spec { name: "curves", version: 1, check: |t| crate::adjust::curves(t).map(|_| ()) },
+    Spec { name: "mixer", version: 1, check: |t| crate::adjust::mixer(t).map(|_| ()) },
     // Filters': what lies over it all (over.rs)
     Spec { name: crate::over::VIGNETTE, version: 1, check: crate::over::check_vignette },
     Spec { name: crate::over::GRAIN, version: 1, check: crate::over::check_grain },
@@ -69,6 +84,9 @@ pub fn slider(t: &Tool, most: f32) -> Result<(), String> {
     let ok = t.set.len() == 1 && t.num("amount").is_some_and(|a| a.is_finite() && a.abs() <= most);
     if ok { Ok(()) } else { Err(format!("a number from -{most} to {most}")) }
 }
+
+// one that goes from 0 up alone
+fn up(t: &Tool) -> Result<(), String> { if t.amount() >= 0.0 { Ok(()) } else { Err("a number from 0 to 100".into()) } }
 
 /// Numbers as every device and the window write them alike: whole ones
 /// without a point, the others to nine digits. Else an edit read back would

@@ -3,9 +3,12 @@
 //! the whole photo as it was taken and upright, in linear light (light.rs), so
 //! neither the crop nor the size it is shown at changes what it does. Turning,
 //! straightening and cropping come after them all, then the marks (edit.rs).
+use crate::adjust::{self, Adjust, Kept, Set};
 use crate::light::Picture;
 use commonty_photos_core::recipe::Recipe;
+use commonty_photos_core::tools::Tool;
 use image::RgbImage;
+use std::sync::{Arc, Mutex};
 
 pub struct Stage {
     /// the tools it draws (photos-core, `TOOLS`): it runs where one of them is
@@ -20,7 +23,9 @@ pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
     Stage { tools: &["remove"], draw: crate::remove::draw },
     // 2 light and colour: Adjust
-    Stage { tools: &["exposure"], draw: exposure },
+    Stage { tools: &["noise"], draw: |p, see| { adjust::detail::noise(p, see.amount("noise") / 100.0, see.scale); Ok(()) } },
+    Stage { tools: adjust::TOOLS, draw: light_and_colour },
+    Stage { tools: &["sharpen"], draw: |p, see| { adjust::detail::sharpen(p, see.amount("sharpen") / 100.0, see.whole, see.scale); Ok(()) } },
     // 3 looks: Filters
     // 4 what lies over it all: vignette, grain
     Stage { tools: &["vignette"], draw: crate::over::vignette },
@@ -43,6 +48,8 @@ pub struct See<'a> {
     /// side: what is measured of the photo is measured on this, whatever size
     /// is drawn
     pub small: &'a Picture,
+    // what was measured of this very `small` before
+    kept: Option<&'a Kept>,
 }
 pub const MEASURED: u32 = 512;
 
@@ -52,19 +59,20 @@ impl See<'_> {
 }
 
 // one after another, what is measured on as well: a stage sees what those
-// before it made
-fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture) -> Result<(), String> {
+// before it made. `kept` is what was measured of `small`; without it the small one
+// is taken through the last stage too, and given back
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, kept: Option<&Kept>) -> Result<Picture, String> {
     let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut small = std::borrow::Cow::Borrowed(small);
     for (i, s) in stages.iter().enumerate() {
-        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small })?;
-        if i + 1 < stages.len() {
+        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, kept: kept.filter(|_| i == 0) })?;
+        if kept.is_none() || i + 1 < stages.len() {
             let mut next = small.as_ref().clone();
-            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small })?;
+            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, kept: kept.filter(|_| i == 0) })?;
             small = std::borrow::Cow::Owned(next);
         }
     }
-    Ok(())
+    Ok(small.into_owned())
 }
 
 /// Whether anything of an edit is drawn by a stage.
@@ -74,10 +82,16 @@ fn runs(s: &Stage, r: &Recipe) -> bool { s.tools.iter().any(|t| r.tool(t).is_som
 /// A photo ready to be drawn with one edit after another: the editor's, while
 /// a slider is moved.
 pub struct Photo {
-    taken: Picture,
-    small: Picture,
+    taken: Begun,
     whole: (u32, u32),
+    // what the stages before Adjust made last, and of which tools: they are
+    // slow, and while a slider moves they make the same again and again
+    before: Mutex<Option<(Vec<Option<Tool>>, Arc<Begun>)>>,
 }
+// a picture, the small one of it that is measured on, and what was measured
+struct Begun { p: Picture, small: Picture, around: Kept }
+// the stages before this one are kept
+const KEPT: usize = 1;
 
 impl Photo {
     /// A picture of it, upright, and the size of its original.
@@ -87,24 +101,50 @@ impl Photo {
     pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
         // (a size nobody knew)
         let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
-        Self { small: taken.small(MEASURED), taken, whole }
+        Self { taken: Begun { small: taken.small(MEASURED), p: taken, around: Kept::default() }, whole, before: Mutex::default() }
+    }
+
+    // the photo as Adjust gets it: kept where a stage before it did something
+    fn begun(&self, recipe: &Recipe) -> Result<Option<Arc<Begun>>, String> {
+        let first: Vec<&Stage> = STAGES[..KEPT].iter().filter(|s| runs(s, recipe)).collect();
+        if first.is_empty() { return Ok(None); }
+        let set: Vec<Option<Tool>> = STAGES[..KEPT].iter().flat_map(|s| s.tools).map(|t| recipe.tool(t).cloned()).collect();
+        let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, made)) = before.as_ref().filter(|(was, _)| *was == set) { return Ok(Some(made.clone())); }
+        let mut p = self.taken.p.clone();
+        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, None)?;
+        let made = Arc::new(Begun { p, small, around: Kept::default() });
+        *before = Some((set, made.clone()));
+        Ok(Some(made))
     }
 
     /// Through every stage, and not yet cut to what a screen shows.
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {
-        let mut p = self.taken.clone();
-        through(&STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &self.small)?;
+        let begun = self.begun(recipe)?;
+        let b = begun.as_deref().unwrap_or(&self.taken);
+        let mut p = b.p.clone();
+        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, Some(&b.around))?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
     /// what the editor lays its own frame and marks on.
-    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> { Ok(self.light(recipe)?.shown()) }
+    pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String> {
+        // light and colour last, as while most sliders are dragged: straight to
+        // the screen's picture, by the same sums
+        if let [one] = STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>()[..] {
+            if one.tools == adjust::TOOLS {
+                let begun = self.begun(recipe)?;
+                let b = begun.as_deref().unwrap_or(&self.taken);
+                return Ok(Adjust::kept(&Set::recipe(recipe), &b.small, &b.around).shown(&b.p));
+            }
+        }
+        Ok(self.light(recipe)?.shown())
+    }
 }
 
-// so many stops more light
-fn exposure(p: &mut Picture, see: &See) -> Result<(), String> {
-    let k = see.amount("exposure").exp2();
-    p.each(|c| c.map(|v| v * k));
+// Adjust's, in one pass (adjust/mod.rs)
+fn light_and_colour(p: &mut Picture, see: &See) -> Result<(), String> {
+    see.kept.map_or_else(|| Adjust::new(&Set::recipe(see.recipe), see.small), |k| Adjust::kept(&Set::recipe(see.recipe), see.small, k)).draw(p);
     Ok(())
 }
 
@@ -144,7 +184,7 @@ mod tests {
         let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
         let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
         let small = p.clone();
-        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small).unwrap();
+        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None).unwrap();
         assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
     }
 
