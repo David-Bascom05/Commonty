@@ -16,8 +16,10 @@ or a password, and let others add files.
 ## What they see
 
 - Each photo as you see it, with your edits. What you blurred is blurred.
-- Not where it was taken: Commonty takes the place out of what it sends. The
-  date stays.
+- Not where it was taken: Commonty takes the place out of what it sends, and the
+  name of the town too. The date stays.
+- Of a video, the pictures, the sound and the date. Subtitles and everything
+  else a camera wrote into it are left out.
 - No hidden photos, and none from the trash.
 - In a shared album, the photos of others as they added them. Not who added
   them, and not where they were taken.
@@ -25,8 +27,9 @@ or a password, and let others add files.
 They can download one photo or all of them. When you add or remove photos, the
 link shows the album as it is then.
 
-An action camera can write its route into the film itself. Commonty does not
-take that out yet, so look before you send such a film.
+A video whose place Commonty cannot take out is not sent, and the list of links
+says so. What you typed into a title or a caption stays, and so does what can be
+seen in the picture.
 
 ## End a link
 

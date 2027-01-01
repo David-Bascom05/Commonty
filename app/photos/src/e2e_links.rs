@@ -49,11 +49,25 @@ fn tiff() -> Vec<u8> {
     b
 }
 
-// ftyp, a moov with the place as a phone writes it, and the film
+// A film of one chunk, as a camera writes it: the place in its index, and a
+// track of places beside the pictures.
 fn film() -> Vec<u8> {
     let boxed = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
-    let udta = boxed(b"udta", &boxed(b"\xa9xyz", b"\0\x12\x15\xc7+46.5000+009.2500/"));
-    [boxed(b"ftyp", b"isom\0\0\0\0isom"), boxed(b"moov", &udta), boxed(b"mdat", &vec![7; 5 << 20])].concat()
+    let words = |n: &[u32]| n.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<u8>>();
+    let place = b"+46.5000+009.2500/";
+    let trak = |id: u32, kind: &[u8; 4], codec: &[u8; 4], at: u32, len: u32| {
+        let stsd = boxed(b"stsd", &[&words(&[0, 1, 64])[..], codec, &[0; 56]].concat());
+        let lies = [stsd, boxed(b"stsc", &words(&[0, 1, 1, 1, 1])), boxed(b"stsz", &words(&[0, 0, 1, len])), boxed(b"stco", &words(&[0, 1, at]))].concat();
+        let hdlr = boxed(b"hdlr", &[&[0; 8][..], kind, &[0; 12]].concat());
+        boxed(b"trak", &[boxed(b"tkhd", &words(&[0, 0, 0, id])), boxed(b"mdia", &[hdlr, boxed(b"minf", &boxed(b"stbl", &lies))].concat())].concat())
+    };
+    let head = |at: u32| {
+        let udta = boxed(b"udta", &boxed(b"\xa9xyz", &[b"\0\x12\x15\xc7", &place[..]].concat()));
+        let n = place.len() as u32;
+        [boxed(b"ftyp", b"isom\0\0\0\0isom"), boxed(b"moov", &[trak(1, b"vide", b"avc1", at + n, 5 << 20), trak(2, b"meta", b"gpmd", at, n), udta].concat())].concat()
+    };
+    let at = head(0).len() as u32 + 8;
+    [head(at), boxed(b"mdat", &[&place[..], &vec![7; 5 << 20]].concat())].concat()
 }
 
 #[test]
@@ -101,7 +115,7 @@ fn an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where() {
     // the video too, and else as it was
     let dive = &got["dive.mp4"];
     assert!(dive.len() == film.len() && dive.ends_with(&film[film.len() - (5 << 20)..]));
-    assert!(dive.windows(18).any(|w| w == b"+00.0000+000.0000/") && !dive.windows(8).any(|w| w == b"+46.5000"));
+    assert!(film.windows(8).filter(|w| w == b"+46.5000").count() == 2 && !dive.windows(8).any(|w| w == b"+46.5000"));
     // the blur is in every picture of it: across it, no line of the photo is left
     for what in ["house-edited.jpg", "house-edited.jpg#tile", "house-edited.jpg#screen"] {
         let img = image::load_from_memory(&got[what]).unwrap().to_rgb8();

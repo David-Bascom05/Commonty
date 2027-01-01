@@ -10,7 +10,7 @@ use commonty_app_device::links::{From, Made, Want};
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
-use commonty_photos_core::{fingerprint, whereabouts};
+use commonty_photos_core::{film::{self, Cut}, fingerprint, whereabouts};
 use commonty_photos_store::library::{read_original, Photos, MOST_READ};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,8 +22,6 @@ type Id = [u8; 32];
 /// The page's names for a photo's smaller pictures, beside its `whole`.
 const TILE: &str = "tile";
 const SCREEN: &str = "screen";
-/// A video's index is read whole to take the place out of it.
-const MOST_INDEX: u64 = 64 << 20;
 
 /// `from`: `album/<id>`, `shared/<album>`, or `photo/<id>` for each.
 pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Want>), String> {
@@ -117,7 +115,7 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<Result<u64, String>>, na
     let at = n("taken").saturating_add(n("offset") * 60).clamp(-5_000_000_000, 250_000_000_000);
     let ((y, m, d), s) = (civil(at.div_euclid(86_400)), at.rem_euclid(86_400));
     let taken = format!("{y:04}-{m:02}-{d:02} {:02}.{:02}.{:02}", s / 3600, s / 60 % 60, s % 60);
-    let version = format!("{id}.shared.1");
+    let version = format!("{id}.shared.2");
     let thing = Some(id.clone());
     let mut about = json!({ "w": n("width"), "h": n("height") });
     let part = move |album: &str, id: &str, what: &str| format!("{album}/{what}/{id}");
@@ -214,7 +212,7 @@ fn want(lib: &Photos, i: &Item, names: &mut BTreeSet<String>) -> Want {
     };
     // the number at the end: how a photo is made ready for a link. Another way
     // is another version
-    Want { name: free(name, names), version: format!("{}.{}.1", hex::encode(id), edit.unwrap_or(0)), thing: Some(hex::encode(id)), size: i.bytes, about, from }
+    Want { name: free(name, names), version: format!("{}.{}.2", hex::encode(id), edit.unwrap_or(0)), thing: Some(hex::encode(id)), size: i.bytes, about, from }
 }
 
 /// `IMG_1.jpg` twice in one album is two photos.
@@ -269,9 +267,10 @@ fn whole(d: &Device, id: &Id, edit: Option<i64>) -> Result<Vec<u8>, String> {
     nowhere(out).map_err(|e| format!("{}: {e}", item.name))
 }
 
-type Index = Arc<Mutex<Option<(u64, Vec<u8>)>>>;
+/// What of a film is given, looked up once for all its parts.
+type Index = Arc<Mutex<Option<Cut>>>;
 
-/// A part of a video, its index without the place.
+/// A part of a video, its pictures and sound alone.
 fn video(d: &Device, id: &Id, index: &Index, from: u64, to: u64) -> Result<Vec<u8>, String> {
     still(d, id, None)?;
     let total = library_of(d)?.read().get(id, false).ok_or("no such video")?.bytes;
@@ -293,45 +292,11 @@ fn film(index: &Index, total: u64, part: &dyn Fn(u64, u64) -> Result<Vec<u8>, St
         Ok(out)
     };
     let mut index = index.lock().unwrap_or_else(|p| p.into_inner());
-    if index.is_none() {
-        *index = Some(blanked(total, &read)?);
-    }
+    let cut = match &*index {
+        Some(cut) => cut,
+        None => index.insert(film::cut(total, &read)?),
+    };
     let mut out = read(from, to)?;
-    if let Some((at, blank)) = &*index {
-        let (a, b) = (from.max(*at), to.min(at + blank.len() as u64));
-        if a < b {
-            out[(a - from) as usize..(b - from) as usize].copy_from_slice(&blank[(a - at) as usize..(b - at) as usize]);
-        }
-    }
+    cut.apply(from, &mut out);
     Ok(out)
-}
-
-/// A video's index, wherever it is, and where; none of one that has none.
-fn blanked(total: u64, read: &dyn Fn(u64, u64) -> Result<Vec<u8>, String>) -> Result<(u64, Vec<u8>), String> {
-    let mut at = 0;
-    for _ in 0..10_000 {
-        if at + 16 > total {
-            break;
-        }
-        let h = read(at, at + 16)?;
-        let n = |a: usize, b: usize| h[a..b].iter().fold(0u64, |x, v| (x << 8) | u64::from(*v));
-        let len = match n(0, 4) {
-            0 => total - at,
-            1 => n(8, 16),
-            n => n,
-        };
-        if &h[4..8] == b"moov" {
-            if len > MOST_INDEX || at + len > total {
-                return Err("a video whose index cannot be read".into());
-            }
-            let mut moov = read(at, at + len)?;
-            whereabouts::index(&mut moov);
-            return Ok((at, moov));
-        }
-        if len < 8 {
-            break;
-        }
-        at = at.saturating_add(len);
-    }
-    Ok((0, Vec::new()))
 }

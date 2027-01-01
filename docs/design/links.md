@@ -198,9 +198,18 @@ What waits whole is never dropped for its age.
   once, and a HEIC where the browser has none.
 - **Never where it was taken.** The place is overwritten in the copy, byte for
   byte in its stead (`core/photos/core/src/whereabouts.rs`): EXIF's GPS part and
-  XMP's in a photo, as a camera or a drone writes it, the place in a video's index. The date and the camera stay.
-  A photo that still says a place after that is not given. Not covered: the
-  track an action camera writes along with the film.
+  XMP's, as a camera or a drone writes it, and the town and the country a
+  program wrote beside them (XMP, IPTC). The date and the camera stay. A photo
+  that still says a place after that is not given.
+- **Of a film only its pictures, its sound and the day it was made are given**
+  (`core/photos/core/src/film.rs`); the rest of the file is zeroes. So the track
+  of places a camera writes along is gone, whoever made the camera, and so are
+  places loose in the file, tags, XMP, subtitles and the camera's name. It works for
+  MP4, MOV, 3GP, WebM, MKV and AVI. Another kind, or one with subtitles among its
+  pictures (MKV, AVI), is not given, and the list of links says why. A moving
+  picture in a photo is treated the same.
+- Not covered: what can be seen or is hidden in the picture itself, a town in a
+  camera maker's own notes, and what a person typed into a title or a caption.
 - Hidden and deleted photos are in no link. One that is hidden later leaves it.
 - What is blurred is blurred in every size. If the edits cannot be read or
   drawn, the photo waits; it is never given without them.
@@ -223,6 +232,7 @@ What waits whole is never dropped for its age.
 | A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
 | A member shows others' photos to strangers without the right to, or after losing it; a link says where another member was, or who they are | `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
+| A film has the track a camera wrote along with it, or a place loose in the file | `the_track_a_camera_writes_goes_whoever_made_the_camera` and the others in `film.rs` |
 
 ## Music
 
