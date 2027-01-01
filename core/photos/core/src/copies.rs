@@ -11,12 +11,29 @@ pub fn original_of(i: &Item) -> Option<[u8; 32]> { i.other.get(KEY)?.as_str().an
 
 /// A new entry for a copy of `of`: its date, place, caption and all else that
 /// is known of it, hidden where it is, over the same stored original. A copy
-/// of a copy is of the same original. Not a favourite, and in no album.
+/// of a copy is of the same original. Not a favourite, in no album, and not
+/// where the other stood among the shots it was taken with.
 pub fn copy(of: &Item, id: [u8; 32]) -> Item {
     let mut i = Item { id, favourite: false, trashed: None, edits: None, ..of.clone() };
     i.other.insert(KEY.into(), hex::encode(original_of(of).unwrap_or(of.id)).into());
+    i.other.remove("series");
     i
 }
 
 /// It stands by itself from now on: its original is a file of its own.
 pub fn alone(i: &mut Item) { i.other.remove(KEY); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_is_of_the_first_and_stands_nowhere_among_its_shots() {
+        let mut of = Item { favourite: true, ..crate::library::item(1, 0) };
+        of.other.insert("series".into(), serde_json::json!({ "out": true }));
+        of.other.insert("kept".into(), 1.into());
+        let c = copy(&copy(&of, [2; 32]), [3; 32]);
+        assert!(original_of(&c) == Some([1; 32]) && c.id == [3; 32] && !c.favourite);
+        assert!(!c.other.contains_key("series") && c.other["kept"] == 1);
+    }
+}
