@@ -180,8 +180,11 @@ export const photoMemory = {
 
 // In Settings: what was put away for good, each to take back
 export function awayList() {
-  const body = el("div", { className: "ph-away" });
-  const show = (all) => body.replaceChildren(...(all.length ? [el("h3", { text: "Never in memories" })] : []), ...all.map((a) => el("div", { className: "ph-line" },
-    el("span", { text: a.name }), el("c-button", { label: "Take back", variant: "secondary", size: "small", onclick: () => ask({ do: "memoryBack", key: a.key }).then(show, fail) }))));
-  return { body, start: () => ask({ do: "memoriesAway" }).then(show, fail) };
+  const rows = el("div", { className: "card rows" });
+  const list = el("section", { className: "sect ph-away", hidden: true }, el("h2", { text: "Never in memories" }), rows);
+  const show = (all) => {
+    list.hidden = !all.length;
+    rows.replaceChildren(...all.map((a) => el("c-row", { icon: "clock", title: a.name, action: "Take back", onaction: () => ask({ do: "memoryBack", key: a.key }).then(show, fail) })));
+  };
+  return { list, start: () => ask({ do: "memoriesAway" }).then(show, fail) };
 }
