@@ -79,4 +79,7 @@ built of it, and how.
 ## Open
 
 - No button for it where photos are selected yet: one line in the list of actions (`acts.js`) adds it.
-- The files opened in Lightroom, digiKam, darktable and Immich, and unpacked on Windows and macOS.
+- The files opened in Lightroom and Immich, and unpacked on Windows and macOS. exiftool 12.76, darktable
+  4.6.1 and digiKam 8.2.0 read the date, place, caption, albums and stars as they are meant. They show a
+  date known by its season or year as its first day. digiKam reads files beside a photo only when its
+  settings say so.
