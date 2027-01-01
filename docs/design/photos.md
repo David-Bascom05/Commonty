@@ -1315,6 +1315,26 @@ Decided with David 2027-01-01, not built.
 **Done when** on a middling laptop and a three-year-old phone the next photo is there within 16 ms in a library of
 100,000, closing lands on the right tile, and each gesture is tried on a touch screen and by keyboard.
 
+## Checked photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **A photo is "checked" when a device of the person read every stored piece of its original from the
+  boxes and each was whole**, by the one check Backups uses. Nothing else counts, and the word
+  "safe" is never said.
+- Photos' backup settings always show one line: "41,210 photos checked. 12 are only on this phone."
+  Photos' main page shows it only while photos wait or something is wrong. Pressed, it lists which and why: only
+  here, on its way, not yet checked, damaged and being mended.
+- A photo's details say "Checked on 28 December".
+- New photos are checked soon after they are stored, older ones in turn, slowly, in the
+  background, off mobile data and battery. What is damaged is mended from the other pieces, then checked again.
+- The result is kept with the version checked, so a changed or moved file counts as not yet checked.
+- A phone may clear only photos that are checked.
+- That all boxes stand in one home is not said here.
+
+**Done when** any one damaged or missing piece is found and mended in a test, the line never counts a
+photo whose check is older than its stored pieces, and a full round of 100,000 photos says what it costs in traffic.
+
 ## Archive: the spec
 
 Decided with David 2027-01-01, not built.
