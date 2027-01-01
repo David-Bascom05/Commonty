@@ -35,6 +35,7 @@ pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_collage;
 mod photos_collage_agent;
+mod photos_markup;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;

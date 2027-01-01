@@ -808,6 +808,27 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 // belongs to, where it has the same name
 const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
 
+// what `photos edit` puts on a photo, as photos.edit has it
+fn marks(named: &Named) -> Result<Option<Value>, String> {
+    let numbers = |v: &str, n: usize| -> Result<Vec<f64>, String> {
+        let all: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).filter(|x: &f64| x.is_finite()).collect();
+        if all.len() == n && v.split(',').count() == n { Ok(all) } else { Err(format!("{v} is not {n} numbers with commas between")) }
+    };
+    let mut all = Vec::new();
+    if let Some(v) = named.get("cover") { let n = numbers(v, 4)?; all.push(json!({ "kind": "cover", "rect": { "x": n[0], "y": n[1], "w": n[2], "h": n[3] } })); }
+    let at = named.get("at").map(|v| numbers(v, 2)).transpose()?.unwrap_or(vec![0.5, 0.5]);
+    let at = json!({ "x": at[0], "y": at[1] });
+    if let Some(of) = named.get("sticker") { all.push(json!({ "kind": "sticker", "of": of, "at": at })); }
+    if let Some(t) = named.get("text") { all.push(json!({ "kind": "words", "text": t, "at": at, "font": "inter", "weight": 800, "color": "#FFFFFF", "shadow": { "color": "#00000099", "y": 0.03, "soft": 0.12 } })); }
+    if let Some(f) = named.get("marks") {
+        let v: Value = serde_json::from_slice(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?).map_err(|e| format!("{f}: {e}"))?;
+        // (in place of all there are: said alone)
+        if v.is_object() && all.is_empty() { return Ok(Some(v)); }
+        all.extend(v.as_array().ok_or("a list of marks")?.iter().cloned());
+    }
+    Ok((!all.is_empty()).then(|| all.into()))
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -999,6 +1020,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
             }
+            if let Some(m) = marks(&named)? { tools.insert("marks".into(), m); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
             let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });

@@ -390,9 +390,14 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--cover <x,y,w,h>] [--text <words>] [--sticker <name>] [--at <x,y>] [--marks <file>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
+            opt("cover", "<x,y,w,h>", "Covers a part so that nothing of it is left in the picture. Each number is a part of the picture, from 0 to 1."),
+            opt("text", "<words>", "Puts words on the photo."),
+            opt("sticker", "<name>", "Puts on a sticker, by its name from `stickers`."),
+            opt("at", "<x,y>", "Where the middle of the words or the sticker goes, from 0 to 1. The middle of the photo if left out."),
+            opt("marks", "<file>", "More marks, as a JSON list, for every kind and style the editor has."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),

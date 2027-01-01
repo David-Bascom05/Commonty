@@ -31,8 +31,8 @@ export const photoCollages = {
       grid.replaceChildren(...list.map((c) => {
         const img = el("img", { alt: "", loading: "lazy" });
         // its picture in the library, or one made now where that is still on its way
-        const made = () => ask({ do: "collageOpen", id: c.id }).then((r) => ask({ do: "collagePreview", collage: r.collage, width: 320 })).then((d) => { img.onerror = null; img.src = `data:image/jpeg;base64,${d.jpeg}`; }, () => { /* its title is there */ });
-        if (c.entry) { img.onerror = made; img.src = viewUrl(c.entry) ?? tileUrl(c.entry); } else made();
+        const made = () => ask({ do: "collageOpen", id: c.id }).then((r) => ask({ do: "collagePreview", collage: r.collage, width: 320 })).then((d) => { Object.assign(img, { onerror: null, src: `data:image/jpeg;base64,${d.jpeg}` }); }, () => { /* its title is there */ });
+        if (c.entry) { Object.assign(img, { onerror: made, src: viewUrl(c.entry) ?? tileUrl(c.entry) }); } else made();
         img.style.setProperty("--k", c.w / c.h);
         return el("button", { type: "button", className: "co-one", ariaLabel: c.title || "Collage", onclick: () => go("photoCollage", { id: c.id }) }, el("span", {}, img), c.title ? el("b", { text: c.title }) : null); // a whole picture is the button: the kit has no tile
       }));

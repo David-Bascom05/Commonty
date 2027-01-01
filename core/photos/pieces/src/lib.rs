@@ -16,9 +16,8 @@ pub use own::{check as check_picture, MOST_SIDE};
 pub use set::{names, sets, Shape};
 pub use sticker::Sticker;
 pub use words::{Outline, Shadow, Under, Words};
-pub use commonty_fonts::Drawn;
+pub use commonty_fonts::{Drawn, Shelf};
 
-use commonty_fonts::Shelf;
 use image::RgbImage;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};

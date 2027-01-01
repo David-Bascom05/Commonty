@@ -167,6 +167,27 @@ fn the_picture_kept_has_the_photos_edit() {
     }
 }
 
+// with a sticker of the person's own, and with a cover in it
+#[test]
+fn the_picture_kept_has_what_was_put_on_the_photo() {
+    let w = world(1);
+    let blue = image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 0, 255, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    blue.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let own = commonty_photos_store::stickers::keep(&w.b, png.get_ref()).unwrap();
+    let edit = serde_json::from_value(serde_json::json!({ "markup": [{ "kind": "cover", "rect": { "x": 0, "y": 0, "w": 0.3, "h": 1 }, "color": "#FF0000" },
+        { "id": "s", "kind": "sticker", "of": own.id, "at": { "x": 0.7, "y": 0.5, "w": 0.2 } }] })).unwrap();
+    w.p.write().edit_over(&w.b, &w.photos[0], T + 50, Some(edit), None, &[], &[]).unwrap();
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &collage(&w.photos)).unwrap();
+    w.trash(&w.photos[0]);
+    w.p.purge(&w.b, T + 90, true, true).unwrap();
+    let after = collages::read(&w.b, &id).unwrap();
+    let img = image::load_from_memory(&collages::picture(&w.b, after.pages[0].tiles[0].kept.as_ref().unwrap()).unwrap()).unwrap().into_rgb8();
+    let at = |x: f32| img.get_pixel((x * img.width() as f32) as u32, img.height() / 2).0;
+    assert!(at(0.1)[0] > 200 && at(0.1)[2] < 60 && at(0.7)[2] > 200 && at(0.7)[0] < 60, "{:?} {:?}", at(0.1), at(0.7));
+}
+
 #[test]
 fn a_hidden_photo_leaves_no_picture_in_a_collage_that_is_shown() {
     let w = world(2);

@@ -1292,6 +1292,21 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     let (said, _) = send(json!({ "do": "photos.edit", "id": id, "was": n, "adjust": { "exposure": -1 } }), &may).unwrap();
     let kept = laptop.photos(&json!({ "do": "edits", "id": id })).unwrap();
     assert!(kept["edits"]["tools"]["exposure"]["amount"] == -1 && kept["apart"][0]["tools"]["exposure"]["amount"] == 1, "{kept}");
+    // a cover: in the picture a program is given with the edit, in the export
+    // and in the window, nothing of what is under it (photos-markup.md)
+    let marks = json!([{ "kind": "cover", "rect": { "x": 0, "y": 0, "w": 1, "h": 1 }, "color": "#204060" }, { "kind": "sticker", "of": "set:heart", "at": { "x": 0.5, "y": 0.5 } }]);
+    let (_, seen) = send(json!({ "do": "photos.edit", "id": id, "preview": true, "marks": marks }), &may).unwrap();
+    let (said, _) = send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "marks": marks }), &may).unwrap();
+    let (_, given) = send(json!({ "do": "photos.get", "id": id, "what": "edited" }), &may).unwrap_or_else(|e| panic!("{e}"));
+    let (_, saved) = laptop.photos_download(&json!({ "id": id, "what": "edited" })).unwrap();
+    for bytes in [seen, given, saved] {
+        let img = commonty_photos_render::source(&bytes).unwrap();
+        let p = img.get_pixel(1, 1).0;
+        assert!(p[0].abs_diff(0x20) < 4 && p[1].abs_diff(0x40) < 4 && p[2].abs_diff(0x60) < 4, "{p:?}");
+    }
+    let small = laptop.photos(&json!({ "do": "markCovers", "id": id, "recipe": { "markup": [{ "kind": "cover", "rect": { "x": 0.2, "y": 0.2, "w": 0.3, "h": 0.3 } }, marks[0]] } })).unwrap();
+    assert_eq!(small["covers"].as_array().unwrap().len(), 1, "one of a colour is the page's to fill");
+    let (said, _) = send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "marks": { "set": [] } }), &may).unwrap();
     // and back at nothing it is as it was taken
     assert_eq!(send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "adjust": { "exposure": 0 } }), &may).unwrap().0["edit"], 0);
     assert!(entry(id)["edit"].is_null());

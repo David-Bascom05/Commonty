@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { beforeEach } from "node:test";
 import * as marks from "../../app/web/screens/photos/marks.js";
+import * as put from "../../app/web/screens/photos/put.js";
 import * as colours from "../../app/web/kit/colours.js";
 
 const drawn = [];
 const canvas = () => ({ measureText: (t) => ({ width: 50 * t.length }), putImageData() {}, fillRect() {}, drawImage: (...a) => drawn.push(a), save() {}, restore() {}, translate() {}, beginPath() {}, rect() {}, clip() {},
-  moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {}, ellipse() {}, strokeRect() {}, setLineDash() {} });
+  moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {}, closePath() {}, fillRect() {}, ellipse() {}, strokeRect() {}, setLineDash() {} });
 class Node {
   constructor(tag, props = {}, children = []) { this.tag = tag; this.on = {}; this.children = children.filter((c) => c instanceof Node); this.style = {}; this.dataset = {}; Object.assign(this, props); }
   get firstChild() { return this.children[0] ?? {}; }
@@ -28,7 +29,11 @@ globalThis.ImageData = class { constructor(w, h) { this.data = new Uint8ClampedA
 // the device: a layer as large as the words, answered when the test lets it
 let waits = [], asked = [], picked = 0, stopped = 0;
 globalThis.page = {
-  ...marks, ...colours, el, fail(e) { throw e; }, iconButton: (label, icon, onclick) => el("button", { label, onclick }), colourMenu() {},
+  ...marks, ...put, ...colours,
+  // the pictures and the row of putbar.js: what it is asked is kept
+  putRow: (it) => { page.it = it; return { row: el("div"), draw() {} }; }, paintPut() {}, paintCovers() {}, letPutGo() {}, another: (m) => structuredClone(m),
+  asWords: (m) => (m.kind === "text" ? { id: "w", kind: "words", at: m.at, text: m.text, size: m.size, color: m.color } : m),
+  el, fail(e) { throw e; }, iconButton: (label, icon, onclick) => el("button", { label, onclick }), colourMenu() {},
   invoke: async (_, { action: a }) => {
     if (a.do !== "textLayer") return { recent: [], saved: [] };
     asked.push(a);
@@ -172,4 +177,87 @@ test("the eyedropper takes one pixel's colour and copies its HEX, once", async (
   d = await start();
   await d.pick({ clientX: 100, clientY: 100 });
   assert.deepEqual([took[2], copied.length, told.length], [null, 2, 2]);
+});
+
+const heart = () => ({ id: "h", kind: "sticker", of: "set:heart", at: { x: 0.5, y: 0.5, w: 0.2 } });
+const press = (x0, y0, x1, y1, more = {}) => { ed.stage.fire("pointerdown", { clientX: x0, clientY: y0 }); ed.stage.fire("pointermove", { clientX: x1, clientY: y1, ...more }); ed.stage.fire("pointerup", { clientX: x1, clientY: y1 }); };
+
+test("a sticker is moved, lined up with the middle, and turned and sized by its corner", () => {
+  ed.recipe.markup = [heart()];
+  use("Select");
+  press(500, 250, 700, 252);
+  let at = ed.recipe.markup[0].at;
+  assert.ok(Math.abs(at.x - 0.7) < 0.01 && at.y === 0.5, `near the middle line is on it: ${JSON.stringify(at)}`);
+  press(700, 250, 703, 260, { altKey: true });
+  assert.ok(Math.abs(ed.recipe.markup[0].at.y - 0.52) < 1e-9, "freely with Alt");
+  // its corner, 100 pixels right and down of the middle, taken straight down
+  ed.recipe.markup = [heart()];
+  press(500, 250, 500, 250);
+  press(600, 350, 500, 250 + 2 * Math.hypot(100, 100));
+  at = ed.recipe.markup[0].at;
+  assert.ok(Math.abs(at.w - 0.4) < 1e-6 && at.turn === 45 && at.x === 0.5, JSON.stringify(at));
+});
+
+test("what is locked stays where it is, and can be let go", () => {
+  ed.recipe.markup = [{ ...heart(), locked: true }, { kind: "rect", rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, color: "#FF0000", width: 0.01, locked: true }];
+  const was = JSON.stringify(ed.recipe.markup);
+  use("Select");
+  press(500, 250, 700, 300);
+  assert.equal(page.it.now().id, "h", "it is still picked");
+  m.key({ key: "ArrowLeft", target: {} });
+  use("Eraser");
+  press(400, 250, 600, 250);
+  press(100, 100, 300, 50);
+  assert.equal(JSON.stringify(ed.recipe.markup), was);
+});
+
+test("text that is given a style is words from then on, a look at it changes nothing", () => {
+  ed.recipe.markup = [text("hi")];
+  use("Select");
+  press(120, 240, 120, 240);
+  page.it.set(() => {});
+  assert.equal(ed.recipe.markup[0].kind, "text");
+  page.it.set((w) => { w.font = "anton"; });
+  assert.ok(ed.recipe.markup[0].kind === "words" && ed.recipe.markup[0].font === "anton" && ed.recipe.markup.length === 1);
+});
+
+test("marks change their order and are copied, the copy picked", () => {
+  ed.recipe.markup = [heart(), text("hi")];
+  use("Select");
+  press(500, 250, 500, 250);
+  page.it.order(1);
+  assert.deepEqual(ed.recipe.markup.map((x) => x.kind), ["text", "sticker"]);
+  assert.equal(page.it.now().kind, "sticker");
+  page.it.order(1);
+  page.it.copy();
+  assert.equal(ed.recipe.markup.length, 3);
+  assert.ok(page.it.at() === 2 && Math.abs(page.it.now().at.x - 0.53) < 1e-9);
+});
+
+test("a cover is drawn by a drag, and has no colour until it is given one", () => {
+  use("Cover");
+  press(100, 100, 300, 200);
+  const c = ed.recipe.markup[0];
+  assert.ok(c.kind === "cover" && !("color" in c) && !("size" in c));
+  assert.ok(Math.abs(c.rect.w - 0.2) < 1e-9 && Math.abs(c.rect.h - 0.2) < 1e-9);
+});
+
+test("stickers and words go with the photo when it is turned or mirrored, a cover over all it hid", async () => {
+  const { carried } = await import("../../app/web/screens/photos/frame.js");
+  const src = { w: 1000, h: 500 }, plain = { turns: 0, flip: false, straighten: 0, crop: null };
+  const words = { ...heart(), id: "w", kind: "words", text: "a", size: 0.1, at: { x: 0.25, y: 0.5, turn: 10 } };
+  const all = [{ ...heart(), at: { x: 0.25, y: 0.5, w: 0.2, turn: 10 } }, words, { kind: "cover", rect: { x: 0.2, y: 0.2, w: 0.4, h: 0.2 } }];
+  const right = { ...plain, turns: 1 }, [s, w] = carried(all, src, plain, right);
+  assert.ok(Math.abs(s.at.x - 0.5) < 1e-9 && Math.abs(s.at.y - 0.25) < 1e-9 && s.at.turn === 100 && Math.abs(s.at.w - 0.4) < 1e-9, JSON.stringify(s));
+  assert.ok(w.at.turn === 100 && Math.abs(w.size - 0.2) < 1e-9);
+  const [fs, fw] = carried(all, src, plain, { ...plain, flip: true });
+  assert.ok(Math.abs(fs.at.x - 0.75) < 1e-9 && fs.at.turn === -10 && fs.mirror === true && !fw.mirror, JSON.stringify([fs, fw]));
+  // and back as it was
+  for (const to of [right, { ...plain, flip: true }, { ...plain, turns: 3, flip: true }]) {
+    const back = carried(carried(all, src, plain, to), src, to, plain);
+    for (const [i, x] of back.entries()) for (const [k, v] of Object.entries(all[i].at ?? all[i].rect)) assert.ok(Math.abs((x.at ?? x.rect)[k] - v) < 1e-6, `${k}: ${JSON.stringify(x)}`);
+  }
+  const tilted = { ...plain, straighten: 10 }, c = carried(all, src, plain, tilted)[2].rect;
+  const level = carried([{ kind: "rect", width: 0.01, rect: all[2].rect }], src, plain, tilted)[0].rect;
+  assert.ok(c.w > level.w && c.h > level.h);
 });

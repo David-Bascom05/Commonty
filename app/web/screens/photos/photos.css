@@ -329,3 +329,15 @@
   .ph-sq-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
   .ph-add-first { margin-top: 10vh; }
 }
+.ph-mk { max-width: 100%; }
+.ph-mk [hidden] { display: none; }
+.ph-mk-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; flex: 1 0 100%; min-width: 0; max-width: 100%; padding-top: 6px; }
+.ph-mk-more c-tabs { width: auto; flex: none; }
+/* a phone: the photo keeps its room, and a long row is moved under the finger */
+@media (max-width: 720px) {
+  .ph-mk c-slider { width: 0; flex: 1 1 90px; }
+  .ph-mk-more { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
+  .ph-mk-more > * { flex: none; }
+  .ph-mk-more .pc-text { width: 150px; }
+  .ph-mk-more .pc-stickers { overflow: visible; max-width: none; }
+}

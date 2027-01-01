@@ -5,6 +5,7 @@ crate: pub mod kept
 crate: pub mod library
 crate: pub mod mp4
 crate: pub mod pack
+crate: pub mod put
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
@@ -212,6 +213,17 @@ crate::pack: pub fn table_len(first: &[u8]) -> Result<usize, String>
 crate::pack: pub fn tiles(pack: &[u8]) -> Result<Tiles, String>
 crate::pack: pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>
 crate::pack: pub type Tiles = Vec<([u8; 32], Vec<u8>)>
+crate::put: #[derive(Clone, Debug, PartialEq)] pub struct Put
+crate::put: #[derive(Clone, Debug, PartialEq)] pub struct Put :: pub whole: Map<String, Value>
+crate::put: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Cover
+crate::put: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Cover :: pub color: Option<String>
+crate::put: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Cover :: pub rect: Rect
+crate::put: impl Put
+crate::put: impl Put :: pub fn at(&self) -> Option<Point>
+crate::put: impl Put :: pub fn cover(&self) -> Option<Cover>
+crate::put: impl Put :: pub fn hides(&self) -> bool
+crate::put: impl Put :: pub fn kind(&self) -> &str
+crate::put: pub const KINDS: [&str; 3]
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf
@@ -263,6 +275,7 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Ellipse { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Newer { whole: Map<String, Value>, near: Option<Box<Mark>> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Put(crate::put::Put)
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Filter
@@ -274,6 +287,7 @@ crate::recipe: impl Mark
 crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
 crate::recipe: impl Mark :: pub fn kept(&self) -> Vec<Mark>
 crate::recipe: impl Mark :: pub fn opacity(&self) -> Option<f32>
+crate::recipe: impl Mark :: pub fn plain(&self) -> &Mark
 crate::recipe: impl Mark :: pub fn set_opacity(&mut self, to: Option<f32>)
 crate::recipe: impl Recipe
 crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
