@@ -746,6 +746,78 @@ degrees by guide lines and 0.5 by Auto; a photo with no clear lines is left
 alone; and an agent straightens a photo from the CLI alone, by looking at it,
 drawing guides, looking at the preview and saving.
 
+### Adjust: the spec
+
+Decided with David 2027-01-01, not built. The bar is Adobe Lightroom: each tool
+here is as good as its counterpart there or better, and that is measured
+(below), not claimed.
+
+| Group | Tools |
+| --- | --- |
+| Light | Exposure, Contrast, Highlights, Shadows, Whites, Blacks |
+| Colour | Temperature, Tint, Vibrance, Saturation |
+| Detail | Sharpen, Reduce noise, Clarity, Dehaze |
+| Advanced, closed until opened | Curves, colour mixer, masks, and a graph of the light with a warning where detail is lost |
+
+- Exposure takes the place of Brightness, and Temperature that of Warmth.
+- **Auto** sets these sliders and nothing else, so the person sees what it did
+  and can change it. One more slider says how much of it.
+- Curves: one for light and one each for red, green and blue.
+- The colour mixer: hue, saturation and lightness for eight colours, and a
+  picker that takes the colour from the photo.
+- Masks: a brush, a line, a round, and a range of colour or of light; each holds
+  any of the tools above. Sky and people by themselves come with the models of
+  Portrait and Remove.
+
+**How the sums are done**
+
+- Once, in the render, for the preview and the export alike.
+- In linear light, in a colour space wider than the screen's, with more than 8
+  bits a channel. Nothing is cut off between two tools, only at the end, so a
+  sky made too bright by one comes back by another.
+- The photo's own colour profile is read and kept to. A profile comes from a file
+  nobody vouches for and is read as hostile.
+- Highlights, Shadows, Clarity and Dehaze look at a place's surroundings. What
+  they need of the whole photo is measured once, on the whole photo at a fixed
+  size, so that neither a crop nor a small preview changes the result.
+- Each tool has a version in the edit. A later version that draws better changes
+  no saved photo until the person edits it again.
+- A speed-up (a table, the graphics card) may differ from the exact sums by no
+  more than one level of 255, extreme edits included, or it is not used there.
+
+**What as good as Lightroom means**
+
+1. By numbers, on test charts and made-up pictures: colours within a difference
+   of 1 (CIEDE2000) of the exact sums; no light edge round a dark shape beyond
+   2 levels; no steps in a grey ramp; sharpening and noise measured at the same
+   loss of detail.
+2. By eye: at least 50 openly licensed photos (night, backlight, snow, skin of
+   every tone, leaves, haze, high noise) each brought to the same aim here and
+   in Lightroom. People who don't know which is which pick one. A tool is done
+   when ours is picked at least as often.
+3. By hand: a slider's drag is drawn within 16 ms on the screen's picture, and
+   Auto answers within 100 ms.
+
+The results are written down here for each tool, the ones we lose included.
+Lightroom is compared by its results only; no code of it or of a GPL or AGPL
+editor is used.
+
+**Where it is better**: nothing leaves the device, every edit can be undone on
+every device, and a program can do all of it.
+
+**For agents.** `photos.edit { id, was, adjust: { ... } }` takes every tool by
+name, from -100 to 100 (Exposure in stops, Temperature in kelvin where the photo
+knows it), curves as points and masks as shapes, and answers with the graph's
+numbers: how much is lost at each end, and the average light and colour. So an
+agent can judge a photo by numbers as well as by looking. The CLI:
+`commonty photos edit <id> --exposure 0.5 --highlights -40`, `--auto 80`. An edit
+can be copied from one photo to many: `--like <id>`, one question and one step
+to undo.
+
+**Not at the bar yet, and said so**: bright skies that the camera cut off come back
+only from RAW, and RAW is not read yet. Lightroom's strongest noise reduction is
+a model; ours starts without one.
+
 ## Sharing
 
 All three in version one:
@@ -1021,7 +1093,8 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 | Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
 | Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
 | Auto straighten, perspective and guide lines (Editing, Crop) | Crop, quarter turns, mirror and straightening by hand. | Spec agreed, not built |
-| Agents edit photos (the Photos API) | A program can list, get, import and export, not edit. | Spec agreed for Crop, not built |
+| Light, colour and detail as good as Lightroom (Editing, Adjust) | Brightness, contrast, warmth and saturation. | Spec agreed, not built |
+| Agents edit photos (the Photos API) | A program can list, get, import and export, not edit. | Spec agreed for Crop and Adjust, not built |
 | iPhone | Nothing. | Later (Open) |
 
 ## Kept on this device
