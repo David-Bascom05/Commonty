@@ -1,5 +1,5 @@
 // One photo or video of a shared album or the family library, in the viewer
-// the library has (docs/design/photos.md, A shared photo): zoomed to its
+// the library has (docs/design/photos-shared-albums.md, A shared photo): zoomed to its
 // original, its details, its likes and comments, the way through the whole
 // album, and a copy for oneself.
 "use strict";

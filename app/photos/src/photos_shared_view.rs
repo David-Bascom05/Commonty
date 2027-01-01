@@ -1,5 +1,5 @@
 //! One photo of a shared album as the library's own viewer shows it
-//! (docs/design/photos.md, A shared photo): its details, its original's own
+//! (docs/design/photos-shared-albums.md, A shared photo): its details, its original's own
 //! pixels for the zoom, and saved to the person's own Photos.
 use crate::photos::{library_of, zoomed, Bring, PhotosExt};
 use crate::photos_albums::{named, parse, PhotosAlbumsExt};
@@ -19,7 +19,7 @@ fn id_of(action: &Value) -> Result<Key, String> {
 fn under(album: &str, id: &Key) -> Key { *blake3::hash(&[b"shared album's photo".as_slice(), album.as_bytes(), id].concat()).as_bytes() }
 
 /// What is shown of how it was taken: what the camera was set to, and
-/// nothing of where (photos.md, A shared photo)
+/// nothing of where (photos-shared-albums.md, A shared photo)
 fn shown(e: &Shared, original: Option<&[u8]>) -> Value {
     let mut d = json!({ "taken": e.taken, "width": e.width, "height": e.height, "media": e.media });
     if let Some(o) = original {

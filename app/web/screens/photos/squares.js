@@ -1,5 +1,5 @@
 // A page of square photos of which only those near the window are in it
-// (docs/design/photos.md, A large shared album): an album of thousands opens
+// (docs/design/photos-shared-albums.md, A large shared album): an album of thousands opens
 // as fast as one of ten. The rows left out are room above and under those
 // there, so the page is as long as with all of them.
 "use strict";

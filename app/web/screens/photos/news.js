@@ -1,4 +1,4 @@
-// What is new in a shared album (docs/design/photos.md, News and What is
+// What is new in a shared album (docs/design/photos-shared-albums.md, News and What is
 // new): since the person last looked, and its switch on this device
 "use strict";
 
