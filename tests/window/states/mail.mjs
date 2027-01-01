@@ -22,7 +22,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
-      takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
@@ -509,6 +509,25 @@ await look({
       await p.run(`document.querySelector("#compose-body").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }))`);
       await see(`document.querySelector(".compose").textContent.includes("Who is it to?")`, "Ctrl+Enter does not send");
       // an outside address is refused here, and the mail service not asked
+      // To offers those written with; a name taken goes in whole
+      const listsNames = (is) => `[...document.querySelectorAll(".mail-names .name")].map((n) => n.textContent).join() === "${is}"`;
+      const fillsTo = (t) => p.run(`(() => { const t = document.querySelector("#compose-to"); t.focus(); t.value = "${t}"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await fillsTo("ob");
+      await see(listsNames("bob,jacob"), "To does not offer those written with");
+      if (width < 600) { const r = await p.run(`(() => { const r = document.querySelector(".mail-names").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`); if (!r) found.push("the names are out of the window"); }
+      await fillsTo("b");
+      await see(listsNames("bob,jacob"), "To does not offer the name that begins so first");
+      const pressesIn = (k) => p.run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+      await pressesIn("Tab");
+      if (await p.run(`document.querySelector("#compose-to").value !== "b"`)) found.push("Tab puts another name in than was typed");
+      await pressesIn("ArrowDown");
+      await pressesIn("ArrowDown");
+      await pressesIn("Enter");
+      await see(`document.querySelector("#compose-to").value === "jacob" && !document.querySelector(".mail-names")`, "Enter does not take the name");
+      await fillsTo("car");
+      await see(listsNames("carol"), "To does not offer a name again");
+      await pressesIn("Escape");
+      await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
       // several people: said at once, and nobody is sent it

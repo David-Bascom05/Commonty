@@ -231,6 +231,10 @@ never deleted, and said.
 
 ## Sending
 
+To offers names as they are typed: only those the person has written with, from
+their own mail, the latest first. Other members are not named there. A name is
+taken only when it is pressed or gone to with the arrows.
+
 Send first asks whether the mail could go (`checkSend`: whom it reaches, its
 size), and says at once what is wrong. Then the mail waits six seconds, with Undo;
 Undo opens it again as it was. It goes at once when the person locks, closes or

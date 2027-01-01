@@ -822,6 +822,10 @@ impl MailExt for Device {
             Mail::Attach { .. } | Mail::AttachDropped { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
+            Mail::People => {
+                let (list, _) = lists::here(self, &last_list(self, &account))?;
+                json!(lists::people(&list.all()))
+            }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
             Mail::MakeAlias { name } => self.alias_call(key, "alias-make", json!({ "account": hex::encode(account), "name": name }))?,
             Mail::SwitchAlias { name, on } => {

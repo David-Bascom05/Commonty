@@ -544,6 +544,15 @@ pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
     all.into_iter().map(String::from).collect()
 }
 
+/// Whom mail came from or went to between members, the latest first, each once;
+/// nobody by mail that was marked as spam
+pub(crate) fn people(list: &[&Entry]) -> Vec<String> {
+    let mut mail: Vec<_> = list.iter().filter(|e| e.sent || (e.member && e.spam != Some(true))).collect();
+    mail.sort_by_key(|e| std::cmp::Reverse(e.received));
+    let mut met = std::collections::HashSet::new();
+    mail.into_iter().map(|e| if e.sent { &e.to } else { &e.from }).filter(|n| !n.is_empty() && met.insert(n.as_str())).cloned().collect()
+}
+
 /// Unread messages that are not spam
 pub(crate) fn unread(c: &Client, list: &[&Entry]) -> usize {
     list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()

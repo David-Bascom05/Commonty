@@ -793,6 +793,7 @@ fn mail(action: Value) -> Result<Value, String> {
             }
             Ok(json!({ "changed": false, "warning": null }))
         }
+        "people" => Ok(json!(["bob"])),
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
@@ -1704,6 +1705,8 @@ fn desktop() -> Vec<Step> {
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast:last-child button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
+        // a name's first letter offers it (the pick in one step: a list closes when the window is left)
+        s("MailTo", "(async () => { const t = document.querySelector('#compose-to'); t.focus(); t.value = 'b'; t.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 40 && !document.querySelector('.mail-names .name'); i++) await new Promise((r) => setTimeout(r, 50)); document.querySelector('.mail-names .name')?.click(); })()", "=document.querySelector('#compose-to')?.value === 'bob' && !document.querySelector('.mail-names')"),
         // the person's own emoji: offered first, put at the cursor, drawn under the text
         // (in one step: the picker closes when the window loses the focus)
         s("MailEmoji", "(async () => { const p = document.createElement('canvas'); p.width = p.height = 64; const c = p.getContext('2d'); c.fillStyle = '#c33'; c.beginPath(); c.arc(32, 32, 26, 0, 7); c.fill(); await window.__TAURI__.core.invoke('emoji', { action: { do: 'add', name: 'mail_ball', base64: p.toDataURL('image/png').split(',')[1] } }); window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['emoji'] } })); __w.click('.compose .foot button', 'Emoji'); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico[title=mail_ball]'); if (b?.querySelector('img')) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; go(60); })()", "=!document.querySelector('.icopick') && document.querySelector('.compose textarea').value === ':mail_ball:' && document.querySelector('.pictured .ownemoji')?.naturalWidth === 64"),
