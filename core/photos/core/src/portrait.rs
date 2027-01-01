@@ -7,6 +7,9 @@
 //!   "spots": [[0.41, 0.3, 0.004]] }], "hold": [{ "r": 0.01, "at": [[0.1, 0.2]] }] }
 //! ```
 //!
+//! What is painted has a colour too, and some of it a style:
+//! `"lips": { "much": 40, "colour": "#a8323e", "style": "matt" }`.
+//!
 //! Every slider is a line in `SLIDERS`; the window, `photos.edit` and the
 //! command line all take them from there. What was found of a person stands in
 //! the person's own settings and nowhere else: it is sealed with the edit and
@@ -25,11 +28,29 @@ pub struct Slider {
     pub low: f32,
     /// it may be set apart for left and right
     pub sides: bool,
+    /// it takes any colour; these are offered, and the first is used when none
+    /// is named
+    pub colours: &'static [&'static str],
+    /// named no colour, it goes by the person's own
+    pub own: bool,
+    /// the ways it can be drawn; the first is used when none is named
+    pub styles: &'static [&'static str],
 }
 
-const fn to(group: &'static str, name: &'static str) -> Slider { Slider { group, name, low: 0.0, sides: false } }
+impl Slider {
+    /// What the editor's tab is told of it.
+    pub fn said(&self) -> Value { json!({ "group": self.group, "name": self.name, "low": self.low, "sides": self.sides, "colours": self.colours, "own": self.own, "styles": self.styles }) }
+}
+
+const fn to(group: &'static str, name: &'static str) -> Slider { Slider { group, name, low: 0.0, sides: false, colours: &[], own: false, styles: &[] } }
 const fn both(group: &'static str, name: &'static str) -> Slider { Slider { low: -100.0, ..to(group, name) } }
 const fn pair(s: Slider) -> Slider { Slider { sides: true, ..s } }
+const fn inks(s: Slider, colours: &'static [&'static str]) -> Slider { Slider { colours, ..s } }
+const fn owns(s: Slider, colours: &'static [&'static str]) -> Slider { Slider { colours, own: true, ..s } }
+const fn ways(s: Slider, styles: &'static [&'static str]) -> Slider { Slider { styles, ..s } }
+
+const HAIRS: &[&str] = &["#1c1512", "#35241b", "#543826", "#7a5638", "#a5825a", "#8a3f24", "#6f6a66"];
+const SHADES: &[&str] = &["#f2d8c4", "#e5bf9f", "#d3a47d", "#ba8760", "#986746", "#754a31", "#563525", "#3d261b"];
 
 /// Every slider, in the order they are shown.
 pub const SLIDERS: &[Slider] = &[
@@ -38,7 +59,21 @@ pub const SLIDERS: &[Slider] = &[
     to("skin", "forehead"), to("skin", "frown"), pair(to("skin", "crow")), pair(to("skin", "folds")), to("skin", "lips"), to("skin", "neck"),
     pair(to("plump", "cheeks")), to("plump", "forehead"), pair(to("plump", "trough")), pair(to("plump", "socket")), to("plump", "chin"), pair(to("plump", "nose")), pair(to("plump", "mouth")),
     pair(to("eyes", "under")), pair(to("eyes", "whites")), pair(to("eyes", "iris")), pair(to("eyes", "light")), pair(to("eyes", "red")),
+    pair(ways(inks(to("eyes", "lens"), &["#7f8b95", "#4f7fa8", "#5b8a62", "#8a7a42", "#a5702f", "#5f3d25", "#7d6a9a"]), &["natural", "small", "medium", "large", "doll"])),
     to("teeth", "white"), to("teeth", "stains"),
+    pair(owns(to("brows", "fill"), HAIRS)),
+    to("makeup", "clear"), to("makeup", "mend"), owns(to("makeup", "foundation"), SHADES),
+    pair(ways(inks(to("makeup", "blush"), &["#e07a78", "#f0937c", "#d8628a", "#c25a4a", "#a8405a", "#8f3f3a"]), &["apples", "lifted", "nose", "under", "temples"])),
+    pair(ways(to("makeup", "contour"), &["soft", "sharp", "jaw"])), to("makeup", "nose"),
+    pair(ways(inks(to("makeup", "highlight"), &["#fff3e2", "#ffe0c8", "#ffd9dd", "#f2e3ff"]), &["soft", "wet"])),
+    pair(ways(inks(to("makeup", "shadow"), &["#8c5a48", "#b5796a", "#c98b6a", "#6b4038", "#7c5a86", "#4e6a78", "#3a3230"]), &["soft", "smoky", "crease", "halo", "lower"])),
+    pair(inks(to("makeup", "glitter"), &["#fff1d8", "#ffd7c2", "#e6e9ff", "#ffcfe0"])),
+    pair(ways(inks(to("makeup", "liner"), &["#14100f", "#3a2419", "#2b3550", "#5a2a30"]), &["thin", "wing", "bold", "smoky"])),
+    pair(ways(inks(to("makeup", "lashes"), &["#0e0b0a", "#33211a"]), &["natural", "long", "doll", "corner", "both"])),
+    pair(ways(to("makeup", "crease"), &["parallel", "fan", "crescent", "narrow", "wide", "outer", "inner"])), pair(to("makeup", "aegyo")),
+    ways(inks(to("makeup", "lips"), &["#b04a52", "#c8323e", "#d9667a", "#b8674f", "#8e2f3a", "#6d2436", "#c9857a"]), &["satin", "matt", "gloss", "blurred"]),
+    inks(to("makeup", "lipline"), &["#8a3a3c", "#a04a44", "#6a2a2e", "#5a2e24"]),
+    ways(to("makeup", "freckles"), &["nose", "cheeks", "sunny"]), pair(ways(to("makeup", "mark"), &["lip", "eye", "cheek", "chin"])), pair(to("makeup", "dimples")),
 ];
 
 pub fn slider(group: &str, name: &str) -> Option<&'static Slider> { SLIDERS.iter().find(|s| s.group == group && s.name == name) }
@@ -67,6 +102,23 @@ impl Much {
     pub fn any(&self) -> bool { self.left != 0.0 || self.right != 0.0 }
 }
 
+/// How a slider is set: how far, and where it has them its colour and style.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct How {
+    pub much: Much,
+    /// None: the slider's first, or the person's own
+    pub colour: Option<[u8; 3]>,
+    /// its place in the slider's styles
+    pub style: usize,
+}
+
+/// "#a8323e" as its three numbers.
+pub fn colour(v: &str) -> Option<[u8; 3]> {
+    let h = v.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let n = u32::from_str_radix(h, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
 /// A line drawn with a round brush: its places and its half width, in
 /// fractions of the photo (the width's).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -83,7 +135,7 @@ pub struct One {
     /// its number in the photo, from 1, from the left
     pub person: u32,
     pub found: Person,
-    set: Vec<(&'static str, &'static str, Much)>,
+    set: Vec<(&'static Slider, How)>,
     /// taken out by a tap
     pub spots: Vec<Spot>,
     /// what was found to be a blemish when `skin.blemishes` was first used
@@ -91,10 +143,12 @@ pub struct One {
     pub conceal: Vec<Stroke>,
 }
 impl One {
-    pub fn much(&self, group: &str, name: &str) -> Much { self.set.iter().find(|s| s.0 == group && s.1 == name).map_or(Much::default(), |s| s.2) }
+    pub fn much(&self, group: &str, name: &str) -> Much { self.how(group, name).much }
+    /// With its colour and style.
+    pub fn how(&self, group: &str, name: &str) -> How { self.set.iter().find(|s| s.0.group == group && s.0.name == name).map_or(How::default(), |s| s.1) }
     /// A slider without sides.
     pub fn at(&self, group: &str, name: &str) -> f32 { self.much(group, name).left }
-    pub fn any(&self, group: &str) -> bool { self.set.iter().any(|s| s.0 == group && s.2.any()) }
+    pub fn any(&self, group: &str) -> bool { self.set.iter().any(|s| s.0.group == group && s.1.much.any()) }
 }
 
 /// The whole tool, read.
@@ -132,18 +186,45 @@ fn spots(v: Option<&Value>) -> Result<Vec<Spot>, String> {
     }).collect()
 }
 
-/// A slider's value as it is given: a number, or one for `left` and `right`.
-pub fn much(s: &Slider, v: &Value) -> Result<Much, String> {
-    let say = || format!("{}.{} takes a number from {} to 100{}", s.group, s.name, s.low, if s.sides { ", or { left, right }" } else { "" });
+/// A slider's value as it is given: a number, or an object with one for
+/// `left` and `right` or for both (`much`), a `colour` and a `style`. What it
+/// does not name is as in `was`.
+pub fn how(s: &Slider, v: &Value, was: How) -> Result<How, String> {
+    let say = || {
+        let more: String = [(s.sides, ", or { left, right }"), (!s.colours.is_empty(), ", with a colour like \"#a8323e\"")].iter().filter(|m| m.0).map(|m| m.1).collect();
+        let styles = if s.styles.is_empty() { String::new() } else { format!(", with a style: {}", s.styles.join(", ")) };
+        format!("{}.{} takes a number from {} to 100{more}{styles}", s.group, s.name, s.low)
+    };
     let one = |v: &Value| v.as_f64().map(|v| v as f32).filter(|v| (s.low..=100.0).contains(v)).map(|v| v / 100.0).ok_or_else(say);
-    match v {
-        Value::Object(o) if s.sides && o.keys().all(|k| k == "left" || k == "right") => {
-            let side = |k| o.get(k).map_or(Ok(0.0), one);
-            Ok(Much { left: side("left")?, right: side("right")? })
+    let Value::Object(o) = v else { return one(v).map(|m| How { much: Much { left: m, right: m }, ..was }) };
+    let mut to = was;
+    // a side named alone: the other is as it was
+    for (k, v) in o {
+        match k.as_str() {
+            "much" if !o.contains_key("left") && !o.contains_key("right") => { let m = one(v)?; to.much = Much { left: m, right: m }; }
+            "left" if s.sides => to.much.left = one(v)?,
+            "right" if s.sides => to.much.right = one(v)?,
+            "colour" if s.own && v == "own" => to.colour = None,
+            "colour" if !s.colours.is_empty() => to.colour = Some(v.as_str().and_then(colour).ok_or_else(say)?),
+            "style" if !s.styles.is_empty() => to.style = s.styles.iter().position(|n| v == n).ok_or_else(say)?,
+            _ => return Err(say()),
         }
-        v => one(v).map(|m| Much { left: m, right: m }),
     }
+    Ok(to)
 }
+
+// as it is kept: a number where that is all there is to say
+fn kept(s: &Slider, h: How) -> Value {
+    let n = |v: f32| crate::tools::tidy(json!((f64::from(v) * 10_000.0).round() / 100.0));
+    let mut o = Map::new();
+    if h.much.left == h.much.right { o.insert("much".into(), n(h.much.left)); } else { o.insert("left".into(), n(h.much.left)); o.insert("right".into(), n(h.much.right)); }
+    if let Some([r, g, b]) = h.colour { o.insert("colour".into(), format!("#{r:02x}{g:02x}{b:02x}").into()); }
+    if h.style > 0 { o.insert("style".into(), s.styles[h.style].into()); }
+    if o.len() == 1 { o.remove("much").unwrap_or_default() } else { Value::Object(o) }
+}
+
+// what a colour or a style chosen alone begins with
+const USUAL: f32 = 0.5;
 
 fn person(v: &Value) -> Result<One, String> {
     let o = v.as_object().ok_or("a person's settings")?;
@@ -157,7 +238,7 @@ fn person(v: &Value) -> Result<One, String> {
             "conceal" => one.conceal = strokes(Some(v))?,
             group => for (name, v) in v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))? {
                 let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
-                one.set.push((s.group, s.name, much(s, v)?));
+                one.set.push((s, how(s, v, How::default())?));
             },
         }
     }
@@ -193,9 +274,10 @@ pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<
                 let mut to = was.get(group).and_then(Value::as_object).cloned().unwrap_or_default();
                 for (name, v) in sliders {
                     let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
-                    let m = if v.is_null() { Much::default() } else { much(s, v)? };
-                    let n = |v: f32| crate::tools::tidy(json!((f64::from(v) * 10_000.0).round() / 100.0));
-                    if !m.any() { to.remove(name); } else if m.left == m.right { to.insert(name.clone(), n(m.left)); } else { to.insert(name.clone(), json!({ "left": n(m.left), "right": n(m.right) })); }
+                    let before = to.get(name).map_or(Ok(How::default()), |v| how(s, v, How::default()))?;
+                    let mut now = if v.is_null() { How::default() } else { how(s, v, before)? };
+                    if v.as_object().is_some_and(|o| !["much", "left", "right"].iter().any(|k| o.contains_key(*k))) && !before.much.any() { now.much = Much { left: USUAL, right: USUAL }; }
+                    if now.much.any() { to.insert(name.clone(), kept(s, now)); } else { to.remove(name); }
                 }
                 if to.is_empty() { was.remove(group); } else { was.insert(group.clone(), Value::Object(to)); }
             }
@@ -247,6 +329,28 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_and_a_style_stay_while_the_strength_changes() {
+        let mut one = json!({ "person": 1 }).as_object().unwrap().clone();
+        let change = |one: &mut Map<String, Value>, v: Value| lay(one, v.as_object().unwrap());
+        change(&mut one, json!({ "makeup": { "lips": { "colour": "#AA3040", "style": "matt" }, "blush": { "left": 20 } } })).unwrap();
+        assert_eq!(one["makeup"], json!({ "lips": { "much": 50, "colour": "#aa3040", "style": "matt" }, "blush": { "left": 20, "right": 0 } }));
+        change(&mut one, json!({ "makeup": { "lips": 30, "blush": { "right": 20 } } })).unwrap();
+        assert_eq!(one["makeup"], json!({ "lips": { "much": 30, "colour": "#aa3040", "style": "matt" }, "blush": 20 }));
+        let p = Portrait::of(&tool(Value::Object(one.clone()))).unwrap();
+        assert_eq!(p.people[0].how("makeup", "lips"), How { much: Much { left: 0.3, right: 0.3 }, colour: Some([0xaa, 0x30, 0x40]), style: 1 });
+        change(&mut one, json!({ "makeup": { "foundation": { "much": 10, "colour": "#102030" } } })).unwrap();
+        change(&mut one, json!({ "makeup": { "foundation": { "colour": "own" } } })).unwrap();
+        assert_eq!(one["makeup"]["foundation"], json!(10));
+        change(&mut one, json!({ "makeup": { "lips": 0, "blush": null, "foundation": 0 } })).unwrap();
+        assert!(!set(&one), "{one:?}");
+        for bad in [json!({ "lips": { "much": 5, "colour": "red" } }), json!({ "lips": { "much": 5, "colour": "#a\u{e9}3e1" } }), json!({ "lips": { "much": 5, "style": "none" } }), json!({ "lips": { "left": 5 } }), json!({ "lips": { "colour": "own" } }),
+            json!({ "mend": { "much": 5, "colour": "#aa3040" } }), json!({ "blush": { "much": 5, "left": 5 } }), json!({ "blush": { "much": 101 } })] {
+            assert!(change(&mut one, json!({ "makeup": bad })).is_err(), "{bad}");
+            assert!(check(&tool(json!({ "makeup": bad }))).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn auto_is_settings_like_any_others() {
         check(&tool(Value::Object(auto(50.0)))).unwrap();
         check(&tool(Value::Object(auto(100.0)))).unwrap();
@@ -257,6 +361,6 @@ mod tests {
 
     #[test]
     fn no_two_sliders_have_one_name() {
-        for (i, s) in SLIDERS.iter().enumerate() { assert!(!SLIDERS[..i].iter().any(|o| o.group == s.group && o.name == s.name), "{}.{}", s.group, s.name); }
+        for (i, s) in SLIDERS.iter().enumerate() { assert!(!SLIDERS[..i].iter().any(|o| o.group == s.group && o.name == s.name), "{}.{}", s.group, s.name); assert!(s.colours.iter().all(|c| colour(c).is_some())); }
     }
 }

@@ -78,6 +78,11 @@ crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub x: f
 crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub y: f32
 crate::portrait::heal: pub fn find(s: &Sheet, p: &Places, skin: &Skin) -> Vec<Blob>
 crate::portrait::heal: pub fn heal(s: &mut Sheet, skin: &Plane, e: f32, spots: &[Blob]) -> Vec<Moved>
+crate::portrait::makeup: pub fn brows(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn draw(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn foundation(s: &mut Sheet, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn lens(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn mend(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)
 crate::portrait::places: impl Head
 crate::portrait::places: impl Head :: pub fn down(&self) -> (f32, f32)
 crate::portrait::places: impl Head :: pub fn of(f: &Face, size: (u32, u32)) -> Option<Head>
@@ -116,6 +121,7 @@ crate::portrait::places: pub struct Places :: pub w: usize
 crate::portrait::places: pub struct Skin
 crate::portrait::places: pub struct Skin :: pub all: Plane
 crate::portrait::places: pub struct Skin :: pub face: Plane
+crate::portrait::places: pub struct Skin :: pub over: Plane
 crate::portrait::places: pub struct Skin :: pub tone: [(f32, f32); 3]
 crate::portrait::places: pub struct Skin :: pub wash: Plane
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved

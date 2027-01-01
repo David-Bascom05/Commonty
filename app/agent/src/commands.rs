@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--person <number>|all] [--auto <strength>] [--smooth <strength>] [--skin <name=value,...>] [--plump <name=value,...>] [--eyes <name=value,...>] [--teeth <name=value,...>] [--spots <x,y,r,...>] [--conceal <r,x,y,...>] [--hold <r,x,y,...>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--person <number>|all] [--auto <strength>] [--smooth <strength>] [--skin <name=value,...>] [--plump <name=value,...>] [--eyes <name=value,...>] [--teeth <name=value,...>] [--brows <name=value,...>] [--makeup <name=value,...>] [--spots <x,y,r,...>] [--conceal <r,x,y,...>] [--hold <r,x,y,...>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("person", "<number>|all", "Whose face and body the next options are for, as `faces` numbers them. Everyone, unless you say."),
@@ -378,8 +378,10 @@ pub const COMMANDS: &[Command] = &[
             opt("smooth", "<strength>", "Smoother skin with its texture kept, 0 to 100."),
             opt("skin", "<name=value,...>", "0 to 100: `smooth`, `blemishes`, `even`, `match`, `shine`, `glow`, and the lines `forehead`, `frown`, `crow`, `folds`, `lips`, `neck`. From -100: `light`, `warmth`, `detail`."),
             opt("plump", "<name=value,...>", "Fuller places, 0 to 100: `cheeks`, `forehead`, `trough`, `socket`, `chin`, `nose`, `mouth`."),
-            opt("eyes", "<name=value,...>", "0 to 100: `under`, `whites`, `iris`, `light`, `red`. One side alone: `under.left=20`, as the photo shows it."),
+            opt("eyes", "<name=value,...>", "0 to 100: `under`, `whites`, `iris`, `light`, `red`, and `lens` with a colour. One side alone: `under.left=20`, as the photo shows it."),
             opt("teeth", "<name=value,...>", "0 to 100: `white`, `stains`."),
+            opt("brows", "<name=value,...>", "0 to 100: `fill`, in their own colour or another: `fill=40/#543826`."),
+            opt("makeup", "<name=value,...>", "0 to 100, with a colour and a style where it has them: `lips=40/#a8323e/matt`. `foundation`, `blush`, `contour`, `nose`, `highlight`, `shadow`, `glitter`, `liner`, `lashes`, `crease`, `aegyo`, `lips`, `lipline`, `freckles`, `mark`, `dimples`; `mend` what ran or flaked, and `clear` what is there. The app names the styles when one is not known."),
             opt("spots", "<x,y,r,...>", "Places to heal: each a middle and its size, parts of the photo's width and height. In place of the ones there."),
             opt("conceal", "<r,x,y,...>", "A line of the concealer brush: half its width, then its places."),
             opt("hold", "<r,x,y,...>", "Where the photo stays as it was: half a brush's width, then its places."),
