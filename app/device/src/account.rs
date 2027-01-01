@@ -813,7 +813,7 @@ impl Device {
     /// locks. True once it answered, when the
     /// window is to read the account again
     pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
-        if self.bound().is_none_or(|b| b.joining) {
+        if self.bound().is_none() {
             return false;
         }
         let Some(sitting) = self.session() else {
@@ -825,7 +825,12 @@ impl Device {
             if self.session() != Some(sitting) {
                 return false;
             }
-            if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
+            if let Ok((key, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) {
+                // a join cut off before its end: still asked about until finished
+                if !self.finish_cut_join(&owner, &key.public()) {
+                    wait = (wait * 2).min(ASK_AGAIN_MOST);
+                    continue;
+                }
                 let judged = match self.judge_standing(key.as_ref()) {
                     Ok(judged) => judged,
                     Err(e) => {
@@ -841,6 +846,25 @@ impl Device {
             }
             wait = (wait * 2).min(ASK_AGAIN_MOST);
         }
+    }
+
+    /// The app closed after an approval had written this device's storage and
+    /// before whose device it is was kept: kept now, if the checked users log
+    /// says that the account joined has this storage and lists this device.
+    /// True when the device is bound
+    fn finish_cut_join(&self, owner: &Key, me: &Key) -> bool {
+        let Some(b) = self.bound().filter(|b| b.joining) else {
+            return true;
+        };
+        if self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        let (Some(account), Ok(st)) = (b.key(), self.fresh_state()) else {
+            return false;
+        };
+        let ours = rules::find(&st.signin, &account)
+            .is_some_and(|i| st.signin.accounts[i].storage == *owner && rules::listed(&st.signin.accounts[i].ways, me));
+        ours && self.keep_bound(&Bound { joining: false, ..b }).is_ok()
     }
 
     /// A removal of a vouched way asked by the recovery key or an unvouched

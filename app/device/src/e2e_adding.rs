@@ -195,4 +195,34 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     let david = st.account_named("david").unwrap();
     let i = commonty_accounts_core::signin::find(&st.signin, &david).unwrap();
     assert_eq!(st.signin.accounts[i].ways.len(), 4);
+
+    // the app closed between an approval's storage and keeping whose device
+    // it is: it unlocks with no account, and the next unlock finishes that
+    let dir = w.tmp.path().join("computer");
+    let whole = computer.bound().unwrap();
+    drop(computer);
+    let cut_off = |account: &str| {
+        let b = crate::signin::Bound { joining: true, account: account.into(), ..whole.clone() };
+        crate::signin::write_bound(&dir, &b).unwrap();
+        let d = w.device("computer");
+        d.unlock(Some(PIN)).unwrap();
+        assert!(d.status().account.is_none());
+        d
+    };
+    // another account's, by what was kept: never taken
+    let d = cut_off(&"5a".repeat(32));
+    let asked = std::cell::Cell::new(0);
+    assert!(!d.confirm_standing(d.users_answered(), &|_| {
+        asked.set(asked.get() + 1);
+        if asked.get() == 3 {
+            d.lock(commonty_app_core::lock::Why::Asked);
+        }
+    }));
+    assert!(d.bound().unwrap().joining);
+    drop(d);
+    let d = cut_off(&whole.account);
+    assert!(d.confirm_standing(d.users_answered(), &|_| {}));
+    assert_eq!(d.status().account.unwrap().username, "david");
+    drop(d);
+    assert!(!crate::signin::read_bound(&dir).unwrap().joining, "kept for the next start");
 }
