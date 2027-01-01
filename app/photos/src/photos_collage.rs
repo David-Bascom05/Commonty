@@ -325,7 +325,10 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             read(d, id, open)?;
             let p = library_of(d)?;
             let entry = p.read().collage_entry(id).map(|i| i.id);
-            match entry { Some(e) => p.write().change(&b, &e, now, |l| l.trash(&e, now))?, None => collages::remove(&b, id)? }
+            match entry {
+                Some(e) => if let Some(e) = crate::photos_many::each(d, &p, crate::photos_many::What::Trash, &[e], now).error { return Err(e); },
+                None => collages::remove(&b, id)?,
+            }
             Ok(json!({ "ok": true }))
         }
         // what lies under a page, a photo with its edit, a thing put on it:
