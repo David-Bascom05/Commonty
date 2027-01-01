@@ -179,11 +179,18 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub bytes: u64
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub camera: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub caption: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub date_checked: bool
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub date_corrected: Option<i64>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub date_of_file: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub duration_ms: u32
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub edited: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub edits: Option<Recipe>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub favourite: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file_offset_minutes: Option<i16>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file_place: Option<Place>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file_taken: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub file_taken_seconds: Option<i64>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub height: u32
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub hidden: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub id: String
@@ -193,12 +200,15 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub offset_minutes: i16
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub people: Vec<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub place: Option<Place>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub place_corrected: Option<i64>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub sha256: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub shared_by: Option<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub sure: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub taken: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub taken_seconds: i64
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub width: u32
 crate::export: impl Photo
+crate::export: impl Photo :: pub fn dates(&self, read: Option<Place>) -> Dates
 crate::export: impl Photo :: pub fn of(i: &Item) -> Photo
 crate::export: pub const ABOUT: &str
 crate::export: pub const FORM: &str
@@ -225,7 +235,7 @@ crate::export::names: pub fn bundle(told: &mut Names, folder: &str, name: &str, 
 crate::export::names: pub fn cut(s: &str, most: usize) -> &str
 crate::export::names: pub fn ending(name: &str) -> (&str, &str)
 crate::export::names: pub fn folder(name: &str, else_: &str) -> String
-crate::export::names: pub fn month(month: u32) -> String
+crate::export::names: pub fn month(heading: u32) -> String
 crate::export::names: pub fn safe(name: &str, else_: &str) -> String
 crate::export::original: impl Read for Original<'_>
 crate::export::original: pub fn open(range: Range<'_>) -> Result<Option<Original<'_>>, String>

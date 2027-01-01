@@ -103,8 +103,15 @@ fn loose(name: &str) -> (String, bool) {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// The folder of a month, as Files shows it too: "2026/12 December".
-pub fn month(month: u32) -> String { format!("{:04}/{:02} {}", month / 100, month % 100, MONTHS[(month % 100).clamp(1, 12) as usize - 1]) }
+/// The folder of a heading of the timeline (dates.rs), as Files shows it too:
+/// "2026/12 December", and for a date known by less "1974" or "1970s".
+pub fn month(heading: u32) -> String {
+    match (heading / 100, heading % 100) {
+        (y, 50) => format!("{y:04}s"),
+        (y, m @ 1..=12) => format!("{y:04}/{m:02} {}", MONTHS[m as usize - 1]),
+        (y, _) => format!("{y:04}"),
+    }
+}
 
 /// The names of a photo, its edited copy and its XMP file, all free. A raw's
 /// XMP is "lake.xmp", the one name Lightroom reads; any other's is

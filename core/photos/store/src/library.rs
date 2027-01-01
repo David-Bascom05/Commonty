@@ -603,8 +603,8 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     };
     // a video longer than any moving half is one of its own
     let with = given.facts.with.filter(|_| item.may_move());
-    item.set_facts(&Facts { with, ..given.facts.clone() });
-    item.set_dates(&commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() });
+    let dates = commonty_photos_core::dates::Dates { file_only: given.taken.or(d.taken).or(m.created).is_none(), ..given.facts.dates.clone() };
+    item.set_facts(&Facts { with, dates, ..given.facts.clone() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 

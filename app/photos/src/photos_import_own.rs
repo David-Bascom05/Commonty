@@ -192,6 +192,8 @@ fn settle(device: &Device, o: &Own, id: &Id) -> Result<(), String> {
     let Some(was) = p.read().library().get(id).cloned().filter(|i| i.untouched()) else { return Ok(()) };
     let mut is = was.clone();
     (is.taken, is.offset_minutes, is.place, is.caption, is.favourite) = (x.taken_seconds, x.offset_minutes, x.place.clone(), x.caption.clone(), x.favourite);
+    let read = was.dates().own.map_or(was.place.clone(), |o| o.place);
+    is.set_dates(&x.dates(read));
     if is != was { p.write().change_own(&b, id, now() as i64, |l| l.set_details(id, &is))?; }
     let Some(r) = x.edits.clone().filter(|_| was.edits.is_none()) else { return Ok(()) };
     let put = p.write().edit(&b, id, now() as i64, Some(r));

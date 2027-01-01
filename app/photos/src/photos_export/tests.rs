@@ -1,10 +1,12 @@
 use super::*;
 use crate::photos_import::PhotosImportExt;
 use commonty_app_device::testing::{alone, PIN};
+use commonty_photos_core::dates::{self, Change};
 use commonty_photos_core::facts::{As, Facts, With};
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::Given;
 use std::io::{Seek, SeekFrom, Write};
+use std::path::Path;
 
 const T: i64 = 1_700_000_000;
 fn open_at(dir: &Path) -> Device {
@@ -80,6 +82,12 @@ fn photos_a_library_exported_and_imported_is_the_same_library() {
     change(&d, 9, |l| l.set_facts(&[9; 32], &Facts { with: Some(With { of: [4; 32], part: As::Motion }), ..Facts::default() }));
     change(&d, 4, |l| l.hide(&[4; 32], true));
     change(&d, 9, |l| l.hide(&[9; 32], true));
+    // a date known by its season, a place for another, and one taken away
+    change(&d, 1, |l| l.correct(&[1; 32], &Change::At(dates::read("summer 1974").unwrap()), T));
+    change(&d, 2, |l| { let i = l.get(&[2; 32]).unwrap().clone(); l.set_details(&[2; 32], &Item { place: Some(library::Place { lat: 47.56, lon: 13.65 }), ..i }) });
+    change(&d, 2, |l| l.correct(&[2; 32], &Change::NoPlace, T));
+    change(&d, 3, |l| l.correct(&[3; 32], &Change::Place(library::Place { lat: 1.0, lon: 2.0 }), T));
+    change(&d, 4, |l| l.correct(&[4; 32], &Change::Right, T));
     edit(&d, 2);
     album(&d, &[3, 1, 2]);
     let all = Ask { hidden: true, people: true, size: 30_000, ..ask(to.path()) };
@@ -97,7 +105,19 @@ fn photos_a_library_exported_and_imported_is_the_same_library() {
     let e = open_at(b.path());
     e.photos_import_picked("own", vec![to.path().into()]);
     crate::photos_import_own::start(&e);
-    assert_eq!(items(&d), items(&e));
+    // the place taken away is said nowhere, so it is not said again either
+    assert!(!u.values().any(|f| String::from_utf8_lossy(f).contains("47.56")));
+    let mut was = items(&d);
+    for i in &mut was {
+        let mut dates = i.dates();
+        if i.id == [2; 32] { dates.own.as_mut().unwrap().place = None; }
+        i.set_dates(&dates);
+    }
+    assert_eq!(was, items(&e));
+    let of = |n: u8| library_of(&e).unwrap().read().library().get(&[n; 32]).unwrap().clone();
+    assert_eq!((dates::words(&dates::date(&of(1))), dates::file_date(&of(1)).taken), ("Summer 1974".into(), T + 86_400 * 40));
+    assert!(u.keys().any(|k| k.starts_with("Photos/1974/")), "{:?}", u.keys());
+    assert_eq!(of(3).dates().own.unwrap().place, Some(library::Place { lat: -42.5, lon: 71.25 }));
     let of = |d: &Device| library_of(d).unwrap().read().album_kept(ALBUM).unwrap();
     assert_eq!(of(&d).0.items, of(&e).0.items);
     assert_eq!((of(&d).0.name, of(&d).0.created), (of(&e).0.name, of(&e).0.created));

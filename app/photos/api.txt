@@ -239,7 +239,6 @@ crate::photos_export: impl From<String> for Later
 crate::photos_export: impl OfSitting for Now
 crate::photos_export: impl One
 crate::photos_export: impl Read for Source<'_>
-crate::photos_export: pub fn a_folder(to: &Path) -> Result<(), String>
 crate::photos_export: pub fn again(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn forget(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn go_on(device: &Device)

@@ -127,6 +127,26 @@ fn a_moment_is_told_on_the_clock_of_where_it_was() {
 }
 
 #[test]
+fn a_corrected_date_has_the_files_own_beside_it_and_a_place_taken_away_is_said_nowhere() {
+    use crate::dates::{date, make, read, Change};
+    let mut i = item(1, serde_json::json!({ "place": { "lat": 47.5625, "lon": 13.6493 } }));
+    make(&mut i, &Change::At(read("the 70s").unwrap()), T).unwrap();
+    make(&mut i, &Change::NoPlace, T + 1).unwrap();
+    let p = Photo::of(&i);
+    assert_eq!((p.sure.as_str(), p.taken.as_str(), p.file_taken.as_deref(), p.date_corrected), ("decade", "1970-01-01T00:00:00+01:00", Some(when(T, 60).as_str()), Some(T)));
+    let x = parsed(&xmp::of(&p));
+    assert_eq!((has(&x, "exif:DateTimeOriginal"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
+    assert_eq!((&p.place, &p.file_place, p.place_corrected), (&None, &None, Some(T + 1)));
+    for (n, f) in side_files(&Library { photos: vec![p.clone()], ..Library::default() }, &|_| None).unwrap() { assert!(!String::from_utf8(f).unwrap().contains("47.56"), "{n}"); }
+    let mut back = item(1, serde_json::json!({}));
+    back.set_dates(&p.dates(Some(Place { lat: 47.5625, lon: 13.6493 })));
+    assert_eq!((date(&back), &back.place, back.dates()), (date(&i), &None, i.dates()));
+    // one that is as its file says has nothing more
+    assert!(Photo::of(&item(2, serde_json::json!({}))).dates(None).is_empty());
+    for (h, folder) in [(197406, "1974/06 June"), (197400, "1974"), (197423, "1974"), (197050, "1970s")] { assert_eq!(names::month(h), folder); }
+}
+
+#[test]
 fn the_form_is_written_down_in_the_zip() {
     let p = Photo { place: Some(Place { lat: 1.0, lon: 2.0 }), ..Photo::default() };
     let l = Library { photos: vec![p], albums: vec![Album::default()], missing: vec![Missing::default()], ..Library::default() };
