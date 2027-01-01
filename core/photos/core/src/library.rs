@@ -224,6 +224,14 @@ impl Library {
         if let Some(r) = &recipe { r.check()?; }
         self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()).map(Recipe::solid))
     }
+    /// Its date, place, words and facts as in `from`, all else as it is.
+    pub fn set_details(&mut self, id: &[u8; 32], from: &Item) -> Result<(), String> {
+        self.with(id, |i| {
+            (i.taken, i.offset_minutes, i.place, i.favourite) = (from.taken, from.offset_minutes, from.place.clone(), from.favourite);
+            i.caption.clone_from(&from.caption);
+            i.set_facts(&from.facts());
+        })
+    }
     pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
     pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }
     /// Its date as the file itself says, read once: moved there when the one

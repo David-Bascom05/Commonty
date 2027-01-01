@@ -26,6 +26,9 @@ fn every_parser(b: &[u8]) {
     let _ = index::read_summary(b);
     let _ = pack::table(b);
     let _ = takeout::parse(b);
+    let name = String::from_utf8_lossy(b).into_owned();
+    let _ = (takeout::part(&name), takeout::year(&name), takeout::special(&name));
+    let _ = takeout::pair(&[name.clone(), format!("{name}.json"), format!("{name}-edited.jpg")]);
 }
 
 // a JPEG with an EXIF block, a TIFF, an MP4 with its index last, a pack and

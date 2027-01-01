@@ -7,10 +7,15 @@ description: Bring a whole library over, on a computer.
 
 ## Google Photos
 
-1. At Google Takeout, export your Google Photos and unpack the download.
+1. At Google Takeout, export your Google Photos and download every part. Leave them as they are: there is nothing to unpack.
 2. Open **Photos**, then **Import**.
-3. Beside **Takeout export**, click **Choose folder** and pick the unpacked folder.
-4. Click **Import from Google Photos**.
+3. Beside **Takeout export**, click **Choose files** and pick all the parts, or **Choose folder** and pick the folder they are in.
+4. Choose whether photos in Google's trash, and photos a partner shared, come too.
+5. Click **Import from Google Photos**.
+
+Dates, places, descriptions, favourites, names of people and albums come with the photos. A photo that is in several albums is one photo in all of them. Importing the same export again adds nothing twice.
+
+When it is done, **Last import** says what came in, which parts are missing or damaged, and what was not imported and why. Download a missing part to the same folder, then click **Try again**.
 
 ## Ente
 
@@ -25,5 +30,6 @@ The page counts as it goes and lists what could not be brought in. You can use t
 ## If something goes wrong
 
 - Some are not imported: the list names them and why.
-- Some are waiting to go on by themselves: leave the app running and unlocked.
+- Some are waiting to go on by themselves: leave the app running and unlocked. If the export is on another disk, plug it in.
+- You want it to end: click **Stop**. What came in stays.
 - There was no room on the disk: free some space. What waits comes in after that.
