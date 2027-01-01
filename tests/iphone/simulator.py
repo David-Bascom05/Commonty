@@ -92,7 +92,7 @@ class Phone:
         wanted = data / "tmp/walk-shot"
         said = []
         p = subprocess.Popen(["xcrun", "simctl", "launch", "--console", "--terminate-running-process", self.id, APP_ID, *args], text=True, errors="replace",
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {f"SIMCTL_CHILD_{k}": v for k, v in (env or {}).items()})
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {f"SIMCTL_CHILD_{k}": v for k, v in ({"COMMONTY_TEST_NO_WEBGL": "1"} | (env or {})).items()})
 
         def read():
             for line in p.stdout:
