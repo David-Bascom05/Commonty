@@ -1141,6 +1141,35 @@ Threats, each with a test: a place the album does not show is in nothing that le
 device, the file's own details included; two devices correcting one photo apart
 give the same date on both, and neither the original nor the earlier date is lost.
 
+## Live Photos and motion photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **One photo, never two.** An iPhone's picture and its film are joined when they come in,
+  by the mark Apple puts in both, from phone backup and every import; those already
+  in the library are joined too. A Pixel's and a Samsung's film inside the picture is
+  found. Sharing, hiding, Trash, restoring, albums, dates and export take both.
+- **It plays** under the pointer on a computer and while held on a phone, without sound. In the
+  full-size view there is a button to play it and one for its sound, which begins off.
+- **Another moment as the photo**: any frame of the film. The page says when it is smaller
+  than the picture, which stays and can be had back.
+- **Loop, bounce, long exposure** are edits, kept as settings; trimming the film too.
+- **Saved as** a video, a GIF, a still, or the originals as they came.
+- **When it is shared** the person chooses: with sound, without, or the still alone. What was
+  left out is not in the file that goes, nor within reach of who gets it.
+- An edit of the picture (crop, light, a cover or a blur) holds for the film as well; what can't
+  be done to the film leaves it out of what is shared, and that is said.
+- It plays in collages and on the TV.
+- For agents: `photos.edit { motion: { frame, effect, trim, sound } }`, and `as` in
+  `photos.export`.
+
+Threats, each with a test: a cover on the picture never leaves what is under it in the film;
+a shared still has no film inside; two files with one mark that don't belong together
+stay two; a film that can't be read leaves the picture as it was.
+
+Done when a hundred real pairs from iPhones, Pixels and Samsungs come in as one each, and
+what is exported opens as a Live Photo or motion photo on the phone it came from.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
