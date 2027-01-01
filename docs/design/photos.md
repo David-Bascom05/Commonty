@@ -757,7 +757,14 @@ its full size, edited and exported, not only kept.
 | HEIC, HEIF (iPhone, Samsung) | Shown from a picture ffmpeg makes, where a computer has it | Full size on every device, edited |
 | RAW: DNG, NEF, CR2, CR3, ARW, RAF, ORF, RW2, PEF and others | The JPEG the camera put inside is shown | The sensor's own data, developed here and edited |
 | AVIF, JPEG XL, TIFF | Kept; not shown everywhere | Shown and edited |
+| Google Pixel (names that begin with PXL_) | As the JPEG or DNG they are | Everything inside is used, see below |
 
+- **Pixel phones.** PXL_ is how their names begin, not a type of its own: `.jpg`,
+  `.MP.jpg` (a motion photo), `.dng` (RAW) and the originals beside night and
+  portrait shots. The date in the name is used where the file has none. The short
+  film plays. The RAW and the shots that belong together are one tile. The HDR part
+  of their JPEGs (Ultra HDR, a second picture that says how much brighter each place
+  is) is kept through an edit and an export, and shown as HDR where the window can.
 - RAW is developed in the same linear light and wide colour the editor works in, so
   Exposure, Highlights and Temperature use all the camera saw. Until it is
   developed the camera's own JPEG shows, and the page says which of the two it is.
@@ -854,6 +861,45 @@ to undo.
 **Not at the bar yet, and said so**: until RAW is developed (Photo types), bright
 skies that the camera cut off do not come back. Lightroom's strongest noise
 reduction is a model; ours starts without one.
+
+### Filters: the spec
+
+Decided with David 2027-01-01 as the start, not built.
+
+- **Looks.** About twenty, each good on skin, sky and night, in place of today's
+  nine: natural, film, black and white, food, night and portrait. A look is a
+  set of Adjust's tools, curves and mixer included, and nothing besides, so it can
+  be opened and changed. Each shows on a small picture of this photo, and has a
+  strength from 0 to 200.
+- **My looks.** Any edit can be saved as a look, named, renamed and deleted, on all
+  the account's devices. Crop, marks, blurs and masks are not part of it. A look
+  goes on many photos at once, in one step to undo.
+- **Match a photo.** The person picks a photo whose colours they like, and this one
+  takes them on: its light, its contrast and the colour of its dark, middle and
+  bright parts. It sets the Adjust tools, so the person sees what it did, and has a
+  strength. Skin stays within the colours of skin. It is worked out on the device,
+  with no model, and nothing of the photo picked is kept in the edit. The
+  result can be saved as a look.
+- **Vignette and grain.** Grain is the same each time a photo is drawn, and of one
+  size on the photo whatever size it is shown at.
+- **Lightroom's presets** (.xmp) are read. What has a counterpart here is set; what
+  has none is named when it is brought in. It is said that they don't look the
+  same to the last shade.
+
+**For agents.** `photos.looks` lists, makes, renames and deletes looks.
+`photos.edit` takes `look: { name, strength }` and
+`match: { id, strength }`; the photo matched has to be in the program's scope. The
+CLI: `commonty photos looks`, `commonty photos edit <id>... --look Film --strength 80`,
+`--match <id>`.
+
+**Threats, each with a test**: a preset is a hostile file (size, depth and every
+number bounded, nothing fetched from the net); a match must not reach a photo a
+program was not given, nor Hidden.
+
+**Done when** each look stands on the 50 photos of Adjust's comparison without
+broken skin or skies; a photo matched to one taken in the same light comes
+within a difference of 5 (CIEDE2000) of its average colours; and a look saved on
+one device is used from the CLI on another.
 
 ## Sharing
 
