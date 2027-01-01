@@ -525,6 +525,16 @@ pub fn run(args: &Publish) -> Result<()> {
         let rev = commit(&args.repo)?;
         // before building: a commit GitHub has not passed is never released
         super::checks::passed(&rev)?;
+        // nor, for everyone's sake, one while a box of the fleet is off: boxes
+        // of two releases run side by side until it is back. Urgent ones go,
+        // and the train asks by itself (release.yml)
+        if !args.urgent && !args.no_upload {
+            let asked = crate::fleet::unlock::Signed { key: args.key.clone(), repo: args.repo.clone(), url: None };
+            let silent = crate::fleet::alerts::silent(&asked).context("asking whether every box is up")?;
+            if !silent.is_empty() {
+                bail!("not reporting: {}. Bring it back first, or release with --urgent", silent.join(", "));
+            }
+        }
         let systems = if args.store_paths.is_empty() {
             build(&args.repo, &rev)?
         } else {
