@@ -133,6 +133,8 @@ impl Photo {
         }
         Ok(self.light(recipe)?.shown())
     }
+    /// What Auto sets on this photo, `much` from 0 to 1.
+    pub fn auto(&self, much: f32) -> [(&'static str, f32); 9] { adjust::auto::auto(&self.taken.small, much) }
 }
 
 // Adjust's, in one pass (adjust/mod.rs)

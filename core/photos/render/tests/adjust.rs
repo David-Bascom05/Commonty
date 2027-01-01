@@ -277,6 +277,8 @@ fn how_long_a_drag_takes() {
     time("noise, kept", &with(&[("noise", 50.0), ("exposure", 1.0)]));
     let t: Vec<f64> = (1..6).map(|i| { let at = std::time::Instant::now(); std::hint::black_box(photo.draw(&with(&[("noise", i as f32 * 15.0)])).unwrap()); at.elapsed().as_secs_f64() * 1000.0 }).collect();
     println!("noise itself moved: {t:.0?} ms");
+    let auto = |p: &Photo| { let at = std::time::Instant::now(); std::hint::black_box(p.auto(1.0)); at.elapsed().as_secs_f64() * 1000.0 };
+    println!("Auto: {:.1} ms, and the photo taken in first: {:.1} ms", auto(&photo), { let at = std::time::Instant::now(); auto(&Photo::of(&img, (4032, 3024))); at.elapsed().as_secs_f64() * 1000.0 });
     time("curves", &and(Recipe::default(), "curves", curves()));
     time("mixer", &and(Recipe::default(), "mixer", mixer()));
     for (i, r) in strong().iter().enumerate() { time(&format!("strong edit {i}"), r); }

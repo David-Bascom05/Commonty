@@ -593,3 +593,24 @@ test("an edit is saved as a copy, into the albums picked alone; a copy is change
   assert.deepEqual([copies(), e.edits().map((a) => [a.id, a.recipe.turns]), page.choices], [[], [["a", 2]], null]);
   kept = null;
 });
+
+test("held, the photo is as it was taken; let go, as it is edited, and no step is made of it", async () => {
+  const e = await opened();
+  const compare = e.screen.all().find((n) => n.label === "Hold to compare");
+  e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
+  page.ed.paint();
+  assert.ok(compare.hidden, "nothing to compare");
+  page.ed.use("exposure", { amount: 0.5 });
+  page.ed.done();
+  assert.ok(!compare.hidden);
+  compare.fire("pointerdown", { button: 0, stopPropagation() {} });
+  assert.deepEqual([page.wanted, compare.ariaPressed], [null, "true"]);
+  compare.fire("lostpointercapture");
+  assert.deepEqual([page.wanted, compare.ariaPressed], [{ exposure: { v: 1, amount: 0.5 } }, "false"]);
+  compare.fire("keydown", { key: " ", stopPropagation() {} });
+  assert.equal(page.wanted, null);
+  compare.fire("blur");
+  await e.press("Undo");
+  assert.ok(Object.keys(page.wanted).length === 0 && compare.hidden, "one step");
+  photoEdit.leave();
+});

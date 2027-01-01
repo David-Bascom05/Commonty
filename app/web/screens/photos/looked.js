@@ -5,7 +5,23 @@
 
 import { el } from "../../kit/dom.js";
 
-// `ask(tools)` gives the address of the picture with them; `show(img)` has the
+// The newest of what is asked, one at a time: `ask(what)` is awaited, and
+// `show(answer)` has it unless it was all let go
+export function newest(ask, show, fail) {
+  let next = null, busy = false, over = false;
+  async function go() {
+    busy = true;
+    while (next && !over) {
+      const [what] = next;
+      next = null;
+      try { const got = await ask(what); if (!over) show(got, !next); } catch (e) { if (!over && !next) fail(e); }
+    }
+    busy = false;
+  }
+  return { want(what) { next = [what]; if (!busy) go(); }, leave() { over = true; } };
+}
+
+// `ask(tools, lost)` gives the address of the picture with them; `show(img)` has the
 // next one, or null: as it was taken
 export function looked(ask, show, fail) {
   let now = "", wanted = null, busy = false, over = false;
@@ -15,7 +31,8 @@ export function looked(ask, show, fail) {
       const key = wanted;
       wanted = null;
       try {
-        const img = el("img", { alt: "", draggable: false, src: await ask(JSON.parse(key)) });
+        const { tools, lost } = JSON.parse(key);
+        const img = el("img", { alt: "", draggable: false, src: await ask(tools, lost) });
         await img.decode();
         // one that came late is shown while the hand still moves, unless all is off
         if (!over && now !== "") show(img);
@@ -24,9 +41,10 @@ export function looked(ask, show, fail) {
     busy = false;
   }
   return {
-    // the edit's tools now: nothing is asked where they are the same
-    want(tools) {
-      const key = Object.keys(tools ?? {}).length ? JSON.stringify(tools) : "";
+    // the edit's tools now: nothing is asked where they are the same. `lost`:
+    // what has lost its detail is painted over
+    want(tools, lost = false) {
+      const key = lost || Object.keys(tools ?? {}).length ? JSON.stringify({ tools: tools ?? {}, lost }) : "";
       if (key === now) return;
       now = key;
       if (!key) { wanted = null; show(null); return; }

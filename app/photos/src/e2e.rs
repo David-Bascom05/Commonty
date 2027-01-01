@@ -1324,6 +1324,25 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert_eq!(entry(&other)["edit"], m);
     let again = send(json!({ "do": "photos.edit", "id": further, "adjust": { "exposure": 2 } }), &may).unwrap().0;
     assert!(again["id"] == further.as_str() && entry(&further)["edit"] == again["edit"], "{again}");
+    // one photo's light on two others, each a new copy; into none unless all
+    // are the program's to edit, and not from one it does not reach
+    let plain: Vec<String> = ["like-1.jpg", "like-2.jpg"].iter().enumerate().map(|(n, name)| {
+        let mut file = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut file).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([40 + n as u8, 60, 80]))).unwrap();
+        laptop.photos_add(vec![(name.to_string(), file, 1_700_000_500)]).unwrap()[0]["id"].as_str().unwrap().to_string()
+    }).collect();
+    let like = |also: Value| json!({ "do": "photos.edit", "id": plain[0], "also": also, "like": other });
+    assert!(send(like(json!(["12".repeat(32)])), &may).is_err());
+    let filed = Grant { write: false, edit: true, albums: Some(vec![album.clone()]) };
+    assert!(send(json!({ "do": "photos.edit", "id": other, "like": plain[0] }), &filed).unwrap_err().contains("no such photo"));
+    let (said, _) = send(like(json!([plain[1], plain[0]])), &may).unwrap();
+    let copies = said["copies"].as_array().unwrap();
+    assert!(copies.len() == 2 && said["failed"] == json!([]), "{said}");
+    for (c, of) in copies.iter().zip(&plain) {
+        let kept = laptop.photos(&json!({ "do": "edits", "id": c["id"] })).unwrap();
+        assert!(c["of"] == of.as_str() && kept["of"] == of.as_str() && kept["edits"]["tools"]["exposure"]["amount"] == 2 && entry(of)["edit"].is_null(), "{kept}");
+    }
+    for i in copies.iter().map(|c| c["id"].as_str().unwrap()).chain(plain.iter().map(String::as_str)) { laptop.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
     // the window saves the same way, and tells no album it was not told to
     let recipe = json!({ "turns": 1 });
     assert!(laptop.photos(&json!({ "do": "copy", "id": id, "recipe": null })).is_err());

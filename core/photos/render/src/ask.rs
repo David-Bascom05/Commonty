@@ -2,6 +2,7 @@
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
 use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use crate::{adjust::graph::Graph, stages::Photo};
 use commonty_photos_select::Mask;
 use image::RgbImage;
 use serde_json::{json, Map, Value};
@@ -15,6 +16,8 @@ pub trait Seen {
     fn selected(&self, _id: &str) -> Result<Mask, String> { Err("no such selection".into()) }
     /// A kept look, by its name: the tools it sets.
     fn look(&self, _name: &str) -> Result<Recipe, String> { Err("no such look".into()) }
+    /// Another photo's edit, whole.
+    fn edit(&self, _id: &str) -> Result<Recipe, String> { Err("no such photo".into()) }
     /// Another photo as it is shown, its edit drawn, at the screen's size.
     fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
 }
@@ -28,7 +31,8 @@ pub struct Ask {
 
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
-    Ask { name: "adjust", apply: adjust },
+    Ask { name: "like", apply: like },
+    Ask { name: "adjust", apply: adjusted },
 ];
 
 /// All that is asked done to `recipe`, or none of it: on an error it is as it
@@ -45,16 +49,32 @@ pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> 
     Ok(out)
 }
 
+// another photo's light and colour, by its id; what stays behind is named
+fn like(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String> {
+    let id = v.as_str().ok_or("a photo's id")?;
+    let from = seen.edit(id)?;
+    let (given, left) = from.given();
+    if given.is_empty() { return Err("that photo has no edits of light or colour".into()); }
+    r.take(&from);
+    Ok(json!({ "of": id, "left": left }))
+}
+
 // Adjust's sliders
 const SLIDERS: [&str; 14] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze", "sharpen", "noise"];
 // and what is more than one slider, as the edit keeps it
 const WHOLE: [&str; 2] = ["curves", "mixer"];
 
 // each slider by its name, a number; 0 or null puts it back. Curves and the
-// mixer as they are kept (photos-core, adjust.rs); null or {} puts them back
-fn adjust(r: &mut Recipe, v: &Value, _: &dyn Seen) -> Result<Value, String> {
+// mixer as they are kept (photos-core, adjust.rs); null or {} puts them back.
+// `auto`, from 0 to 100, sets Auto's first; those named beside it are as named
+fn adjusted(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String> {
     let asked = v.as_object().ok_or("sliders by their names")?;
-    for (name, v) in asked {
+    if let Some(much) = asked.get("auto") {
+        let much = much.as_f64().filter(|m| (0.0..=100.0).contains(m)).ok_or("auto takes a number from 0 to 100")?;
+        let p = seen.picture()?;
+        for (name, v) in Photo::of(p, p.dimensions()).auto(much as f32 / 100.0) { r.set(name, (v != 0.0).then(|| Tool::new(1, json!({ "amount": v })))); }
+    }
+    for (name, v) in asked.iter().filter(|(n, _)| *n != "auto") {
         if let Some(spec) = TOOLS.iter().find(|t| t.name == name && WHOLE.contains(&t.name)) {
             if !v.is_null() && !v.is_object() { return Err(format!("{name} takes its parts by their names")); }
             let tool = Tool::new(spec.version, v.clone());
@@ -69,7 +89,10 @@ fn adjust(r: &mut Recipe, v: &Value, _: &dyn Seen) -> Result<Value, String> {
         r.set(name, (to != 0.0).then_some(tool));
     }
     let whole = WHOLE.iter().filter_map(|n| Some((n.to_string(), Value::Object(r.tool(n)?.set.clone()))));
-    Ok(Value::Object(SLIDERS.iter().filter_map(|n| Some((n.to_string(), r.tool(n)?.set.get("amount")?.clone()))).chain(whole).collect()))
+    let mut said: Map<String, Value> = SLIDERS.iter().filter_map(|n| Some((n.to_string(), r.tool(n)?.set.get("amount")?.clone()))).chain(whole).collect();
+    // what it does to the light, where the photo can be looked at
+    if let Ok(p) = seen.picture() { said.insert("graph".into(), Graph::of(&Photo::of(p, p.dimensions()).draw(r)?).said()); }
+    Ok(Value::Object(said))
 }
 
 #[cfg(test)]
@@ -95,6 +118,35 @@ mod tests {
             asked(&mut r, json!({ "adjust": { *n: null } })).unwrap();
             assert!(r.is_empty(), "{n}");
         }
+    }
+
+    struct One(RgbImage);
+    impl Seen for One {
+        fn picture(&self) -> Result<&RgbImage, String> { Ok(&self.0) }
+        fn edit(&self, id: &str) -> Result<Recipe, String> {
+            match id { "a" => Ok(serde_json::from_value(json!({ "turns": 1, "tools": { "exposure": { "v": 1, "amount": 2 } } })).unwrap()), "b" => Ok(serde_json::from_value(json!({ "turns": 1 })).unwrap()), _ => Err("no such photo".into()) }
+        }
+    }
+
+    #[test]
+    fn auto_sets_the_sliders_and_what_is_named_beside_it_is_as_named() {
+        let dark = One(RgbImage::from_fn(60, 40, |x, y| image::Rgb([(x + y / 2) as u8 / 2; 3])));
+        let mut r = Recipe::default();
+        let said = ask(&mut r, json!({ "adjust": { "auto": 100, "contrast": -7 } }).as_object().unwrap(), &dark).unwrap();
+        assert!(r.tool("exposure").unwrap().amount() > 0.5 && r.tool("contrast").unwrap().amount() == -7.0, "{said:?}");
+        assert!(said["adjust"]["graph"]["average"]["light"].as_f64().unwrap() > 20.0 && said["adjust"]["graph"]["lost"]["bright"] == 0.0, "{said:?}");
+        for bad in [json!(-1), json!(101), json!("all")] { assert!(ask(&mut r.clone(), json!({ "adjust": { "auto": bad } }).as_object().unwrap(), &dark).is_err()); }
+        assert!(asked(&mut r, json!({ "adjust": { "auto": 50 } })).is_err(), "nothing to look at");
+    }
+
+    #[test]
+    fn another_photos_light_is_taken_and_what_is_left_is_said() {
+        let seen = One(RgbImage::new(4, 4));
+        let mut r = Recipe { straighten: 2.0, ..Recipe::default() };
+        let like = |r: &mut Recipe, v: Value| ask(r, json!({ "like": v }).as_object().unwrap(), &seen);
+        assert_eq!(like(&mut r, json!("a")).unwrap()["like"], json!({ "of": "a", "left": ["crop"] }));
+        assert!(r.tool("exposure").is_some() && r.turns == 0 && r.straighten == 2.0);
+        for bad in [json!("b"), json!("c"), json!(3)] { assert!(like(&mut r, bad).is_err()); }
     }
 
     #[test]

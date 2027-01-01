@@ -175,11 +175,49 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
     fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
+    fn edit(&self, id: &str) -> Result<commonty_photos_core::recipe::Recipe, String> {
+        let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
+        Ok(commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default())
+    }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
         commonty_photos_render::drawn(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)))
     }
+}
+
+// the same edit on many photos, each saved as a new copy, so that what it did
+// is undone by taking those away. None is begun unless all may be edited; what
+// fails after that is said beside what was made
+fn many(device: &Device, p: &commonty_photos_store::Shared, grant: &Grant, e: &commonty_agent::proto::PhotosEdit, counted: &mut dyn FnMut() -> Result<(), String>) -> Result<Value, String> {
+    let mut ids = Vec::new();
+    for id in std::iter::once(&e.id).chain(&e.also) { let id = id_of(id)?; if !ids.contains(&id) { ids.push(id); } }
+    let b = Store(device);
+    let to = |id: &Key| -> Result<commonty_photos_core::recipe::Recipe, String> {
+        let lib = p.read();
+        let item = reached(&lib, grant, id).ok_or("no such photo")?;
+        if item.media == 1 { return Err("a video has no edits here".into()); }
+        let mut to = commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default();
+        let screen = Screen::of(&lib, Store(device), grant, *id);
+        commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
+        if to.is_empty() { return Err("nothing is left of its edits".into()); }
+        Ok(to)
+    };
+    {
+        let lib = p.read();
+        if ids.iter().any(|id| reached(&lib, grant, id).is_none_or(|i| i.media == 1)) { return Err("no such photo, or a video".into()); }
+    }
+    // what is asked wrongly is wrong of all of them
+    to(&ids[0])?;
+    for _ in &ids { counted()?; }
+    let (mut copies, mut failed) = (Vec::new(), Vec::new());
+    for id in &ids {
+        match to(id).and_then(|r| crate::photos_saved::copy(device, id, &r, e.album().map(String::from).as_slice(), false)) {
+            Ok(mut said) => { said["of"] = json!(hex::encode(id)); copies.push(said); }
+            Err(why) => failed.push(json!({ "of": hex::encode(id), "why": why })),
+        }
+    }
+    Ok(json!({ "copies": copies, "failed": failed }))
 }
 
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
@@ -371,6 +409,7 @@ impl PhotosAgentExt for Device {
                     write_ok(grant)?;
                     album_ok(grant, a)?;
                 }
+                if !e.also.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {

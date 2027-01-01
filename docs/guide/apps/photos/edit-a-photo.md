@@ -14,7 +14,10 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - Pick a shape, such as **Square** or **16:9**, to keep the frame to it. **Turn the frame on its side** swaps wide and tall.
    - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Straighten** or type the degrees.
    - The numbers beside the shapes are the size in pixels.
-3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
+3. Under **Adjust**, pick **Light**, **Colour** or **Detail**, then a tool, and move its slider. Double-click a slider to put it back.
+   - **Auto** sets the sliders for you. **How much** makes it weaker. You can change any of them after.
+   - **Advanced** has **Curves**, a **Colour mixer** for one colour at a time, and a **Graph of light**. **Show where** marks what is too bright in red and what is black in blue.
+   - Hold the **Hold to compare** symbol beside the photo to see it as it was taken.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
 5. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.

@@ -9,12 +9,14 @@
 // each but `tools` only where it is needed. `ed` (editor.js) has the edit and
 // the ways to change it: `ed.tool(name)`, `ed.use(name, settings, version)` while
 // something is moved, `ed.done()` once it is a step.
-// The four without `open` are editor.js's own.
+// The three without `open` are editor.js's own.
 "use strict";
+
+import { adjust } from "./adjust.js";
 
 export const TABS = [
   { name: "Crop", icon: "crop" },
-  { name: "Adjust", icon: "adjust" },
+  { name: "Adjust", icon: "adjust", open: adjust },
   { name: "Filters", icon: "filters" },
   { name: "Markup", icon: "pen" },
 ];
