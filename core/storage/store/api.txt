@@ -32,6 +32,7 @@ crate: pub mod dropped
 crate: pub mod erasure
 crate: pub mod folder
 crate: pub mod health
+crate: pub mod held
 crate: pub mod homes
 crate: pub mod inbox
 crate: pub mod keeps
@@ -1323,6 +1324,13 @@ crate::health: impl Health :: pub fn history_percent(&self) -> u64
 crate::health: impl Health :: pub fn sign(&mut self, by: &dyn KeySigner)
 crate::health: impl Health :: pub fn valid(&self, signers: &Signers) -> bool
 crate::health: pub const HEALTH: &str
+crate::held: impl<K> Look<K>
+crate::held: impl<K> Look<K> :: pub fn goes(self, heard: bool) -> BTreeSet<K>
+crate::held: pub fn look<K: Ord + Clone>(before: &BTreeMap<K, Watch>, deleted: &BTreeMap<K, u64>, now: u64) -> Look<K>
+crate::held: pub struct Look<K>
+crate::held: pub struct Look<K> :: pub news: bool
+crate::held: pub struct Look<K> :: pub watched: BTreeMap<K, Watch>
+crate::held: pub use commonty_storage_core::waiting::
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Same
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Saw
