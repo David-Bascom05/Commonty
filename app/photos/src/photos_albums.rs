@@ -149,7 +149,7 @@ fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
 // signed in as this account's like every file, so readers name the author
 // from the album's checked record, never from what a note says. A box that
 // takes no notes yet, or a failure, costs the readers only the preview
-fn note_readers(c: &mut Content<'_>, ns: &Namespace, seed: &[u8; 32], device: &dyn commonty_storage::keys::DeviceKey, count: usize) {
+pub(crate) fn note_readers(c: &mut Content<'_>, ns: &Namespace, seed: &[u8; 32], device: &dyn commonty_storage::keys::DeviceKey, note: &commonty_feed::notify::Note) {
     use commonty_feed::notify;
     let prefix = commonty_app_device::feed::shared_prefix(ns);
     let author = notify::author_secret(&device.sign(notify::AUTHOR_MESSAGE));
@@ -163,8 +163,7 @@ fn note_readers(c: &mut Content<'_>, ns: &Namespace, seed: &[u8; 32], device: &d
     }
     let secret = notify::preview_secret(seed, &prefix);
     let Some(public) = notify::public(&secret) else { return };
-    let note = notify::Note::photos_added(u32::try_from(count).unwrap_or(u32::MAX));
-    let Some(sealed) = notify::seal_note(&public, &author, &note) else { return };
+    let Some(sealed) = notify::seal_note(&public, &author, note) else { return };
     let name = format!("{prefix}notes/{}", blake3::hash(&sealed).to_hex());
     let stored = c.boxes().iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
     if stored == 0 { eprintln!("photos: the album's preview was not stored"); }
@@ -299,6 +298,7 @@ impl PhotosAlbumsExt for Device {
                 self.thing_share(&ns, &text("person"), (action["do"] == "sharedInvite").then_some(rung.as_str()), pin)
             }
             w if w.starts_with("sharedTalk") => self.photos_talk(action),
+            "sharedLooked" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
             _ => Err("not a Photos request".into()),
         }
     }
@@ -417,12 +417,12 @@ impl PhotosAlbumsExt for Device {
         kept.save(self, &album);
         crate::photos_talk::mend(self, &album);
         let name = if is_family(ns) { org_name.clone() } else { name };
+        crate::photos_news::heard(self, ns, &name, &account, &entries, &name_of);
         // what a locked phone names in this album's previews (notify.rs)
         #[cfg(target_os = "android")]
         {
             commonty_app_device::notify::set_names(commonty_app_device::feed::shared_prefix(ns), commonty_app_device::notify::Names { name: name.clone(), authors: authors.clone() });
-            let settings = self.settings();
-            commonty_app_device::notify::again(&|s| settings.preview_on(s), &self.feed.readers());
+            commonty_app_device::notify::again(&self.settings(), &self.feed.readers());
         }
         #[cfg(not(target_os = "android"))]
         let _ = &authors;
@@ -489,7 +489,7 @@ impl PhotosAlbumsExt for Device {
             // device's note key; the reader key the users Worker names now,
             // as opening the album gave it the feed
             if let (true, Some(seed)) = (adding && !items.is_empty(), self.feed.reader(&commonty_app_device::feed::shared_prefix(ns))) {
-                note_readers(c, ns, &seed, device.as_ref(), items.len());
+                note_readers(c, ns, &seed, device.as_ref(), &commonty_feed::notify::Note::photos_added(u32::try_from(items.len()).unwrap_or(u32::MAX)));
             }
             let mut space = Space { c, users: &users, account, way: &way, kept: &kept };
             if name_it && !album::Space::names(&space).iter().any(|n| n == "name") { album::put_name(&mut space, "Family library", None)?; }

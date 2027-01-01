@@ -640,8 +640,7 @@ impl Device {
         // the preview keys of the spaces followed now (notify.rs)
         #[cfg(target_os = "android")]
         {
-            let settings = self.settings();
-            crate::notify::again(&|s| settings.preview_on(s), &self.feed.readers());
+            crate::notify::again(&self.settings(), &self.feed.readers());
         }
         let names:std::collections::BTreeSet<_>=listed.iter().map(|(_,_,namespace)|crate::feed::shared_prefix(namespace)).collect();
         if names.iter().map(|name|name.len()+128).sum::<usize>()>1024*1024{return Err("shared namespace maintenance index exceeds capacity".into());}

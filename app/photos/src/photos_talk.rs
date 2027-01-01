@@ -48,7 +48,7 @@ impl Place for In<'_, '_> {
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.put(name, bytes, now()) }
 }
 
-fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
+pub(crate) fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
 fn record(album: &str) -> String { format!("shared/talk/{album}") }
 fn whose(ns: &Namespace) -> Result<Where, String> { Ok(Where::Thing(Service::Photos, commonty_accounts::users::hex32(&ns.thing)?)) }
 
@@ -62,14 +62,14 @@ fn managed(users: &Users, ns: &Namespace, who: &Key, len: u64) -> Result<bool, S
     Ok(check.len() == len && check.access().is_some_and(|a| allows(a, who, &at, Rung::Manage)))
 }
 
-fn load<T: Default + for<'a> Deserialize<'a>>(d: &Device, name: &str) -> Result<T, String> {
+pub(crate) fn load<T: Default + for<'a> Deserialize<'a>>(d: &Device, name: &str) -> Result<T, String> {
     match crate::photos::library_of(d)?.read().local(name)? {
         Some(b) => serde_json::from_slice(&b).map_err(|e| format!("{name} does not read: {e}")),
         None => Ok(T::default()),
     }
 }
 // one record read, changed and written back, no other change of it between
-fn change<T: Default + Serialize + for<'a> Deserialize<'a>, R>(d: &Device, name: &str, f: impl FnOnce(&mut T) -> R) -> Result<R, String> {
+pub(crate) fn change<T: Default + Serialize + for<'a> Deserialize<'a>, R>(d: &Device, name: &str, f: impl FnOnce(&mut T) -> R) -> Result<R, String> {
     let p = crate::photos::library_of(d)?;
     let lib = p.read();
     let _turn = lib.local_turn();
@@ -159,14 +159,23 @@ fn send(d: &Device, album: &str, acts: &[Act]) -> Result<(), String> {
         change(d, &record(album), |k: &mut Known| { k.say = false; k.manage = false; k.unsaid += lost; })?;
         return sent(d, album, acts.len());
     }
+    // the readers' locked phones are told that somebody commented, not what,
+    // and no more than once an hour from here (photos_news.rs)
+    let mut tells = acts.iter().any(|a| matches!(a, Act::Say { .. })) && crate::photos_news::tell(d, album);
     let mut last = Ok(());
     for _ in 0..TRIES {
-        last = d.with_shared_client(ns.clone(), true, |c, _, _| {
+        last = d.with_shared_client(ns.clone(), true, |c, _, device| {
             let known: Known = load(d, &record(album))?;
             let mut kept = known.kept;
             let mut judge = |k: &Key, len| managed(&users, &ns, k, len).unwrap_or(false);
             talk::read(&In(c), &mut kept, &mut judge);
-            if talk::send(&mut In(c), &kept, &me, acts)? { c.commit()?; }
+            if talk::send(&mut In(c), &kept, &me, acts)? {
+                // (stored before the change, which is what wakes them)
+                if let (true, Some(seed)) = (std::mem::take(&mut tells), d.feed.reader(&commonty_app_device::feed::shared_prefix(&ns))) {
+                    crate::photos_albums::note_readers(c, &ns, &seed, device.as_ref(), &commonty_feed::notify::Note::photos_commented());
+                }
+                c.commit()?;
+            }
             talk::read(&In(c), &mut kept, &mut judge);
             change(d, &record(album), |k: &mut Known| {
                 k.names.entry(hex::encode(me)).or_insert_with(|| "You".into());
@@ -233,6 +242,16 @@ fn does(d: &Device, album: &str, on: &str, action: &Value) -> Result<(), String>
         waits.push(act);
         Ok(())
     })?
+}
+
+/// The comments of everybody else in an album: each one's id, who wrote it, as
+/// they are called here, and its words
+pub(crate) fn of_others(d: &Device, album: &str) -> Result<Vec<(String, String, String)>, String> {
+    let known: Known = load(d, &record(album))?;
+    let me = d.account_key()?;
+    let who = hex::encode(me);
+    let called = |k: &String| known.names.get(k).cloned().unwrap_or_else(|| k[..8].to_string());
+    Ok(talk::talk(&known.kept, &me, &[], i64::MAX).lines.into_iter().filter(|l| l.by != who).map(|l| (format!("{}/{}", l.by, l.id), called(&l.by), l.text)).collect())
 }
 
 fn about(act: &Act, line: &talk::Line) -> bool {

@@ -20,6 +20,7 @@ pub mod colours;
 pub mod joined;
 pub mod library;
 pub mod marks;
+pub mod news;
 pub mod pmtiles;
 pub mod shared;
 pub mod talk;
