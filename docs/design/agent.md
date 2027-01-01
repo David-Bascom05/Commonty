@@ -93,6 +93,11 @@ photos.albums
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
+photos.restore { ids }                       only what this program itself moved to Trash since the unlock
+photos.favourite { ids, on }
+photos.hide   { ids }                        asks every time
+photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
+photos.edit   { ids, preview?, date: { at, sure? | first | shift | zone | file | right | undo }, place: town | { lat, lon } | null }  photos-dates.md
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port
@@ -120,7 +125,8 @@ a named pipe for the agent, and the app's pipe cannot read and write at
 once).
 
 Photos is scoped: allowing a program Photos, the person also chooses
-"Read" or "Read and add", and the whole library or some albums; the gate
+"Read" or "Read and add", with "Edit photos" or without, and the whole
+library or some albums; the gate
 keeps that choice with the approval and the app answers within it alone
 (photos.md, Programs and services).
 
