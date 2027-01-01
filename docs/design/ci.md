@@ -1163,10 +1163,11 @@ version and SHA-256. The hashes are those GitHub records for the assets of
 ### A job without a machine
 
 GitHub sometimes gives a job no runner and cancels it after 15 minutes. That
-is no result. The queue asks for its own again; `again.yml` does so for runs
-on main, up to six attempts, and only when every failed job of the run is one
-GitHub says was "not acquired by Runner". A job that had a machine is never
-run again by itself: a flaky test is a bug.
+is no result. The queue asks for its own again; `again.yml` does so for every
+other run started here, on main or a branch, at most three times, and only when
+every failed job of the run is one of which no step ran and GitHub says it was
+"not acquired by Runner". Only those jobs start again, not the run. A job that
+had a machine is never run again by itself: a flaky test is a bug.
 
 ### apt
 
@@ -1290,7 +1291,8 @@ queue-label.yml   actions: write, no secret
   runs nothing of theirs. It queues only the owner's own pull requests from
   this repository's branches; a fork's code never reaches a queue branch, a
   token or a cache main reads.
-- `again.yml` runs main's copy too, and only for runs on main.
+- `again.yml` runs main's copy too, whatever branch the run was of, checks
+  nothing out and takes nothing a run wrote but whether its jobs had a machine.
 - GitHub's token may not merge a change to `.github/workflows`. With a
   `QUEUE_TOKEN` secret (this repository only: contents, pull requests,
   workflows) the queue takes those too; without it, it says so and the owner
