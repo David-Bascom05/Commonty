@@ -1112,6 +1112,35 @@ at least half the time without knowing which is which.
 **Order**: 1 the grid, templates, text and stickers, out as a picture or PDF. 2 free
 placing, several pages, other shapes. 3 moving ones and together.
 
+## Dates and places: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **One photo or many**, from the viewer, the grid or an album, in one step to undo. Many
+  are moved by the same amount (a camera whose clock was wrong; their order stays) or
+  all given one date. What will change is shown before it does.
+- **A date can be as sure as the person is**: a minute, a day, a month, a season, a year,
+  "about 1974", the 90s. It is shown as it was said, and sorts at the beginning of its
+  time under a heading of its own ("1974", not January 1974).
+- **Time zone**: correcting it keeps the moment and changes the clock shown. A wrong clock is
+  a date to correct.
+- **Places**: a town or an address looked for, or a press on the map; for one or many, and
+  a place can be taken away. Small towns are in the list too.
+- **Check dates**: a view that is there only while there are photos whose date is not to be
+  believed: in the future, a camera's first day, only the file's own date, a scan. It
+  proposes what the name or the photos round it say, and changes nothing by itself.
+- **The original never changes.** A download is the original; a copy with the corrected
+  date and place in it can be had instead, and an export of the library has both.
+- **In shared albums others always see the corrected date.** They see a place, corrected or
+  not, only where the album shows places; one taken away is gone for them too.
+- For agents and Monty: `photos.edit { date: { shift | at, sure }, place }`, and
+  `commonty photos date <id>... --about 1974`. "These are all from grandma's
+  wedding, June 1968" shows which photos, then sets them.
+
+Threats, each with a test: a place the album does not show is in nothing that leaves the
+device, the file's own details included; two devices correcting one photo apart
+give the same date on both, and neither the original nor the earlier date is lost.
+
 ## Search by what is in a photo: the spec
 
 Decided with David 2027-01-01, not built. It is a part of Commonty's one search
