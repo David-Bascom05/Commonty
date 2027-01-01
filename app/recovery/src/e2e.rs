@@ -304,10 +304,12 @@ fn bob_asks_waits_looks_and_saves_and_a_hidden_picture_is_never_there() {
     assert_eq!(bob.get_file("From ann/01.jpg").unwrap(), picture(1));
     assert!(bob.recovery(&Ask::Save { person: id(&ann), app: "photos".into(), things: vec![name(3)] }).is_err());
 
-    // another is hidden while he looks: closed once ann's app says so
+    // another is hidden while he looks: closed once ann's app says so, though
+    // what he read a moment ago still names it
+    assert_eq!(look(&bob, &ann).unwrap(), ["01.jpg", "02.jpg"]);
     hide(&ann, 2, true);
     w.until(&[&ann], "one picture in", || photos(&ann)["inside"] == 1 && photos(&ann)["state"] == "kept");
-    assert!(bob.recovery(&Ask::Save { person: id(&ann), app: "photos".into(), things: vec![name(2)] }).is_err(), "what he had read of it opens no longer");
+    assert_eq!(bob.recovery(&Ask::Save { person: id(&ann), app: "photos".into(), things: vec![name(2)] }), Err("That is no longer there.".into()));
     assert_eq!(look(&bob, &ann).unwrap(), ["01.jpg"]);
     // what he saved stays his
     assert_eq!(bob.get_file("From ann/01.jpg").unwrap(), picture(1));
