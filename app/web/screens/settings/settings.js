@@ -296,7 +296,7 @@ function fleetBoxes() {
   const render = (v) => {
     shown = true;
     const row = el("c-row", {
-      icon: "key", title: "Your key for box records",
+      icon: "key", title: "Your key to see whose each box is",
       badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
       action: v.published || v.publishing ? undefined : "Publish",
       // its device has a key of its own that no other device can read with
@@ -334,7 +334,7 @@ function fleetBoxes() {
   };
   window.addEventListener("commonty-changed", again);
   invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
-  return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
+  return section("Boxes in the fleet", el("div", { className: "fleet" }, list, key));
 }
 
 const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
@@ -675,7 +675,7 @@ const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Se
 const FIND = {
   account: () => [["Signing in", "devices"], "Add a device", ["Password", "sign in"], "Recovery key", ["Lost your recovery key?", "forgot"], ["Close your account", "delete"]],
   apps: () => built().map((a) => a.name),
-  admin: () => [["Invites", "email people"], "Members", ["Box records", "key"], "Boxes in the fleet"],
+  admin: () => [["Invites", "email people"], "Members", ["Boxes in the fleet", "key records owner"]],
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
   hardware: () => ["Your boxes", ["In the fleet", "boxes"]],
   monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
