@@ -139,3 +139,31 @@ is wrong there and not the group; the other five may be real mistakes. **So nine
 in 200 wrong, is not proven yet**: that takes a set of photos whose people were named by hand.
 
 20,000 made-up faces take 2.2 s on one thread.
+
+## In the app
+
+- **Stored** (`core/photos/store/src/people.rs`): `photos/people/<id>`, a record for each person;
+  `photos/faces/<the model's hash>/<month>`, the numbers, places and clothes' colours of the faces in a month's photos;
+  `photos/faces/model`, the model in use, the one that follows it, and what a file of one's own is called. Sealed as all
+  of Photos is, and read by no album, link or export.
+- **Shown** (`photos_people.rs`): worked out when the page is first opened, kept in memory until the lock, and again
+  behind the window when something changed. A word said is shown at once.
+- **The look** (`photos_people_look.rs`) is a step for Photos' one background runner, not a runner. It says which photos
+  it still wants, the newest first, takes each one's screen picture, and keeps what it made 64 photos at a time.
+- **Another model**: its numbers are kept beside those in use. When it has seen every photo it takes over and the old
+  ones are deleted. Numbers of two models are never in one record.
+- **Likeness of a file that does not say it** (`group::measured`): two faces in one photo are two people, so the photos
+  with several people say how alike strangers are. From their middle and spread, 2.3 spreads up may be one person and 3.5
+  surely are. With fewer than 300 such pairs only what would be one person for any model is joined, and the rest asked.
+- A person is a view of the timeline, `person/<key>`. Search finds names with everything else, and two people together.
+- **Programs** get names and whose photos are whose only with "Names of people" ticked as they are let into Photos, and
+  only of the albums they were given. Never a number, a place in a picture or a hidden person.
+
+| Threat | Test |
+| --- | --- |
+| Numbers left when a photo is hidden, in Trash or gone | `photos_a_hidden_or_deleted_photo_is_with_nobody_and_its_numbers_go` |
+| Numbers left after the switch is off | `photos_another_model_keeps_every_name_and_the_switch_takes_every_number` |
+| A name lost by a change of model | the same |
+| A name lost by two devices at once | `photos_what_two_devices_say_of_people_at_once_is_all_kept` |
+| A program reads names without leave | `photos_a_program_has_names_only_with_leave_and_never_numbers` |
+| A hidden person is named somewhere | `photos_a_hidden_person_is_named_nowhere_and_their_photos_stay` |
