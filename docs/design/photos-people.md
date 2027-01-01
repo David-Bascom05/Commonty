@@ -1,0 +1,42 @@
+# Photos: People, as built
+
+The spec is photos.md, "People: the spec". This says what is built of it, what was measured, and what is open.
+
+## The engine: networks that look at a picture
+
+One runner for small networks, in `core/ai/engine`, for People and for whoever else needs one:
+
+- `graph.rs`: what a network is, apart from any file: its steps in ONNX's words, its numbers, its inputs and outputs.
+- `onnx.rs`: reads an ONNX file into that. Another format (MediaPipe's `.tflite`) needs a reader like it and
+  nothing else.
+- `net.rs`: checks a network and runs it. `Net::open(&graph, shape, threads)`, then `run(&numbers)`.
+- `native/shim_net.cpp`: the steps as a graph of ggml, the library that is there already, on the processor.
+
+A maker's own file is fetched by its hash and read as it is: nothing is converted or kept by us.
+
+**Steps it knows**: Conv (whole or each channel by itself, strides, padding, dilation), BatchNormalization,
+InstanceNormalization, PRelu, Relu, Sigmoid, Softmax, Add, Sub, Mul, MaxPool, AveragePool, GlobalAveragePool, Resize
+(nearest, by whole numbers), Pad, Reshape, Flatten, Transpose, Concat, Gemm, MatMul, and sums of shapes. Any other is
+refused by its name. A new one goes into `net.rs` (what it takes and makes) and, if ggml must do it, the shim.
+
+**Why convolutions of our own in ggml's graph.** Middle of nine runs, 4-core cloud computer:
+
+| Network | ours, 1 thread | ggml's, 1 thread | ours, 4 threads | ggml's, 4 threads |
+| --- | --- | --- | --- | --- |
+| SFace, 112 × 112 | 39 ms | 78 ms | 18 ms | 27 ms |
+| AuraFace, 112 × 112 | 509 ms | 615 ms | 208 ms | 213 ms |
+| FaceDetector-medium, 640 × 640 | 167 ms | 447 ms | 65 ms | 180 ms |
+| Face Mesh V2, 256 × 256 | 19 ms | 68 ms | 12 ms | 25 ms |
+
+ggml's are its `ggml_conv_2d_direct` and `ggml_conv_2d_dw_direct`.
+
+**The same answers as ONNX Runtime** for the same input, within a thousandth of the numbers' usual size (a test, on
+the four makers' files).
+
+| Threat | Met by | Test (`tests/net.rs`) |
+| --- | --- | --- |
+| A file cut short or changed reads past its end or never ends | every length is held against the bytes there | `a_file_cut_short_or_with_bytes_changed_is_refused_or_still_ends` |
+| A small file asks for huge memory or endless work | both are summed up before any room is made | `a_file_that_asks_for_too_much_is_refused_before_any_room_is_made` |
+| A file brings code, or names another file | only the steps above; functions, graphs inside a step and numbers kept elsewhere are refused | `nothing_in_a_file_is_run_and_nothing_outside_it_is_read` |
+
+**Open**: no Android, as the engine is not built there.
