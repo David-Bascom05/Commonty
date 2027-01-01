@@ -5,23 +5,24 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
-import { land, layers } from "./mapstyle.js";
+import { WORLD_ZOOM, land, layers } from "./mapstyle.js";
 import { load, status, styles, lookAt } from "./map.js";
 
-const ZOOM = 11;
-let it = null; // { box, map, land }
+const ZOOM = 11; // the town, where the fleet has the planet; else its part of the world
+let it = null; // { box, map, land, at, zoom }
 
 export function smallMap(place, called) {
   const at = [place.lon, place.lat];
   if (!it) {
-    const mine = (it = { box: null, map: null, land: null });
+    const mine = (it = { box: null, map: null, land: null, at, zoom: ZOOM });
     mine.land = el("div", { className: "ph-little-land", ariaHidden: "true" });
     mine.box = el("div", { className: "ph-little" });
     styles(true);
     Promise.all([load(), status()]).then(([[m, s], st]) => {
       if (it !== mine) return;
+      if (!st.planet) mine.zoom = WORLD_ZOOM;
       // (no graphics card: the place stands there in words)
-      mine.map = new m.Map({ container: mine.land, style: land(s), center: mine.at, zoom: ZOOM, interactive: false, attributionControl: false, localIdeographFontFamily: false, fadeDuration: 0 });
+      mine.map = new m.Map({ container: mine.land, style: land(s), center: mine.at, zoom: mine.zoom, interactive: false, attributionControl: false, localIdeographFontFamily: false, fadeDuration: 0 });
       mine.map.once("idle", () => {
         if (it !== mine) return;
         const { over, words } = layers(s);
@@ -31,9 +32,9 @@ export function smallMap(place, called) {
     }).catch((e) => { console.info("photos: the small map", e); if (it === mine) { mine.box.remove(); letSmallGo(); } });
   }
   it.at = at;
-  it.map?.jumpTo({ center: at, zoom: ZOOM });
+  it.map?.jumpTo({ center: at, zoom: it.zoom });
   it.box.replaceChildren(it.land, el("i", { className: "ph-little-dot" }),
-    el("button", { type: "button", className: "ph-little-open", ariaLabel: called ? `${called} on the map` : "On the map", title: "Open the map", onclick: () => { lookAt({ center: at, zoom: ZOOM }); go("photoMap"); } }), // over all of the map
+    el("button", { type: "button", className: "ph-little-open", ariaLabel: called ? `${called} on the map` : "On the map", title: "Open the map", onclick: () => { lookAt({ center: at, zoom: it.zoom }); go("photoMap"); } }), // over all of the map
     // the data's licence (ODbL)
     el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap", onclick: () => invoke("photos", { action: { do: "mapCopyright" } }).catch(fail) })); // as on the map
   return it.box;
