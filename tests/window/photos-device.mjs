@@ -32,13 +32,13 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const dev = (window.__dev = { all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
   const dayOf = (e) => new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
-  const SHOWN = { timeline: (e) => !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
+  const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
   let listed = new Map();
   const list = (view) => {
-    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => SHOWN.timeline(e) && (dev.searches[view.slice(7)] ?? (() => false))(e)) : all.filter(SHOWN[view]));
+    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : all.filter(SHOWN[view]));
     return listed.get(view);
   };
-  const given = (e) => ({ id: e.id, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
+  const given = (e) => ({ id: e.id, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
   const summary = (view) => {
     const out = [];
     for (const e of list(view)) {
@@ -52,7 +52,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     return out;
   };
   const month = (view, m) => list(view).filter((e) => monthOf(e) === m).map(given);
-  const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; },
+  const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; }, archive: (e, on) => { const was = Boolean(e.archived); e.archived = on; return was !== on; },
     trash: (e) => { const was = e.trashed; e.trashed ??= 1; return !was; }, restore: (e) => { const was = e.trashed; e.trashed = null; return Boolean(was); } };
   const changed = (dev.changed = (r) => { listed = new Map(); return r; });
   const undos = new Map();
@@ -101,6 +101,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     if (name !== "photos") return new Promise(() => {});
     const a = args.action;
     dev.asked.push(a);
+    if (dev.slow) await new Promise((r) => setTimeout(r, dev.slow));
     if (slow) await new Promise((r) => setTimeout(r, slow));
     if (dev.fail === a.do || (a.do === "many" && dev.fail === a.what)) throw new Error("The device did not answer");
     return answers[a.do] ? answers[a.do](a) : { ok: true };

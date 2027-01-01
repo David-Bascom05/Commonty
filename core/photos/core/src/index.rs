@@ -27,8 +27,9 @@ pub const FAVOURITE: u8 = 1;
 pub const SCREENSHOT: u8 = 2;
 pub const HAS_PLACE: u8 = 4;
 pub const EDITED: u8 = 8;
-// how sure the date is, in the flags' upper half
-const SURE: u32 = 4;
+pub const ARCHIVED: u8 = 16;
+// how sure the date is, in the flags' upper three bits: every flag above is below them
+const SURE: u32 = 5;
 
 /// One photo or video on the timeline, by its entry's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +170,13 @@ mod tests {
     fn e(i: u8, taken: i64) -> Entry {
         Entry { id: [i; 32], taken, offset_minutes: -300, bytes: 1000 + u64::from(i), width: 4000, height: 3000,
             media: Media::Photo, flags: FAVOURITE, sure: Sure::Minute, duration_ms: 0 }
+    }
+
+    #[test]
+    fn a_flag_and_how_sure_the_date_is_never_read_as_each_other() {
+        let all: Vec<Entry> = (0..7u8).flat_map(|s| [0, ARCHIVED, FAVOURITE | SCREENSHOT | HAS_PLACE | EDITED | ARCHIVED].map(|flags| (s, flags)))
+            .enumerate().map(|(i, (s, flags))| Entry { flags, sure: Sure::from(s), ..e(i as u8, 1_796_200_000) }).collect();
+        assert_eq!(read_shard(&build(&all).1[0].1).unwrap(), all);
     }
 
     #[test]

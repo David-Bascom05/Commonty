@@ -200,6 +200,80 @@ parts.many = async () => {
   await q.close();
 };
 
+// out of the timeline at one press, and back with one Undo: the page does not
+// wait for the device, which is made slow here
+parts.archive = async () => {
+  const toast = (t) => `[...document.querySelectorAll('.c-toast')].at(-1)?.textContent.includes(${JSON.stringify(t)})`;
+  const archived = "window.__dev.all.filter((e) => e.archived).length", empty = "document.querySelector('.ph-scroll .empty')";
+  // the one to do it, not the page of that name at the side
+  const archive = (p) => p.run("[...document.querySelectorAll('.ph-main button, .ph-viewer button')].findLast((x) => x.ariaLabel === 'Archive' && x.offsetParent).click()");
+  // from the press until the frame that shows it is drawn
+  const timed = (p, label, then) => p.run(`(async () => {
+    const b = [...document.querySelectorAll('button')].findLast((x) => (x.ariaLabel || x.textContent.trim()) === ${JSON.stringify(label)} && x.offsetParent), from = performance.now();
+    b.click();
+    while (!(${then})) { if (performance.now() - from > 5000) return 1e9; await new Promise(requestAnimationFrame); }
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    return Math.round(performance.now() - from);
+  })()`);
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 1011, years: 2 });
+    const n = await p.run("window.__dev.all.filter((e) => !e.trashed).length");
+    hold(n >= 1000, `a thousand photos and more: ${n}`);
+    await p.press("Select");
+    await p.press("Select all");
+    await p.settles(`document.querySelector('.ph-many h2').textContent === '${n.toLocaleString("en-US")} selected'`, "all are selected");
+    await p.picture("archive-selected");
+    hold(await p.run("[...document.querySelectorAll('.ph-many-acts > *')].every((b) => b.getBoundingClientRect().right <= innerWidth)"), "all that can be done is on the screen");
+    await p.run("window.__dev.slow = 300");
+    const there = await timed(p, "Archive", empty);
+    await p.settles(toast(`${n.toLocaleString("en-US")} photos archived`), "it is said once the device has them all");
+    hold(await p.run(archived) === n, "every one is archived");
+    const back = await timed(p, "Undo", `!${empty} && document.querySelectorAll('.ph-tile').length > 3`);
+    await p.settles(`${archived} === 0`, "and back on the device");
+    console.log(`${n} photos at ${size.width} px: gone ${there} ms after the press, back ${back} ms after Undo`);
+    hold(there <= 100 && back <= 100, "each shown within a tenth of a second");
+    await p.run("window.__dev.slow = 0");
+    await p.close();
+  }
+  // its page, and back from there; the place in time is its own again
+  const p = await photos(WIDE, { photos: 60, years: 1 });
+  const first = await p.run("document.querySelector('.ph-tile').dataset.id");
+  await p.run("document.querySelector('.ph-tile').click()");
+  await p.until("document.querySelector('.ph-viewer .ph-pic')", "a photo");
+  await archive(p);
+  await p.settles(`${toast("Archived")} && ${archived} === 1`, "archived from the open photo");
+  await p.picture("archive-viewer");
+  await go(p, "photos", { view: "archive" });
+  await p.settles(`document.querySelectorAll('.ph-tile').length === 1 && document.querySelector('.ph-tile').dataset.id === '${first}'`, "it is on the page Archive");
+  await p.until("document.querySelector('.ph-tile canvas')", "its picture");
+  await p.picture("archive-page");
+  await p.press("Select");
+  await p.press("Select all");
+  await p.press("Put back in the timeline");
+  await p.settles(`${empty}?.textContent === 'Nothing archived' && ${archived} === 0`, "put back from there");
+  await go(p, "photos", { view: "timeline" });
+  await p.settles(`document.querySelector('.ph-tile')?.dataset.id === '${first}'`, "where it was in time");
+  // what the device does not do is said, and the photos stand there again
+  await p.press("Select");
+  await p.press("Select all");
+  await p.run("window.__dev.fail = 'archive'");
+  await archive(p);
+  await p.settles(`document.querySelector('.c-toast.error') && document.querySelectorAll('.ph-tile').length > 3`, "a failure is said, and the grid is as the device has it");
+  await p.run("window.__dev.fail = null");
+  // in an album it stays, and says what it is
+  const album = await p.run("window.__dev.albums[0].id");
+  await go(p, "photoAlbum", { album });
+  await p.until("document.querySelectorAll('.ph-sq').length > 3", "an album");
+  const many = await p.run("document.querySelectorAll('.ph-sq').length");
+  await p.run("document.querySelector('.ph-sq').click()");
+  await p.until("document.querySelector('.ph-viewer .ph-pic')", "a photo of it");
+  await archive(p);
+  await p.settles(`${toast("Archived")} && [...document.querySelectorAll('.ph-viewer button')].some((b) => b.ariaLabel === 'Put back in the timeline')`, "archived from an album, it stays in view");
+  await p.key("Escape");
+  await p.settles(`document.querySelectorAll('.ph-sq').length === ${many}`, "and in the album");
+  await p.close();
+};
+
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
 for (const name of only) { await parts[name](); console.log(`${name}: looked at`); }
 await b.close();

@@ -194,7 +194,7 @@ fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
-        "width": i.width, "height": i.height, "favourite": i.favourite, "caption": i.caption,
+        "width": i.width, "height": i.height, "favourite": i.favourite, "archived": i.archived(), "caption": i.caption,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
         "edited": i.edits.is_some(), "edit": edit_of(i),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
@@ -203,7 +203,7 @@ fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
 
 // the photos a list or an export picks, newest first
 #[allow(clippy::too_many_arguments)]
-fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, album: Option<&str>, from: Option<i64>, to: Option<i64>,
+fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, album: Option<&str>, from: Option<i64>, to: Option<i64>,
     text: Option<&str>, kind: Option<&str>) -> Result<Vec<Item>, String> {
     if let Some(a) = album { album_ok(grant, a)?; }
     let reach = reach(lib, grant);
@@ -217,7 +217,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
         .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
-        .filter(|i| !favourites || i.favourite)
+        .filter(|i| match view { Some("favourites") => i.favourite, Some("archive") => i.archived(), Some("timeline") => !i.archived(), _ => true })
         .filter(|i| from.is_none_or(|f| i.taken >= f) && to.is_none_or(|t| i.taken <= t))
         .filter(|i| match kind { Some("video") => i.media == 1, Some("photo") => i.media != 1, _ => true })
         .filter(|i| words.as_ref().is_none_or(|w| {
@@ -269,7 +269,7 @@ impl PhotosAgentExt for Device {
         match req {
             Request::PhotosList { view: v, album, from, to, text, kind, limit, after } => {
                 let lib = p.read();
-                let all = pick(&lib, grant, v.as_deref() == Some("favourites"), album.as_deref(), from, to, text.as_deref(), kind.as_deref())?;
+                let all = pick(&lib, grant, v.as_deref(), album.as_deref(), from, to, text.as_deref(), kind.as_deref())?;
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
                     None => 0,
@@ -335,7 +335,7 @@ impl PhotosAgentExt for Device {
             }
             Request::PhotosExport { album, from, to, text, .. } => {
                 let lib = p.read();
-                let ids: Vec<String> = pick(&lib, grant, false, album.as_deref(), from, to, text.as_deref(), None)?.iter().map(|i| hex::encode(i.id)).collect();
+                let ids: Vec<String> = pick(&lib, grant, None, album.as_deref(), from, to, text.as_deref(), None)?.iter().map(|i| hex::encode(i.id)).collect();
                 Ok(Reply::Json(json!({ "ids": ids })))
             }
             Request::PhotosAlbums => {
@@ -434,9 +434,9 @@ impl PhotosAgentExt for Device {
                 }
                 done(photos_many::each(&p, &b, What::Restore, &keys, now))
             }
-            Request::PhotosFavourite { .. } | Request::PhotosHide { .. } => {
+            Request::PhotosFavourite { .. } | Request::PhotosArchive { .. } | Request::PhotosHide { .. } => {
                 write_ok(grant)?;
-                let (ids, what) = match req { Request::PhotosFavourite { ids, on } => (ids, What::Favourite(on)), Request::PhotosHide { ids } => (ids, What::Hide(true)), _ => unreachable!() };
+                let (ids, what) = match req { Request::PhotosFavourite { ids, on } => (ids, What::Favourite(on)), Request::PhotosArchive { ids, on } => (ids, What::Archive(on)), Request::PhotosHide { ids } => (ids, What::Hide(true)), _ => unreachable!() };
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
                 {
                     let lib = p.read();
@@ -471,6 +471,13 @@ mod tests {
         assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 4);
         assert_eq!(ask("a", &all, Request::PhotosFavourite { ids: hex.clone(), on: true }).unwrap()["changed"], 0);
         assert!(ask("a", &Grant::read_only(), Request::PhotosFavourite { ids: hex.clone(), on: false }).is_err());
+        // archived, it is still a photo to a program, and it needs the right to sort
+        assert!(ask("a", &Grant::read_only(), Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
+        assert!(ask("a", &Grant { write: true, albums: Some(vec!["a".repeat(32)]) }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
+        assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).unwrap()["changed"], 1);
+        let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
+        assert_eq!((listed(None), listed(Some("timeline")), listed(Some("archive"))), (4, 3, 1));
+        assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex.clone(), on: false }).unwrap()["changed"], 1);
         ask("a", &all, Request::PhotosTrash { ids: hex[..2].to_vec() }).unwrap();
         d.photos(&json!({ "do": "trash", "id": ids[2] })).unwrap();
         // another program, one the person trashed, and a grant of other albums

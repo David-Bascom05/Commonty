@@ -12,7 +12,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { go, fail } from "../../app.js";
-import { month, hiddenView, again } from "./photos.js";
+import { month, hiddenView, again, ARCHIVED } from "./photos.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
@@ -30,7 +30,8 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  .ph-many-acts c-iconbutton { flex: 0 1 44px; min-width: 0; }
   .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
@@ -38,8 +39,9 @@ adopt("photos-select", `
 // so near a tile's top left corner is on its ring
 const RING = 42;
 
-// `view()` and `months()` as the grid has them now; `save(ids)` saves them
-export function selecting({ scroller, head, view, months, save }) {
+// `view()` and `months()` as the grid has them now; `save(ids)` saves
+// them; `leave(entries)` takes them out of the grid at once
+export function selecting({ scroller, head, view, months, save, leave }) {
   const chosen = new Map(); // id -> its entry, in the order they were taken
   let on = false, last = null, press = null, hold = 0, strip = null, swallow = false, asked = 0, finger = false, busy = false, compare = null;
   const tiles = () => scroller.querySelectorAll(".ph-tile");
@@ -55,16 +57,27 @@ export function selecting({ scroller, head, view, months, save }) {
   // done to all of them, and the selecting ends with it
   const does = async (what, more = {}) => {
     if (busy || !chosen.size) return;
-    const these = ids();
+    const these = ids(), v = view();
     busy = true;
     draw();
-    const did = await many(what, these, { ...more, undone: again, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
+    // those that are not in this view any more are gone with the press
+    const stays = what === "favourite" ? v !== "favourites" || more.on : what === "archive" && v !== "timeline" && v !== "archive";
+    let gone;
+    if (!stays) {
+      try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
+      start(false);
+    }
+    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: () => { gone?.done(); again(); }, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
     busy = false;
-    start(false);
-    if (did.length) again();
+    gone?.done();
+    if (!gone) start(false); else draw();
+    // as the device has it, and what it could not do there again
+    if (did.length || gone) again();
   };
   const loved = () => chosen.size > 0 && [...chosen.values()].every((e) => e.flags & 1);
+  const kept = () => view() === "archive" || (chosen.size > 0 && [...chosen.values()].every((e) => e.flags & ARCHIVED));
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
+  const box = () => { const b = act("Archive", "archive", () => does("archive", { on: !kept() })); b.archives = true; return b; };
   // what can be done where these are
   function offered() {
     const v = view();
@@ -74,7 +87,7 @@ export function selecting({ scroller, head, view, months, save }) {
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), trash];
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
       act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, act("Date", "calendar", () => import("./dates.js").then((m) => m.correctDates(ids(), { done: () => start(false) }), fail)),
-      compare = act("Compare", "board", () => go("photoCompare", { groups: [{ ids: ids() }], back: ["photos", { view: v, at: scroller.scrollTop }] })), act("Hide", "lock", () => does("hide")), trash];
+      compare = act("Compare", "board", () => go("photoCompare", { groups: [{ ids: ids() }], back: ["photos", { view: v, at: scroller.scrollTop }] })), box(), act("Hide", "lock", () => does("hide")), trash];
   }
 
   const mark = (t) => {
@@ -87,6 +100,8 @@ export function selecting({ scroller, head, view, months, save }) {
     if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
     for (const b of acts.children) b.disabled = busy || chosen.size < (b === compare ? 2 : 1);
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
+    const archive = [...acts.children].find((b) => b.archives);
+    if (archive) archive.label = kept() ? "Put back in the timeline" : "Archive";
     if (heart) heart.icon = loved() ? "heart-full" : "heart";
   }
   function start(want) {

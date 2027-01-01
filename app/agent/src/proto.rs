@@ -467,6 +467,9 @@ pub enum Request {
     PhotosRestore { ids: Vec<String> },
     #[serde(rename = "photos.favourite")]
     PhotosFavourite { ids: Vec<String>, on: bool },
+    /// out of the timeline, and back in it: nowhere else does it change
+    #[serde(rename = "photos.archive")]
+    PhotosArchive { ids: Vec<String>, on: bool },
     /// to Hidden, where no program reaches them (asked every time)
     #[serde(rename = "photos.hide")]
     PhotosHide { ids: Vec<String> },
@@ -1042,7 +1045,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. } | PhotosEdit(_) => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1067,7 +1070,7 @@ impl Request {
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. } | PhotosEdit(_)
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1133,6 +1136,7 @@ impl Request {
             PhotosEdit(_) => "photos.edit",
             PhotosRestore { .. } => "photos.restore",
             PhotosFavourite { .. } => "photos.favourite",
+            PhotosArchive { .. } => "photos.archive",
             PhotosHide { .. } => "photos.hide",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
@@ -1455,8 +1459,8 @@ impl Request {
                 Ok(())
             }
             PhotosList { view, album, from, to, text: t, kind, limit, after } => {
-                if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites")) {
-                    return Err("a view is timeline or favourites".into());
+                if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites" | "archive")) {
+                    return Err("a view is timeline, favourites or archive".into());
                 }
                 photo_choice(album.as_deref(), *from, *to, t.as_deref())?;
                 if kind.as_deref().is_some_and(|k| !matches!(k, "photo" | "video")) {
@@ -1500,7 +1504,7 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
-            PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosHide { ids } => photo_ids(ids),
+            PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }
@@ -1846,11 +1850,11 @@ mod tests {
         let trash = p(json!({ "do": "photos.trash", "ids": [id] })).unwrap();
         assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
         assert_eq!(p(json!({ "do": "photos.hide", "ids": [id] })).unwrap().risk().unwrap().words(), "hide 1 photo");
-        for what in [json!({ "do": "photos.restore", "ids": [id] }), json!({ "do": "photos.favourite", "ids": [id], "on": false })] {
+        for what in [json!({ "do": "photos.restore", "ids": [id] }), json!({ "do": "photos.favourite", "ids": [id], "on": false }), json!({ "do": "photos.archive", "ids": [id], "on": true })] {
             let r = p(what).unwrap();
             assert!(r.writes() && r.risk().is_none(), "{}", r.name());
         }
-        for what in ["photos.restore", "photos.hide", "photos.favourite"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
+        for what in ["photos.restore", "photos.hide", "photos.favourite", "photos.archive"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);

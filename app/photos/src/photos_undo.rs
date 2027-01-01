@@ -167,11 +167,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn archived_photos_leave_the_timeline_alone_and_come_back_with_one_undo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = device(tmp.path(), 4);
+        many(&d, "favourite", true, &ids[..1]);
+        many(&d, "hide", true, &ids[3..]);
+        open(&d);
+        assert!(d.photos(&json!({ "do": "many", "what": "archive", "ids": ids })).is_err(), "a hidden one is never archived");
+        assert_eq!(count(&d, "archive"), 0, "nothing was changed");
+        d.photos_close_hidden().unwrap();
+        let before = many(&d, "archive", true, &ids[1..2]);
+        let done = many(&d, "archive", true, &ids[..3]);
+        assert_eq!(done["changed"], json!([ids[0], ids[2]]), "one was archived already");
+        assert_eq!((count(&d, "timeline"), count(&d, "archive"), count(&d, "favourites")), (0, 3, 1));
+        // found all the same by its words
+        let found = d.photos(&json!({ "do": "open", "view": "search/jpg" })).unwrap();
+        assert_eq!(found["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>(), 3);
+        undo(&d, &done).unwrap();
+        assert_eq!((count(&d, "timeline"), count(&d, "archive")), (2, 1));
+        undo(&d, &before).unwrap();
+        assert_eq!((count(&d, "timeline"), count(&d, "archive")), (3, 0));
+    }
+
+    #[test]
     fn many_are_refused_whole_when_one_is_hidden_or_they_are_too_many() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, ids) = device(tmp.path(), 3);
         many(&d, "hide", true, &ids[2..]);
-        for what in ["trash", "restore", "favourite", "hide"] { assert!(d.photos(&json!({ "do": "many", "what": what, "ids": ids })).is_err(), "{what}"); }
+        for what in ["trash", "restore", "favourite", "hide", "archive"] { assert!(d.photos(&json!({ "do": "many", "what": what, "ids": ids })).is_err(), "{what}"); }
         assert_eq!((count(&d, "timeline"), count(&d, "trash"), count(&d, "favourites")), (2, 0, 0), "nothing was changed");
         let long: Vec<&Value> = ids[..2].iter().cycle().take(crate::photos_many::MOST + 1).collect();
         assert!(d.photos(&json!({ "do": "many", "what": "trash", "ids": long })).unwrap_err().contains("at most"));

@@ -20,6 +20,7 @@ commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
+commonty photos archive <id> <id>
 commonty photos hide <id>
 ```
 

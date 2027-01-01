@@ -513,7 +513,7 @@ fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos
 
 fn view(v: &Value) -> Result<View, String> {
     Ok(match v["view"].as_str().unwrap_or("timeline") {
-        "timeline" => View::Timeline, "favourites" => View::Favourites, "hidden" => View::Hidden, "hiddenTrash" => View::HiddenTrash,
+        "timeline" => View::Timeline, "archive" => View::Archive, "favourites" => View::Favourites, "hidden" => View::Hidden, "hiddenTrash" => View::HiddenTrash,
         "trash" => View::Trash,
         _ => return Err("no such view".into()),
     })

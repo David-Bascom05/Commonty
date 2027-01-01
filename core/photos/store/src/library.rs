@@ -1525,7 +1525,8 @@ impl Photos {
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
         self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
+            View::Timeline => !i.hidden && i.trashed.is_none() && !i.archived(),
+            View::Archive => !i.hidden && i.trashed.is_none() && i.archived(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
             View::HiddenTrash => i.hidden && i.trashed.is_some(),
@@ -1544,7 +1545,7 @@ impl Photos {
         out
     }
 
-    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    /// All photos, in no order, archived ones too: Hidden and Trash never show here.
     pub fn timeline(&self) -> Vec<&Item> {
         self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none() && self.lib.lead(i).is_none()).collect()
     }

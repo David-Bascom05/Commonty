@@ -38,6 +38,8 @@ impl Photos {
         let ids: Vec<[u8; 32]> = match what {
             Kept::Photo(i) => vec![shown(i)?.id],
             Kept::Album(a) => self.lib.albums.get(a)?.items.iter().filter(|i| shown(i).is_some()).copied().collect(),
+            // all photos: one that is archived stays on the device
+            Kept::View(View::Timeline) => self.timeline().into_iter().map(|i| i.id).collect(),
             Kept::View(v) => self.listed(*v, false).into_iter().map(|(_, i)| i).collect(),
         };
         let mut names = BTreeSet::new();

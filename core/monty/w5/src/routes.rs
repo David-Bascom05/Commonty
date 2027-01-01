@@ -38,6 +38,7 @@ pub fn open_place(place: &str, it: Option<&str>) -> Result<Open, String> {
         }
         "photos.timeline" => view("timeline"),
         "photos.favourites" => view("favourites"),
+        "photos.archived" => view("archive"),
         "photos.map" => view("map"),
         "photos.hidden" => view("hidden"),
         "photos.trash" => view("trash"),

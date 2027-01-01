@@ -1,5 +1,6 @@
 //! One thing done to many photos at once (docs/design/photos.md, Everyday
-//! use): to Trash and back, a favourite or not, hidden or not. Each photo is
+//! use): to Trash and back, a favourite or not, hidden or not,
+//! archived or not. Each photo is
 //! changed by the store's own call for one, so what a deletion is and how
 //! long it is kept are the store's alone. Used by the page and by programs.
 use commonty_photos_store::shared::Shared;
@@ -15,20 +16,20 @@ const AT_ONCE: usize = 16;
 
 /// What can be done to many
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum What { Trash, Restore, Favourite(bool), Hide(bool) }
+pub enum What { Trash, Restore, Favourite(bool), Hide(bool), Archive(bool) }
 
 impl What {
     /// As the page says it.
     pub fn of(what: &str, on: bool) -> Result<What, String> {
-        match what { "trash" => Ok(What::Trash), "restore" => Ok(What::Restore), "favourite" => Ok(What::Favourite(on)), "hide" => Ok(What::Hide(on)), _ => Err("that cannot be done to many photos".into()) }
+        match what { "trash" => Ok(What::Trash), "restore" => Ok(What::Restore), "favourite" => Ok(What::Favourite(on)), "hide" => Ok(What::Hide(on)), "archive" => Ok(What::Archive(on)), _ => Err("that cannot be done to many photos".into()) }
     }
     /// What takes it back from a photo it changed.
     pub(crate) fn back(self) -> What {
-        match self { What::Trash => What::Restore, What::Restore => What::Trash, What::Favourite(on) => What::Favourite(!on), What::Hide(on) => What::Hide(!on) }
+        match self { What::Trash => What::Restore, What::Restore => What::Trash, What::Favourite(on) => What::Favourite(!on), What::Hide(on) => What::Hide(!on), What::Archive(on) => What::Archive(!on) }
     }
     // it is so already
     fn so(self, i: &Item) -> bool {
-        match self { What::Trash => i.trashed.is_some(), What::Restore => i.trashed.is_none(), What::Favourite(on) => i.favourite == on, What::Hide(on) => i.hidden == on }
+        match self { What::Trash => i.trashed.is_some(), What::Restore => i.trashed.is_none(), What::Favourite(on) => i.favourite == on, What::Hide(on) => i.hidden == on, What::Archive(on) => i.archived() == on }
     }
 }
 
@@ -42,7 +43,11 @@ pub struct Did { pub changed: Vec<Id>, pub error: Option<String> }
 /// they are too many.
 pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String> {
     if ids.len() > MOST { return Err(format!("at most {MOST} photos at once")); }
-    p.read().check(ids, shown)?;
+    let lib = p.read();
+    lib.check(ids, shown)?;
+    // the two never mix: what is hidden is in no archive
+    if matches!(what, What::Archive(_)) && ids.iter().any(|i| lib.get(i, shown).is_some_and(|x| x.hidden)) { return Err("a hidden photo is not archived".into()); }
+    drop(lib);
     Ok(each(p, b, what, ids, now))
 }
 
@@ -54,13 +59,14 @@ pub(crate) fn each(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64) 
         for i in some {
             // (gone meanwhile, with Trash emptied: nothing to do)
             if lib.library().get(i).is_none_or(|x| what.so(x)) { continue; }
-            // (what is shown as part of a photo, its moving half, is hidden and in Trash with it)
-            let one = match what {
-                What::Trash => lib.change_all(b, i, now, |l, i| l.trash(i, now)),
-                What::Restore => lib.change_all(b, i, now, |l, i| l.restore(i)),
-                What::Hide(on) => lib.change_all(b, i, now, |l, i| l.hide(i, on)),
-                What::Favourite(on) => lib.change(b, i, now, |l| l.favourite(i, on)),
-            };
+            // with what is shown as part of it
+            let one = lib.change_all(b, i, now, |l, i| match what {
+                What::Trash => l.trash(i, now),
+                What::Restore => l.restore(i),
+                What::Favourite(on) => l.favourite(i, on),
+                What::Hide(on) => l.hide(i, on),
+                What::Archive(on) => l.archive(i, on),
+            });
             if let Err(e) = one { did.error = Some(e); return did; }
             did.changed.push(*i);
         }

@@ -10,9 +10,9 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { SURE, day as said } from "./said.js";
-import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths, ARCHIVED } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
-import { saver } from "./many.js";
+import { many, saver } from "./many.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
@@ -301,19 +301,26 @@ export const photoAlbum = {
       let tools;
       if (selecting) {
         const n = el("h2", { text: "0 selected" });
-        const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
+        const items = [{ value: "cover", label: "Set as cover" }, { value: "archive", label: "Archive" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
           try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
           if (v === "download") saving.save([...pick.chosen]);
+          else if (v === "archive") {
+            const to = !archived(), flag = (ids, on) => { const of = new Set(ids); for (const e of entries) if (of.has(e.id)) e.flags = on ? e.flags | ARCHIVED : e.flags & ~ARCHIVED; forgetMonths(); };
+            flag(await many("archive", [...pick.chosen], { on: to, undone: (ids) => flag(ids, !to) }), to);
+            drawAlbum();
+          }
           else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
         } });
+        const archived = () => pick.chosen.size > 0 && entries.every((e) => !pick.chosen.has(e.id) || e.flags & ARCHIVED);
         const pick = picking(grid, (size) => {
           n.textContent = `${size} selected`;
           remove.disabled = !size;
           items[0].disabled = size !== 1;
-          if (items[1]) items[1].disabled = !size;
+          for (const i of items.slice(1)) i.disabled = !size;
+          items[1].label = archived() ? "Put back in the timeline" : "Archive";
         });
         grid.append(...entries.map(pickTile));
         pick.ordered(entries.map((e) => e.id));

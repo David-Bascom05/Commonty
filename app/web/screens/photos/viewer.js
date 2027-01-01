@@ -15,7 +15,7 @@ import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
 import { many } from "./many.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, ARCHIVED, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -127,7 +127,7 @@ export const photo = {
       going = true;
       const e = line.now;
       let put = () => {};
-      const did = await many(what, [e.id], { on, undone: () => { forgetMonths(); if (left) again(); else { put(); show(); } } });
+      const did = await many(what, [e.id], { on, undone: (ids) => { if (!ids.length) return; forgetMonths(); if (left) again(); else { put(); show(); } } });
       going = false;
       if (!did.length) return;
       forgetMonths();
@@ -135,6 +135,17 @@ export const photo = {
       // gone back to the grid meanwhile, which has it still
       if (left) again(); else if (line.now) show(); else back({ view, at: photos.lastScroll });
     };
+    // out of the timeline or back: gone from those two, else it stays here
+    const archive = async () => {
+      const e = line.now, to = !(e.flags & ARCHIVED);
+      if (!from && (view === "timeline" || view === "archive")) { away("archive", to); return; }
+      const now = (on) => { e.flags = on ? e.flags | ARCHIVED : e.flags & ~ARCHIVED; forgetMonths(); drawArchive(); };
+      now(to);
+      const did = await many("archive", [e.id], { on: to, undone: (ids) => { if (ids.length) now(!to); } });
+      if (!did.length) now(!to);
+    };
+    const archiver = act("Archive", "archive", archive);
+    const drawArchive = () => { archiver.ariaLabel = archiver.title = line.now.flags & ARCHIVED ? "Put back in the timeline" : "Archive"; archiver.ariaPressed = String(Boolean(line.now.flags & ARCHIVED)); };
     const press = presses(async (e, on) => {
       await invoke("photos", { action: { do: "favourite", id: e.id, on } });
       e.flags = on ? e.flags | 1 : e.flags & ~1;
@@ -143,6 +154,7 @@ export const photo = {
     const heart = act("Favourite", "heart", () => { drawHeart(heart.ariaPressed !== "true"); press(line.now, Boolean(line.now.flags & 1)); }, { key: "f" });
     const drawHeart = (on = Boolean(line.now?.flags & 1)) => { heart.ariaPressed = String(on); heart.replaceChildren(icon(on ? "heart-full" : "heart", 20)); };
     drawHeart();
+    drawArchive();
     const close = p.readOnly ? () => go("files", { ...p.from, sel: line.now.id }) : () => back({ view, at: photos.lastScroll, see: line.place() });
     this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
@@ -179,6 +191,7 @@ export const photo = {
         act("Edit", "pen", edit, { key: "e" }),
         ...(hidden || trashed ? [] : [keeper]),
         act("Download", "download", (e) => save(e.currentTarget)),
+        ...(hidden || trashed ? [] : [archiver]),
         act(hidden ? "Unhide" : "Hide", "lock", () => away("hide", !hidden)),
         trashed ? act("Restore", "undo", out) : act("Move to Trash", "trash", out, { key: "Delete" }),
       ],
@@ -212,6 +225,7 @@ export const photo = {
       line.more().catch(fail);
       drawKept();
       drawHeart();
+      drawArchive();
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));
