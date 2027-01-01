@@ -38,8 +38,8 @@ picture and takes the nearest.
 
 Not taken: MobileCLIP 2, whose weights are for research only.
 
-**B/32 is chosen**: three times as fast at pictures, and on few threads only it
-looks at 20,000 photos within the hour the spec asks for.
+**B/32 is chosen**: three times as fast at pictures, for about one point of accuracy with
+short words. On two threads B/16 would need well over the hour the spec allows for 20,000 photos.
 
 ### Accuracy
 
@@ -59,11 +59,11 @@ caption, so short words were measured too: 70 things people look for (from the
 labels people gave Open Images), all pictures with the thing wanted, as mean average
 precision.
 
-| B/32 | 70 short words |
-|---|---|
-| English | 88.0 % |
-| German | 86.5 % |
-| Chinese | 85.3 % |
+| 70 short words | B/32 | B/16 |
+|---|---|---|
+| English | 88.0 % | 89.3 % |
+| German | 86.5 % | 87.4 % |
+| Chinese | 85.3 % | 86.3 % |
 
 **English and Chinese are held to one bar by the spec.** With short words they
 are 2.7 points apart; with long captions Chinese is 12 points behind.
