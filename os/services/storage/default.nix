@@ -385,7 +385,7 @@ in
           fleet.usersUrl
         else
           "https://users.commonty.org";
-      description = "The users service, whose names log the box reads and checks for member authorization. Account removal does not bypass storage retention; physical erasure is blocked until verified retention authorization exists.";
+      description = "The users service, whose names log the box reads and checks for member authorization. A closed account's space is erased once that log holds its end and 90 days of signed time passed; with home-loss protection the retention service and its custodian each check both themselves.";
     };
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");

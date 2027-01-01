@@ -108,7 +108,7 @@ impl Cache {
     fn begin(&self)->io::Result<()>{if self.db.is_autocommit(){self.db.execute_batch("BEGIN").map_err(sql)?;}Ok(())}
     fn commit(&self)->io::Result<()>{if !self.db.is_autocommit(){self.db.execute_batch("COMMIT").map_err(sql)?;}Ok(())}
 }
-fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Result<(String,bool,bool)> {
+pub(crate) fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Result<(String,bool,bool)> {
     if custody {
         let relative=path.strip_prefix(root).map_err(bad)?.to_string_lossy();let mut owner="system".to_string();
         if m.is_file() && ["commits/","namespaces/","completed/"].iter().any(|p|relative.starts_with(p)){owner=record_namespace(&serde_json::from_slice(&read_bounded(path)?).map_err(bad)?).unwrap_or(owner);}

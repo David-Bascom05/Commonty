@@ -100,6 +100,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 disks.push(disk);
             }
+            #[cfg(target_os = "linux")]
+            if let (true, Some(log)) = (commonty_storage::protection::ON, cfg.users_log_in(&cfg.data.join(".retained-v1"))?) {
+                let (disks, policy) = (disks.clone(), cfg.time_policy());
+                commonty_storage_net::closed::watch(log, move |ended| {
+                    for disk in disks.iter().flatten() {
+                        if let Err(e) = commonty_storage_net::closed::erase_ended(&disk.store, ended, policy.clone(), Box::new(commonty_storage_net::closed::Roughtime)) { eprintln!("closed: {e}"); }
+                    }
+                });
+            }
             #[cfg(unix)] retention_rpc::serve(socket, disks)?;
             #[cfg(not(unix))] { let _ = (socket, disks); return Err("retention daemon requires Unix".into()); }
         },

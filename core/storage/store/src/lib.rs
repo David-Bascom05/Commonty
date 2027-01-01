@@ -127,6 +127,8 @@ mod shared_authority;
 pub mod coverage;
 
 #[cfg(target_os="linux")]
+pub mod closing;
+#[cfg(target_os="linux")]
 mod usage_index;
 /// The store changed `path`: its accounting cache re-examines it on the next
 /// slice. Every writer of a store's disk calls this after it writes, renames

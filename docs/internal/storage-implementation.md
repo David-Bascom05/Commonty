@@ -116,10 +116,11 @@ journaled commits locally, and gives verification a one-second slice
 `journaled_commits_are_not_read_from_the_boxes_again`).
 
 Closed accounts (main's #325, merged 2026-12-20): a box notes a close and
-counts its 90 days by signed time as main does, in its own state beside
-removed.json; when they are over the erasure is refused while retention
-holds the files (`closed.rs`), as a removed member's is, until verified
-retirement evidence for account erasure exists.
+counts its 90 days by signed time. With home-loss protection the piece server
+erases nothing: the retention service reads the users log and counts for
+itself (`closed.rs` `erase_ended`, storage's `closing.rs`), and its root
+custodian does so again before the account's snapshots and its own records go
+(`close_ended`). An account an admin purged goes the same way.
 
 Homes are fully automatic (David, 2026-12-19): protection takes each box's
 home from the homes the boxes work out from what they see of each other
@@ -351,6 +352,7 @@ turned on.
 | One home, three boxes: saves and reads go on, any one box off | Yes | `one_house.rs` `three_boxes_in_one_house_save_hold_and_survive_a_box`, `a_box_that_is_off_holds_no_save_back` | |
 | A box that never comes back stops neither saves nor the later protection | Yes | `one_house.rs` `a_box_gone_for_good_stops_neither_commits_nor_protection`, `every_box_replaced_over_the_years_leaves_saves_committed`; 20,000 random histories, `no_save_is_best_effort_once_most_witnessed_protection` | an account that has had only one or two boxes depends on the first; shared spaces still depend on every one they began with |
 | Deleted data stays 90 days of signed time, in one home too, whoever asks | Yes | `one_house.rs` `nothing_deleted_goes_before_ninety_days_and_then_it_goes` | |
+| A closed account's space goes after its 90 days, snapshots too, and nobody else's | Yes | `one_house.rs` `a_closed_accounts_space_is_freed_and_the_others_keep_theirs`, `closing.rs` (cut short at every step), `closed.rs`, `e2e_close.rs`, the custodian's `a_closed_account_holds_no_snapshot_back_once_its_end_and_ninety_days_are_seen` | over ZFS itself in a VM |
 | After 90 days its space is free again | Mended here | the same test | purged and thinned versions were named again by every later commit, and a purge with no save after it made no commit: nothing was ever freed |
 | More homes come: what is there is protected by itself | Yes, within the hour | `one_house.rs` `two_more_homes_protect_what_was_there_before`; `protection_turned_on.rs` | |
 | Many earlier saves come under it a few at a time | Yes | `one_house.rs` `earlier_saves_come_under_the_protection_a_few_at_a_time` | |
@@ -368,6 +370,38 @@ turned on.
 | The note "already committed" goes before what it no longer covers, flushed | Mended here | `powercut_device.rs` | |
 | The owner hears that homes are missing, members do not | Yes | `listed.rs` `one_box_says_the_fleet_is_in_too_few_homes_until_it_is_not`; `worker.test.mjs` `too few homes is mailed …`; `boxes-list.sh` | |
 | The clean-up keeps up | Yes | `retention_daemon.rs`, `powercut_purge.rs`; the VM test storage-retention | |
+
+### What is there when it is turned on, off or back
+
+Each by a test of its own:
+
+| What | On, for boxes that stored without it | Back to a release without it, and on again |
+| --- | --- | --- |
+| Files and saves | They open; the account is protected within the hour (`protection_turned_on.rs`) | They open and saves go on at each step (`protection_going_back.rs`, run by `.github/storage/going_back.sh`) |
+| Changes not sent yet | Sent at the next sync (`protection_turned_on.rs`) | Sent by whichever build is there (the same script) |
+| Deleted before | Gone, as it was without: only what goes from then on is held | What was held stays on the disk and is destroyed by nobody; nothing new is held until it is on again |
+| Closed accounts | The days count again from when the retention service first sees the close, so at most 90 more (`closed.rs`) | The piece server goes by its own note |
+| Freed space | Comes after 90 days of signed time (`one_house.rs`) | Held space stays taken until it is on again |
+| A full box | Keeps what it has and the save waits until there is room (`one_house.rs` `full_boxes_keep_what_they_have_and_a_save_waits_for_room`) | As without it |
+
+### What it costs
+
+`FILES=n cargo test -p commonty-storage --features home-loss-protection --test
+costs -- --nocapture` on a container with four cores, debug build, three boxes
+on its own disk: no network time in it. Requests and bytes are all three
+boxes' together.
+
+| | 10 files | 1,000 | 10,000 | 1,000,000 |
+| --- | --- | --- | --- | --- |
+| The first save | 0.44 s, 314 requests, 12.8 MB sent | 0.8 s | 9 s | not measured |
+| One more small save | 0.28 s, 273 requests, 43 kB sent, 90 kB read | 0.5 s, 330 requests, 1.3 MB sent | 1.5 s, 640 to 1,400 requests, 10.7 MB sent | about 330 MB of catalog by the same slope |
+| Held more after it | 158 kB | 1.3 MB | 10 MB (the replaced catalog, 90 days) | as sent |
+| Opening the library | 2.5 ms | | 3 to 17 ms | |
+
+What grows is the list of files, which goes up whole at every save, with the
+protection or without; held 90 days it is the space that counts. Lists in
+pages (docs/design/paged-lists.md) are what mends it, and a library of a
+million files needs them before this is turned on for it.
 
 ## Mechanisms
 

@@ -1,4 +1,5 @@
 # commonty-storage: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os="linux")] pub mod closing
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: BadRatio
 crate: #[derive(Debug)] pub enum Error :: BadRecoveryKey
@@ -341,6 +342,7 @@ crate::boxes: pub const FEATURE_KINDS: u64
 crate::boxes: pub const FEATURE_RECORDS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
+crate::boxes: pub fn belongs(name: &str, owner: &[u8; 32]) -> bool
 crate::boxes: pub fn carried() -> Carried
 crate::boxes: pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T
 crate::boxes: pub fn carry_with(f: fn() -> Carried)
@@ -1183,6 +1185,8 @@ crate::client::whole: impl Client :: pub fn set_apart(&mut self, bundle: &Hash) 
 crate::client::whole: impl Opens
 crate::client::whole: impl Opens :: pub fn all(&self, bytes: &[u8]) -> bool
 crate::client::whole: pub struct Opens
+crate::closing: impl Found
+crate::closing: pub fn erase(store: &DirStore, owner: &[u8; 32], pause: &mut dyn FnMut()) -> io::Result<usize>
 crate::codec: #[derive(Default)] pub struct Writer
 crate::codec: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::codec: impl Writer
@@ -2575,6 +2579,7 @@ crate::retention_lifecycle: impl SnapshotVerifier
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn flush(&mut self) -> io::Result<()>
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn logical(&mut self, root:&Path, name:&str, digest:&str) -> io::Result<()>
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn remember_verified(&mut self, path:&Path, digest:&str) -> io::Result<()>
+crate::retention_lifecycle: impl SnapshotVerifier :: pub fn with_closed(mut self, closed:std::collections::BTreeSet<[u8;32]>) -> Self
 crate::retention_lifecycle: impl SnapshotVerifier :: pub fn with_memo(memo:Box<dyn SnapshotMemo>) -> Self
 crate::retention_lifecycle: impl queue::Work for Run<'_>
 crate::retention_lifecycle: pub fn defer_retry(root:&Path, id:&str, seconds:u64) -> io::Result<()>

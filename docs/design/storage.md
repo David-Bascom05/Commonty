@@ -1367,12 +1367,13 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   clock is never asked, and the users Worker's clock alone erases nothing.
 - A box that first sees a close late (it was off, or joined later) counts
   from then; a restore drops the note, and a later close counts again.
-- storage-retention (not on main yet) holds deleted data 90 days in a
-  separate retention component with its own snapshots. Its erasure of an
-  account must go through that component with this same evidence (the
-  close as the retirement record): the account's 90 days are its deletion's
-  90 days, so retained copies and snapshots go with the space then and not
-  before.
+- With home-loss protection the piece server holds no right to erase. The
+  retention service reads the same log and counts its own signed 90 days,
+  and then takes away the account's files, their kept versions and every
+  record about them. Its root custodian does both again for itself, and only
+  then lets the account's snapshots go and drops what it signed for it; it
+  signs nothing more for an account it closed. The account's 90 days are its
+  deletion's 90 days. Cut short, each finishes at its next pass.
 
 ## Repair
 

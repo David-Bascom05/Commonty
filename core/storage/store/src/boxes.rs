@@ -1922,6 +1922,13 @@ impl PieceStore for MemStore {
     }
 }
 
+/// Whether `name` is in `owner`'s space, or was sent for it and waits for a
+/// record
+pub fn belongs(name: &str, owner: &[u8; 32]) -> bool {
+    let space = owner_prefix(owner);
+    name.starts_with(&space) || name.strip_prefix("incoming/").is_some_and(|n| n.starts_with(&space.replace('/', "_")))
+}
+
 // "o/<owner hex>/": where an owner's blobs live on a box that keeps many
 // owners' (boxes keep each owner's records apart)
 pub fn owner_prefix(owner: &[u8; 32]) -> String {
