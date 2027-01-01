@@ -262,12 +262,15 @@ pub struct Disk {
     pub store: Arc<DirStore>,
     pub reserve_bytes: u64,
     admission: Mutex<()>,
+    requests: std::sync::atomic::AtomicU64,
 }
 impl Disk {
     pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self {
         let reserve_bytes = if crate::protection::ON { reserve_bytes } else { 0 };
-        Self { store, reserve_bytes, admission: Mutex::new(()) }
+        Self { store, reserve_bytes, admission: Mutex::new(()), requests: Default::default() }
     }
+    /// Requests served so far: the cleanup gives way while this moves.
+    pub fn requests(&self) -> u64 { self.requests.load(std::sync::atomic::Ordering::Relaxed) }
     fn admit(&self, name: &str, bytes: &[u8], extra_metadata: u64) -> io::Result<()> {
         // nothing is kept beside the value, so nothing is reserved or charged;
         // a full disk refuses the write itself
@@ -291,6 +294,7 @@ impl Disk {
     }
     pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>> {
         let store = &self.store;
+        self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // off: nothing of the protection is taken, promised or written
         if !crate::protection::ON && matches!(req.op, Op::Commit | Op::CommitListed | Op::Certificate | Op::Latch | Op::Receipt
             | Op::ProtectionReceipt | Op::Expiry | Op::Reserve | Op::AuthorityKey | Op::SharedChallenge | Op::SharedAuthorization) {

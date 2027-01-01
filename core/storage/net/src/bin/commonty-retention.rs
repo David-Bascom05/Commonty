@@ -92,29 +92,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     };
                     Some(Arc::new(store))
                 } else { None };
-                if let Some(store) = &store {
-                    let store = store.clone();
+                let disk = store.map(|store| Arc::new(Disk::new(store, cfg.retention_reserve_bytes)));
+                if let Some(disk) = &disk {
+                    let disk = disk.clone();
                     let every = std::time::Duration::from_secs(cfg.retention_poll_every.max(1));
-                    std::thread::spawn(move || loop {
-                        // Warm/reconcile accounting in bounded background slices;
-                        // a cold large disk must not monopolize an RPC worker.
-                        match store.retained_usage(){
-                            Err(error) if error.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(std::time::Duration::from_millis(25));continue;},
-                            Err(error)=>eprintln!("retention accounting unavailable: {error}"),Ok(_)=>(),
-                        }
-                        // off: no pins to index and no task to come due, but
-                        // a public copy's purge a crash left is still finished
-                        if !commonty_storage::protection::ON{
-                            if let Err(error)=store.finish_purges(){eprintln!("a public copy's purge did not finish: {error}");}
-                            std::thread::sleep(every);continue;
-                        }
-                        match store.reconcile_reference_index(){Ok(false)=>{std::thread::sleep(std::time::Duration::from_millis(25));continue;},Err(error)=>eprintln!("reference index reconciliation held: {error}"),Ok(true)=>()}
-                        let pending=match commonty_storage::retention_lifecycle::poll(&store){Ok(status)=>status.reconciliation_pending,Err(error)=>{eprintln!("retention cleanup blocked: {error}");error.kind()==std::io::ErrorKind::WouldBlock}};
-                        if !pending{if let Err(error)=store.compact_reference_index(){eprintln!("reference index compaction held: {error}");}}
-                        std::thread::sleep(if pending{std::time::Duration::from_millis(25)}else{every});
-                    });
+                    std::thread::spawn(move || cleanup(&disk, every));
                 }
-                disks.push(store.map(|store| Arc::new(Disk::new(store, cfg.retention_reserve_bytes))));
+                disks.push(disk);
             }
             #[cfg(unix)] retention_rpc::serve(socket, disks)?;
             #[cfg(not(unix))] { let _ = (socket, disks); return Err("retention daemon requires Unix".into()); }
@@ -132,6 +116,56 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         },
     }
     Ok(())
+}
+
+/// One disk's cleanup, for as long as the daemon runs.
+fn cleanup(disk: &Disk, every: std::time::Duration) {
+    use commonty_storage::retention_queue::{Round, ROUND};
+    let store = &disk.store;
+    let shortly = std::time::Duration::from_millis(25);
+    let mut cleaner = commonty_storage::retention_lifecycle::Cleaner::default();
+    let mut served = disk.requests();
+    loop {
+        // Warm/reconcile accounting in bounded background slices;
+        // a cold large disk must not monopolize an RPC worker.
+        match store.retained_usage() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => { std::thread::sleep(shortly); continue; }
+            Err(error) => eprintln!("retention accounting unavailable: {error}"),
+            Ok(_) => (),
+        }
+        // off: no pins to index and no task to come due, but a public copy's
+        // purge a crash left is still finished
+        if !commonty_storage::protection::ON {
+            if let Err(error) = store.finish_purges() { eprintln!("a public copy's purge did not finish: {error}"); }
+            std::thread::sleep(every);
+            continue;
+        }
+        match store.reconcile_reference_index() {
+            Ok(false) => { std::thread::sleep(shortly); continue; }
+            Err(error) => eprintln!("reference index reconciliation held: {error}"),
+            Ok(true) => (),
+        }
+        let started = std::time::Instant::now();
+        // someone was served since the last item: let them go first
+        let mut give_way = || {
+            let now = disk.requests();
+            if now != served { served = now; std::thread::sleep(shortly); }
+        };
+        let rest = match cleaner.round_now(store, &mut give_way) {
+            // as long resting as working while more is due
+            Ok(Round::More) => started.elapsed().min(ROUND.time),
+            Ok(Round::Waiting) => shortly,
+            Ok(Round::Idle) => {
+                if let Err(error) = store.compact_reference_index() { eprintln!("reference index compaction held: {error}"); }
+                every
+            }
+            Err(error) => {
+                eprintln!("retention cleanup blocked: {error}");
+                if error.kind() == std::io::ErrorKind::WouldBlock { shortly } else { every }
+            }
+        };
+        std::thread::sleep(rest);
+    }
 }
 
 fn main() -> std::process::ExitCode {
