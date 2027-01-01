@@ -28,7 +28,7 @@ impl Look {
         if side < SIDE || rgb.len() != side.checked_mul(side)?.checked_mul(3)? { return None; }
         let mean = |n: usize, x: usize, y: usize, of: fn(&[u8]) -> f32| {
             let (x0, x1, y0, y1) = (x * side / n, (x + 1) * side / n, y * side / n, (y + 1) * side / n);
-            let sum: f32 = (y0..y1).map(|y| rgb[3 * (y * side + x0)..3 * (y * side + x1)].as_chunks::<3>().0.iter().map(|p| of(p)).sum::<f32>()).sum();
+            let sum: f32 = (y0..y1).map(|y| rgb[3 * (y * side + x0)..3 * (y * side + x1)].chunks_exact(3).map(of).sum::<f32>()).sum();
             sum / ((x1 - x0) * (y1 - y0)) as f32
         };
         let light = |p: &[u8]| 0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]);
@@ -39,7 +39,7 @@ impl Look {
             tint[2 * i] = (128.0 + at(|p| (f32::from(p[0]) - f32::from(p[1])) / 2.0)).round() as u8;
             tint[2 * i + 1] = (128.0 + at(|p| (f32::from(p[2]) - f32::from(p[1])) / 2.0)).round() as u8;
         }
-        let px = rgb.as_chunks::<3>().0.iter().map(|p| light(p).round() as u8).collect();
+        let px = rgb.chunks_exact(3).map(|p| light(p).round() as u8).collect();
         Some(Look { grey, tint, sharp: sharpness(&Grey::new(side, side, px)?) })
     }
 
@@ -69,7 +69,7 @@ impl Look {
     // what stands before it is this one's
     fn stood(&self) -> [f32; SIDE * SIDE] {
         let mut out = [0.0; SIDE * SIDE];
-        for (row, of) in out.as_chunks_mut::<SIDE>().0.iter_mut().zip(self.grey.as_chunks::<SIDE>().0) {
+        for (row, of) in out.chunks_exact_mut(SIDE).zip(self.grey.chunks_exact(SIDE)) {
             let mean = of.iter().map(|g| u32::from(*g)).sum::<u32>() as f32 / SIDE as f32;
             for (o, g) in row.iter_mut().zip(of) { *o = f32::from(*g) - mean; }
         }
@@ -133,7 +133,7 @@ impl Seen for HashMap<Id, Look> { fn look(&self, id: &Id) -> Option<&Look> { sel
 pub struct Series { pub ids: Vec<Id>, pub best: Id, pub sure: bool }
 
 // a photo by itself: never Hidden's, Trash's, a part of another or a video
-fn plain<'a>(lib: &'a Library) -> impl Iterator<Item = &'a Item> { lib.items.values().filter(|i| !i.hidden && i.trashed.is_none() && i.media != 1 && lib.lead(i).is_none()) }
+fn plain(lib: &Library) -> impl Iterator<Item = &Item> { lib.items.values().filter(|i| !i.hidden && i.trashed.is_none() && i.media != 1 && lib.lead(i).is_none()) }
 
 /// The series there are. What the person took out of one is in none, and
 /// what they put in one is in that one (`Library::apart`, `beside`).
@@ -332,7 +332,7 @@ mod tests {
             p.map(|v| (v + light).clamp(0, 255) as u8)
         }).collect()
     }
-    fn grey(rgb: &[u8]) -> Grey { Grey::new(256, 256, rgb.as_chunks::<3>().0.iter().map(|p| ((u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10) as u8).collect()).unwrap() }
+    fn grey(rgb: &[u8]) -> Grey { Grey::new(256, 256, rgb.chunks_exact(3).map(|p| ((u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10) as u8).collect()).unwrap() }
     fn softer(rgb: &[u8]) -> Vec<u8> { (0..rgb.len()).map(|i| { let (a, b) = (i.saturating_sub(6), (i + 6).min(rgb.len() - 1)); ((u32::from(rgb[a]) + u32::from(rgb[i]) + u32::from(rgb[b])) / 3) as u8 }).collect() }
     struct World { lib: Library, looks: HashMap<Id, Look>, tiles: HashMap<Id, Vec<u8>> }
     impl World {
