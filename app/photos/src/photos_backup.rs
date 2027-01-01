@@ -21,7 +21,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-const KINDS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
+const KINDS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
 
 #[derive(Clone, Default)]
 pub(crate) struct Running(pub(crate) Progress);
