@@ -9,7 +9,8 @@ Turn the command on as for [Files](../files/command-line.md), but in **Settings*
 commonty photos list --limit 20
 commonty photos get <id> photo.jpg
 commonty photos import holiday/ --album <album>
-commonty photos export backup-folder --all
+commonty photos export --all --to exported
+commonty photos export some-folder --album <album>
 commonty photos albums
 commonty photos fonts
 commonty photos memories
@@ -39,7 +40,7 @@ commonty photos hide <id>
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
-- `export` numbers a name that is already there instead of replacing it.
+- `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
 - `memories` lists the memories of today with their photos, or the best photos of the days you name.
 - `video` makes a video of the best photos of those days and adds it to Photos. The app must run on a Linux computer with ffmpeg.
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy that is in no album, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.

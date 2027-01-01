@@ -1374,10 +1374,31 @@ export const photoSettings = {
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
         itself,
+        ...(onPhone() ? [] : [card("Export", el("p", { text: "Your photos as ordinary files, in zips." }), el("div", { className: "ph-tools" }, el("c-button", { label: "Export", variant: "secondary", onclick: () => go("photoExport") })))]),
         card("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) })),
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
+  },
+};
+
+// Export (export.js); `ids`: of the photos selected
+export const photoExport = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    const cards = el("div", { className: "ph-cards import" });
+    let left = false;
+    photoExport.leave = () => { left = true; };
+    Promise.all([import("./export.js"), ready()]).then(([{ exporting }]) => {
+      if (left) return;
+      const e = exporting({ fail, ids: p?.ids, ask: (action, pin) => invoke("photos", { action, pin: pin ?? null }) });
+      photoExport.leave = e.leave;
+      cards.append(...e.parts);
+      e.start();
+    }).catch(fail);
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
+      el("div", { className: "ph-head" }, el("h1", { text: "Export" })), cards));
   },
 };
 
@@ -1481,4 +1502,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, sharedPhoto, photoSettings, photoImport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoCompare, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };

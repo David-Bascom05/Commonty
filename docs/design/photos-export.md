@@ -53,7 +53,20 @@ built of it, and how.
   (`photos_anothers_photo_has_neither_its_place_nor_its_edits_beside_it`).
 - Who is on a photo is beside it only when that was ticked.
 
+## Asked for
+
+- **The page** is `app/web/screens/photos/export.js`, opened from Settings. The folder is picked in the
+  system's own dialog, and an export from the page goes to no other
+  (`photos_an_export_from_the_page_goes_only_where_the_person_picked`). `go("photoExport", { ids })`
+  opens it for photos that are selected.
+- **The command**: `commonty photos export --all --to <folder> [--album <id>] [--year <year>]
+  [--zip-size <size>]`. The app asks each time and names the folder. A program that may read some albums
+  only is refused. Hidden photos and names of people are never in what a program asks for.
+
 ## Open
+
+- No button for it where photos are selected yet: one line in the list of actions (`acts.js`) adds it.
+- Android has no export.
 
 - A shared album has no setting yet by which its photos may not be downloaded: each member can save an
   original today, so each is in the export. When there is one, `photos_export.rs` asks it.

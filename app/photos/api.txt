@@ -267,11 +267,14 @@ crate::photos_export: impl OfSitting for Now
 crate::photos_export: impl One
 crate::photos_export: impl Read for Source<'_>
 crate::photos_export: pub fn again(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn asked(device: &Device, what: &str, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::photos_export: pub fn forget(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn go_on(device: &Device)
 crate::photos_export: pub fn look(device: &Device, ask: &Ask) -> Result<Value, String>
+crate::photos_export: pub fn picked(device: &Device, to: Option<PathBuf>) -> Result<Value, String>
 crate::photos_export: pub fn start(device: &Device, ask: Ask, pin: &Option<zeroize::Zeroizing<String>>) -> Result<usize, String>
 crate::photos_export: pub fn state(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn state_for_program(device: &Device) -> Result<Value, String>
 crate::photos_export: pub fn stop(device: &Device) -> Result<Value, String>
 crate::photos_filing: impl Drop for Turn<'_>
 crate::photos_filing: impl OfSitting for Filing

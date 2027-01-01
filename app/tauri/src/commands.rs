@@ -1002,6 +1002,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(device.photos_import_picked(what.strip_suffix("Folder").unwrap_or(&what), picked))
         }
         Some("importStop") => device.photos_import_stop(),
+        #[cfg(not(target_os = "android"))]
+        Some("exportPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("The folder the zips go to").blocking_pick_folder().and_then(|p| p.into_path().ok());
+            commonty_app_photos::photos_export::picked(&device, picked)
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(what) if what.starts_with("export") => commonty_app_photos::photos_export::asked(&device, what, &action, &pin),
         Some("importAgain") => {
             device.photos_unlocked()?;
             device.behind("photos", |s| match s.device().photos_import_again() {

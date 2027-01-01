@@ -6384,6 +6384,9 @@ fn photos(action: &Value) -> Result<Value, String> {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
         "addedLater" => Ok(json!([])),
+        "exportLook" => Ok(json!({ "photos": 18_516, "bytes": 84_300_000_000u64, "people": true, "years": [2026, 2025, 2024], "albums": [{ "id": "a1", "name": "Hallstatt" }] })),
+        "exportPick" => Ok(json!({ "folder": "/home/ann/Documents" })),
+        what if what.starts_with("export") => Ok(json!({ "there": false, "running": false })),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
             Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
