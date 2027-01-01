@@ -4,12 +4,12 @@
 //! says the file cannot be read, and nothing else (`guarded`).
 use crate::profile::{self, Reading, Said, Space};
 use crate::{by_rows, Light, MOST_PIXELS};
-use commonty_photos_core::{exif, kept::{self, Kind}};
+use commonty_photos_core::{exif, kept::{self, Kind}, raw};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
 
 /// The file's own numbers, three a pixel
-enum Samples { Eight(Vec<u8>), Sixteen(Vec<u16>) }
+pub(crate) enum Samples { Eight(Vec<u8>), Sixteen(Vec<u16>) }
 
 /// A photo opened: its pixels as they are in the file, and how they are read
 /// as light. All sizes and places are of the photo upright.
@@ -32,17 +32,29 @@ pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, Str
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("a file that cannot be read".into()))
 }
 
-/// A photo's file opened, or why this device cannot: JPEG, PNG, WebP and a
-/// GIF's first picture. See-through parts are laid on white.
+/// A photo's file opened, or why this device cannot: JPEG, PNG, WebP, a GIF's
+/// first picture, and a camera's raw file developed. See-through parts are
+/// laid on white.
 pub fn open(file: &[u8]) -> Result<Photo, String> {
     let format = match kept::sniff(file) {
         Kind::Jpeg => ImageFormat::Jpeg,
         Kind::Png => ImageFormat::Png,
         Kind::Webp => ImageFormat::WebP,
         Kind::Gif => ImageFormat::Gif,
+        k if raw::is_raw(k) => return crate::raw::developed(file, k),
         _ => return Err("not a picture this device draws".into()),
     };
     guarded(|| decoded(file, format))
+}
+
+/// The same, and where a raw file's own data cannot be developed, the picture
+/// the camera put inside it, with why: whoever shows it says which it is.
+pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String> {
+    match open(file) {
+        Ok(p) => Ok((p, None)),
+        Err(why) if raw::is_raw(kept::sniff(file)) => crate::raw::inside(file).map(|p| (p, Some(why))),
+        Err(why) => Err(why),
+    }
 }
 
 fn decoded(file: &[u8], format: ImageFormat) -> Result<Photo, String> {
@@ -110,7 +122,7 @@ fn png_says(file: &[u8]) -> Option<Png> {
 }
 
 impl Photo {
-    fn new((width, height): (u32, u32), orientation: u16, samples: Samples, reading: Reading, said: Said) -> Photo {
+    pub(crate) fn new((width, height): (u32, u32), orientation: u16, samples: Samples, reading: Reading, said: Said) -> Photo {
         let levels = match (&reading, &samples) {
             (Reading::Curves { curve, .. }, s) => {
                 let n = if matches!(s, Samples::Eight(_)) { 256 } else { 65536 };
@@ -130,6 +142,26 @@ impl Photo {
     pub fn turned(mut self, orientation: u16) -> Photo {
         self.orientation = orientation;
         self
+    }
+
+    // all its light times as much
+    pub(crate) fn brighter(&mut self, much: f32) { for v in &mut self.levels { *v *= much; } }
+
+    // how bright some 20,000 pixels spread over it are, the darkest first
+    pub(crate) fn brightness(&self) -> Vec<f32> {
+        let (w, h) = self.size();
+        let (across, down) = (w.min(160), h.min(128));
+        let mut out = Vec::with_capacity(across as usize * down as usize);
+        let mut p = [0f32; 3];
+        let at = |n: u32, of: u32, all: u32| ((u64::from(n) * 2 + 1) * u64::from(all) / (u64::from(of) * 2)) as u32;
+        for y in 0..down {
+            for x in 0..across {
+                self.lit(at(x, across, w), at(y, down, h), &mut p);
+                out.push((0..3).map(|i| p[i] * crate::LUMINANCE[i]).sum());
+            }
+        }
+        out.sort_by(f32::total_cmp);
+        out
     }
 
     /// What the file says of its colours

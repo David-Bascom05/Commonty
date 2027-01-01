@@ -65,6 +65,22 @@ fn damaged_files() {
     run("files", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
 }
 
+// a raw file's own data is large and its head small: the head is what is
+// damaged, mostly
+#[test]
+fn damaged_raw_files() {
+    let inside = jpeg(&picture(), None);
+    let of = |x: u32, y: u32| [f64::from(x) / 48.0, f64::from(y) / 32.0, 0.3];
+    let files = [
+        Dng { width: 48, height: 32, orientation: 6, ..Default::default() }.file(32, of),
+        Dng { width: 48, height: 32, inside: Some(inside.clone()), exposure: Some(0.5), ..Default::default() }.file(32, of),
+        // read as these makers' files are
+        Dng { width: 48, height: 32, make: "SONY", ..Default::default() }.file(32, of), Dng { width: 48, height: 32, make: "NIKON CORPORATION", ..Default::default() }.file(32, of),
+        commonty_photos_core::raw::sample(&inside, 1, "2024:09:29 21:41:45"),
+    ];
+    run("raw files", &files, from_env("TYPES_FUZZ_ROUNDS", 4000));
+}
+
 #[test]
 fn damaged_profiles() {
     let [r, g, b] = SRGB;

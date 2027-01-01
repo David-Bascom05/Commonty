@@ -382,6 +382,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.moxcms]
 opt-level = 3
+[profile.dev.package.rawler]
+opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):
 # cargo build --profile app. Whole-program optimisation, one codegen unit:

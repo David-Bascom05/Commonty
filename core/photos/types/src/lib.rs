@@ -12,9 +12,13 @@
 //! is hostile: see `open`.
 mod open;
 mod profile;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+mod raw;
 mod write;
 
-pub use open::{open, Photo};
+pub use open::{open, open_or_inside, Photo};
 pub use profile::{Said, Space};
 pub use write::{write, Format};
 

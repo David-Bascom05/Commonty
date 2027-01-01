@@ -122,3 +122,66 @@ impl Random {
         ((z ^ (z >> 31)) % n.max(1) as u64) as usize
     }
 }
+
+/// How a made-up camera's sensor sees: three numbers of linear sRGB, each
+/// weakened as its filter does (a white wall is `SENSOR` of each)
+pub const SENSOR: [f64; 3] = [0.5, 1.0, 0.625];
+/// Its levels of black and of white
+pub const LEVELS: (u16, u16) = (512, 16383);
+
+/// What a made-up raw file says of itself
+pub struct Dng { pub width: u32, pub height: u32, pub orientation: u16, pub make: &'static str, pub matrix: bool, pub exposure: Option<f64>, pub packing: u16, pub inside: Option<Vec<u8>> }
+impl Default for Dng { fn default() -> Self { Dng { width: 64, height: 48, orientation: 1, make: "Made up", matrix: true, exposure: None, packing: 1, inside: None } } }
+impl Dng {
+    /// Written byte by byte: a red, green, green, blue sensor of which each
+    /// place saw what `of` says, in linear sRGB. `data` is how many of its
+    /// lines are in the file
+    pub fn file(&self, data: u32, of: impl Fn(u32, u32) -> [f64; 3]) -> Vec<u8> {
+        let ratio = |v: &[f64]| v.iter().flat_map(|v| [((v * 10000.0).round() as i32).to_le_bytes(), 10000i32.to_le_bytes()].concat()).collect::<Vec<u8>>();
+        let short = |v: &[u16]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let long = |v: u32| v.to_le_bytes().to_vec();
+        let text = |s: &str| [s.as_bytes(), b"\0"].concat();
+        // XYZ of D65 to linear sRGB (IEC 61966-2-1), then to the sensor
+        let to_srgb = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+        let matrix: Vec<f64> = (0..9).map(|i| to_srgb[i / 3][i % 3] * SENSOR[i / 3]).collect();
+        let bytes = self.width.saturating_mul(self.height).saturating_mul(2);
+        let mut tags: Vec<(u16, u16, u32, Vec<u8>)> = vec![
+            (254, 4, 1, long(0)), (256, 4, 1, long(self.width)), (257, 4, 1, long(self.height)), (258, 3, 1, short(&[16])), (259, 3, 1, short(&[self.packing])), (262, 3, 1, short(&[32803])),
+            (271, 2, self.make.len() as u32 + 1, text(self.make)), (272, 2, 7, text("Camera")), (273, 4, 1, long(0)), (274, 3, 1, short(&[self.orientation])), (277, 3, 1, short(&[1])), (278, 4, 1, long(self.height)), (279, 4, 1, long(bytes)),
+            (33421, 3, 2, short(&[2, 2])), (33422, 1, 4, vec![0, 1, 1, 2]), (50706, 1, 4, vec![1, 4, 0, 0]), (50708, 2, 7, text("Camera")), (50714, 3, 1, short(&[LEVELS.0])), (50717, 3, 1, short(&[LEVELS.1])),
+        ];
+        if self.matrix { tags.push((50721, 10, 9, ratio(&matrix))); }
+        tags.push((50728, 5, 3, ratio(&SENSOR)));
+        if let Some(e) = self.exposure { tags.push((50730, 10, 1, ratio(&[e]))); }
+        if self.matrix { tags.push((50778, 3, 1, short(&[21]))); }
+        if let Some(j) = &self.inside { tags.push((330, 4, 1, long(0))); tags.sort_by_key(|t| t.0); assert!(!j.is_empty()); }
+        let end = 8 + 2 + tags.len() * 12 + 4;
+        let (mut ifd, mut more) = ((tags.len() as u16).to_le_bytes().to_vec(), Vec::new());
+        let (mut strip, mut sub) = (0, 0);
+        for (tag, kind, count, v) in &tags {
+            ifd.extend(tag.to_le_bytes()); ifd.extend(kind.to_le_bytes()); ifd.extend(count.to_le_bytes());
+            if *tag == 273 { strip = ifd.len(); }
+            if *tag == 330 { sub = ifd.len(); }
+            if v.len() <= 4 { let mut v = v.clone(); v.resize(4, 0); ifd.extend(v); } else { ifd.extend(((end + more.len()) as u32).to_le_bytes()); more.extend(v); more.resize(more.len().next_multiple_of(2), 0); }
+        }
+        ifd.extend([0; 4]);
+        let mut b = [b"II*\0\x08\0\0\0".to_vec(), ifd, more].concat();
+        if let Some(j) = &self.inside {
+            let at = b.len() as u32;
+            b[8 + sub..][..4].copy_from_slice(&at.to_le_bytes());
+            b.extend(3u16.to_le_bytes());
+            for (tag, kind, v) in [(259u16, 3u16, 6u32), (513, 4, at + 42), (514, 4, j.len() as u32)] { b.extend(tag.to_le_bytes()); b.extend(kind.to_le_bytes()); b.extend(1u32.to_le_bytes()); b.extend(v.to_le_bytes()); }
+            b.extend([0; 4]);
+            b.extend(j);
+            b.resize(b.len().next_multiple_of(2), 0);
+        }
+        let at = b.len() as u32;
+        b[8 + strip..][..4].copy_from_slice(&at.to_le_bytes());
+        for y in 0..data { for x in 0..self.width {
+            let i = (x % 2 + y % 2) as usize;
+            let v = of(x, y)[i] * SENSOR[i] * f64::from(LEVELS.1 - LEVELS.0) + f64::from(LEVELS.0);
+            b.extend((v.round().clamp(0.0, f64::from(LEVELS.1)) as u16).to_le_bytes());
+        } }
+        b
+    }
+}

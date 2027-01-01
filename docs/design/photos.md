@@ -750,7 +750,7 @@ drawing guides, looking at the preview and saving.
 
 Decided with David 2027-01-01, being built: every common type of photo is shown at
 its full size, edited and exported, not only kept. Built so far: colour profiles
-(below).
+and RAW (below).
 
 | Type | Today | To come |
 | --- | --- | --- |
@@ -799,6 +799,22 @@ white anything but near white, black anything but near black, or a colour far
 outside what eyes see, is not used. Tests: `a_profile_that_lies_is_not_used`,
 `a_picture_too_large_is_refused_before_it_is_read`, and files and profiles damaged
 at random (`tests/fuzz.rs`).
+
+**RAW** (`core/photos/types/src/raw.rs`, built; not joined to the editor yet). `open`
+develops a raw file into the same light: the camera's white balance, its colours by
+the matrices in the file or rawler's list of cameras, the lens corrections a DNG
+asks for. Where a colour was too bright for the sensor it is taken from those that
+were not, so a white sky is not pink. The photo is made as bright as the camera's own
+picture of it, but pushes no more than one pixel in a hundred past white. No curve,
+sharpening or noise reduction: those are the editor's. `open_or_inside` gives the
+camera's picture where the raw data can't be developed, and says why: a camera or a
+way of packing that isn't known, or colours nobody has measured.
+
+Tests: `a_camera_not_known_shows_the_picture_inside`,
+`a_raw_file_past_the_limit_is_not_developed`,
+`a_maker_whose_reader_trusts_the_size_is_refused_as_well`, and raw files damaged at
+random. rawler sets memory aside for the size a file names, and memory that is not
+there ends the whole app, so every size in the file is asked before rawler sees it.
 
 Threats: a photo is a hostile file. Decoders run with a limit on size, memory and
 time, those that are not memory-safe in the sandbox, and each is fuzzed. A file
