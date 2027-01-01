@@ -53,6 +53,7 @@ pub mod photos_phone;
 pub mod photos_compare;
 pub mod photos_crop;
 pub mod photos_dates;
+pub mod photos_filters;
 pub mod towns;
 pub mod photos_draft;
 #[cfg(not(target_os = "android"))]

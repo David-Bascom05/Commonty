@@ -156,6 +156,19 @@ pub struct PhotosEdit {
     pub tools: serde_json::Map<String, serde_json::Value>,
 }
 
+/// What `photos.looks` may change: the person's own looks alone. `look` is an
+/// id or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum LookChange {
+    /// the light and colours of this photo's edit, under a name
+    Make { name: String, photo: String },
+    /// one of Lightroom's presets, the file's text
+    Import { #[serde(default)] name: Option<String>, preset: String },
+    Rename { look: String, name: String },
+    Delete { look: String },
+}
+
 impl PhotosEdit {
     /// The album it is saved into, none for the library alone
     pub fn album(&self) -> Option<&str> { self.to.as_deref().and_then(|t| t.strip_prefix("album:")) }
@@ -514,6 +527,12 @@ pub enum Request {
     /// something in one photo selected, for photos.edit to work on
     #[serde(rename = "photos.select")]
     PhotosSelect(PhotosSelect),
+    /// the looks there are, the person's own among them, and a change to those
+    #[serde(rename = "photos.looks")]
+    PhotosLooks {
+        #[serde(default)]
+        change: Option<LookChange>,
+    },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -1086,7 +1105,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. }
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1104,14 +1123,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosMemories { .. } | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_)
+            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) }
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1182,6 +1201,7 @@ impl Request {
             PhotosArchive { .. } => "photos.archive",
             PhotosHide { .. } => "photos.hide",
             PhotosSelect(_) => "photos.select",
+            PhotosLooks { .. } => "photos.looks",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1580,6 +1600,19 @@ impl Request {
                 if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
                 Ok(())
             }
+            PhotosLooks { change } => {
+                let word = |s: &str| if s.trim().is_empty() || s.len() > 400 || s.chars().any(char::is_control) { Err("a look has a name".to_string()) } else { Ok(()) };
+                match change {
+                    None => Ok(()),
+                    Some(LookChange::Make { name, photo }) => { word(name)?; photo_ids(std::slice::from_ref(photo)) }
+                    Some(LookChange::Import { name, preset }) => {
+                        name.as_deref().map_or(Ok(()), word)?;
+                        if preset.is_empty() || preset.len() > MOST_BODY { Err("a preset's text, at most 200 KB".into()) } else { Ok(()) }
+                    }
+                    Some(LookChange::Rename { look, name }) => { word(look)?; word(name) }
+                    Some(LookChange::Delete { look }) => word(look),
+                }
+            }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
@@ -1958,6 +1991,17 @@ mod tests {
     }
 
     // a tool by its name beside the photo's id; a permission of its own
+    #[test]
+    fn looks_are_listed_and_the_persons_own_changed() {
+        let id = "ab".repeat(32);
+        assert!(!p(json!({ "do": "photos.looks" })).unwrap().writes());
+        for good in [json!({ "make": { "name": "Sun", "photo": id } }), json!({ "import": { "preset": "<x/>" } }), json!({ "rename": { "look": "Sun", "name": "Sea" } }), json!({ "delete": { "look": "Sun" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": good })).unwrap().writes(), "{good}");
+        }
+        for bad in [json!({ "make": { "name": "Sun", "photo": "x" } }), json!({ "make": { "name": " ", "photo": id } }), json!({ "delete": {} }), json!({ "other": {} }), json!("make"), json!({ "delete": { "look": "a\nb" } }), json!({ "import": { "preset": "" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": bad })).is_err(), "{bad}");
+        }
+    }
     #[test]
     fn a_photos_edit_names_its_tools() {
         let id = "ab".repeat(32);

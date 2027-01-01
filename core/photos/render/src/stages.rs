@@ -5,6 +5,7 @@
 //! straightening and cropping come after them all, then the marks (edit.rs).
 use crate::adjust::{self, Adjust, Kept, Set};
 use crate::light::Picture;
+use commonty_photos_core::looks::{Look, LOOK};
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::tools::Tool;
 use image::RgbImage;
@@ -27,6 +28,7 @@ pub const STAGES: &[Stage] = &[
     Stage { tools: adjust::TOOLS, draw: light_and_colour },
     Stage { tools: &["sharpen"], draw: |p, see| { adjust::detail::sharpen(p, see.amount("sharpen") / 100.0, see.whole, see.scale); Ok(()) } },
     // 3 looks: Filters
+    Stage { tools: &["look"], draw: look },
     // 4 what lies over it all: vignette, grain
     Stage { tools: &["vignette"], draw: crate::over::vignette },
     Stage { tools: &["grain"], draw: crate::over::grain },
@@ -142,6 +144,17 @@ impl Photo {
     }
 }
 
+// a look's own tools, at its strength, each by the stage it has here. None of
+// them is a look
+fn look(p: &mut Picture, see: &See) -> Result<(), String> {
+    let Some(t) = see.recipe.tool(LOOK) else { return Ok(()) };
+    let mut own = Recipe { tools: Look::of(t)?.at_strength(), markup: Vec::new(), ..see.recipe.clone() };
+    // where the photo's places go stays the edit's: a vignette in it asks
+    for n in PLACED { own.set(n, see.recipe.tool(n).cloned()); }
+    let stages: Vec<_> = STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)).collect();
+    through(&stages, p, &own, see.whole, see.small)
+}
+
 // Adjust's, in one pass (adjust/mod.rs)
 fn light_and_colour(p: &mut Picture, see: &See) -> Result<(), String> {
     see.kept.map_or_else(|| Adjust::new(&Set::recipe(see.recipe), see.small), |k| Adjust::kept(&Set::recipe(see.recipe), see.small, k)).draw(p);
@@ -175,6 +188,30 @@ mod tests {
             assert_eq!(photo.draw(&r).unwrap(), img);
             assert_eq!(r.newer().len(), 1);
         }
+    }
+
+    // a look is its tools at its strength, over the edit's own; and that edit,
+    // saved as a look, is both
+    #[test]
+    fn a_look_is_its_tools_drawn_once_more() {
+        let photo = Photo::of(&RgbImage::from_fn(64, 8, |x, _| Rgb([x as u8 * 2, 60, 90])), (64, 8));
+        let look = |strength: f32, tools| Look { strength, ..Look::new("x", tools) }.tool();
+        let own = with("exposure", 1, 1.0);
+        let mut r = own.clone();
+        r.set("look", Some(look(50.0, own.tools.clone())));
+        let near = |a: &Recipe, stops: f32| { let (x, y) = (photo.light(a).unwrap(), photo.light(&with("exposure", 1, stops)).unwrap()); assert!(x.px.iter().flatten().zip(y.px.iter().flatten()).all(|(p, q)| (p - q).abs() < 1e-5)); };
+        near(&r, 1.5);
+        // that edit as a look, at twice its strength
+        let mut again = Recipe::default();
+        again.set("look", Some(look(200.0, commonty_photos_core::looks::made_of(&r.tools))));
+        near(&again, 3.0);
+        // its vignette lies round what is left, as the edit's own does
+        let crop = Recipe { crop: Some(commonty_photos_core::recipe::Rect { x: 0.0, y: 0.0, w: 0.4, h: 0.4 }), ..with("perspective", 1, 0.0) };
+        let crop = Recipe { tools: [("perspective".to_string(), Tool::new(1, json!({ "vertical": 40, "horizontal": 0, "skew": 0, "lens": 1.44 })))].into(), ..crop };
+        let (mut a, mut b) = (crop.clone(), crop);
+        a.set("vignette", Some(Tool::new(1, json!({ "amount": -60 }))));
+        b.set("look", Some(look(100.0, [("vignette".to_string(), Tool::new(1, json!({ "amount": -60 })))].into())));
+        assert_eq!(photo.light(&a).unwrap().px, photo.light(&b).unwrap().px);
     }
 
     #[test]

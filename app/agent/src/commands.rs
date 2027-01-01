@@ -391,7 +391,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3]] [--spot <x,y>] [--put-back] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3]] [--spot <x,y>] [--put-back] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("straighten", "<degrees|auto>", "The angle, from -45 to 45, or `auto`: level by the photo's own lines."),
@@ -403,6 +403,9 @@ pub const COMMANDS: &[Command] = &[
             opt("frame", "<x,y,w,h>", "The part to keep, from 0 to 1 on the photo as it was taken, or `off`."),
             opt("turns", "<0-3>", "Quarter turns clockwise, from how it was taken."),
             opt("flip", "<on|off>", "Mirrored, or not."),
+            opt("look", "<name>", "One of the looks that `looks` lists, or `off`."),
+            opt("match", "<id>", "Takes on the light and colours of that photo."),
+            opt("strength", "<0-200>", "How much of the look or the match. 100, unless you say."),
             opt("vignette", "<n>", "The corners darker, from -100, or lighter, up to 100. 0 takes it off."),
             opt("vignette-size", "<n>", "How far from the middle it begins, from 0 to 100."),
             opt("vignette-soft", "<n>", "How slowly it begins, from 0 to 100."),
@@ -440,6 +443,11 @@ pub const COMMANDS: &[Command] = &[
             flag("force", "Replace a preview file already there."),
         ],
         does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is and its `box`, as JSON. With `--preview -`, on standard error.",
+    },
+    Command {
+        group: "photos", verb: "looks", usage: "[make <name> <id> | import <file> [<name>] | rename <look> <name> | delete <look>]", note: "",
+        about: "Lists the looks, yours among them. `make` saves the light and colours of a photo's edit as a look of yours. `import` reads a Lightroom preset (.xmp). Photos that have a look keep it when it is renamed or deleted. The app asks whether a program may edit photos.",
+        opts: &[], does: Does::Changes, prints: "JSON: the `looks` the app comes with and your `own`, or the look that was changed. `draws` is false for one this version can't draw yet. After `import`, `missing` names what the preset sets that has no counterpart here.",
     },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },
     Command { group: "photos", verb: "restore", usage: "<id>...", note: "", about: "Takes photos out of Trash again, at most 1,000 at a time. Only those this program moved there since you unlocked the app.", opts: &[], does: Does::Changes, prints: "How many were restored." },

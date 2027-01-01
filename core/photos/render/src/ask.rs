@@ -1,7 +1,7 @@
 //! What a program may ask of the editor (photos.md, `photos.edit`), a tool by
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
-use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use commonty_photos_core::{looks, recipe::Recipe, tools::{Tool, TOOLS}};
 use commonty_photos_select::Mask;
 use image::RgbImage;
 use serde_json::{json, Map, Value};
@@ -17,8 +17,9 @@ pub trait Seen {
     fn focal35(&self) -> Option<f64> { None }
     /// A selection made in this photo before, by its name.
     fn selected(&self, _id: &str) -> Result<Mask, String> { Err("no such selection".into()) }
-    /// A kept look, by its name: the tools it sets.
-    fn look(&self, _name: &str) -> Result<Recipe, String> { Err("no such look".into()) }
+    /// A look by its name, the app's or the person's own: an edit with its tool
+    /// `look` and nothing else.
+    fn look(&self, name: &str) -> Result<Recipe, String> { looks::given(name).map(|l| l.edit()).ok_or_else(|| "no such look".into()) }
     /// Another photo as it is shown, its edit drawn, at the screen's size.
     fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
 }
@@ -35,6 +36,8 @@ pub const ASKS: &[Ask] = &[
     Ask { name: "remove", apply: crate::remove::ask },
     Ask { name: "adjust", apply: adjust },
     Ask { name: "crop", apply: crate::crop::crop },
+    Ask { name: "look", apply: crate::filters::look },
+    Ask { name: "match", apply: crate::filters::matched },
     Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },
     Ask { name: "grain", apply: |r, v, _| crate::over::ask(r, "grain", v) },
 ];

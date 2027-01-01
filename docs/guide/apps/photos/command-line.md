@@ -23,6 +23,10 @@ commonty photos edit <id> --vignette -30 --grain 20
 commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
 commonty photos select <id> --point 0.4,0.6 --preview selected.jpg
 commonty photos edit <id> --remove <selection>
+commonty photos edit <id> <id> --look "My look" --strength 80
+commonty photos edit <id> --match <id>
+commonty photos looks make "My look" <id>
+commonty photos looks import preset.xmp
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -39,6 +43,7 @@ commonty photos hide <id>
 - `edit` saves an edited copy beside the photo and prints its id. Given a copy that is in no album, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first.
 - `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` puts back the last thing taken out.
+- `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `favourite --off` takes photos out of Favourites.

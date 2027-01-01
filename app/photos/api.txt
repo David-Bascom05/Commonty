@@ -16,6 +16,7 @@ crate: pub mod photos_days
 crate: pub mod photos_draft
 crate: pub mod photos_filing
 crate: pub mod photos_film
+crate: pub mod photos_filters
 crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
@@ -263,6 +264,11 @@ crate::photos_film: pub struct Asked :: pub ids: Vec<Id>
 crate::photos_film: pub struct Asked :: pub music: Option<Vec<u8>>
 crate::photos_film: pub struct Asked :: pub size: (u32, u32)
 crate::photos_film: pub struct Asked :: pub title: String
+crate::photos_filters: pub fn delete(b: &dyn Blobs, look: &str) -> Result<Value, String>
+crate::photos_filters: pub fn import(b: &dyn Blobs, name: Option<&str>, file: &[u8]) -> Result<Value, String>
+crate::photos_filters: pub fn list(b: &dyn Blobs) -> Value
+crate::photos_filters: pub fn make(b: &dyn Blobs, name: &str, of: &Recipe) -> Result<Value, String>
+crate::photos_filters: pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)

@@ -18,6 +18,8 @@ mod over;
 mod remove;
 pub mod light;
 pub mod lines;
+mod filters;
+pub mod matching;
 pub mod show;
 pub mod stages;
 mod text;

@@ -7,6 +7,7 @@ crate: pub mod giving
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod looked
+crate: pub mod looks
 crate: pub mod marks
 crate: pub mod memories
 crate: pub mod news
@@ -294,6 +295,25 @@ crate::library::here: impl Photos
 crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
 crate::looked: pub fn add(b: &dyn Blobs, album: &str, new: &BTreeSet<String>, there: &BTreeSet<String>) -> Result<(), String>
 crate::looked: pub fn read(b: &dyn Blobs, album: &str) -> Result<Option<BTreeSet<String>>, String>
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks :: pub saved: Vec<Saved>
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub id: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub name: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub tools: Tools
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn find(&self, look: &str) -> Result<Look, String>
+crate::looks: impl Looks :: pub fn own(&self, look: &str) -> Result<&Saved, String>
+crate::looks: impl Looks :: pub fn taken(&self, name: &str) -> bool
+crate::looks: impl Saved
+crate::looks: impl Saved :: pub fn look(&self) -> Look
+crate::looks: pub const MOST: usize
+crate::looks: pub enum Change<'a>
+crate::looks: pub enum Change<'a> :: Delete { look: &'a str }
+crate::looks: pub enum Change<'a> :: Make { name: &'a str, tools: &'a Tools }
+crate::looks: pub enum Change<'a> :: Rename { look: &'a str, name: &'a str }
+crate::looks: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Looks, String>
+crate::looks: pub fn read(b: &dyn Blobs) -> Looks
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>

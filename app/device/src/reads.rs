@@ -51,6 +51,7 @@ pub const KEPT: &[&str] = &[
     "photos/switches",
     "photos/memories-away",
     "photos/memories-seen",
+    "photos/looks",
     "photos/marks/",
     "photos/looked/",
     "photos/giving/",

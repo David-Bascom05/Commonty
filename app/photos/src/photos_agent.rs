@@ -10,7 +10,7 @@ use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_shared_take::picked::Picked;
 use crate::photos::{library_of, Store};
-use commonty_agent::proto::{Grant, Request, Risk};
+use commonty_agent::proto::{Grant, LookChange, Request, Risk};
 use commonty_agent::server::Reply;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
@@ -191,6 +191,8 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
     }
     fn size(&self) -> Result<(u32, u32), String> { self.lib.get(&self.id, false).map(|i| (i.width, i.height)).ok_or_else(|| "no such photo".into()) }
     fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.b.0, &self.by, &self.id, id) }
+    fn look(&self, name: &str) -> Result<commonty_photos_core::recipe::Recipe, String> { commonty_photos_store::looks::read(&self.b).find(name).map(|l| l.edit()) }
+    // only one it reaches, never Hidden or Trash: nothing else is said of it
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
@@ -493,6 +495,20 @@ impl PhotosAgentExt for Device {
                     if keys.iter().any(|k| reached(&lib, grant, k).is_none()) { return Err("no such photo".into()); }
                 }
                 done(photos_many::many(self, &p, what, &keys, now, false)?)
+            }
+            Request::PhotosLooks { change } => {
+                use crate::photos_filters as filters;
+                edit_ok(grant)?;
+                Ok(Reply::Json(match change {
+                    None => filters::list(&b),
+                    Some(LookChange::Make { name, photo }) => {
+                        let item = reached(&p.read(), grant, &id_of(&photo)?).ok_or("no such photo")?;
+                        filters::make(&b, &name, &commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default())?
+                    }
+                    Some(LookChange::Import { name, preset }) => filters::import(&b, name.as_deref(), preset.as_bytes())?,
+                    Some(LookChange::Rename { look, name }) => filters::rename(&b, &look, &name)?,
+                    Some(LookChange::Delete { look }) => filters::delete(&b, &look)?,
+                }))
             }
             _ => Err("not a Photos request".into()),
         }

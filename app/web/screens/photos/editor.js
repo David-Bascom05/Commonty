@@ -118,8 +118,6 @@ export const photoEdit = {
       // the device's answer: this edit, a step of its own
       take(r) { recipe = { ...plain(), ...r }; paint(); controls(); ed.done(); },
       tools: () => controls(),
-      // the strip is of another height: the photo makes room for it
-      room: () => fit(),
       // and the frame brought to fill the room, smoothly
       settle() {
         const a = ed.hold(), l = left(src, recipe);

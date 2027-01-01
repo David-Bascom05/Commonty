@@ -102,6 +102,7 @@ photos.restore { ids }                       only what this program itself moved
 photos.favourite { ids, on }
 photos.archive { ids, on }
 photos.hide   { ids }                        asks every time
+photos.looks  { change? }                    the looks; or make, import, rename or delete one of the member's own
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port
