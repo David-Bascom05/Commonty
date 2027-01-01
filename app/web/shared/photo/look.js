@@ -145,7 +145,7 @@ export function look(stage, { drawn, hand = null, mine = () => true, twice = tru
     downs.set(e.pointerId, point(e));
     held = Math.max(held, downs.size);
     if (downs.size === 2) { was = spread(); hand?.end(true); stage.dispatchEvent(new CustomEvent("two")); }
-    from = { at: point(e), now: performance.now(), moved: false, still: v.s === 1, id: e.pointerId, hand: mine(e), x: e.clientX, y: e.clientY };
+    from = { at: point(e), now: performance.now(), moved: false, still: v.s === 1, id: e.pointerId, hand: mine(e), x: e.clientX, y: e.clientY, t: e.timeStamp };
     // a tap on a video stays its own: it is held once it moves
     if (!film && (from.hand || downs.size === 2)) for (const id of downs.keys()) try { stage.setPointerCapture(id); } catch { /* it is gone */ }
   });
@@ -169,7 +169,7 @@ export function look(stage, { drawn, hand = null, mine = () => true, twice = tru
       else if (!from.moved && Math.hypot(dx, dy) > MOVED) {
         from.moved = true;
         try { stage.setPointerCapture(e.pointerId); } catch { /* it is gone */ }
-        hand.begin(e.clientX, e.clientY, e.timeStamp, dx, dy);
+        hand.begin(e.clientX, e.clientY, e.timeStamp, dx, dy, from.t);
       }
       return;
     }
