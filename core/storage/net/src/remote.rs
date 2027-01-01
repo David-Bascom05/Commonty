@@ -296,15 +296,28 @@ impl RemoteStore {
         self.routes.get(self.preferred.load(Ordering::Relaxed))
     }
 
-    fn send(&self, at: usize, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // who waits for a request, and whether it is soon done (places.rs)
+    fn class(&self, req: &Request) -> crate::places::Class {
+        use crate::places::Class;
+        const SMALL: u64 = 256 * 1024;
+        if crate::relay_budget::effective(self.urgency) == Urgency::Background {
+            Class::Background
+        } else if req.body.len() as u64 > SMALL || (req.op == Op::Range && req.b > SMALL) {
+            Class::Large
+        } else {
+            Class::Small
+        }
+    }
+
+    fn send(&self, at: usize, frame: &[u8], turn: Option<&crate::places::Turn>) -> io::Result<Vec<u8>> {
         let route = &self.routes[at];
         let url = match route {
             Route::Direct(url) => url,
             Route::Relay(_) => return self.send_relay(route, frame),
             Route::Net(to) => {
-                return match &self.link {
-                    Some(l) => l.exchange(to, frame),
-                    None => Err(io::Error::new(io::ErrorKind::NotConnected, "no transport")),
+                return match (&self.link, turn) {
+                    (Some(l), Some(turn)) => l.exchange(to, frame, turn),
+                    _ => Err(io::Error::new(io::ErrorKind::NotConnected, "no transport")),
                 }
             }
         };
@@ -359,13 +372,21 @@ impl RemoteStore {
     }
 
     // `req` at its turn on route `at`: the id it went under, when, the answer
-    fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
+    fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>, waited: &mut Duration) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
         loop {
             self.turn(at)?;
+            // its place first: what is signed is sent at once, however long
+            // it stood in line, and no clock counts that
+            let since = Instant::now();
+            let turn = match (&self.routes[at], &self.link) {
+                (Route::Net(to), Some(l)) => Some(l.turn(to, self.class(req))?),
+                _ => None,
+            };
+            *waited += since.elapsed();
             let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
             let sent = Instant::now();
-            match self.send(at, &frame) {
+            match self.send(at, &frame, turn.as_ref()) {
                 // refused by the Worker, not taken: its next turn, or none
                 Err(e) if matches!(self.routes[at], Route::Relay(_)) && commonty_storage::boxes::not_asked(&e) => {}
                 r => return Ok((id, sent, r?)),
@@ -491,16 +512,17 @@ impl RemoteStore {
                 continue;
             }
             let started = Instant::now();
-            let mut sent = self.sign_and_send(at, req, time);
+            let mut waited = Duration::ZERO;
+            let mut sent = self.sign_and_send(at, req, time, &mut waited);
             // A busy box has not taken the request: wait and ask it again,
             // doubling the pause, for at most BUSY_RETRY. It is never an answer
             // and never a missing piece.
             let mut pause = Duration::from_millis(50);
             let busy = |s: &io::Result<([u8; 32], Instant, Vec<u8>)>| s.as_ref().is_ok_and(|(_, _, b)| b == crate::wire::BUSY);
-            while busy(&sent) && started.elapsed() < BUSY_RETRY {
+            while busy(&sent) && started.elapsed().saturating_sub(waited) < BUSY_RETRY {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_secs(2));
-                sent = self.sign_and_send(at, req, time);
+                sent = self.sign_and_send(at, req, time, &mut waited);
             }
             if busy(&sent) {
                 last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");

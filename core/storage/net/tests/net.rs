@@ -2435,7 +2435,9 @@ fn over_the_transport_cloudflare_carries_no_frame() {
     slink.set(on_stranger);
     let mut req = Request::new(Op::Free, "", 0, 0, box_key, vec![]);
     let frame = req.seal(&stranger, now()).unwrap();
-    assert!(slink.exchange(&box_addr, &frame).is_err());
+    let turn = slink.turn(&box_addr, commonty_storage_net::places::Class::Small).unwrap();
+    assert!(slink.exchange(&box_addr, &frame, &turn).is_err());
+    drop(turn);
 
     // the transport gone: the same device goes through the relay
     serving.abort();

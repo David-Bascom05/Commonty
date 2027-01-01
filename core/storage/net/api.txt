@@ -18,6 +18,7 @@ crate: pub mod mine
 crate: pub mod network
 crate: pub mod noise
 crate: pub mod observe
+crate: pub mod places
 crate: pub mod public
 crate: pub mod public_fetch
 crate: pub mod reach
@@ -433,12 +434,14 @@ crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
-crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
+crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8], turn: &Turn) -> io::Result<Vec<u8>>
 crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
 crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
 crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
+crate::link: impl Link :: pub fn turn(&self, to: &NodeAddr, class: Class) -> io::Result<Turn>
 crate::link: impl Trust for BoxTrust
+crate::link: impl<E: Into<io::Error>> From<E> for Unanswered
 crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)
 crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>)
 crate::link: pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>)
@@ -510,6 +513,23 @@ crate::observe: impl Observer :: pub fn note(&self, key: Key, addr: SocketAddr, 
 crate::observe: impl Observer :: pub fn statements(&self, t: u64, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Vec<Statement>
 crate::observe: pub const SEEN_FOR: u64
 crate::observe: pub struct Observer
+crate::places: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Class
+crate::places: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Class :: Background
+crate::places: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Class :: Large
+crate::places: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Class :: Small
+crate::places: impl Drop for Turn
+crate::places: impl Line
+crate::places: impl Turn
+crate::places: impl Turn :: pub fn answered(&self)
+crate::places: impl Turn :: pub fn failed(&self, why: &io::Error)
+crate::places: impl Turn :: pub fn untaken(&self) -> bool
+crate::places: impl Turns
+crate::places: impl Turns :: pub fn new(shared: fn() -> bool) -> Arc<Turns>
+crate::places: impl Turns :: pub fn take(self: &Arc<Turns>, key: &NodeKey, class: Class) -> io::Result<Turn>
+crate::places: impl Turns :: pub fn waiting(&self, key: &NodeKey) -> usize
+crate::places: pub const PLACES: usize
+crate::places: pub struct Turn
+crate::places: pub struct Turns
 crate::public: impl PieceStore for Gated
 crate::public: impl PublicGate
 crate::public: impl PublicGate :: pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer

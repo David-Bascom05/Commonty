@@ -5,6 +5,7 @@
 // answer by the box, as on every other route.
 
 use crate::server::PieceServer;
+use crate::places::{Class, Turn, Turns};
 use crate::wire::{Key, MOST_FRAME};
 use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, Roster, Transport, Trust};
 use futures_util::future::BoxFuture;
@@ -290,6 +291,21 @@ pub struct Link {
     transport: RwLock<Option<Arc<dyn Transport>>>,
     rt: tokio::runtime::Handle,
     conns: Mutex<HashMap<NodeKey, Conn>>,
+    // whose turn it is to ask each box
+    turns: Arc<Turns>,
+}
+
+// How a request ended that brought no answer
+enum Unanswered {
+    // with nothing said, on a connection that is still there
+    Untaken,
+    Failed(io::Error),
+}
+
+impl<E: Into<io::Error>> From<E> for Unanswered {
+    fn from(e: E) -> Unanswered {
+        Unanswered::Failed(e.into())
+    }
 }
 
 impl Link {
@@ -298,6 +314,7 @@ impl Link {
             transport: RwLock::new(None),
             rt,
             conns: Mutex::new(HashMap::new()),
+            turns: Turns::new(|| crate::relay_budget::default_urgency() == crate::relay_budget::Urgency::Background),
         })
     }
 
@@ -343,50 +360,98 @@ impl Link {
         Ok(c)
     }
 
-    fn forget(&self, key: &NodeKey) {
-        self.conns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(key);
+    // `c` is asked no more: a newer one to the same box stays
+    fn forget(&self, key: &NodeKey, c: &Conn) {
+        let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+        if conns.get(key).is_some_and(|k| Arc::ptr_eq(k, c)) {
+            conns.remove(key);
+        }
     }
 
-    async fn once(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
-        let c = self.conn(to).await?;
+    async fn once(&self, c: &Conn, frame: &[u8]) -> Result<Vec<u8>, Unanswered> {
         let mut s = c.open().await?;
-        s.send.write_all(frame).await?;
-        s.send.shutdown().await?;
-        read_frame(&mut s.recv).await
-    }
-
-    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
-        match self.once(to, frame).await {
-            Ok(a) => Ok(a),
-            // a kept connection may have ended: one new try on a fresh one
-            Err(_) => {
-                self.forget(&to.key);
-                self.once(to, frame).await
+        let asked = async {
+            s.send.write_all(frame).await?;
+            s.send.shutdown().await?;
+            read_frame(&mut s.recv).await
+        };
+        match asked.await {
+            Ok(a) if !a.is_empty() => Ok(a),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(Unanswered::Failed(e)),
+            r => {
+                // nothing was said: the connection's end, or this request's
+                // alone, which is then asked again
+                use futures_util::FutureExt;
+                match (c.closed().now_or_never(), r) {
+                    (None, _) => Err(Unanswered::Untaken),
+                    (_, Err(e)) => Err(Unanswered::Failed(e)),
+                    _ => Err(Unanswered::Failed(io::Error::new(io::ErrorKind::ConnectionAborted, "the connection ended"))),
+                }
             }
         }
     }
 
+    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8], turn: &Turn) -> io::Result<Vec<u8>> {
+        let mut fresh = false;
+        loop {
+            // a connection that cannot be made is tried once more, as one that ended
+            let failed = match self.conn(to).await {
+                Ok(c) => match self.once(&c, frame).await {
+                    Ok(a) => {
+                        turn.answered();
+                        return Ok(a);
+                    }
+                    // asked again by the caller, as when the box says it is busy
+                    Err(Unanswered::Untaken) => {
+                        if turn.untaken() {
+                            self.forget(&to.key, &c);
+                        }
+                        return Ok(crate::wire::BUSY.to_vec());
+                    }
+                    Err(Unanswered::Failed(e)) => {
+                        self.forget(&to.key, &c);
+                        e
+                    }
+                },
+                Err(e) => e,
+            };
+            if fresh {
+                return Err(failed);
+            }
+            fresh = true;
+        }
+    }
+
+    /// Waits for its turn to ask the box at `to` (places.rs)
+    pub fn turn(&self, to: &NodeAddr, class: Class) -> io::Result<Turn> {
+        self.turns.take(&to.key, class)
+    }
+
     // one frame to the box at `to`, its answer back; waited on from a plain
-    // thread (a caller inside some runtime gets one of its own for the wait)
-    pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // thread (a caller inside some runtime gets one of its own for the wait).
+    // `turn`: the caller's, had before it signed the frame
+    pub fn exchange(&self, to: &NodeAddr, frame: &[u8], turn: &Turn) -> io::Result<Vec<u8>> {
         let wait = || {
             self.rt.block_on(async {
-                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame))
+                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame, turn))
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
             })
         };
-        if tokio::runtime::Handle::try_current().is_ok() {
-            static BRIDGES: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
-            let _permit = BRIDGES.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(16))).clone()
-                .try_acquire_owned().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "storage bridge busy"))?;
-            std::thread::scope(|s| s.spawn(wait).join().map_err(|_| io::Error::other("the transport's thread"))?)
+        let answer = if tokio::runtime::Handle::try_current().is_ok() {
+            // a thread for each turn there can be, at most
+            static BRIDGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(crate::resource::CONNECTIONS * crate::places::PLACES);
+            let _permit = loop {
+                match BRIDGES.try_acquire() {
+                    Ok(p) => break p,
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            };
+            std::thread::scope(|s| s.spawn(wait).join().map_err(|_| io::Error::other("the transport's thread")).and_then(|r| r))
         } else {
             wait()
-        }
+        };
+        answer.inspect_err(|e| turn.failed(e))
     }
 
     // how the connection to `key` travels now, if there is one
