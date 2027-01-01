@@ -69,14 +69,18 @@ class Phone:
             for tool in (["sample", pid, "3"], ["vmmap", "-summary", pid]):
                 done = subprocess.run(tool, capture_output=True, text=True, errors="replace", timeout=120)
                 (into / f"{name}-{pid}-{tool[0]}.txt").write_text(done.stdout + done.stderr)
+        self.log("page/log.txt")
+
+    def log(self, name):
+        """The simulator's log of the last minutes, of the app, its page and who ends them"""
         done = subprocess.run(["xcrun", "simctl", "spawn", self.id, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
-                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process == "ReportCrash" OR process == "runningboardd"'],
+                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app"}'],
                               capture_output=True, text=True, errors="replace", timeout=180)
-        (into / "log.txt").write_text(done.stdout[-8_000_000:] + done.stderr)
+        (self.pictures / name).write_text(done.stdout[-8_000_000:] + done.stderr)
 
     def crashes(self):
         """The crash reports made since the simulator was: a page's process that ended leaves one"""
-        for r in (Path.home() / "Library/Logs/DiagnosticReports").glob("*.ips"):
+        for r in (Path.home() / "Library/Logs/DiagnosticReports").rglob("*.ips"):
             if r.stat().st_mtime > self.began:
                 shutil.copy(r, self.pictures)
                 print(f"a crash report: {r.name}", flush=True)
@@ -119,7 +123,12 @@ def main(app, pictures):
     phone = Phone(pictures)
     try:
         simctl("install", phone.id, app)
-        if not any(l.startswith("smoke: the page loaded") for l in phone.run("--smoke", most=OPENS)):
+        # what the system says of it too (a library it has not, an exception of
+        # Apple's code) goes to what it writes
+        if not any(l.startswith("smoke: the page loaded") for l in phone.run("--smoke", most=OPENS, env={"OS_ACTIVITY_DT_MODE": "YES"})):
+            phone.picture("not-opened")
+            phone.log("not-opened.txt")
+            time.sleep(20)  # a crash report takes a moment
             raise SystemExit("the app did not open")
         # as a person opens it: the screen it begins with, from the real device
         simctl("launch", "--terminate-running-process", phone.id, APP_ID)
