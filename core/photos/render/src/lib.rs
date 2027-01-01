@@ -8,11 +8,15 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
 
+pub mod ask;
 mod deep;
 mod edit;
+pub mod light;
+pub mod stages;
 mod text;
 pub use deep::Deep;
-pub use edit::edited;
+pub use edit::{edited, edited_of};
+pub use stages::Photo;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
