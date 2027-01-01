@@ -118,3 +118,10 @@ pub fn sface() -> PathBuf {
 pub fn auraface() -> PathBuf {
     pinned("COMMONTY_TEST_AURAFACE", "auraface.onnx", "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60")
 }
+/// PP-OCRv6 small: what finds the lines of text in a picture, and what reads one. Both take a picture of any size
+pub fn text_finder() -> PathBuf {
+    pinned("COMMONTY_TEST_TEXT_FINDS", "text-finds.onnx", "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx", "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e")
+}
+pub fn text_reader() -> PathBuf {
+    pinned("COMMONTY_TEST_TEXT_READS", "text-reads.onnx", "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx", "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")
+}
