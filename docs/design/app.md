@@ -16,9 +16,8 @@ people's homes, so private things open only in code installed on the device.
 ## How it works
 
 - Tauri 2, one codebase for Linux, Windows, Mac and Android, all four from the
-  start. iPhone has no private access for now: every way onto an iPhone needs a
-  paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
-  the same code when there is one.
+  start. iPhone is the same code, built and tried in the simulator first
+  ("iPhone: the spec"): giving it to people needs a paid Apple account.
 - Private pages show in the app's own window. There is no local web server
   for the window: nothing for a website or another user to reach. The one
   exception is Passwords' server for the Bitwarden apps (passwords.md, The
@@ -291,6 +290,54 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
   over it, so a cut leaves the old app or the new one.
 - Going back from a version that does not start: [app-way-back.md](app-way-back.md)
   (designed, not built).
+
+## Uploads on Wi-Fi only: the spec
+
+Decided with David 2027-01-01. Photo backup has such a switch of its own already, on from the start;
+this is for the whole app and isn't built.
+
+- Settings, This device, on a phone: **"Upload only on Wi-Fi"**, on from the start. It is one rule in core,
+  asked before any file is sent, in every app: a photo added by hand, a file, a film, a song, an attachment, a computer's
+  work on the phone's behalf, and reading back what was sent.
+- Photo backup follows it. Its own switch goes, so that there is one place, and a phone where
+  that one was off starts with this one off.
+- **Small changes still go**: a favourite, a caption, a note's text, a mail's words, settings, sharing. They are a few
+  KB, and holding them would leave the other devices behind. Files over 256 KB wait.
+- What waits is saved on the phone, sealed, and shows as waiting for Wi-Fi where its app shows
+  uploads, with **Upload now** for that one thing. A mail with a waiting attachment says so before it is sent.
+- A network the system calls metered counts as mobile data, a phone's hotspot included.
+- Moving from Wi-Fi to mobile data stops a file under way at its next part, and it goes on from there.
+- Agents and the CLI ask the same rule.
+
+**Done when** a test counts the bytes sent over a metered network in every app, with the switch on, and finds only
+small changes.
+
+## iPhone: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Built now, given out later.** The iPhone app is the same code as the other four. It is
+  built and run in Apple's simulator on GitHub's Macs, with made-up data, without an Apple
+  account. The paid account comes when the app is good enough to hand to somebody.
+- Apple's fee waiver is for registered nonprofits, accredited schools and governments, so it
+  is not counted on.
+- **In this order, and no further for now:**
+  1. The app builds and opens in the simulator, and GitHub checks that on changes to the app.
+  2. Sign-in, the device key, unlocking, and the connection to the boxes.
+  3. Photos, with backup and the share sheet.
+- Other apps show as far as the shared screens carry them. What cannot work on an iPhone is
+  not offered there: the coding agent, hosting, programs of other makers.
+- An iPhone app starts no helper programs. What runs as a process of its own elsewhere
+  (models, video tools) runs inside the app or in one of Apple's extensions, or is left out.
+  Hostile files then lose the wall a process gives, so each such reader says what bounds it.
+- The device key sits in the Secure Enclave, and nothing that opens private data goes into
+  iCloud's keychain or a backup.
+- Backup with the phone locked uses Apple's upload extension for photo libraries (iOS 26.1).
+  The same rules hold as on Android: only chosen folders, and a choice applies once it
+  shows as saved.
+
+Only a real iPhone can show backup overnight, the Secure Enclave, battery use, and the
+private connection as the system runs it. Until then these count as not tested.
 
 ## Programs on this computer
 

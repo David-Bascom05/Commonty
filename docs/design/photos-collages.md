@@ -73,5 +73,10 @@ tools under it. `pieces.js` has the tools for text and stickers, made for Markup
 Where each photo is, is worked out in the window so that a drag needs no answer from the
 device; `core/photos/collage/tests/cells.json` holds both sums to the same places.
 
+A collage starts from nothing, from selected photos (`collage/start.js`, through the
+list of `acts.js`), or from an album: of a large one, 30 photos, its favourites first and
+the rest from all through it. Photos hidden many at once take their collages with them,
+and one Undo shows all again.
+
 Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
 the whole editor for it waits for the editor to open on an edit that is handed to it.
