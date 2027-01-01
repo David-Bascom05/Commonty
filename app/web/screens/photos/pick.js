@@ -8,7 +8,7 @@ import "../../kit/field.js";
 import "./parts.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
-import { popup, confirmPopup } from "../../kit/popup.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, toast, fail } from "../../app.js";
 import { month, saidUnkept } from "./photos.js";
 import { spaceList } from "../../space.js";
@@ -26,21 +26,12 @@ async function targets() {
     ...shared.filter((a) => !a.family).map((a) => ({ key: a.album, name: a.name, own: false }))];
 }
 
-// Whether all of them are in the shared album now. Its members would see what
-// is blurred here, so nothing is added before the person has said so. The
-// album as it is then; false when the person said no
+// All of them into the shared album, each as it is seen here: an edited one is
+// drawn with its edit by the device. The album as it is then
 export async function addShared(album, ids) {
-  let whole = false, said;
+  let said;
   for (let i = 0; i < ids.length; i += 1000) {
-    const add = () => ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000), ...(whole ? { whole } : {}) });
-    said = await add();
-    if (said?.blurred) {
-      whole = await new Promise((answer) => confirmPopup({ title: "Add without the blur?", danger: false,
-        text: said.blurred === 1 ? "One of these photos has a blur. The album would show the whole photo, without the blur." : `${said.blurred} of these photos have a blur. The album would show the whole photos, without the blur.`,
-        yes: "Add without the blur", onyes: () => answer(true), onclose: () => answer(false) }));
-      if (!whole) return false;
-      said = await add();
-    }
+    said = await ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000) });
     saidUnkept(said);
   }
   return said;
@@ -53,7 +44,7 @@ export async function addTo(to, ids, name = UNTITLED) {
     await ask({ do: "albumNew", album: to.key, name: to.name });
   }
   if (to.own) for (let i = 0; i < ids.length; i += 1000) await ask({ do: "albumAdd", album: to.key, ids: ids.slice(i, i + 1000) });
-  else if (await addShared(to.key, ids) === false) return false;
+  else await addShared(to.key, ids);
   toast(`Added to ${to.name}`);
   return true;
 }

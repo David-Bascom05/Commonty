@@ -562,15 +562,6 @@ fn as_shown(i: &commonty_photos_core::library::Item, edits: Option<commonty_phot
     }
 }
 
-/// How many of these photos have something blurred in their edits, saved or
-/// kept aside. One whose edits cannot be read now counts too.
-pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
-    let p = photos(device)?;
-    let items: Vec<_> = { let l = p.read(); ids.iter().filter_map(|i| l.get(i, false).filter(|i| i.edits.is_some()).cloned()).collect() };
-    let b = Store(device);
-    Ok(items.iter().filter(|i| commonty_photos_store::marks::read(&b, i).map_or(true, |e| e.edits.iter().chain(&e.made).any(|r| r.blurs()))).count())
-}
-
 /// What photos.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosExt {
     fn photos_unlocked(&self) -> Result<(), String>;

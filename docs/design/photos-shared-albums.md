@@ -139,8 +139,8 @@ code is core/photos/store/src/giving.rs and app/photos/src/photos_giving.rs.
   again before each fifty. One whose view of storage is over an hour old puts
   none in: another device may have hidden one.
 - Hidden photos and those in Trash never go in, and a photo hidden later is
-  taken out of the family library. One with something blurred does not go by
-  itself, since members see it as it was taken.
+  taken out of the family library. An edited one does not go by itself: it has
+  its original's date and may be for the person alone. They can add it.
 - A photo that was ever in the library does not go in by itself again, so what
   its adder or a manager took out stays out. Short marks of them are in
   `photos/given/<library>/<n>`, sixteen files for each library.
@@ -171,3 +171,34 @@ holds. The code is screens/photos/squares.js.
 | --- | --- |
 | The window: first photos and counts within 60 ms of the answers, under 200 squares in the page, the last photo at its end, back at the photo one came from | tests/window/photos.mjs |
 | The device: the album and the counts on its photos within 40 ms | `an_album_of_5000_photos_and_2000_comments_is_answered_at_once_from_this_device` |
+
+## An edited photo in an album
+
+A shared album takes an edited photo as a picture drawn with the edit, whole
+size: a file of its own, an entry of its own. Nothing of the original is in the
+album or within its members' reach. The code is core/photos/store/src/drawn.rs
+and app/photos/src/photos_copies.rs.
+
+- **One function puts it there**, whoever asks (Add photos, the editor's Save, a
+  program): `photos_copies::save(device, album, copies, picture)`. `picture` gives
+  each as a JPEG. All of them are in the album when it returns, or none. It says
+  each one's entry, and the entries of earlier pictures of the same photo there.
+- **Nothing is replaced.** The original, where it is in the album, stays, and so
+  does an earlier picture, until somebody takes it out. An entry never changes:
+  another edit is another entry. The same picture saved twice is one.
+- Only the picture, its colour profile and when it was taken are in the file. What
+  else an editor left in it (place, camera, a small picture, words, a second
+  picture) is taken out.
+- It is kept in its adder's storage like a photo's files, and
+  `photos/drawn/<album>/<id>` says which photo it was drawn from. That record is
+  the adder's alone. Taken out of the album by its adder, file and record go.
+- The photo in the library can go: what was drawn of it stays in the album.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A member with all their device holds gets the original, or what a blur or a crop took away | the entry has the drawn file's keys alone, and the boxes grant that file's bundles alone; an edited photo's own files are refused at the one way in | `a_member_gets_the_drawn_picture_and_nothing_of_the_original` |
+| The file itself tells more than the picture | only what draws it is copied | `a_shared_picture_says_nothing_but_the_picture` |
+| A copy saved to the library alone is seen by others | no album is written; it does not go into the family library by itself | `a_member_gets_the_drawn_picture_and_nothing_of_the_original`, `an_edited_photo_goes_into_the_family_library_by_hand_alone_and_out_when_it_is_hidden` |
+| A save stops half way | files first, then the record, then all entries in one change; tried again it uses what is there | `a_save_that_stops_leaves_the_album_with_all_of_it_or_none` |
+| An entry tells that two albums have one photo, or its id in the library | its id is made with a key only the account has | `the_same_picture_is_one_entry_and_two_albums_cannot_tell_it_is_one_photo` |
+| An older app drops what a newer one keeps with it | fields it does not know are kept | `what_a_later_version_keeps_with_a_drawn_picture_stays_and_damage_is_an_error` |

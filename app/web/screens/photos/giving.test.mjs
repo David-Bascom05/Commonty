@@ -27,7 +27,7 @@ globalThis.el = (tag, props = {}, ...children) => {
 };
 const { giving, words, many } = await import("./giving.js");
 const settled = async () => { for (let i = 0; i < 10; i++) await new Promise((ok) => setImmediate(ok)); };
-async function open(now, would = () => ({ count: 2, blurred: 1 })) {
+async function open(now, would = () => ({ count: 2, edited: 1 })) {
   const page = (globalThis.page = { asked: [], failed: [], said: [], told: [] });
   page.invoke = async (a) => { page.asked.push(a); return { albums: [{ id: "k", name: "Kids", count: 4 }], sharedGiving: now, sharedGivingSet: { ...now, ...a } }[a.do] ?? would(a); };
   await giving("f", (g) => page.told.push(g));
@@ -43,10 +43,10 @@ test("nothing is chosen for a person, and how many go in is said before they can
   const page = await open(none, () => new Promise((ok) => { answer = ok; }));
   assert.ok(!page.asked.some((a) => a.do === "sharedGivingSet"));
   assert.equal(page.button("Turn on").disabled, true);
-  answer({ count: 2, blurred: 1 });
+  answer({ count: 2, edited: 1 });
   await settled();
   assert.equal(page.button("Turn on").disabled, false);
-  assert.ok(page.part((e) => e.textContent === "2 photos go in now. 1 with a blur stays out. Hidden photos never go in."));
+  assert.ok(page.part((e) => e.textContent === "2 photos go in now. 1 edited one stays out. Hidden photos never go in."));
   await page.button("Turn on").onclick();
   const set = page.asked.at(-1);
   assert.deepEqual([set.do, set.on, set.since === Math.floor(new Date().setHours(0, 0, 0, 0) / 1000), page.closed], ["sharedGivingSet", true, true, true]);
@@ -56,11 +56,11 @@ test("an older answer never stands for what is picked now", async () => {
   const answers = [];
   const page = await open(none, () => new Promise((ok) => answers.push(ok)));
   page.part((e) => e.tag === "c-choice").onchange({ detail: "albums" });
-  answers[0]({ count: 9, blurred: 0 });
+  answers[0]({ count: 9, edited: 0 });
   await settled();
   assert.equal(page.button("Turn on").disabled, true, "no album is picked");
   page.part((e) => e.tag === "c-toggle").onchange({ detail: true });
-  answers[1]({ count: 4, blurred: 0 });
+  answers[1]({ count: 4, edited: 0 });
   await settled();
   await page.button("Turn on").onclick();
   assert.deepEqual(page.asked.at(-1), { do: "sharedGivingSet", album: "f", on: true, albums: ["k"] });
@@ -75,5 +75,5 @@ test("turned off with one press", async () => {
 test("what is chosen is said in few words", () => {
   assert.deepEqual([none, { on: true, since: 5, albums: [] }, { on: true, since: null, albums: ["a"] }].map(words),
     ["New photos don't go in by themselves", "Yours go in by themselves from the day", "Yours go in by themselves from 1 album"]);
-  assert.equal(many({ count: 0, blurred: 0 }), "No photo goes in now. Hidden photos never go in.");
+  assert.equal(many({ count: 0, edited: 0 }), "No photo goes in now. Hidden photos never go in.");
 });

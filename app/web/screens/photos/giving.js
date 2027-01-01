@@ -19,9 +19,9 @@ const startOf = (day) => { const t = new Date(`${day}T00:00:00`).getTime(); retu
 export const words = (g) => (!g.on ? "New photos don't go in by themselves" : g.since !== null ? `Yours go in by themselves from ${when(g.since, false)}`
   : `Yours go in by themselves from ${g.albums.length} ${g.albums.length === 1 ? "album" : "albums"}`);
 
-/** how many go in, in words; `of`: { count, blurred } */
-export const many = ({ count, blurred }) => [count ? `${count.toLocaleString()} ${count === 1 ? "photo goes" : "photos go"} in now.` : "No photo goes in now.",
-  blurred ? `${blurred.toLocaleString()} with a blur ${blurred === 1 ? "stays" : "stay"} out.` : "", "Hidden photos never go in."].filter(Boolean).join(" ");
+/** how many go in, in words; `of`: { count, edited } */
+export const many = ({ count, edited }) => [count ? `${count.toLocaleString()} ${count === 1 ? "photo goes" : "photos go"} in now.` : "No photo goes in now.",
+  edited ? `${edited.toLocaleString()} edited ${edited === 1 ? "one stays" : "ones stay"} out.` : "", "Hidden photos never go in."].filter(Boolean).join(" ");
 
 /** `changed(now)` is told what was chosen */
 export async function giving(album, changed) {
