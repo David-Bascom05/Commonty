@@ -422,6 +422,10 @@ pub enum Request {
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
     PhotosAlbumRemove { album: String, ids: Vec<String> },
+    /// kept from a recovery contact, with all in it. Letting them open it
+    /// again is the window's
+    #[serde(rename = "photos.albumKeepBack")]
+    PhotosAlbumKeepBack { album: String },
     /// to Trash (asked every time)
     #[serde(rename = "photos.trash")]
     PhotosTrash { ids: Vec<String> },
@@ -1012,7 +1016,7 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             RecoveryList | RecoveryThings { .. } | RecoverySave { .. } => Service::Recovery,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
@@ -1038,7 +1042,7 @@ impl Request {
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } | RecoverySave { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1099,6 +1103,7 @@ impl Request {
             PhotosAlbums => "photos.albums",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
+            PhotosAlbumKeepBack { .. } => "photos.albumKeepBack",
             PhotosTrash { .. } => "photos.trash",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
@@ -1468,6 +1473,7 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
+            PhotosAlbumKeepBack { album } => photo_choice(Some(album), None, None, None),
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey | RecoveryList | PasswordsOpen => Ok(()),
             RecoveryThings { person, app, .. } => theirs(person, app),

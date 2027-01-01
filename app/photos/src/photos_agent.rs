@@ -320,6 +320,15 @@ impl PhotosAgentExt for Device {
                 }
                 Ok(Reply::Json(json!({ "ok": true })))
             }
+            // one way only: what lets a recovery contact open more is the window's
+            Request::PhotosAlbumKeepBack { album } => {
+                write_ok(grant)?;
+                album_ok(grant, &album)?;
+                p.read().library().albums.get(&album).ok_or("no such album")?;
+                commonty_photos_store::kept_back::set(&b, &album, true, now)?;
+                commonty_app_device::hooks::contact_things_changed(self, "photos");
+                Ok(Reply::Json(json!({ "ok": true })))
+            }
             Request::PhotosTrash { ids } => {
                 write_ok(grant)?;
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;

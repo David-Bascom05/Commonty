@@ -929,6 +929,12 @@ fn photos(args: &[String]) -> Result<(), String> {
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
         }
+        "album-keep-back" => {
+            let req = Request::PhotosAlbumKeepBack { album: plain.first().ok_or("which album?")?.clone() };
+            req.check()?;
+            Client::connect(Service::Photos)?.call(&req)?;
+            Ok(())
+        }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
