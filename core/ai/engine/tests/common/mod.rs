@@ -16,7 +16,8 @@ pub fn sha_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
+/// A file by its hash: from the variable `env`, or fetched once
+pub fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
     if let Ok(given) = std::env::var(env) {
         let path = PathBuf::from(given);
         assert_eq!(sha_hex(&std::fs::read(&path).unwrap()), sha, "the given model is not the pinned file");
@@ -107,4 +108,18 @@ pub fn asr_model() -> PathBuf {
 pub fn asr_projector() -> PathBuf {
     let url = format!("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/{ASR_COMMIT}/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf");
     pinned("COMMONTY_TEST_ASR_PROJECTOR", "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", &url, ASR_PROJECTOR_SHA)
+}
+
+// Networks that look at a picture, each its maker's own ONNX file
+pub fn face_finder() -> PathBuf {
+    pinned("COMMONTY_TEST_FACE_FINDER", "finder.onnx", "https://huggingface.co/metrika-labs/FaceDetector-medium/resolve/c5daea0ecaa32d8234011081983b379c7d7a17dd/model.onnx", "e889c2c549dd275d81243a82b505db3ed4240ec3f2f3b1eb46eb847dcf3c3bdd")
+}
+pub fn face_points() -> PathBuf {
+    pinned("COMMONTY_TEST_FACE_POINTS", "points.onnx", "https://huggingface.co/naklitechie/face-landmarks-onnx/resolve/575c33816c840c5b156398adb485e4f8d138adc2/face_landmarks.onnx", "f38c3321ceffbc9e95103480ad38cc3f52e7e1bde2bcee7cd9355d0b9138ac0c")
+}
+pub fn sface() -> PathBuf {
+    pinned("COMMONTY_TEST_SFACE", "sface.onnx", "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79")
+}
+pub fn auraface() -> PathBuf {
+    pinned("COMMONTY_TEST_AURAFACE", "auraface.onnx", "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60")
 }
