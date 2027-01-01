@@ -454,6 +454,14 @@ parts.whole = async () => {
       hold(await p.run(over) === all, "and they stay as long as it is");
       await p.run("document.activeElement.blur()");
       await p.settles(`${over} === 'false,false,false'`, "then go");
+      // one the mouse pressed is not the keyboard's, whatever key comes after
+      const plus = await p.run("(() => { const r = document.querySelector('.ph-zoom [aria-label=\"Zoom in\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+      await p.move(...plus);
+      for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: plus[0], y: plus[1], button: "left", clickCount: 1 });
+      await p.settles("document.querySelector('.ph-stage.zoomed')", "the mouse on + zooms");
+      await p.key("0");
+      await p.move(...middle);
+      await p.settles(`${over} === 'false,false,false'`, "pressed by the mouse they go all the same");
     }
     // the header is there again in the grid
     await p.key("Escape");

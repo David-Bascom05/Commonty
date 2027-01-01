@@ -60,8 +60,10 @@ window.__hands = (() => {
     async buttons(part) {
       await place();
       const wrong = [], must = (what) => { if (!buttons()) wrong.push(what); };
-      // at rest they are gone, and a move of the pointer brings them
-      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); await to(x + 40, y + 40); await wait(250); must(`${what}, then moved`); };
+      // at rest they are gone, and a move of the pointer brings them: to
+      // another place each time, for one to where it is already is no move
+      let aside = 40;
+      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); aside = 100 - aside; await to(x + aside, y + 40); await wait(250); must(`${what}, then moved`); };
       const zoom = (name) => $(`.ph-zoom [aria-label="${name}"]`);
       if (part === 1) {
         await opened();
