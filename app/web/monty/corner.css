@@ -4,6 +4,9 @@
 :root { --corner: 80px; --corner-top: 84px; --corner-w: 0px; --corner-h: 0px; }
 :root.monty-hat { --corner-top: 104px; }
 :root.monty-out { --corner-w: var(--corner); --corner-h: calc(var(--corner-top) + env(safe-area-inset-bottom, 0px)); }
+/* a page has the foot of the window for something of its own */
+:root.monty-away { --corner-w: 0px; --corner-h: 0px; }
+:root.monty-away #monty > :is(.m-btn, .m-arrow) { display: none; }
 
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
@@ -48,7 +51,8 @@
 /* its controls stand in the middle, so go half the way */
 .mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
-.ph-page .ph-shared-mid .ph-controls { padding-right: calc(16px + var(--corner-w)); }
+/* a photo's details end above him */
+.ph-viewer .ph-info { padding-bottom: var(--corner-h); }
 /* (the window's own bar is the video's lower edge) */
 .ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
 .ph-map-credit { right: calc(8px + var(--corner-w)); }

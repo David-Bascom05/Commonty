@@ -129,6 +129,7 @@ crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label :: Pr
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label :: Wake
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub at: u64
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub comment: bool
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub count: u32
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub service: String
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub text: String
@@ -137,6 +138,7 @@ crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::De
 crate::notify: impl Label
 crate::notify: impl Note
 crate::notify: impl Note :: pub fn photos_added(count: u32) -> Note
+crate::notify: impl Note :: pub fn photos_commented() -> Note
 crate::notify: impl Note :: pub fn words(&self, author: Option<&str>, space: &str) -> (String, String)
 crate::notify: pub const AUTHOR_MESSAGE: &[u8]
 crate::notify: pub const ID_LEN: usize

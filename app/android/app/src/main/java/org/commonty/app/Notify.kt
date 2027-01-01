@@ -150,7 +150,7 @@ object Notify {
         if (System.currentTimeMillis() / 1000 - at > MOST_AGE) return null
         return when (note.optString("service")) {
             "mail" -> Pair("New mail from ${note.optString("who").take(64)}", note.optString("text").take(120))
-            "photos" -> {
+            "photos" -> if (note.optBoolean("comment")) Pair("${author ?: "Someone"} commented in ${space.ifEmpty { "an album" }}", "") else {
                 val n = note.optInt("count")
                 val what = if (n == 1) "a photo" else "$n photos"
                 Pair("${author ?: "Someone"} added $what to ${space.ifEmpty { "an album" }}", "")
@@ -209,6 +209,8 @@ object Notify {
         for (i in 0 until previews.length()) {
             val p = previews.getJSONObject(i)
             if (!unhex(p.getString("id")).contentEquals(id)) continue
+            // its news is turned off (notify.rs): nothing is said of it
+            if (p.optBoolean("quiet")) return true
             val service = p.optString("service")
             if (!on(store, service)) return false
             val plain = open(unhex(p.getString("secret")), unhex(p.getString("public")), "preview", inner.copyOfRange(ID_LEN, inner.size)) ?: return false

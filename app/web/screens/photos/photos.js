@@ -9,8 +9,8 @@
 import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
-import { confirmPopup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, when, status, take } from "../../app.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
+import { invoke, go, fail, toast, when, status, take, refresh, settingsWrite } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -20,13 +20,23 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
-import { librarySelect, addShared } from "./pick.js";
+import { addShared } from "./pick.js";
+import { selecting } from "./select.js";
+import { saver } from "./many.js";
+import "./corrections.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { sharedPhoto } from "./sharedphoto.js";
+import { giving, words } from "./giving.js";
+import { squares as grid } from "./squares.js";
 import { watched } from "../../shared/take/watched.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
+import { bell, visit } from "./news.js";
+import { talk, counts as talkCounts } from "./talk.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
+import { day, heading as monthName, under } from "./said.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -68,6 +78,8 @@ export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 // with its edits, those named; as it was taken for the editor
 export const deepUrl = (id, level, c, r, edit) => `${base}d/${level}/${c}-${r}/${id}${edit ? `.${edit}` : ""}`;
+// the editor's photo through its tools, the one drawn last (looked.js)
+export const lookUrl = (id, n) => `${base}l/${n}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -77,7 +89,7 @@ export const videoUrl = (id) => `${base}m/${id}`;
 const HELD_ON_SCREEN = 2;
 let shelf = null;
 // `ids` are the library's; `url` names a shared album's instead
-function readyVideos(ids, url = videoUrl) {
+export function readyVideos(ids, url = videoUrl) {
   if (!base) return;
   if (!shelf?.isConnected) { shelf = el("div", { className: "ph-shelf", ariaHidden: "true" }); document.body.append(shelf); }
   if (!window.MediaSource) return;
@@ -349,6 +361,10 @@ export function month(view, m, count) {
   months.set(key, kept);
   return kept.p;
 }
+// a view's months, newest first: as it was last opened, else asked for
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+// the screen now shown reads its photos again, as for another device's change
+export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
@@ -381,11 +397,10 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
-  { key: "favourites", label: "Favourites", icon: "check" },
+  { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
@@ -481,9 +496,11 @@ export const photos = {
   service: "Photos",
   ...searched,
   render(p) {
-    if (inOrg()) {
-      const page = photoShared.render({ space: currentSpace() });
-      photos.leave = photoShared.leave;
+    // a notice's place is the album it is about (photos_news.rs)
+    if (inOrg() || p.album) {
+      const page = photoShared.render({ ...(p.album ? { album: p.album } : { space: currentSpace() }), at: p.at, visit: p.visit, from: ["photos", p.album ? { album: p.album } : {}] });
+      photos.leave = () => { photoShared.leave(); photos.changed = null; };
+      photos.changed = photoShared.changed;
       return page;
     }
     let view = p.view ?? "timeline";
@@ -521,8 +538,11 @@ export const photos = {
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
-    const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
-    if (sel) head.querySelector(".grow").after(sel.button);
+    const saving = saver();
+    const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save });
+    head.querySelector(".grow").after(sel.button);
+    page.append(saving.box);
+    queueMicrotask(saving.follow); // one begun before this page was opened
     let tile = 0, cols = 1;
     const GAP = 4, HEAD = 44;
     let summary = [];
@@ -584,8 +604,14 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
-      // back where it was left, once the grid is on the page: before that a
-      // place given to it is forgotten
+      // back where it was left, or where the photo last looked at is when that
+      // is off the screen
+      if (p.see && scroller.clientHeight) {
+        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + cols);
+        if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
+        p.see = null;
+      }
+      // once the grid is on the page: before that a place given to it is forgotten
       if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
@@ -637,11 +663,11 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${when(e.taken, false)}`;
+        b.ariaLabel = `Photo, ${day(e)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
-        b.onclick = (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
-        sel?.tile(b, r.month);
+        b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
+        sel.tile(b, r.month, e);
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -855,6 +881,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      sel.button.hidden = !total;
       if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
@@ -893,6 +920,7 @@ export const photos = {
     };
     const turn = (to) => {
       if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      sel.stop();
       view = p.view = to;
       p.query = typedIn(to) ?? "";
       heading.textContent = titleOf();
@@ -951,7 +979,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel?.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -963,21 +991,28 @@ function duration(ms) {
 
 // A shared album's picture: its tile ("t") or its screen picture ("s"),
 // read by the device through the album (photos_albums.rs)
-const sharedUrl = (album, kind, id) => `${base}a/${album}/${kind}/${id}`;
+export const sharedUrl = (album, kind, id) => `${base}a/${album}/${kind}/${id}`;
 // an entry's tile (named by its hash, so a changed tile is a new picture),
 // else its screen picture
 export const sharedTile = (album, id, tile) => (tile ? sharedUrl(album, "t", `${id}-${tile}`) : sharedUrl(album, "s", id));
-// where each month begins and ends in entries that are newest first
+// entries that are newest first, by month
 function byMonth(entries) {
   const out = [];
-  entries.forEach((e, i) => {
-    const label = new Date(e.taken * 1000).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    if (out.at(-1)?.label === label) out.at(-1).to = i + 1; else out.push({ label, from: i, to: i + 1 });
-  });
+  // (a label is made once for each month: making one takes far longer than a date)
+  let last = null;
+  for (const e of entries) {
+    const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000), month = `${d.getUTCFullYear()} ${d.getUTCMonth()} ${e.sure ?? 0}`;
+    if (month !== last) {
+      last = month;
+      const label = under(e);
+      if (out.at(-1)?.label !== label) out.push({ label, entries: [] });
+    }
+    out.at(-1).entries.push(e);
+  }
   return out;
 }
 // what was last seen of the shared albums, kept for this opening
-const sharedViews = new Map();
+export const sharedViews = new Map();
 // each space's family library, by the space's id
 const libraries = new Map();
 
@@ -995,17 +1030,58 @@ export const photoShared = {
     window.__shared = { first: -1, people: -1 };
     const title = el("h1", { text: space ? "Photos" : sharedViews.get(album)?.name ?? "" });
     const meta = el("span", { className: "ph-count" });
+    const fresh = el("span", { className: "ph-fresh" });
     const body = el("div", { className: "ph-shared-body" });
     const tools = el("div", { className: "ph-tools-row" });
     let v = sharedViews.get(album) ?? null;
     let mode = "grid";
     let picked = new Set();
-    let at = -1;
-    // the stop of the video playing now, if one is
-    let stopVideo = null;
+    // the family library: only the person's own photos shown, and what goes in by itself
+    let own = false, gives = null;
+    // the squares on the page
+    let page = null;
+    const given = el("p", { className: "ph-status", hidden: true });
+    const shown = () => (v?.entries ?? []).filter((e) => !own || e.by === "You");
+    // the photo the person comes back from, and whether they go to one
+    let back = p.at, inPhoto = false;
+    // likes and comments: how many each photo has, and the album's own
+    let said = {}, talking = null, popped = null;
+    // its news: on or off on this device
+    let ring = null;
+    // what is new since the person last looked, for as long as they are here
+    let seen = p.visit ?? null;
+    let read = false;
+    const markNew = (b) => {
+      const { first, photos, comments } = seen?.now ?? { photos: new Set(), comments: new Set() };
+      const isNew = !first && photos.has(b.dataset.id);
+      if (isNew && !b.querySelector(".ph-new-dot")) { b.append(el("span", { className: "ph-new-dot" })); b.ariaLabel = `New photo, ${b.ariaLabel.replace("Photo, ", "")}`; }
+      b.querySelector(".ph-said")?.classList.toggle("new", !first && comments.has(b.dataset.id));
+    };
+    const showNew = () => {
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) markNew(b);
+      const { first, photos, comments } = seen.now;
+      fresh.textContent = !first && photos.size ? `${photos.size} new` : "";
+      wrote.textContent = !first && comments.has("") ? "New comments" : "Comments";
+    };
+    const saidOn = (e) => {
+      const [likes = 0, lines = 0] = said[e.id] ?? [];
+      return likes + lines ? el("span", { className: "ph-said", ariaLabel: `${likes} likes, ${lines} comments` },
+        likes ? el("span", {}, icon("heart", 14), String(likes)) : null, lines ? el("span", {}, icon("comment", 14), String(lines)) : null) : null;
+    };
+    const tookGiving = (g) => { given.textContent = words(g); given.hidden = false; };
+    const count = async () => {
+      if (!album) return;
+      try { said = await talkCounts(album); } catch (e) { fail(e); return; }
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) dress(b);
+    };
+    const dress = (b) => { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); markNew(b); };
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
+    const wrote = act("Comments", () => {
+      talking = talk({ album, on: "" });
+      popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
+    });
     const tile = (e, onclick) => {
-      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
+      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${e.sure ? day(e) : when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
       if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
       return b;
@@ -1028,23 +1104,28 @@ export const photoShared = {
 
     const removeText = () => (picked.size ? `Remove ${picked.size}${space ? "" : " from album"}` : space ? "Remove" : "Remove from album");
     function drawGrid() {
-      const entries = v?.entries ?? [];
+      const entries = shown();
       const selecting = mode === "select";
       tools.replaceChildren(...[
         v?.canAdd && !selecting ? act("Add photos", () => { mode = "add"; draw(); }, true) : null,
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
+        selecting || !v ? null : wrote,
+        selecting || !v ? null : ring,
+        space && v?.entries.length && !selecting ? act(own ? "Everyone's" : "Yours", () => { own = !own; draw(); }) : null,
+        space && v?.canAdd && !selecting ? act("Add automatically", () => giving(album, tookGiving)) : null,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
-      if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
+      if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : own ? "None of your photos are here" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
       // the first photos' screen pictures readied now, any other's on hover
       // or press; the first videos' opening read and held ready to play
       for (const e of entries.slice(0, 4)) decoded(sharedUrl(album, "s", e.id));
       readyVideos(entries.slice(0, 12).filter((e) => e.media === 1).map((e) => e.id), (id) => sharedUrl(album, "m", id));
-      const tiles = entries.map((e, i) => {
+      page?.stop();
+      page = grid(space ? byMonth(entries) : [{ entries }], (e) => {
         const b = tile(e, () => {
-          if (!selecting) { at = i; mode = "photo"; draw(); return; }
+          if (!selecting) { inPhoto = true; go("sharedPhoto", { album, id: e.id, from: p.from ?? ["photoShared", { album }], visit: seen, tapped: performance.now() }); return; }
           if (picked.has(e.id)) picked.delete(e.id); else picked.add(e.id);
           b.classList.toggle("picked", picked.has(e.id));
           drawGrid.tools?.();
@@ -1053,39 +1134,14 @@ export const photoShared = {
         const soon = () => (e.media === 1 ? videoAhead(sharedUrl(album, "m", e.id)) : decoded(sharedUrl(album, "s", e.id)));
         b.addEventListener("pointerenter", soon, { once: true });
         b.addEventListener("pointerdown", soon, { once: true });
+        dress(b);
         return b;
       });
-      if (space) body.replaceChildren(...byMonth(entries).map(({ label, from, to }) => el("section", { className: "ph-family-month" },
-        el("h2", { text: label }), el("div", { className: "ph-sq-grid" }, ...tiles.slice(from, to)))));
-      else body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...tiles));
+      body.replaceChildren(page.root);
+      page.draw();
+      if (back) { const id = back, now = page; back = null; requestAnimationFrame(() => now.to(id)); }
       drawGrid.tools = () => { tools.firstChild.textContent = removeText(); };
-    }
-
-    // one photo, its screen picture, or a video playing as the viewer
-    // plays one, with its neighbours ready
-    function drawPhoto() {
-      const asked = performance.now();
-      stopVideo?.();
-      stopVideo = null;
-      const entries = v?.entries ?? [];
-      const e = entries[at];
-      if (!e) { mode = "grid"; draw(); return; }
-      tools.replaceChildren(act(space ? "Back to photos" : "Back to album", () => { mode = "grid"; draw(); }),
-        el("span", { className: "ph-count", text: `${when(e.taken, false)} · added by ${e.by}` }));
-      const stage = el("div", { className: "ph-shared-stage" });
-      if (e.media !== 1) decoded(sharedUrl(album, "s", e.id)).then((img) => { if (img && stage.isConnected && entries[at] === e) stage.replaceChildren(img.isConnected ? img.cloneNode() : img); });
-      for (const n of [at + 1, at - 1]) {
-        const x = entries[n];
-        if (x?.media === 1) readyVideos([x.id], (id) => sharedUrl(album, "m", id));
-        else if (x) decoded(sharedUrl(album, "s", x.id));
-      }
-      const step = (d) => { if (entries[at + d]) { at += d; drawPhoto(); } };
-      const [before, after] = arrows(step);
-      before.hidden = !entries[at - 1];
-      after.hidden = !entries[at + 1];
-      body.replaceChildren(el("div", { className: "ph-shared-view" }, el("div", { className: "ph-shared-mid" }, stage), before, after));
-      if (e.media === 1) stopVideo = playIn(stage, sharedUrl(album, "m", e.id), e.id, asked, { album, id: e.id });
-      photoShared.key = (k) => { if (k === "ArrowLeft") step(-1); else if (k === "ArrowRight") step(1); else if (k === "Escape") { mode = "grid"; draw(); } };
+      count();
     }
 
     // who sees it: everyone the organisation gives Photos, and those asked in
@@ -1137,22 +1193,36 @@ export const photoShared = {
       picker(body, new Set((v?.entries ?? []).map((e) => e.id)), {
         cancel: () => { mode = "grid"; draw(); },
         // not all of them, for the blur in one: still picking
-        add: async (ids) => { const said = await addShared(album, ids); if (said !== false) took(said); } }).catch(fail);
+        add: async (ids) => took(await addShared(album, ids)) }).catch(fail);
     }
 
     function draw() {
-      photoShared.key = null;
-      if (mode !== "photo") { stopVideo?.(); stopVideo = null; }
+      if (!popped) talking = null;
       if (v) {
+        ring ??= bell(album);
+        seen ??= visit(album, showNew);
+        if (seen.draw !== showNew || !read) { read = true; seen.draw = showNew; seen.read(); }
         if (!space) title.textContent = v.name;
-        const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`;
-        meta.textContent = space ? n : `${n} · ${v.orgName}`;
+        if (space && !gives) { gives = true; invoke("photos", { action: { do: "sharedGiving", album } }).then(tookGiving, fail); }
+        const n = `${v.entries.length.toLocaleString()} ${v.entries.length === 1 ? "photo" : "photos"}`, yours = v.entries.filter((e) => e.by === "You").length;
+        meta.textContent = space ? `${n} · ${yours.toLocaleString()} yours` : `${n} · ${v.orgName}`;
       }
-      ({ grid: drawGrid, select: drawGrid, photo: drawPhoto, people: drawPeople, add: drawAdd })[mode]();
+      ({ grid: drawGrid, select: drawGrid, people: drawPeople, add: drawAdd })[mode]();
     }
-    const onKey = (e) => photoShared.key?.(e.key);
-    addEventListener("keydown", onKey);
-    photoShared.leave = () => { stopVideo?.(); removeEventListener("keydown", onKey); };
+    // another device's change: read again where the person is
+    photoShared.changed = (services) => {
+      if (!services.includes("photos") || !album) return;
+      talking?.read();
+      count();
+      seen?.read();
+      invoke("photos", { action: { do: "sharedOpen", album } }).then((kept) => {
+        if (!kept || JSON.stringify(kept) === JSON.stringify(v)) return;
+        v = kept;
+        sharedViews.set(album, v);
+        if (mode === "grid") draw();
+      }, fail);
+    };
+    photoShared.leave = () => { photoShared.changed = null; if (!inPhoto) seen?.leave(); page?.stop(); };
     ready().then(async () => {
       if (space && !album) {
         const kept = await invoke("photos", { action: { do: "sharedFamily", org: space.id } });
@@ -1172,8 +1242,8 @@ export const photoShared = {
     return el("div", { className: "ph-page" }, side(space ? "timeline" : "albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" },
         space ? null : el("button", { type: "button", className: "ph-act", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20)),
-        title, meta, el("span", { className: "grow" }), tools),
-      body));
+        title, meta, fresh, el("span", { className: "grow" }), tools),
+      space ? given : null, body));
   },
 };
 
@@ -1210,6 +1280,7 @@ export const photoSettings = {
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
+        card("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) })),
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
@@ -1274,4 +1345,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, sharedPhoto, photoSettings, photoImport, photoMap };

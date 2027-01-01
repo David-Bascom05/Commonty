@@ -148,6 +148,20 @@ impl Glances {
     }
 }
 
+/// After photos were hidden or are gone: nothing small is kept of them. Where
+/// that fails they are hidden all the same, and the next pass drops it.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    crate::photos::parts(a.device)?.of::<Glances>().tidy(&a.lib.read())
+}
+
+impl crate::photos_parts::Part for Glances {
+    fn locked(&self) { *held(&self.packs) = None; }
+    // (never Hidden's)
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, id: &[u8; 32]) -> bool { held(&self.packs).as_ref().is_some_and(|p| p.values().any(|p| p.of.contains_key(id))) }
+}
+
 /// The pass behind the window, for this sitting.
 pub fn pass(device: &Device, lib: &Shared, g: &Glances) {
     let Some(s) = device.this_sitting() else { return };
@@ -246,6 +260,7 @@ mod tests {
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
+        two.read().flush_kept(); // the packs are written behind the pass
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
     }

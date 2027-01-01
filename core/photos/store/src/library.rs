@@ -294,7 +294,7 @@ const STATE: &str = "photos/state";
 const SINCE: &str = "photos/state-since";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
-fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
+pub(crate) fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 /// Where an album is kept, and where its details are (the app saves both
 /// through core's saves)
 pub const ALBUMS: &str = "photos/a/";
@@ -303,7 +303,7 @@ fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
-fn mark(content: &str) -> String { format!("photos/gone/{content}") }
+pub(crate) fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
@@ -342,7 +342,7 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
 // "photos/p/<size>/<month>-<n>": the month a pack holds
 fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
-fn month_of(i: &Item) -> u32 { core::entry(i).month() }
+pub(crate) fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
 /// on: a quarter of the machine, so an import never takes it from the
 /// window.
@@ -423,10 +423,10 @@ pub struct Placed {
 
 /// A made upload stored: what its entry needs, and its grid tiles.
 pub struct Ready {
-    name: String,
-    shared: bool,
-    item: Item,
-    grid: Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) name: String,
+    pub(crate) shared: bool,
+    pub(crate) item: Item,
+    pub(crate) grid: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Ready {
@@ -578,7 +578,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     }
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
-    let item = Item {
+    let mut item = Item {
         id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
         bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
@@ -589,8 +589,10 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
-        dated: true, other: Default::default(),
+        dated: true,
+        other: Default::default(),
     };
+    item.set_dates(&commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -760,7 +762,7 @@ impl Photos {
     /// The account's fingerprint key: what an upload's work needs (`make`).
     pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
 
-    fn let_go(&self, name: &str) {
+    pub(crate) fn let_go(&self, name: &str) {
         self.gone.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), self.turn);
         self.recent.forget(name);
         for m in [&self.tiles, &self.screens, &self.heads] { m.forget(name); }
@@ -817,7 +819,7 @@ impl Photos {
     /// change of it comes between.
     pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.locals.turn() }
 
-    fn writable(b: &dyn Blobs) -> Result<(), String> {
+    pub(crate) fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
             _ => Err("Photos is catching up with your other devices; try again in a moment".into()),
@@ -881,7 +883,7 @@ impl Photos {
 
     // an entry is written only while its original is not marked to be
     // freed (and is there): never lean on bytes that may be going
-    fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+    pub(crate) fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
         let there = |name: &str| b.list(name).map(|l| l.iter().any(|(n, _)| n == name));
         if there(&mark(content))? || !there(&kept_name)? {
@@ -1096,7 +1098,7 @@ impl Photos {
         Ok(out.into_iter().flatten().collect())
     }
 
-    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
+    pub(crate) fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let prefix = format!("photos/p/{key}-");
         // the last pack in storage now, not at this device's last look:
@@ -1506,10 +1508,10 @@ impl Photos {
     // The one place Hidden is kept out (photos.md, Browsing): every view,
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
-    fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
+    fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
+        self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
@@ -1531,14 +1533,14 @@ impl Photos {
 
     /// The timeline's photos, in no order: Hidden and Trash never show here.
     pub fn timeline(&self) -> Vec<&Item> {
-        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none() && self.lib.lead(i).is_none()).collect()
     }
 
     /// A view's photos in the grid's order, each with its month: `summary`
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
         let mut all = self.visible(view, open);
-        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.sort_by(index::newest);
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
 
@@ -1546,7 +1548,7 @@ impl Photos {
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
         let mut out: Vec<_> = self.lib.items.values()
-            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none())
+            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none() && self.lib.lead(i).is_none())
             .filter_map(|i| i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (i.id, p.lat, p.lon, i.taken)))
             .collect();
         out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
@@ -1569,6 +1571,13 @@ impl Photos {
 
     /// Whether an entry's pictures may be kept by the window's cache.
     pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
+
+    /// Change a photo and what is shown as part of it: hidden, in Trash or out of it, they are so together.
+    pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        // the photo itself last: cut off between, its parts show only as it does
+        for i in self.lib.parts(id).iter().chain([id]) { self.change(b, i, now, |l| f(l, i))?; }
+        Ok(())
+    }
 
     /// Change one entry and write that entry alone.
     pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1789,7 +1798,8 @@ impl Photos {
 
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
-    // another original than the one it was made with
+    // another original than the one it was made with, but for a copy written
+    // out (copies.rs): that one is stored and not marked when it does
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
