@@ -8,6 +8,7 @@ use crate::map::near;
 use crate::photos::Store;
 use crate::photos_switches::on;
 use commonty_app_device::device::{now, Device};
+use commonty_photos_core::dates;
 use commonty_photos_core::exif::days_from_civil;
 use commonty_photos_core::index::{civil, Media};
 use commonty_photos_core::memories::{self, Away, Kind, Memory, Photo, Seen};
@@ -90,12 +91,10 @@ pub fn forget(device: &Device) -> Result<(), String> {
 
 fn photos(lib: &Photos) -> Vec<Photo> {
     let looks = looks(lib);
-    lib.timeline().into_iter().filter(|i| may(i)).map(|i| Photo {
-        id: i.id,
-        local: i.taken + i64::from(i.offset_minutes) * 60,
-        place: i.place.as_ref().filter(|p| p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (p.lat, p.lon)),
-        favourite: i.favourite,
-        seen: looks.get(&hex::encode(i.id)).copied().flatten(),
+    lib.timeline().into_iter().filter(|i| may(i)).map(|i| {
+        let place = i.place.as_ref().filter(|p| p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (p.lat, p.lon));
+        // as the person corrected it, and as sure as they were
+        Photo::of(i.id, &dates::date(i), place, i.favourite, looks.get(&hex::encode(i.id)).copied().flatten())
     }).collect()
 }
 fn put_away(device: &Device) -> Result<Vec<Away>, String> { Ok(kept::away(&Store(device))?.into_values().map(|p| p.away).collect()) }

@@ -2,6 +2,7 @@
 //! from the library's own entries and what a device saw in their tiles, with
 //! nothing read and nothing kept here. The same library on the same day gives
 //! the same ones on every device.
+use crate::dates::{self, Date};
 use crate::exif::days_from_civil;
 use crate::index::civil;
 use serde::{Deserialize, Serialize};
@@ -28,15 +29,29 @@ pub const BLURRED: f32 = 40.0;
 #[derive(Clone, Debug)]
 pub struct Photo {
     pub id: [u8; 32],
-    /// when it was taken, in seconds on the clocks of where it was
+    /// when it was taken, in seconds on the clocks of where it was; where the
+    /// date is not sure, the beginning of its time
     pub local: i64,
+    /// the first and the last day that may mean (dates.rs, `span`)
+    pub days: (i64, i64),
+    /// whether its minute is known, and not its day alone or less
+    pub timed: bool,
     pub place: Option<(f64, f64)>,
     pub favourite: bool,
     /// None until the device has looked at it: it is taken as it is
     pub seen: Option<Seen>,
 }
 impl Photo {
-    fn day(&self) -> i64 { self.local.div_euclid(86_400) }
+    /// One of a date, as it was corrected.
+    pub fn of(id: [u8; 32], date: &Date, place: Option<(f64, f64)>, favourite: bool, seen: Option<Seen>) -> Photo {
+        Photo { id, local: date.local(), days: dates::span(date), timed: date.sure == dates::Sure::Minute, place, favourite, seen }
+    }
+    // its day, or the first it may be of
+    fn day(&self) -> i64 { self.days.0 }
+    // whether its day is known: only then is it on a day, of a trip or an event
+    fn dated(&self) -> bool { self.days.0 == self.days.1 }
+    // whether it was taken in these days, whichever of its own it was
+    fn within(&self, from: i64, to: i64) -> bool { from <= self.days.0 && self.days.1 <= to }
 }
 
 /// What the person never wants to see again. Days are counted from 1970.
@@ -107,26 +122,28 @@ pub fn km(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// The photos that are left without what was put away, oldest first. One with
 /// no place goes too where it was likely taken there: on a day with one from
-/// there, or next to one, a day or two before or after.
+/// there, or next to one, a day or two before or after. One whose day is not
+/// known goes where it may be of a day that was put away, or, with no place,
+/// of a day there.
 pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo> {
     photos.sort_by_key(|p| (p.local, p.id));
     let there = |p: &Photo| p.place.is_some_and(|at| away.iter().any(|a| matches!(a, Away::Place { lat, lon, km: far } if km(at, (*lat, *lon)) <= *far)));
-    let days: BTreeSet<i64> = photos.iter().filter(|p| there(p)).map(Photo::day).collect();
+    let days: BTreeSet<i64> = photos.iter().filter(|p| p.dated() && there(p)).map(Photo::day).collect();
     let mut goes = vec![false; photos.len()];
     // whether the last one with a place was there, and its day: from either end
     let mut pass = |order: &mut dyn Iterator<Item = (usize, &Photo)>| {
         let mut last: Option<(bool, i64)> = None;
         for (n, p) in order {
+            // (it stands at the first of its days, next to nothing that tells of it)
+            if !p.dated() { goes[n] |= there(p) || p.place.is_none() && days.range(p.days.0..=p.days.1).next().is_some(); continue; }
             if p.place.is_some() { last = Some((there(p), p.day())); goes[n] |= there(p); }
             else { goes[n] |= days.contains(&p.day()) || last.is_some_and(|(there, day)| there && (p.day() - day).abs() <= TRIP_GAP); }
         }
     };
-    if !days.is_empty() {
-        pass(&mut photos.iter().enumerate());
-        pass(&mut photos.iter().enumerate().rev());
-    }
+    pass(&mut photos.iter().enumerate());
+    pass(&mut photos.iter().enumerate().rev());
     let mut goes = goes.into_iter();
-    photos.retain(|p| !goes.next().unwrap_or(false) && !away.iter().any(|a| matches!(a, Away::Days { from, to } if (*from..=*to).contains(&p.day()))));
+    photos.retain(|p| !goes.next().unwrap_or(false) && !away.iter().any(|a| matches!(a, Away::Days { from, to } if *from <= p.days.1 && p.days.0 <= *to)));
     photos
 }
 
@@ -134,10 +151,18 @@ pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo> {
 /// Of every kind that is wanted, before a second of any.
 pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, today: i64) -> Vec<Memory> {
     // home is where the person mostly is, whatever was put away
-    let homes = homes(&photos);
+    let homes = homes(photos.iter().filter(|p| p.dated()));
     let mut photos = without(photos, away);
     photos.retain(|p| p.day() <= today);
-    let all = Days::new(&photos);
+    // on a day, of a trip or an event is only one whose day is known; the best
+    // of a month or a year, and then and now, may have the others too
+    let (dated, unsure): (Vec<Photo>, Vec<Photo>) = photos.iter().cloned().partition(Photo::dated);
+    let all = Days::new(&dated);
+    let best = |from, to, fewest| {
+        let mut of: Vec<&Photo> = all.between(from, to).iter().chain(unsure.iter().filter(|p| p.within(from, to))).collect();
+        of.sort_by_key(|p| (p.local, p.id));
+        made(Kind::BestOf, &of, from, to, fewest)
+    };
     let trips = trips(&all, &homes);
     let events = events(&all, &trips);
     let mut by: BTreeMap<Kind, Vec<Memory>> = BTreeMap::new();
@@ -148,34 +173,34 @@ pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, toda
         for &(from, to) in runs.iter().rev() {
             let ended = (1..=JUST).contains(&(today - to));
             if !ended && !years_on(from, to.min(from + JUST - 1), today) { continue; }
-            let m = made(kind, &all, from, to, FEWEST);
+            let m = made(kind, &all.of(from, to), from, to, FEWEST);
             if m.is_some() { taken.push((from, to)); }
             add(kind, m);
         }
     }
     let (y, m, d) = civil(today);
     if wanted(Kind::OnThisDay) {
-        for year in (civil(photos.first().map_or(today, Photo::day)).0..y).rev() {
+        for year in (civil(dated.first().map_or(today, Photo::day)).0..y).rev() {
             let Some(day) = same_day(today, year) else { continue };
             // told already, as a trip or an event
             if taken.iter().any(|(from, to)| (*from..=*to).contains(&day)) { continue; }
             // the day a shorter February has no room for, with the one before
             let to = if (m, d) == (2, 28) && !leap(y) && leap(year) { day + 1 } else { day };
             let loved = all.between(day, to).iter().any(|p| p.favourite);
-            add(Kind::OnThisDay, made(Kind::OnThisDay, &all, day, to, if loved { 1 } else { FEWEST }));
+            add(Kind::OnThisDay, made(Kind::OnThisDay, &all.of(day, to), day, to, if loved { 1 } else { FEWEST }));
         }
     }
     if wanted(Kind::BestOf) {
         // a year's round its end, a month's in the first days of the next
         let year = if (m, d) >= (12, 27) { Some(y) } else if (m, d) <= (1, 10) { Some(y - 1) } else { None };
-        if let Some(y) = year { add(Kind::BestOf, made(Kind::BestOf, &all, days_from_civil(y, 1, 1), days_from_civil(y, 12, 31), MOST)); }
+        if let Some(y) = year { add(Kind::BestOf, best(days_from_civil(y, 1, 1), days_from_civil(y, 12, 31), MOST)); }
         if d <= 5 {
             let last = days_from_civil(y, m, 1) - 1;
             let (y, m, _) = civil(last);
-            add(Kind::BestOf, made(Kind::BestOf, &all, days_from_civil(y, m, 1), last, MOST / 2));
+            add(Kind::BestOf, best(days_from_civil(y, m, 1), last, MOST / 2));
         }
     }
-    if wanted(Kind::ThenAndNow) { for m in then_and_now(&all, today) { add(Kind::ThenAndNow, Some(m)); } }
+    if wanted(Kind::ThenAndNow) { for m in then_and_now(&all, &unsure, today) { add(Kind::ThenAndNow, Some(m)); } }
     let mut out = Vec::new();
     for n in 0..ROW {
         out.extend(by.values().filter_map(|all| all.get(n)).cloned());
@@ -185,10 +210,11 @@ pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, toda
 }
 
 /// The best of some days, whatever day it is: what a person or a program asks
-/// for by its dates.
+/// for by its dates. As in a search, one whose day is not known is among them
+/// where all the days it may mean are.
 pub fn between(photos: Vec<Photo>, away: &[Away], from: i64, to: i64, most: usize) -> Vec<[u8; 32]> {
     let mut photos = without(photos, away);
-    photos.retain(|p| (from..=to).contains(&p.day()));
+    photos.retain(|p| p.within(from, to));
     pick(&photos.iter().collect::<Vec<_>>(), most).iter().map(|p| p.id).collect()
 }
 
@@ -213,6 +239,7 @@ impl<'a> Days<'a> {
         let at = |day: i64| self.all.partition_point(|p| p.day() < day);
         &self.all[at(from)..at(to + 1).max(at(from))]
     }
+    fn of(&self, from: i64, to: i64) -> Vec<&'a Photo> { self.between(from, to).iter().collect() }
     fn each(&self) -> impl Iterator<Item = &'a [Photo]> { self.all.chunk_by(|a, b| a.day() == b.day()) }
 }
 
@@ -221,13 +248,12 @@ fn named(kind: Kind, from: i64) -> String {
     format!("{}:{y:04}-{m:02}-{d:02}", kind.key())
 }
 
-fn made(kind: Kind, all: &Days, from: i64, to: i64, fewest: usize) -> Option<Memory> {
-    let of: Vec<&Photo> = all.between(from, to).iter().collect();
-    let best = pick(&of, MOST);
+fn made(kind: Kind, of: &[&Photo], from: i64, to: i64, fewest: usize) -> Option<Memory> {
+    let best = pick(of, MOST);
     if best.len() < fewest { return None; }
     // a year's first day is a month's too
     let key = named(kind, from) + if kind == Kind::BestOf && to - from > 31 { ":year" } else { "" };
-    Some(Memory { kind, key, from, to, place: middle(&of), ids: best.iter().map(|p| p.id).collect() })
+    Some(Memory { kind, key, from, to, place: middle(of), ids: best.iter().map(|p| p.id).collect() })
 }
 
 // the one that most of the others are nearest to, and how far that reaches
@@ -246,7 +272,7 @@ fn cell(p: (f64, f64)) -> (i64, i64) { ((p.0 * 5.0).floor() as i64, (p.1 * 5.0).
 
 // where the person mostly was, by month: the cell they were in on most days of
 // the half year before and after
-fn homes(photos: &[Photo]) -> BTreeMap<(i64, i64), (f64, f64)> {
+fn homes<'a>(photos: impl Iterator<Item = &'a Photo>) -> BTreeMap<(i64, i64), (f64, f64)> {
     type Cell = ((i64, i64), (f64, f64));
     let mut days: BTreeMap<i64, Vec<Cell>> = BTreeMap::new();
     for p in photos {
@@ -298,17 +324,19 @@ fn events(all: &Days, trips: &[(i64, i64)]) -> Vec<(i64, i64)> {
     }).collect()
 }
 
-fn then_and_now(all: &Days, today: i64) -> Vec<Memory> {
+fn then_and_now(all: &Days, unsure: &[Photo], today: i64) -> Vec<Memory> {
     let mut out: Vec<Memory> = Vec::new();
     let good = |p: &&Photo| p.place.is_some() && fit(p);
+    // one of which the year at least is known
+    let a_year = |p: &&Photo| civil(p.days.0).0 == civil(p.days.1).0;
     for now in all.between(today - NOW, today).iter().rev().filter(good) {
         let Some(at) = now.place else { continue };
         if out.iter().any(|m| m.place.is_some_and(|(lat, lon, _)| km(at, (lat, lon)) < 1.0)) { continue; }
-        let here: Vec<&Photo> = all.all.iter().filter(good).filter(|p| p.place.is_some_and(|q| (q.0 - at.0).abs() < 0.01 && km(at, q) <= SAME_KM)).collect();
+        let here: Vec<&Photo> = all.all.iter().chain(unsure.iter().filter(a_year)).filter(good).filter(|p| p.place.is_some_and(|q| (q.0 - at.0).abs() < 0.01 && km(at, q) <= SAME_KM)).collect();
         if here.iter().map(|p| p.day()).collect::<BTreeSet<_>>().len() > OFTEN { continue; }
         // one of each year, the last of them now
         let mut years: BTreeMap<i64, &Photo> = BTreeMap::new();
-        for p in here.iter().filter(|p| now.day() - p.day() >= APART) {
+        for p in here.iter().filter(|p| now.day() - p.days.1 >= APART) {
             let best = years.entry(civil(p.day()).0).or_insert(p);
             if score(p) > score(best) { *best = p; }
         }
@@ -329,7 +357,8 @@ fn score(p: &Photo) -> f32 {
     s + if p.favourite { 10.0 } else { 0.0 }
 }
 fn alike(a: &Photo, b: &Photo) -> bool {
-    let apart = (a.local - b.local).abs();
+    // two of one day, or of one year, are not of one moment for that
+    let apart = if a.timed && b.timed { (a.local - b.local).abs() } else { i64::MAX };
     let bits = a.seen.zip(b.seen).map(|(a, b)| (a.hash ^ b.hash).count_ones());
     apart <= 3 || bits.is_some_and(|n| n <= 4 || n <= 12 && apart <= 3600)
 }
@@ -382,7 +411,18 @@ mod tests {
             for n in 0..many {
                 let i = self.0.len();
                 let hash = (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                self.0.push(Photo { id: id(i), local: day * 86_400 + 36_000 + n as i64 * 420, place, favourite: false, seen: Some(Seen { sharp: 400.0, hash, paper: false, eyes: None }) });
+                let date = Date { taken: day * 86_400 + 36_000 + n as i64 * 420, ..Date::default() };
+                self.0.push(Photo::of(id(i), &date, place, false, Some(Seen { sharp: 400.0, hash, paper: false, eyes: None })));
+            }
+            self
+        }
+        // some of one date as a person says it, each a picture of its own
+        fn said(&mut self, words: &str, many: usize, place: Option<(f64, f64)>) -> &mut Lib {
+            let date = dates::read(words).unwrap().date(0);
+            for _ in 0..many {
+                self.on(0, 1, place);
+                let p = self.0.last_mut().unwrap();
+                *p = Photo::of(p.id, &date, place, false, p.seen);
             }
             self
         }
@@ -546,6 +586,73 @@ mod tests {
         let only = of(l.0.clone(), &[], |k| k == Kind::OnThisDay, today);
         assert!(!only.is_empty() && only.iter().all(|m| m.kind == Kind::OnThisDay));
         assert!(of(l.0.clone(), &[], |_| false, today).is_empty());
+    }
+
+    // 1 January is where the scans of a year stand, and 1 June those of a month
+    #[test]
+    fn on_this_day_events_trips_and_homes_are_of_photos_whose_day_is_known() {
+        let mut l = Lib::default();
+        l.home(2025).said("1974", 40, Some(ROME)).said("about 1975", 40, Some(ROME)).said("the 80s", 40, None).said("June 1974", 40, Some(ROME)).said("summer 1976", 40, Some(ROME));
+        for today in [day(2026, 1, 1), day(2026, 6, 1), day(1974, 1, 2), day(1974, 6, 3), day(1976, 6, 2)] {
+            assert!(l.kinds(today).iter().all(|k| !matches!(k.0, Kind::OnThisDay | Kind::Events | Kind::Trips)), "{today}: {:?}", l.kinds(today));
+        }
+        // a day that is known is one, though no time is
+        l.said("14 June 1974", 5, None);
+        let m = l.of(day(2026, 6, 14), &[]);
+        assert_eq!((m.len(), m[0].kind, m[0].ids.len()), (1, Kind::OnThisDay, 5), "scans of one day are not one picture");
+        // scans of Rome from each month do not make it the home
+        let mut h = Lib::default();
+        for n in 0..12 { h.on(day(2025, 1, 20) + n * 30, 1, Some(HOME)).said(&format!("{} 2025", ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][n as usize]), 9, Some(ROME)); }
+        for d in 9..=12 { h.on(day(2025, 8, d), 9, Some(ROME)); }
+        assert_eq!(h.kinds(day(2025, 8, 14))[0], (Kind::Trips, day(2025, 8, 9), day(2025, 8, 12)));
+    }
+
+    #[test]
+    fn the_best_of_a_month_and_a_year_are_of_photos_that_are_surely_of_it() {
+        let best = |l: &Lib, today| l.of(today, &[]).into_iter().filter(|m| m.kind == Kind::BestOf).map(|m| (m.key, m.ids.len())).collect::<Vec<_>>();
+        let (june, year) = (("bestOf:1974-06-01".to_string(), 12), ("bestOf:1974-01-01:year".to_string(), MOST));
+        for (said, in_month, in_year) in [("14 June 1974", true, true), ("June 1974", true, true), ("summer 1974", false, true), ("1974", false, true), ("about 1974", false, true), ("winter 1974", false, false), ("the 70s", false, false)] {
+            let mut l = Lib::default();
+            l.said(said, 12, None);
+            assert_eq!(best(&l, day(1974, 7, 3)), if in_month { vec![june.clone()] } else { vec![] }, "{said}");
+            l.said(said, 20, None);
+            assert_eq!(best(&l, day(1974, 12, 29)), if in_year { vec![year.clone()] } else { vec![] }, "{said}");
+        }
+    }
+
+    #[test]
+    fn then_and_now_has_photos_of_which_the_year_is_known() {
+        for (said, there) in [("1974", true), ("June 1974", true), ("about 1974", true), ("the 70s", false), ("winter 1974", false)] {
+            let mut l = Lib::default();
+            l.home(2025).said(said, 1, Some(ROME)).on(day(2025, 12, 1), 1, Some(ROME));
+            let m: Vec<Memory> = l.of(day(2025, 12, 9), &[]).into_iter().filter(|m| m.kind == Kind::ThenAndNow).collect();
+            assert_eq!(m.len(), usize::from(there), "{said}");
+            assert!(m.iter().all(|m| m.ids.len() == 2 && civil(m.from).0 == 1974));
+        }
+    }
+
+    #[test]
+    fn asked_for_by_days_is_what_was_surely_taken_in_them() {
+        let mut l = Lib::default();
+        l.said("14 June 1974", 1, None).said("June 1974", 1, None).said("1974", 1, None).said("the 70s", 1, None);
+        let of = |a, b| between(l.0.clone(), &[], a, b, MOST).len();
+        assert_eq!(of(day(1974, 6, 14), day(1974, 6, 14)), 1);
+        assert_eq!(of(day(1974, 6, 1), day(1974, 6, 29)), 1, "June is longer");
+        assert_eq!(of(day(1974, 6, 1), day(1974, 6, 30)), 2);
+        assert_eq!(of(day(1974, 1, 1), day(1974, 1, 1)), 0, "where the year stands");
+        assert_eq!(of(day(1974, 1, 1), day(1974, 12, 31)), 3);
+        assert_eq!(of(day(1970, 1, 1), day(1979, 12, 31)), 4);
+    }
+
+    #[test]
+    fn one_that_may_be_of_a_day_put_away_is_in_none() {
+        let mut l = Lib::default();
+        l.said("June 1974", 1, None).said("1974", 1, Some(HOME)).said("1975", 1, None).on(day(1974, 6, 14), 1, Some(ROME));
+        let left = |away| without(l.0.clone(), &[away]).iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(left(Away::Days { from: day(1974, 6, 14), to: day(1974, 6, 14) }), [id(2)]);
+        // with no place it may be of that place's day; with another it is not
+        assert_eq!(left(Away::Place { lat: ROME.0, lon: ROME.1, km: 5.0 }), [id(1), id(2)]);
+        assert_eq!(left(Away::Days { from: day(1976, 1, 1), to: day(1976, 1, 1) }).len(), 4);
     }
 
     #[test]
