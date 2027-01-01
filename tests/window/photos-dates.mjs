@@ -37,7 +37,7 @@ const APP = `(() => {
     month: (a) => month(a.month),
     details: (a) => { const e = all.find((x) => x.id === a.id); return { ...given(e), offset_minutes: e.offset, name: "IMG_1.JPG", camera: "NIKON Z 50", bytes: 8300000, width: 4000, height: 3000, near: e.place ? "Hallstatt" : null }; },
     places: () => [], mapStatus: () => ({ planet: false }),
-    towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
+    towns: (a) => [["Hallstatt", "Upper Austria, Austria", 47.56, 13.65], ["Halle (Saale)", "Saxony-Anhalt, Germany", 51.48, 11.97], ["Hauptstraße 12", "Halle (Saale), Saxony-Anhalt, Germany", 51.49, 11.98]].filter(([n]) => n.toLowerCase().startsWith(a.text.toLowerCase())).map(([name, of, lat, lon]) => ({ name, of, lat, lon })),
     datesPlan: (a) => { const l = some(a), to = l.map((e) => made(e, a.change, l[0])), same = l.filter((e, i) => e.taken === to[i].taken && e.sure === to[i].sure && e.offset === to[i].offset && e.place === to[i].place).length;
       const near = (p) => p && { ...p, near: Math.abs(p.lat - 47.5) < 0.2 ? "Hallstatt" : null };
       const row = (i) => ({ id: l[i].id, tile: true, was: said(l[i]), to: said(to[i]), wasPlace: near(l[i].place) ?? null, toPlace: near(to[i].place) ?? null });

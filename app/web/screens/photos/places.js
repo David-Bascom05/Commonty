@@ -36,7 +36,7 @@ export async function correctPlaces(ids, { done = null } = {}) {
   const many = ids.length > 1, was = first.first.wasPlace ?? first.last.wasPlace;
   let picked = null, asked = 0, looked = 0, soon = 0, map = null, gone = false;
 
-  const field = el("c-field", { label: "Town", placeholder: "Springfield, Illinois" });
+  const field = el("c-field", { label: "Town or address", placeholder: "12 Main Street, Springfield" });
   const list = el("div", { className: "ph-places-towns", hidden: true });
   const at = el("div", { className: "ph-places-at", ariaLive: "polite", text: many ? "" : said(was) });
   const box = el("div", { className: "ph-map", role: "region", ariaLabel: "Map: press where it was taken" });
@@ -70,8 +70,8 @@ export async function correctPlaces(ids, { done = null } = {}) {
       list.append(...found.map((t) => el("c-button", { label: [t.name, t.of].filter(Boolean).join(", "), variant: "quiet", size: "small", full: true, onclick: () => choose(t) })));
       list.hidden = !found.length;
       list.first = found[0];
-      if (!found.length) field.error = "No town begins like that. Press the map instead.";
-    }, (e) => { if (n === looked) field.error = e; }), 120);
+      if (!found.length) field.error = "Nothing found. Press the map instead.";
+    }, (e) => { if (n === looked) field.error = e; }), /[\d,]/.test(text) ? 500 : 120); // an address is looked for in the map, so once it is typed
   };
   const set = async (change, words) => {
     go.disabled = true;

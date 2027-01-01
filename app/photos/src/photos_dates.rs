@@ -82,11 +82,18 @@ fn near(towns: &Towns, p: &Option<Place>) -> Value {
 /// the nearest large one.
 pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str> { towns.nearest(lat, lon).map(|t| &*t.name).or_else(|| crate::map::near(lat, lon)) }
 
-/// The towns that begin with what was typed, for choosing one.
+/// The towns that begin with what was typed, for choosing one; where none
+/// does, the address it may be ("12 Main Street, Springfield").
 pub fn towns(device: &Device, typed: &str) -> Value {
     const MOST: usize = 6;
     let all = crate::towns::towns(device);
-    all.find(typed, MOST).into_iter().map(|t| {
+    let found = all.find(typed, MOST);
+    if found.is_empty() {
+        return crate::streets::address(device, &all, typed, MOST).into_iter().map(|(f, of)| {
+            json!({ "name": f.number.map_or(f.name.clone(), |n| format!("{} {n}", f.name)), "of": of, "lat": f.place.lat, "lon": f.place.lon })
+        }).collect();
+    }
+    found.into_iter().map(|t| {
         let of: Vec<&str> = [&*t.region, &*t.country].into_iter().filter(|x| !x.is_empty()).collect();
         json!({ "name": t.name, "of": of.join(", "), "lat": t.place.lat, "lon": t.place.lon })
     }).collect()
