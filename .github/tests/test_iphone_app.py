@@ -67,6 +67,15 @@ class IphoneApp(unittest.TestCase):
         keeps = keeps[keeps.index("func noBackup"):]
         self.assertLess(keeps.index("hasPrefix(home) else { throw"), keeps.index("createDirectory"))
 
+    def test_the_time_off_the_screen_goes_back_to_ios_only_once_the_app_is_locked(self):
+        """Given back before, iOS stops the app with its keys in memory"""
+        phone = (ROOT / "app/ios/Sources/Phone.swift").read_text()
+        self.assertIn('beginBackgroundTask(withName: "lock") { keep { spent = true } }', phone)
+        self.assertIn("(resting != .invalid && !spent)", phone)
+        loop = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertEqual(loop.count("ios::rest()"), 1)
+        self.assertRegex(loop, r"(?s)if device\.is_unlocked\(\) \{\n\s+if let Some\(why\) = off\.check_within\(OFF_SCREEN_MOST_IPHONE.*?\} else \{\n\s+off = Default::default\(\);\n\s+if !front \{\n\s+commonty_app_device::ios::rest\(\);")
+
     def test_a_test_s_servers_are_named_to_a_simulator_alone(self):
         text = (ROOT / "app/device/src/ios.rs").read_text()
         self.assertEqual(text.count("COMMONTY_TEST_FLEET"), 1)
