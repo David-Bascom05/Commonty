@@ -486,6 +486,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
     };
     let (key, fp_key) = (*key, *fp_key);
     let p = Arc::new(Shared::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device), Facts::new(device.records_lent(facts::APP)))?));
+    if let Some(read) = p.read().packs_ahead() { device.behind("photos", |_| read()); }
     // a picture here goes only once its other copy is Stored on the boxes
     p.read().set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
@@ -1144,6 +1145,7 @@ impl PhotosExt for Device {
                 // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
                     let (months, newest) = days::opened(&lib, view(action)?, shown)?;
+                    if let Some(read) = lib.library_ahead() { self.behind("photos", |_| read()); }
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": newest.iter().map(|i| entry_of(&lib, i)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
                         "summary": summed(&months), "first": first });

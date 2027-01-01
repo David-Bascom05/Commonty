@@ -243,7 +243,7 @@ WRITES = {
     "core/git/keys/src/server.rs": (6, 0, "no: one fetch or push, until git is answered"),
     "core/git/remote/src/about.rs": (2, 0, "no: a repository's languages, counted from it"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (1, 10, "no: a photo saved where the person picked; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos.rs": (1, 12, "no: a photo saved where the person picked; an original let go or put back, which the next daily pass does again; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_export.rs": (3, 0, "no: the zips, in the folder the person picked; what is in them is in the library"),
     "app/photos/src/photos_filing.rs": (0, 1, "no: which of a phone's uploads are in the library; without it they are looked at again"),
     "app/photos/src/photos_locked.rs": (2, 1, "no: a lock file, and how far a locked phone's backup is: its photos stay on the phone; which uploads were given up is told again"),

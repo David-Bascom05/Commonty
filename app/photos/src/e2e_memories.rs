@@ -197,7 +197,7 @@ fn photos_a_video_shows_a_photo_with_its_edits_or_not_at_all() {
     assert!(!grey());
     ask(&t.laptop, json!({ "do": "edit", "id": ids[0], "recipe": { "filter": { "name": "Mono", "strength": 1.0 } } }));
     assert!(grey(), "shown as it was taken");
-    crate::alone::edits(&t.laptop, &ids[0], Some("not an edit"));
+    crate::e2e_alone::edits(&t.laptop, &ids[0], Some("not an edit"));
     assert!(drawn(&t.laptop, &keys[0], (160, 90)).is_err(), "its original in place of its edits");
     if !commonty_storage_ffmpeg::still::available() { eprintln!("no contained ffmpeg here: no video tried"); return; }
     let made = make(&t.laptop, Asked { ids: keys[..3].to_vec(), title: String::new(), music: None, size: (160, 90) }, |_| true).unwrap();

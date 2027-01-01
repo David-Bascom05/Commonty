@@ -197,10 +197,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
     // edits that cannot be read now: said, never the original in their place
-    let kept = crate::alone::edits(&laptop, &id, Some("no edit")).remove(0);
+    let kept = crate::e2e_alone::edits(&laptop, &id, Some("no edit")).remove(0);
     assert!(laptop.photos_download(&serde_json::json!({ "id": id })).is_err());
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original);
-    crate::alone::edits(&laptop, &id, Some(&kept));
+    crate::e2e_alone::edits(&laptop, &id, Some(&kept));
     // taken off again, all is as taken
     assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
     assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
@@ -1183,7 +1183,7 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
     let before = state(&laptop);
     // told that it is not kept, it did not happen: not at once, not with the
     // next change, and not after another unlock
-    let full = |what: &dyn Fn() -> Result<serde_json::Value, String>| { let _full = crate::alone::Full::of(&laptop); what() };
+    let full = |what: &dyn Fn() -> Result<serde_json::Value, String>| { let _full = crate::e2e_alone::Full::of(&laptop); what() };
     for what in [&(|| of("hide", &ids[0])) as &dyn Fn() -> _, &|| of("trash", &ids[1]), &|| ask(serde_json::json!({ "do": "emptyTrash" })), &|| of("restore", &ids[2])] {
         let said = full(what);
         assert!(said.is_err(), "no room, and nothing was said: {said:?}");

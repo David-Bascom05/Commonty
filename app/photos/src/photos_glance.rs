@@ -186,7 +186,7 @@ mod tests {
         fn age(&self) -> Option<i64> { Some(0) }
     }
     const T: i64 = 1_790_000_000;
-    fn open(dir: &std::path::Path) -> Photos { crate::alone::library(dir) }
+    fn open(dir: &std::path::Path) -> Photos { crate::e2e_alone::library(dir) }
     // three photos over two months, in storage
     fn world(b: &Mem) -> (tempfile::TempDir, Shared, Vec<[u8; 32]>) {
         let dir = tempfile::tempdir().unwrap();
@@ -250,7 +250,7 @@ mod tests {
         let (made, _, _) = world(&b);
         // another device, which holds no pack yet
         let dir = tempfile::tempdir().unwrap();
-        let mut two = crate::alone::beside(dir.path(), made.path());
+        let mut two = crate::e2e_alone::beside(dir.path(), made.path());
         two.refresh(&b).unwrap();
         let (two, g) = (Shared::new(two), Glances::default());
         let reads = || b.1.load(Ordering::SeqCst);
@@ -277,7 +277,7 @@ mod tests {
         // another device; `room`: its recent cache
         let device = |room: u64| {
             let dir = tempfile::tempdir().unwrap();
-            let mut p = crate::alone::beside(dir.path(), made.path());
+            let mut p = crate::e2e_alone::beside(dir.path(), made.path());
             p.set_recent(room);
             p.refresh(&b).unwrap();
             (dir, Shared::new(p))
@@ -294,7 +294,7 @@ mod tests {
         for id in &ids { p.read().image(&b, Size::Grid, id, false).unwrap(); }
         g.make(&p, &b, true, || true).unwrap();
         assert_eq!(reads(), before, "every tile was here");
-        let again = crate::alone::beside(dir.path(), made.path());
+        let again = crate::e2e_alone::beside(dir.path(), made.path());
         for id in &ids { again.image(&b, Size::Grid, id, false).unwrap(); }
         assert_eq!(reads(), before, "and after a restart");
         // half the cache taken: what was looked at stays, nothing is read ahead

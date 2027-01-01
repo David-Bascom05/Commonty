@@ -111,9 +111,10 @@ impl<T: Clone> Shared<Later<T>> {
     fn now(&self, held: T) -> Self { Shared(Arc::new(Later { read: self.read.clone(), held: held.into() })) }
 }
 impl<T: Send + Sync + 'static> Shared<Later<T>> {
-    fn behind(&self) {
+    /// Reads it, where nobody has yet
+    fn ahead(&self) -> Option<impl FnOnce() + Send + 'static> {
         let part = self.0.clone();
-        std::thread::spawn(move || { let _: &T = &part; });
+        (!self.ready()).then_some(move || { let _: &T = &part; })
     }
 }
 impl<T: Clone> Clone for Later<T> { fn clone(&self) -> Self { Later { read: self.read.clone(), held: T::clone(self).into() } } }
@@ -568,7 +569,6 @@ impl Photos {
         let lib = Later::of(move || from.library().unwrap_or_else(|e| facts::Read { lib: Library::default(), turn: None, unread: [format!("the library: {e}")].into() }));
         let from = disk.clone();
         let packs = Later::of(move || from.get(PACKS).and_then(|b| Packs::decode(&b)).unwrap_or_default());
-        packs.behind();
         Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }),
             lib, facts, packs, notes: Arc::default(), written: Arc::default(), letting: Arc::default(), parts: parts::all(), unread: BTreeSet::new(), disk })
     }
@@ -627,9 +627,17 @@ impl Photos {
 
     pub fn library(&self) -> &Library { &self.lib }
 
+    /// What reads the library for what is asked next, for the app to run
+    /// behind what it shows (`Device::behind`); none once it was read
+    pub fn library_ahead(&self) -> Option<impl FnOnce() + Send + 'static> { self.lib.ahead() }
+    /// The same for which pictures the packs hold
+    pub fn packs_ahead(&self) -> Option<impl FnOnce() + Send + 'static> { self.packs.ahead() }
+
     /// Entries and packs the last refresh could not read
-    pub fn unread(&self) -> usize { self.unreads().count() }
-    fn unreads(&self) -> impl Iterator<Item = &String> { self.lib.unread.iter().chain(&self.unread) }
+    pub fn unread(&self) -> usize { self.unread_names().count() }
+    /// Which: of a photo the first half of its id, of a photo's place in an
+    /// album that record's, both 32 hex digits; of a pack its name in storage
+    pub fn unread_names(&self) -> impl Iterator<Item = &String> { self.lib.unread.iter().chain(&self.unread) }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
@@ -1004,7 +1012,7 @@ impl Photos {
     }
 
     /// The pass over the originals, run with the library let go.
-    pub fn letting(&self) -> crate::letting::Letting { crate::letting::Letting { facts: self.facts.clone(), disk: self.disk.clone(), fp_key: self.fp_key, one: self.letting.clone(), unread: self.unreads().next().cloned(), parts: self.parts.clone() } }
+    pub fn letting(&self) -> crate::letting::Letting { crate::letting::Letting { facts: self.facts.clone(), disk: self.disk.clone(), fp_key: self.fp_key, one: self.letting.clone(), unread: self.unread_names().next().cloned(), parts: self.parts.clone() } }
     /// Asks one more part of Photos what it needs (parts.rs).
     pub fn ask(&mut self, part: Arc<dyn Part>) { self.parts.push(part); }
     pub(crate) fn parts(&self) -> Vec<Arc<dyn Part>> { self.parts.clone() }
@@ -1348,12 +1356,11 @@ impl Photos {
 
     /// The first screen: how many photos stand under each heading and day, in
     /// the grid's order, and the newest month's photos. Answered
-    /// from the records alone while the library is not read yet: that goes on
-    /// behind it, for what is asked next
+    /// from the records alone while the library is not read yet, which the app
+    /// then has read behind it (`library_ahead`)
     pub fn first(&self, view: View, open: bool) -> Result<(Vec<facts::Stand>, Vec<Item>), String> {
         if !self.lib.ready() {
             let first = self.facts.first(view, open)?;
-            self.lib.behind();
             return Ok(first);
         }
         let stand = facts::stands(self.listed(view, open).into_iter().filter_map(|(_, id)| self.lib.get(&id)).map(facts::stands_at));

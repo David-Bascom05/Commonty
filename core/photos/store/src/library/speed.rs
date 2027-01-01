@@ -68,10 +68,13 @@ fn a_library_opens_and_changes_at_once_however_large() {
             b.world.stop(&dir);
             let t = Instant::now();
             let p = Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap();
+            // (as the app does: behind it, while the list is made)
+            let packs = p.packs_ahead().map(std::thread::spawn);
             let (shown, first) = p.first(View::Timeline, false).unwrap();
             // and which have a tile, as the window is told
             assert!(first.iter().all(|i| p.has_tile(&i.id)));
             let took = t.elapsed();
+            if let Some(read) = packs { read.join().unwrap(); }
             assert!(first.len() == shown.iter().filter(|s| s.0.0 == shown[0].0.0).map(|s| s.1 as usize).sum::<usize>() && !first.is_empty() && shown.iter().map(|s| s.1).sum::<u32>() >= n - n / 10 - 1);
             took
         }).collect());

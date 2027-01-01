@@ -253,7 +253,7 @@ fn photos_an_album_is_downloaded_with_its_edits() {
     assert_eq!((names, failed), (["0.jpg", "1-edited.jpg", "2.jpg"].map(String::from).to_vec(), json!([])));
     let i = image::open(into.join("1-edited.jpg")).unwrap();
     assert_eq!((i.width(), i.height()), (32, 24));
-    crate::alone::edits(&laptop, &ids[1], Some("no edit"));
+    crate::e2e_alone::edits(&laptop, &ids[1], Some("no edit"));
     let (_, names, failed) = save("second");
     assert_eq!((names, failed), (["0.jpg", "2.jpg"].map(String::from).to_vec(), json!(["1.jpg"])));
 }

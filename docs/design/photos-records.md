@@ -203,6 +203,11 @@ over the originals. Only a pass that came to its end counts as the day's.
 | A favourite on the device | 5 ms | one record written; the library in memory is in 256 parts, and a change copies one |
 | A favourite sent | 512 bytes | one field of one record |
 
+Measured at 100,000 photos on a 4-core server: first list 26 ms, a favourite 1.2 ms and
+275 bytes. The first list reads no photo's `file` but those of the month it shows: an entry
+a newer app wrote, which does not read here, counts in an older month until the library is
+read a moment later.
+
 Records by itself, 100,000 records, measured: an edit 0.6 ms, a small change sent 258
 bytes, its first list 2 ms.
 

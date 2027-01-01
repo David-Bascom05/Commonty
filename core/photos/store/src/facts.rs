@@ -352,23 +352,32 @@ pub type Stand = ((u32, u8), u32);
 // in the grid's order, the newest first
 pub(crate) fn stands(of: impl Iterator<Item = (u32, u8)>) -> Vec<Stand> {
     let mut all: BTreeMap<(u32, u8, u32), u32> = BTreeMap::new();
-    for (month, day) in of { *all.entry((dates::rank(month), day, month)).or_default() += 1; }
+    let mut add = |(month, day): (u32, u8), n: u32| *all.entry((dates::rank(month), day, month)).or_default() += n;
+    // photos come by their time, mostly: those of a day at once
+    let mut run: Option<((u32, u8), u32)> = None;
+    for at in of {
+        match &mut run {
+            Some((day, n)) if *day == at => *n += 1,
+            _ => if let Some((day, n)) = run.replace((at, 1)) { add(day, n); },
+        }
+    }
+    if let Some((day, n)) = run { add(day, n); }
     all.into_iter().rev().map(|((_, day, month), n)| ((month, day), n)).collect()
 }
 pub(crate) fn stands_at(i: &Item) -> (u32, u8) { dates::stands(&dates::date(i)) }
 
 /// The months of a view and its newest month's photos, in the grid's order, as
 /// `library` has them: a pass over what tells a photo's month and whether it is
-/// in the view, and then the photos of that month alone
+/// in the view, and then the photos of that month alone. One that does not
+/// read is not shown; in an older month it counts until the library is read,
+/// as reading every photo's file here would double what the first screen takes
 fn first(db: &Db, view: View, open: bool) -> (Vec<Stand>, Vec<Item>) {
     if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Default::default(); }
     struct Mini { stands: Option<(u32, u8)>, part_of: Option<RecordId> }
-    let of = [TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name(), OWN.name(), DATE.name(), ARCHIVED, WITH, FILE.name(), REMADE.name()];
+    let of = [TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name(), OWN.name(), DATE.name(), ARCHIVED, WITH];
     let all = db.rows(&ENTRIES, &of, |_, v| {
         let state = Holds::of(&mut members(v[4])).state(!v[3].is_empty());
         if state == State::Gone { return None; }
-        // one that does not read is not shown, and not counted
-        File::of(if v[10].is_empty() { v[9] } else { v[10] })?;
         let (favourite, hidden, archived) = (!given(v[1]).is_empty(), !given(v[2]).is_empty(), to_fact(given(v[7])) == Some(Value::Bool(true)));
         let shown = (open || !hidden) && view.holds(hidden, favourite, state == State::Trash, archived);
         let part_of = Some(given(v[8])).filter(|w| !w.is_empty()).and_then(to_fact).and_then(|w| facts::part_of(&w)).map(|id| record(&id));
@@ -377,19 +386,28 @@ fn first(db: &Db, view: View, open: bool) -> (Vec<Stand>, Vec<Item>) {
     // one shown as part of another is in no view
     let at = |r: &RecordId| all.binary_search_by(|(x, _)| x.cmp(r)).ok().map(|n| &all[n].1);
     let part = |r: &RecordId, m: &Mini| m.part_of.is_some_and(|l| l != *r && at(&l).is_some_and(|l| l.part_of.is_none()));
-    let shown: Vec<(RecordId, (u32, u8))> = all.iter().filter(|(r, m)| !part(r, m)).filter_map(|(r, m)| Some((*r, m.stands?))).collect();
-    let stand = stands(shown.iter().map(|(_, s)| *s));
-    let Some(((newest, _), _)) = stand.first().copied() else { return Default::default() };
-    let of: Vec<RecordId> = shown.iter().filter(|(_, s)| s.0 == newest).map(|(r, _)| *r).collect();
+    let shown = || all.iter().filter_map(|(r, m)| m.stands.filter(|_| !part(r, m)).map(|s| (r, s)));
+    let mut stand = stands(shown().map(|(_, s)| s));
+    while let Some(((newest, _), _)) = stand.first().copied() {
+        let items = month(db, all.len(), shown().filter(|(_, s)| s.0 == newest).map(|(r, _)| *r).collect());
+        stand.retain(|((m, _), _)| *m != newest);
+        if items.is_empty() { continue; }
+        return (stands(items.iter().map(stands_at)).into_iter().chain(stand).collect(), items);
+    }
+    Default::default()
+}
+
+// these photos of `all`, newest first, without those that do not read
+fn month(db: &Db, all: usize, of: Vec<RecordId>) -> Vec<Item> {
     let made = |r: &RecordId, v: &[&[u8]]| match entry(r, v) { Some(Entry::There(i)) => Some(*i), _ => None };
     // a month of a few is read one by one, and not through all the others
-    let mut items: Vec<Item> = if of.len() > all.len() / 16 {
+    let mut items: Vec<Item> = if of.len() > all / 16 {
         db.rows(&ENTRIES, &fields(), |r, v| of.binary_search(r).is_ok().then(|| made(r, v)).flatten()).into_iter().map(|(_, i)| i).collect()
     } else {
         of.iter().filter_map(|r| { let v = db.row(&ENTRIES, *r, &fields()); made(r, &v.iter().map(|b| &b[..]).collect::<Vec<_>>()) }).collect()
     };
     items.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
-    (stand, items)
+    items
 }
 
 pub(crate) fn library(db: &Db) -> Read {

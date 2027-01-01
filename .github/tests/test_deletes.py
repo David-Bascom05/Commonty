@@ -143,7 +143,12 @@ MAY = {
     },
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
+    "app/photos/src/photos.rs": {
+        CARRIES: "delete",
+        ASKED: "photos",
+        OWN: "save_new settle",
+        "letting.rs judged this very version: every box and device heard in this sitting, all that may need it read and none does, its deletion held by `held`; a date ahead or anything not read ends the pass": "let_go",
+    },
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
@@ -300,12 +305,15 @@ MAY = {
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
-        ASKED: "album",
-        OWN: "write_packs",
-        "asked for, or its days in Trash": "purge",
-        "marked long enough by both clocks": "gc",
-        "once a week: what purge and gc let go": "weekly",
+        # the deletion is a record of its own (facts.rs), and no file goes with it
+        "asked for, or its days in Trash by both counts of `held`; each judged again as it goes, and one a part of Photos could not answer for stays": "purge purged",
+        OWN: "tidy untiled",
     },
+    "core/photos/store/src/library/collages.rs": {
+        "the collage's last picture: the new one is in the library, and is made from the collage": "show_collage",
+    },
+    "core/photos/store/src/library/collages/leaving.rs": {"its picture left Trash for good and it has no other in the library as it is now; kept pictures another collage has stay, and one not read stops it": "leave"},
+    "core/photos/store/src/library/speed.rs": {OWN: "filled"},
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/records/store/src/app.rs": {OWN: "save", "a person takes back a change that made the record; kept where another wrote in it since": "undo"},
     "core/records/store/src/files.rs": {OWN: "doubt"},
@@ -465,10 +473,6 @@ COMING = {
     "core/git/remote/src/sites.rs": {OWN: "drop", ASKED: "drop_all"},
     "core/git/remote/src/whole.rs": {OWN: "made"},
     "core/passwords/src/recent.rs": {ASKED: "gone"},
-    "core/photos/store/src/library.rs": {
-        "asked for, or its days in Trash": "purge_read",
-        "marked long enough by both clocks": "gc_read",
-    },
     "core/sites/box/src/given.rs": {
         ASKED: "remove",
         "a newer signed record is here and names it no more": "drop_older show",
@@ -481,7 +485,6 @@ GOING = {
     "app/photos/src/photos.rs": "photos",
     "core/accounts/worker/src/allowance.rs": "allowance_check_inner",
     "core/passwords/src/recent.rs": "drop_all",
-    "core/photos/store/src/library.rs": "gc purge",
 }
 
 DELETES = """

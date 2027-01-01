@@ -2,7 +2,7 @@
 //! device, its pictures and videos, albums and shared albums, import,
 //! backup of watched folders, mending, and the map
 #[cfg(all(test, unix))]
-mod alone;
+mod e2e_alone;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
