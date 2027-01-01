@@ -79,6 +79,8 @@ export function along(first, { months, read, month, whole, came = () => {} }) {
       while (i > 0 && list[i - 1].month === m) i--;
       return list[at] ? { month: m, index: at - i } : null;
     },
+    // another photo in the place of the one shown: what is beside it stays
+    swap(e) { list = list.with(at, Object.assign(e, { month: list[at].month })); },
     // taken out: what follows it stands in its place, at the end the one
     // before. Answers what puts it back where it was, and goes to it
     take(e) {
