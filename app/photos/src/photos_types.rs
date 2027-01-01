@@ -12,7 +12,7 @@ const SCREEN: u32 = 2560;
 /// original's size.
 pub(crate) fn for_editor(name: &str, whole: (u32, u32), original: impl FnOnce() -> Result<Vec<u8>, String>, screen: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Photo, String> {
     let more = name.rsplit_once('.').is_some_and(|(_, e)| MORE.contains(&e.to_ascii_lowercase().as_str()));
-    if more && let Ok(photo) = original().and_then(|o| taken(&o, Some(SCREEN))) { return Ok(photo); }
+    if more { if let Ok(photo) = original().and_then(|o| taken(&o, Some(SCREEN))) { return Ok(photo); } }
     Ok(Photo::of(&source(&screen()?)?, whole))
 }
 
