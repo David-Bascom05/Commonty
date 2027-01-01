@@ -1204,3 +1204,24 @@ impl SignedHead {
 pub fn heads_part(a: &SignedHead, b: &SignedHead) -> bool {
     a.count == b.count && (a.hash != b.hash || a.at != b.at)
 }
+
+#[cfg(test)]
+mod encoded {
+    use super::*;
+
+    // a point's y is below the field's prime, 2^255 - 19; the top bit is x's
+    #[test]
+    fn a_point_is_taken_only_as_encoded_the_one_way() {
+        let mut p = [0xff; 32];
+        (p[0], p[31]) = (0xed, 0x7f);
+        let with = |first: u8, last: u8| {
+            let mut b = p;
+            (b[0], b[31]) = (first, last);
+            b
+        };
+        assert!(canonical(&[0; 32]));
+        assert!(canonical(&with(0xec, 0x7f)) && canonical(&with(0xec, 0xff)));
+        assert!(!canonical(&p) && !canonical(&with(0xed, 0xff)) && !canonical(&with(0xee, 0x7f)) && !canonical(&with(0xff, 0x7f)));
+        assert!(canonical(&with(0xff, 0x7e)));
+    }
+}

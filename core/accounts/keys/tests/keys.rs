@@ -2190,3 +2190,228 @@ fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
     assert_eq!(c.get("one full").unwrap(), b"one full");
     assert!(c.get("two full").is_err() && c.get("cut off").is_err());
 }
+
+// What a device holds a signed head to before it takes it: a way of the
+// account that asked, the rung the change needs, and the key set and epoch in
+// force at the positions it names
+#[test]
+fn a_head_is_accepted_only_for_who_could_make_that_change_then() {
+    use commonty_accounts_core::content::Head;
+    use commonty_accounts_worker::content::{Namespace, Receipt, Request, SettingsReceipt, Version};
+    use ed25519_dalek::Signer;
+    let w = world();
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    w.change(json!({"do":"grant","who":{"person":hex::encode(ravi)},"rung":"write","at":{"service":"files"}}));
+    let chain = w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap();
+    let set = commonty_accounts_core::access::keyset_of(&chain.access, Service::Files, &[8; 32]);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([8; 32]) };
+    let names = w.u.records();
+    let at = *w.local.now.lock().unwrap();
+
+    #[derive(Clone)]
+    struct Ask { account: Key, way: u8, operation: &'static str, sequence: u64, previous: [u8; 32], keyset: Where, epoch: u64 }
+    let request = |a: &Ask, protected: [u8; 32]| {
+        let h = Head { sequence: a.sequence, ciphertext: [1; 32], blob_root: [4; 32], blob_bytes: 1, blob_count: 1, logical: [2; 32],
+            protected, keyset: a.keyset, epoch: a.epoch, generation: 0, names: names.len() as u64, access: chain.changes.len() as u64,
+            deleted: a.operation == "delete" };
+        let mut r = Request { namespace: namespace.clone(), account: hex::encode(a.account), by: hex::encode(Speaker::public(&key(a.way))), at,
+            previous: hex::encode(a.previous), operation: a.operation.into(), version: Version::from_head(&h), signature: String::new() };
+        r.signature = hex::encode(Speaker::sign(&key(a.way), &r.bytes(&w.fleet)));
+        r
+    };
+    // `settings`: who last set the protected settings, and at which change
+    let taken = |a: &Ask, settings: Option<&Ask>| {
+        let protected = if settings.is_some() { [6; 32] } else { [0; 32] };
+        let settings = settings.map(|s| {
+            let mut s = SettingsReceipt { request: request(s, protected), signature: String::new() };
+            let mut b = b"commonty shared protected settings v1\0".to_vec();
+            b.extend_from_slice(&w.fleet);
+            b.extend(serde_json::to_vec(&s.request).unwrap());
+            s.signature = hex::encode(Signer::sign(&key(77), &b).to_bytes());
+            s
+        });
+        let mut r = Receipt { request: request(a, protected), settings, signature: String::new() };
+        r.signature = hex::encode(Signer::sign(&key(77), &r.bytes(&w.fleet)).to_bytes());
+        r.verify(&w.fleet, &Speaker::public(&key(77))).unwrap();
+        r.verify_policy(&w.fleet, &Speaker::public(&key(77)), &w.admins, &names, &chain.changes).is_ok()
+    };
+
+    let david = Ask { account: w.david, way: 2, operation: "edit", sequence: 0, previous: [0; 32], keyset: set.at, epoch: set.epoch };
+    let writer = Ask { account: ravi, way: 12, ..david.clone() };
+    assert!(taken(&david, None));
+    assert!(taken(&writer, None));
+    // another account's way, and a key that is nobody's
+    assert!(!taken(&Ask { way: 12, ..david.clone() }, None));
+    assert!(!taken(&Ask { way: 99, ..david.clone() }, None));
+    // nor the recovery key, which speaks for the account and writes nothing
+    assert!(!taken(&Ask { way: 5, ..david.clone() }, None));
+    // another epoch, and another key set
+    assert!(!taken(&Ask { epoch: set.epoch + 1, ..david.clone() }, None));
+    assert!(!taken(&Ask { keyset: Where::Thing(Service::Files, [9; 32]), ..david.clone() }, None));
+    // deleting takes an owner
+    assert!(taken(&Ask { operation: "delete", ..david.clone() }, None));
+    assert!(!taken(&Ask { operation: "delete", ..writer.clone() }, None));
+    // a writer names a thing's settings when making it, and not after
+    let later = Ask { sequence: 1, previous: [3; 32], ..writer.clone() };
+    assert!(taken(&later, Some(&writer)));
+    assert!(taken(&later, Some(&Ask { sequence: 1, previous: [3; 32], ..david.clone() })));
+    assert!(!taken(&later, Some(&later)));
+    assert!(!taken(&later, Some(&Ask { sequence: 1, ..writer.clone() })));
+    assert!(!taken(&later, Some(&Ask { previous: [3; 32], ..writer.clone() })));
+}
+
+// What the users service takes into the shared content store: a reader key
+// only from a holder of the key in force whose named members are members now,
+// never one replacing a later or a still-held one; a head only at the
+// positions in force; and a list of a service's things only for who reads it
+#[test]
+fn the_content_store_takes_and_lists_only_what_the_record_allows_now() {
+    use commonty_accounts_core::content::{Head, Operation};
+    use commonty_accounts_worker::content::{List, Namespace, Read};
+    let w = world();
+    let contractor = w.person(20, "contractor", 21, 22);
+    w.change(json!({"do":"grant","who":{"person":hex::encode(contractor)},"rung":"read","at":{"thing":["files", hex::encode([41;32])]}}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([8;32]) };
+    let chain = || w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap();
+    let set = commonty_accounts_core::access::keyset_of(&chain().access, Service::Files, &[8;32]);
+    let place = commonty_accounts_worker::mls::place_bytes(&set.at);
+    let (laptop, phone) = (Speaker::public(&key(2)), Speaker::public(&key(3)));
+
+    let name = |reader: u8, place: &[u8], epoch: u64, generation: u64, members: &[Key]| {
+        let reader = Reader(commonty_storage::keys::FileDeviceKey::from_secret([reader; 32]));
+        w.u.content_reader(&namespace, &w.david, &w.david_dev, place, epoch, generation, members, &reader)
+    };
+    assert!(name(50, &place, set.epoch + 1, 0, &[laptop]).unwrap_err().contains("ContentKeyset"));
+    assert!(name(50, &[0], set.epoch, 0, &[laptop]).unwrap_err().contains("ContentKeyset"));
+    // the one naming it is among its members, each once
+    assert!(name(50, &place, set.epoch, 0, &[phone]).is_err());
+    assert!(name(50, &place, set.epoch, 0, &[laptop, laptop]).is_err());
+    // one who does not read this thing is no member of its reader key
+    let err = name(50, &place, set.epoch, 0, &[laptop, Speaker::public(&key(22))]).unwrap_err();
+    assert!(err.contains("ContentReaderLostMember"), "{err}");
+    name(50, &place, set.epoch, 0, &[laptop]).unwrap();
+    // said again, it costs nothing of the account's hour
+    for _ in 0..=commonty_accounts_worker::content::ASKS_AN_HOUR {
+        name(50, &place, set.epoch, 0, &[laptop]).unwrap();
+    }
+    name(54, &place, set.epoch, 1, &[laptop, phone]).unwrap();
+    // another key of the same generation, while all who held that one are here
+    name(51, &place, set.epoch, 1, &[laptop, phone]).unwrap();
+    assert!(name(52, &place, set.epoch, 0, &[laptop]).unwrap_err().contains("ContentReaderHeld"));
+    // a member of the one held is gone: its generation's key is still with it
+    w.revoke_second();
+    assert!(name(53, &place, set.epoch, 1, &[laptop]).unwrap_err().contains("ContentReaderHeld"));
+
+    // a head only at both positions in force
+    let now = chain();
+    let (names, access) = (w.u.records().len() as u64, now.changes.len() as u64);
+    let head = |names: u64, access: u64| Head { sequence: 0, ciphertext: [1;32], blob_root: [4;32], blob_bytes: 1, blob_count: 1, logical: [2;32],
+        protected: [0;32], keyset: set.at, epoch: set.epoch, generation: 1, names, access, deleted: false };
+    for (n, a) in [(names - 1, access), (names, access - 1)] {
+        let err = w.u.content_commit(&namespace, &w.david, &w.david_dev, &[0;32], &head(n, a), Operation::Edit).unwrap_err();
+        assert!(err.contains("StaleContentPolicy"), "{err}");
+    }
+    w.u.content_commit(&namespace, &w.david, &w.david_dev, &[0;32], &head(names, access), Operation::Edit).unwrap();
+
+    // a thing's settings stay as their author signed them until they change
+    let commit = |thing: u8, sequence: u64, previous: u8, protected: u8| {
+        let ns = Namespace { thing: hex::encode([thing; 32]), ..namespace.clone() };
+        let set = commonty_accounts_core::access::keyset_of(&now.access, Service::Files, &[thing; 32]);
+        let h = Head { sequence, ciphertext: [sequence as u8 + 1; 32], protected: [protected; 32], keyset: set.at, epoch: set.epoch, ..head(names, access) };
+        let h = Head { names: w.u.records().len() as u64, access: chain().changes.len() as u64, ..h };
+        w.u.content_commit(&ns, &w.david, &w.david_dev, &[previous; 32], &h, Operation::Edit).unwrap()
+    };
+    let first = commit(60, 0, 0, 7).settings.expect("protected, so its settings are signed");
+    assert_eq!(commit(60, 1, 1, 7).settings, Some(first.clone()));
+    let changed = commit(60, 2, 2, 9).settings.unwrap();
+    assert_ne!(changed, first);
+    assert_eq!(commit(60, 3, 3, 0).settings, None);
+
+    // the list of a whole service's things: not for a reader of one of them
+    let list = |account: Key, by: &SigningKey| {
+        let mut read = Read { namespace: Namespace { thing: hex::encode([0;32]), ..namespace.clone() }, account: hex::encode(account),
+            by: hex::encode(Speaker::public(by)), at: *w.local.now.lock().unwrap(), nonce: hex::encode([5;32]), signature: String::new() };
+        read.signature = hex::encode(Speaker::sign(by, &read.bytes(&w.fleet)));
+        w.local.call("POST", "/v1/content/list", json!(List { read, page: 0 }).to_string().as_bytes()).unwrap()
+    };
+    assert_eq!(list(w.david, &w.david_dev).status, 200);
+    let refused = list(contractor, &key(22));
+    assert!(refused.status != 200 && String::from_utf8_lossy(&refused.body).contains("NotHolder"), "{}", refused.status);
+
+    // a page of the list says whether another follows
+    let page = |n: u64| {
+        let mut read = Read { namespace: Namespace { thing: hex::encode([0;32]), ..namespace.clone() }, account: hex::encode(w.david),
+            by: hex::encode(laptop), at: *w.local.now.lock().unwrap(), nonce: hex::encode([5;32]), signature: String::new() };
+        read.signature = hex::encode(Speaker::sign(&w.david_dev, &read.bytes(&w.fleet)));
+        let a = w.local.call("POST", "/v1/content/list", json!(List { read, page: n }).to_string().as_bytes()).unwrap();
+        let v: Value = serde_json::from_slice(&a.body).unwrap();
+        (v["things"].as_array().unwrap().len() as u64, v["more"].as_bool().unwrap())
+    };
+    use commonty_accounts_worker::content::INDEX_PAGE;
+    // two so far: things 8 and 60
+    for thing in 0..INDEX_PAGE - 2 {
+        commit(100 + thing as u8, 0, 0, 0);
+    }
+    assert_eq!(page(0), (INDEX_PAGE, false));
+    commit(61, 0, 0, 0);
+    assert_eq!((page(0), page(1)), ((INDEX_PAGE, true), (1, false)));
+
+    // the longest request the store reads, and a byte more
+    let mut read = Read { namespace: Namespace { thing: hex::encode([0;32]), ..namespace.clone() }, account: hex::encode(w.david),
+        by: hex::encode(laptop), at: *w.local.now.lock().unwrap(), nonce: hex::encode([5;32]), signature: String::new() };
+    read.signature = hex::encode(Speaker::sign(&w.david_dev, &read.bytes(&w.fleet)));
+    let asked = json!(List { read, page: 0 }).to_string();
+    let padded = |n: usize| w.local.call("POST", "/v1/content/list", format!("{asked}{}", " ".repeat(n - asked.len())).as_bytes()).unwrap().status;
+    assert_eq!(padded(8192), 200);
+    assert_ne!(padded(8193), 200);
+}
+
+// An organisation's record is read, and an account's records listed, only for
+// someone in it, asked now by one of that account's own ways
+#[test]
+fn a_record_is_read_and_listed_only_for_its_people_by_their_ways_now() {
+    use commonty_accounts_worker::orgs::{mine_bytes, page_bytes, AT_SLACK};
+    let w = world();
+    let outsider = w.person(10, "outsider", 11, 12);
+    let now = *w.local.now.lock().unwrap();
+    // `way` signs, naming `account`; `spoil` changes what was signed
+    let read = |account: Key, way: u8, at: u64, spoil: bool| {
+        let by = Speaker::public(&key(way));
+        let from = if spoil { 1 } else { 0 };
+        let sig = Speaker::sign(&key(way), &page_bytes(&w.fleet, &w.record, from, &account, &by, at));
+        let body = json!({"record": hex::encode(w.record), "from": 0, "account": hex::encode(account), "by": hex::encode(by),
+            "at": at, "signature": hex::encode(sig)});
+        w.local.call("POST", "/v1/access/read", body.to_string().as_bytes()).unwrap().status
+    };
+    let mine = |account: Key, way: u8, at: u64, spoil: bool| {
+        let by = Speaker::public(&key(way));
+        let sig = Speaker::sign(&key(way), &mine_bytes(&w.fleet, &account, &by, if spoil { at + 1 } else { at }));
+        let body = json!({"account": hex::encode(account), "by": hex::encode(by), "at": at, "signature": hex::encode(sig)});
+        let a = w.local.call("POST", "/v1/access/mine", body.to_string().as_bytes()).unwrap();
+        let listed = serde_json::from_slice::<Value>(&a.body).ok().and_then(|v| v.as_array().map(Vec::len));
+        (a.status, listed)
+    };
+
+    assert_eq!(read(w.david, 2, now, false), 200);
+    assert_eq!(mine(w.david, 2, now, false), (200, Some(1)));
+    // the recovery key speaks for its account, so it reads what the account does
+    assert_eq!(read(w.david, 5, now, false), 200);
+    for at in [now - AT_SLACK, now + AT_SLACK] {
+        assert_eq!((read(w.david, 2, at, false), mine(w.david, 2, at, false).0), (200, 200), "{at}");
+    }
+    let no = |account: Key, way: u8, at: u64, spoil: bool, why: &str| {
+        assert_ne!(read(account, way, at, spoil), 200, "read: {why}");
+        assert_ne!(mine(account, way, at, spoil).0, 200, "mine: {why}");
+    };
+    no(w.david, 2, now - AT_SLACK - 1, false, "too long ago");
+    no(w.david, 2, now + AT_SLACK + 1, false, "too far ahead");
+    no(w.david, 2, now, true, "signed for something else");
+    no(w.david, 12, now, false, "another account's device");
+    no(Speaker::public(&key(40)), 40, now, false, "no account");
+    // an account of the fleet, in no record
+    assert_ne!(read(outsider, 12, now, false), 200);
+    assert_eq!(mine(outsider, 12, now, false), (200, Some(0)));
+}
