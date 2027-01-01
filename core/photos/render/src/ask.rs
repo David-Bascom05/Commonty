@@ -1,7 +1,7 @@
 //! What a program may ask of the editor (photos.md, `photos.edit`), a tool by
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
-use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use commonty_photos_core::{looks::{self, Look}, recipe::Recipe, tools::{Tool, TOOLS}};
 use image::RgbImage;
 use serde_json::{json, Map, Value};
 
@@ -13,6 +13,10 @@ pub trait Seen {
     fn size(&self) -> Result<(u32, u32), String> { self.picture().map(|p| p.dimensions()) }
     /// Its lens as on a 35 mm camera, in millimetres, where the file tells it.
     fn focal35(&self) -> Option<f64> { None }
+    /// A look by its name, the app's or the person's own.
+    fn look(&self, name: &str) -> Result<Look, String> { looks::given(name).ok_or_else(|| "no such look".into()) }
+    /// Another photo as it is seen now, if whoever asks may see it.
+    fn other(&self, _id: &str) -> Result<RgbImage, String> { Err("no such photo".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -26,6 +30,8 @@ pub struct Ask {
 pub const ASKS: &[Ask] = &[
     Ask { name: "adjust", apply: adjust },
     Ask { name: "crop", apply: crate::crop::crop },
+    Ask { name: "look", apply: crate::filters::look },
+    Ask { name: "match", apply: crate::filters::matched },
     Ask { name: "vignette", apply: |r, v, _| crate::over::ask(r, "vignette", v) },
     Ask { name: "grain", apply: |r, v, _| crate::over::ask(r, "grain", v) },
 ];

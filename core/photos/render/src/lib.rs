@@ -15,6 +15,8 @@ mod edit;
 pub mod light;
 pub mod lines;
 mod looked;
+mod filters;
+pub mod matching;
 mod over;
 pub mod stages;
 mod text;

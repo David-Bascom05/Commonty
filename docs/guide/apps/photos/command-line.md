@@ -17,6 +17,10 @@ commonty photos edit <id> --exposure 0.5
 commonty photos edit <id> --straighten auto --shape 4:5
 commonty photos edit <id> --vignette -30 --grain 20
 commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
+commonty photos edit <id> <id> --look "My look" --strength 80
+commonty photos edit <id> --match <id>
+commonty photos looks make "My look" <id>
+commonty photos looks import preset.xmp
 commonty photos trash <id>
 ```
 
@@ -24,6 +28,7 @@ commonty photos trash <id>
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
+- `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
 - `trash` asks you in the app first.
 
 `list` shows each photo's id, and `albums` shows each album's.

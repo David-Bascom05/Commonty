@@ -10,7 +10,7 @@ use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_shared_take::picked::Picked;
 use crate::photos::{library_of, Store};
-use commonty_agent::proto::{Grant, Request, Risk};
+use commonty_agent::proto::{Grant, LookChange, Request, Risk};
 use commonty_agent::server::Reply;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
@@ -166,7 +166,7 @@ fn edit_ok(grant: &Grant) -> Result<(), String> {
 fn edit_of(i: &Item) -> i64 { crate::photos::shown_as(i).unwrap_or(0) }
 
 // what a tool may look at: the screen's picture, read once it is asked for
-struct Screen<'a> { lib: &'a commonty_photos_store::Photos, b: Store<'a>, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
+struct Screen<'a> { grant: &'a Grant, lib: &'a commonty_photos_store::Photos, b: Store<'a>, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
 impl Screen<'_> {
     fn bytes(&self) -> Result<Vec<u8>, String> { self.lib.image(&self.b, Size::Screen, &self.id, false) }
 }
@@ -175,6 +175,14 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
     }
     fn size(&self) -> Result<(u32, u32), String> { self.lib.get(&self.id, false).map(|i| (i.width, i.height)).ok_or_else(|| "no such photo".into()) }
+    fn look(&self, name: &str) -> Result<commonty_photos_core::looks::Look, String> { commonty_photos_store::looks::read(&self.b).find(name) }
+    // only one it reaches, never Hidden or Trash: nothing else is said of it
+    fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
+        let i = id_of(id)?;
+        let item = reached(self.lib, self.grant, &i).filter(|i| i.media != 1).ok_or("no such photo")?;
+        let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits;
+        crate::photos_filters::seen(&self.lib.image(&self.b, Size::Screen, &i, false)?, edit.as_ref(), (item.width, item.height))
+    }
 }
 
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
@@ -371,7 +379,7 @@ impl PhotosAgentExt for Device {
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = commonty_photos_store::marks::read(&b, &item)?;
                     let mut to = was.edits.clone().unwrap_or_default();
-                    let screen = Screen { lib: &lib, b: Store(self), id: i, picture: std::cell::OnceCell::new() };
+                    let screen = Screen { grant, lib: &lib, b: Store(self), id: i, picture: std::cell::OnceCell::new() };
                     let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
                     if e.preview {
                         let bytes = commonty_photos_render::edited_of(&screen.bytes()?, &to, (item.width, item.height))?;
@@ -394,6 +402,20 @@ impl PhotosAgentExt for Device {
                 let mut said = json!({ "edit": lib.get(&i, false).map_or(0, edit_of) });
                 for (k, v) in done { said[k] = v; }
                 Ok(Reply::Json(said))
+            }
+            Request::PhotosLooks { change } => {
+                use crate::photos_filters as filters;
+                edit_ok(grant)?;
+                Ok(Reply::Json(match change {
+                    None => filters::list(&b),
+                    Some(LookChange::Make { name, photo }) => {
+                        let item = reached(&p.read(), grant, &id_of(&photo)?).ok_or("no such photo")?;
+                        filters::make(&b, &name, &commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default())?
+                    }
+                    Some(LookChange::Import { name, preset }) => filters::import(&b, name.as_deref(), preset.as_bytes())?,
+                    Some(LookChange::Rename { look, name }) => filters::rename(&b, &look, &name)?,
+                    Some(LookChange::Delete { look }) => filters::delete(&b, &look)?,
+                }))
             }
             _ => Err("not a Photos request".into()),
         }

@@ -345,6 +345,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // a program never, though Hidden is open; nor one in Trash, further down
     let program_edits = || a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": secret, "preview": true, "adjust": { "exposure": 1 } }), &commonty_agent::proto::Grant::all());
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_ok() && program_edits().unwrap_err().contains("no such photo"));
+    // nor is another photo given its colours, or a look made of its edit
+    for v in [serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "match": { "id": secret } }), serde_json::json!({ "do": "photos.looks", "change": { "make": { "name": "Its", "photo": secret } } })] {
+        assert!(a_program_asks(&laptop, &v, &commonty_agent::proto::Grant::all()).unwrap_err().contains("no such photo"), "{v}");
+    }
     ask(serde_json::json!({ "do": "deep", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &secret).is_ok());
     assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_ok());
@@ -1036,6 +1040,22 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         phone.sync_on_signal(&signal, &|| {});
     }
+
+    // A look saved here is put on the photo by a program there
+    let may = commonty_agent::proto::Grant { write: false, edit: true, albums: None };
+    let (list, _) = a_program_asks(&laptop, &serde_json::json!({ "do": "photos.list" }), &may).unwrap();
+    let id = list["photos"][0]["id"].clone();
+    a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": id, "adjust": { "exposure": 0.5 } }), &may).unwrap();
+    a_program_asks(&laptop, &serde_json::json!({ "do": "photos.looks", "change": { "make": { "name": "Beach", "photo": id } } }), &may).unwrap();
+    let began = std::time::Instant::now();
+    let there = || a_program_asks(&phone, &serde_json::json!({ "do": "photos.looks" }), &may).unwrap().0["own"][0]["name"] == "Beach";
+    while !there() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(15), "the look never came");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        phone.sync_on_signal(&signal, &|| {});
+    }
+    let (said, picture) = a_program_asks(&phone, &serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "look": { "name": "beach", "strength": 150 } }), &may).unwrap();
+    assert!(said["look"] == serde_json::json!({ "name": "Beach", "strength": 150.0 }) && !picture.is_empty(), "{said}");
 }
 
 // This device's disk is full while an import runs: what was refused for lack
@@ -1308,6 +1328,29 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(said["vignette"]["amount"] == -30 && said["grain"]["size"] == 40, "{said}");
     let (said, _) = over(&said["edit"], Value::Null, json!({ "amount": 0 })).unwrap();
     assert!(said["vignette"].is_null() && said["grain"].is_null(), "{said}");
+    // the person's own looks: made of this edit's light, used, renamed, deleted
+    let looks = |v: Value, g: &Grant| send(json!({ "do": "photos.looks", "change": v }), g).map(|a| a.0);
+    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None }] { assert!(looks(Value::Null, &g).is_err() && looks(json!({ "delete": { "look": "x" } }), &g).is_err(), "{g:?}"); }
+    let less = Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) };
+    assert!(looks(json!({ "make": { "name": "Dusk", "photo": id } }), &less).unwrap_err().contains("no such photo"), "not one it was given");
+    let made = looks(json!({ "make": { "name": "Dusk", "photo": id } }), &may).unwrap();
+    assert!(made["name"] == "Dusk" && made["draws"] == true, "{made}");
+    let (said, _) = send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "look": { "name": "dusk", "strength": 40 } }), &may).unwrap();
+    assert!(said["look"]["strength"] == 40.0, "{said}");
+    looks(json!({ "rename": { "look": "Dusk", "name": "Night sea" } }), &may).unwrap();
+    let all = looks(Value::Null, &may).unwrap();
+    assert!(all["own"][0]["name"] == "Night sea" && all["own"][0]["id"] == made["id"] && all["looks"].as_array().unwrap().len() == 20, "{all}");
+    looks(json!({ "delete": { "look": made["id"] } }), &may).unwrap();
+    let kept = laptop.photos(&json!({ "do": "edits", "id": id })).unwrap();
+    assert!(kept["edits"]["tools"]["look"]["name"] == "Dusk", "the photo keeps it: {kept}");
+    // a preset, and what of it has no counterpart
+    let preset = r#"<rdf:RDF xmlns:rdf="r"><rdf:Description xmlns:crs="c" crs:Exposure2012="+0.5" crs:Texture="9"/></rdf:RDF>"#;
+    let got = looks(json!({ "import": { "name": "Film", "preset": preset } }), &may).unwrap();
+    assert!(got["name"] == "Film 2" && got["missing"] == json!(["Texture"]), "{got}");
+    assert!(looks(json!({ "import": { "preset": "<!DOCTYPE x>" } }), &may).is_err());
+    let (said, _) = send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "look": null }), &may).unwrap();
+    // a photo of an album it was not given, matched
+    assert!(send(json!({ "do": "photos.edit", "id": id, "match": { "id": "cd".repeat(32) } }), &may).unwrap_err().contains("no such photo"));
     // and back at nothing it is as it was taken
     assert_eq!(send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "adjust": { "exposure": 0 } }), &may).unwrap().0["edit"], 0);
     assert!(entry(id)["edit"].is_null());

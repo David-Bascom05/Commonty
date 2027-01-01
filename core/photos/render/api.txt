@@ -14,6 +14,7 @@ crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod ask
 crate: pub mod light
 crate: pub mod lines
+crate: pub mod matching
 crate: pub mod stages
 crate: pub mod warp
 crate: pub struct Renditions
@@ -37,6 +38,8 @@ crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> R
 crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
+crate::ask: pub trait Seen :: fn look(&self, name: &str) -> Result<Look, String>
+crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
 crate::deep: impl Deep
@@ -72,6 +75,8 @@ crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F>
 crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F> :: pub fn new(size: (u32, u32), screen: F) -> Self
 crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
 crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
+crate::matching: pub const NAME: &str
+crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
