@@ -51,7 +51,7 @@ pub mod privnet;
 pub mod reads;
 pub mod recovery_test;
 pub mod saves;
-pub(crate) mod second;
+pub mod second;
 pub mod send;
 pub mod shared;
 pub mod shelf;

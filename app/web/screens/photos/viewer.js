@@ -235,7 +235,7 @@ export const photo = {
       const taken = row("Taken", full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }));
       if (!p.readOnly) taken?.append(el("c-button", { label: "Change", size: "small", variant: "quiet", onclick: () => import("./dates.js").then((m) => m.correctDates([e.id], { done: () => { if (root.isConnected && line.now === e) details(e); } }), fail) }));
       const camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), file].filter(Boolean));
+      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
       // read from the original, so only once the details are looked at
       looked?.disconnect();
       looked = null;

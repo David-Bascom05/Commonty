@@ -18,7 +18,8 @@ use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
-use commonty_photos_core::{exif, fingerprint, mp4, raw};
+use commonty_photos_core::facts::{self, Facts};
+use commonty_photos_core::{exif, fingerprint, mp4, raw, takeout};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -83,6 +84,12 @@ pub struct Given {
     /// the entry's id, where the source gives the same one each time: brought
     /// in twice, or by two devices, it is one photo
     pub id: Option<[u8; 32]>,
+    /// minutes from UTC where it was taken, where the file does not say it
+    pub offset: Option<i16>,
+    /// it begins hidden, or in Trash since then
+    pub hidden: bool,
+    pub trashed: Option<i64>,
+    pub facts: Facts,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -578,21 +585,26 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     }
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
-    let item = Item {
-        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
+    let given = &up.given;
+    let offset = d.offset_minutes.or(given.offset).or_else(|| takeout::zone(given.taken?, d)).unwrap_or(0);
+    let mut item = Item {
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: offset,
         bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
             _ => None,
         },
-        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: given.favourite, hidden: given.hidden, trashed: given.trashed, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
         dated: true,
         dates: commonty_photos_core::dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() },
         other: Default::default(),
     };
+    // a video longer than any moving half is one of its own
+    let with = given.facts.with.filter(|_| m.kind == Kind::Video && (1..=facts::MOST_MOTION_MS).contains(&m.duration_ms));
+    item.set_facts(&Facts { with, ..given.facts.clone() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -1058,7 +1070,8 @@ impl Photos {
         let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
+            let mut item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
+            item.still_untouched();
             if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
                 out.push(Some(Added::Failed(format!("{name}: {e}"))));
                 continue;
@@ -1220,7 +1233,7 @@ impl Photos {
     /// date when the one it has is a later copy's. Whether it moved.
     pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String> {
         let mut moved = false;
-        self.change(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
+        self.change_own(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
         Ok(moved)
     }
 
@@ -1343,7 +1356,7 @@ impl Photos {
         let kind = format!("{:?}", p.kind).to_lowercase();
         let own = p.details.taken.map(|t| (t, p.details.offset_minutes));
         let camera = p.details.camera.clone();
-        self.change(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
+        self.change_own(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
     }
 
     // whether a pack is known for this very tile (none ever is for a whole picture)
@@ -1580,7 +1593,13 @@ impl Photos {
     }
 
     /// Change one entry and write that entry alone.
-    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
+    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, f) }
+
+    /// The same where it is no person's doing (an import, a file read again):
+    /// what nobody had changed is still so (`Item::untouched`).
+    pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, f) }
+
+    fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
@@ -1588,6 +1607,7 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
+        if own && before.untouched() { mine.still_untouched(); }
         let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),

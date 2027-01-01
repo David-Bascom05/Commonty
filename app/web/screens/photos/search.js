@@ -29,7 +29,7 @@ export const typedIn = (view) => (view.startsWith(VIEW) ? view.slice(VIEW.length
  * looked through with the rest of the space */
 export const searched = { placeholder: "Search photos", onSearch(q) { if (inOrg()) go("search", { query: q }); else go("photos", { view: viewOf(q), query: q }); } };
 
-const ICONS = { place: "globe", album: "photos", camera: "photos", month: "clock", kind: "search" };
+const ICONS = { place: "globe", album: "photos", camera: "photos", person: "person", month: "clock", kind: "search" };
 /** The suggestions as buttons; `take(search)` for the one chosen */
 export const suggestions = (list, take) => (list ?? []).map((s) => el("button", { type: "button", dataset: { search: s.search }, onclick: () => take(s.search) }, // a word and how many it leaves: the kit's button has one label
   icon(ICONS[s.what] ?? "search", 16), el("span", { className: "t", text: s.name }), el("span", { className: "n", text: s.count.toLocaleString() })));

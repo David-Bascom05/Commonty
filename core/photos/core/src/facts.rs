@@ -28,7 +28,13 @@ pub struct Facts {
     pub with: Option<With>,
     /// what its source kept of it (its date among them) did not come with it
     pub bare: bool,
+    pub import: Option<Import>,
 }
+
+/// The export it was brought in from, and when nobody has changed it since:
+/// for as long as `at` is the time of its last change
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Import { pub export: String, pub at: i64 }
 
 /// The longest a video is that is taken for a photo's moving half
 pub const MOST_MOTION_MS: u32 = 10_000;
@@ -43,12 +49,26 @@ impl Item {
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
 
+    fn import(&self) -> Option<Import> {
+        let i = self.other.get("import")?;
+        Some(Import { export: i["export"].as_str()?.into(), at: i["at"].as_i64()? })
+    }
+
+    /// Whether it is as an import left it: no person has changed it since.
+    pub fn untouched(&self) -> bool { self.import().is_some_and(|i| i.at == self.changed) }
+
+    /// Said anew after a change that was no person's.
+    pub fn still_untouched(&mut self) {
+        if let Some(i) = self.import() { self.set_facts(&Facts { import: Some(Import { at: self.changed, ..i }), ..self.facts() }); }
+    }
+
     pub fn facts(&self) -> Facts {
         Facts {
             people: self.people().map(str::to_string).collect(),
             archived: self.other.get("archived") == Some(&Value::Bool(true)),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
+            import: self.import(),
         }
     }
 
@@ -57,6 +77,7 @@ impl Item {
         put("people", (!f.people.is_empty()).then(|| json!(f.people)));
         put("archived", f.archived.then_some(json!(true)));
         put("bare", f.bare.then_some(json!(true)));
+        put("import", f.import.as_ref().map(|i| json!({ "export": i.export, "at": i.at })));
         put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
     }
 }
@@ -87,7 +108,7 @@ mod tests {
         let mut i = item(1, 5);
         i.other.insert("later".into(), json!([1]));
         assert_eq!(i.facts(), Facts::default());
-        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true };
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, import: Some(Import { export: "one".into(), at: 5 }) };
         i.set_facts(&f);
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
