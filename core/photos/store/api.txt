@@ -75,6 +75,7 @@ crate::copies: impl Photos :: pub fn copied(&self, b: &dyn Blobs, of: &[u8; 32],
 crate::copies: impl Photos :: pub fn copy(&mut self, b: &dyn Blobs, of: &[u8; 32], recipe: &Recipe, p: Pictures, now: i64) -> Result<[u8; 32], String>
 crate::copies: impl Photos :: pub fn orphans(&self) -> Vec<[u8; 32]>
 crate::copies: pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String>
+crate::copies: pub fn waiting(p: &Photos) -> bool
 crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String>
 crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize
 crate::copies: pub struct Drawn
