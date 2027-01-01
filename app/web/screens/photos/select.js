@@ -12,7 +12,7 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
-import { stays } from "./archive.js";
+import { stays } from "./leaves.js";
 import { share, shares } from "./share.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
@@ -75,11 +75,12 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     draw();
     // those that are not in this view any more are gone with the press
     let gone;
+    const taken = () => { gone?.done(); again(); };
     if (!stays(what, v, more.on)) {
       try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
       start(false);
     }
-    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: () => { gone?.done(); again(); }, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
+    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: taken, still: taken, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
     busy = false;
     gone?.done();
     if (!gone) start(false); else draw();

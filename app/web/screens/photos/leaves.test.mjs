@@ -1,8 +1,8 @@
-// Photos leaving the grid before the device has written them (archive.js):
-// node --test app/web/screens/photos/archive.test.mjs
+// Photos leaving the grid before the device has written them (leaves.js):
+// node --test app/web/screens/photos/leaves.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { without, stays, archiveWords, ARCHIVED } from "./archive.js";
+import { without, stays, archiveWords, ARCHIVED } from "./leaves.js";
 
 const entry = (id, month, flags = 0) => ({ id, month, flags });
 const read = (l) => ({ count: l.length, p: Promise.resolve(l) });

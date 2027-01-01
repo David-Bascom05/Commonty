@@ -26,8 +26,9 @@ export function words(what, on, n) {
 
 // `what` (and `on`, or not) done to every one of them, `told(so many)` as it
 // goes on, and said. What stopped it is said too, after what was done before
-// it. `undoing()` as Undo is pressed, `undone()` once it was taken back. Answers the ids really changed
-export async function many(what, ids, { on = true, told = () => {}, undoing = () => {}, undone = () => {} } = {}) {
+// it. `undoing()` as Undo is pressed; `undone(ids)` once they were taken back,
+// `still()` when none was. Answers the ids really changed
+export async function many(what, ids, { on = true, told = () => {}, undoing = () => {}, undone = () => {}, still = () => {} } = {}) {
   const changed = [];
   let word, error;
   for (let i = 0; i < ids.length && !error; i += AT_ONCE) {
@@ -39,19 +40,19 @@ export async function many(what, ids, { on = true, told = () => {}, undoing = ()
       error = did.error;
     } catch (e) { error = e; }
   }
-  if (changed.length) offer(words(what, on, changed.length), word, undoing, undone);
+  if (changed.length) offer(words(what, on, changed.length), word, { undoing, undone, still });
   if (error) fail(error);
   return changed;
 }
 
 // Undo beside the words; where it stopped half way it is there for the rest
-function offer(said, word, undoing, undone) {
+function offer(said, word, to) {
   toast(said, "", async () => {
     let back;
-    undoing();
-    try { back = await ask({ do: "undo", of: word }); } catch (e) { fail(e); undone([]); return; }
-    if (back.error) { fail(back.error); offer(said, word, undoing, undone); }
-    if (back.changed.length || back.error) undone(back.changed);
+    to.undoing();
+    try { back = await ask({ do: "undo", of: word }); } catch (e) { fail(e); to.still(); return; }
+    if (back.error) { fail(back.error); offer(said, word, to); }
+    if (back.changed.length) to.undone(back.changed); else to.still();
   });
 }
 

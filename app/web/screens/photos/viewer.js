@@ -159,7 +159,6 @@ export const photo = {
       // gone back to the grid meanwhile, which has it still
       if (left) again(); else if (line.now) show(); else back({ view, at: photos.lastScroll });
     };
-    // out of the timeline or back: gone from those two, else it stays here
     const press = presses(async (e, on) => {
       await invoke("photos", { action: { do: "favourite", id: e.id, on } });
       e.flags = on ? e.flags | 1 : e.flags & ~1;
@@ -168,7 +167,6 @@ export const photo = {
     const heart = act("Favourite", "heart", () => { drawHeart(heart.ariaPressed !== "true"); press(line.now, Boolean(line.now.flags & 1)); }, { key: "f" });
     const drawHeart = (on = Boolean(line.now?.flags & 1)) => { heart.ariaPressed = String(on); heart.replaceChildren(icon(on ? "heart-full" : "heart", 20)); };
     drawHeart();
-   
     const close = p.readOnly ? () => go("files", { ...p.from, sel: line.now.id }) : () => back({ view, at: photos.lastScroll, see: line.place() });
     this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
@@ -261,7 +259,6 @@ export const photo = {
       line.more().catch(fail);
       drawWhen(e);
       drawHeart();
-     
       drawAdded();
       tell(one(), redraw);
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
