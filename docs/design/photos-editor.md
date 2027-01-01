@@ -156,6 +156,39 @@ its edit cut away or covered:
 it) and `another`, one more copy of a copy. It answers the copy's `id` and its `edit`.
 
 Built: the copy, its write-out, the picture to share, the save menu for the library and its own
-albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
-timeline, many photos at once.
+albums, `photos.edit` and the CLI, and one photo's edit on many. Not yet: shared albums in that
+menu, both as one in the timeline.
+
+## Trimming a video
+
+A video's Edit opens one bar with two ends. What is between them is saved as a new video: a file
+and an entry of its own, with the date, place, caption and camera of the one it is cut from, and
+hidden where that is. It needs nothing of the other, so either can be deleted.
+
+Nothing is made again. The pictures and sounds go over byte for byte, with a new index:
+- It begins at a keyframe, a picture that stands by itself, so the left end goes from one to the
+  next. A phone makes one about each second. Pictures that come after the keyframe and are shown
+  before it lean on what is cut off, so they stay behind.
+- It ends where everything shown by then is in and nothing later. This can be some pictures after
+  the place asked for, where pictures are stored in another order than they are shown.
+- Nothing of what was cut off is in the file, but for the rest of a sound (about 20 ms) at
+  either end. A phone's own tracks of places and movements stay behind.
+- Refused in words: a video in pieces (fragmented), a locked one, one whose edit list has more
+  than one part or another speed, and one that is no MP4 or MOV.
+
+The file is read in parts of 4 MB at most, never whole where it is over 48 MB, and never written
+to the disk unsealed. Where no box answers, the new video is stored on this device and the next
+sync sends it.
+
+Code: `core/photos/core/src/trim.rs` (the index read and made anew), `core/photos/store/src/trimmed.rs`
+(the file and its entry), `app/photos/src/photos_trim.rs`, `app/web/screens/photos/trim.js`.
+
+`photos.edit { id, trim: { from, to } }` does the same for programs, in seconds, either left out.
+It answers the new video's `id` and where it begins and ends, in milliseconds. In the CLI:
+`commonty photos edit <id> --trim 2.5-10`.
+
+Checked with videos ffmpeg made, 8 s at 1280 x 720 (H.264 with no pictures out of order, HEVC
+with three in a row, both with AAC): every decoded picture of the cut is the very one of the
+source, in a row, by its hash. Making the new index took 1 ms. Not checked: a video off a real
+phone, one of several GB, slow motion, HDR.
 

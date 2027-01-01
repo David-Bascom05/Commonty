@@ -46,6 +46,7 @@ pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 mod photos_undo;
+pub mod photos_trim;
 pub mod photos_named;
 mod photos_saved;
 pub mod photos_search;

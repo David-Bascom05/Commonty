@@ -165,7 +165,7 @@ export const photo = {
     here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const trashed = view === "trash" || view === "hiddenTrash", hidden = hiddenView(view);
-    const edit = () => go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
+    const edit = () => go(line.now.media === 1 ? "photoTrim" : "photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
     const out = () => away(trashed ? "restore" : "trash");
     const eye = viewer({
       close,

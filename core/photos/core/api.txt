@@ -19,6 +19,7 @@ crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
 crate: pub mod tools
+crate: pub mod trim
 crate: pub use commonty_storage_media::fingerprint
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub each: [Curve; 3]
@@ -37,6 +38,7 @@ crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub to:
 crate::auto: pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
 crate::auto: pub fn levelled(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8) -> Option<f64>
 crate::copies: pub fn alone(i: &mut Item)
+crate::copies: pub fn apart(of: &Item, id: [u8; 32]) -> Item
 crate::copies: pub fn beside(i: &Item) -> Vec<&str>
 crate::copies: pub fn contents(i: &Item) -> impl Iterator<Item = &str>
 crate::copies: pub fn copy(of: &Item, id: [u8; 32]) -> Item
@@ -494,3 +496,18 @@ crate::tools: pub struct Spec
 crate::tools: pub struct Spec :: pub check: fn(&Tool) -> Result<(), String>
 crate::tools: pub struct Spec :: pub name: &'static str
 crate::tools: pub struct Spec :: pub version: u32
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut :: pub from_ms: u64
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut :: pub head: Vec<u8>
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut :: pub len: u64
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut :: pub parts: Vec<(u64, u64)>
+crate::trim: #[derive(Clone, Debug, PartialEq)] pub struct Cut :: pub to_ms: u64
+crate::trim: impl Film
+crate::trim: impl Film :: pub fn cut(&self, from_ms: u64, to_ms: u64) -> Result<Cut, String>
+crate::trim: impl Film :: pub fn duration_ms(&self) -> u64
+crate::trim: impl Film :: pub fn read(read: &mut Read, len: u64) -> Result<Film, String>
+crate::trim: impl Film :: pub fn shown(&self, read: &mut Read) -> Result<Vec<(Vec<u8>, i64)>, String>
+crate::trim: impl Film :: pub fn starts(&self) -> Vec<u64>
+crate::trim: impl Track
+crate::trim: pub struct Film
+crate::trim: pub type Read<'a> = dyn FnMut(u64, usize) -> Result<Vec<u8>, String> + 'a

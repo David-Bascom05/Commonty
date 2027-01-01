@@ -123,6 +123,17 @@
 .ph-ed-strip { width: max-content; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: calc(100% - 176px); padding: 6px 8px; border-radius: var(--r-lg); background: var(--paper); box-shadow: var(--shadow-pop); }
 /* its width leaves Monty's corner free, the same on both sides */
 .ph-ed-strip:empty { display: none; }
+/* a video's trimmer: both ends on one bar, each a slider of its own */
+.ph-trims .ph-ed-stage { display: flex; align-items: center; justify-content: center; margin: 8px 16px 92px; } .ph-trims .ph-controls { display: none; } .ph-trims .ph-ed-top { grid-template-columns: 1fr auto; }
+.ph-trim { position: relative; width: min(560px, 60vw); height: 44px; margin: 0 8px; }
+.ph-trim::before { content: ""; position: absolute; left: 9px; right: 9px; top: 20px; height: 4px; border-radius: 2px; background: var(--edge); }
+.ph-trim i { position: absolute; top: 20px; height: 4px; background: var(--accent); }
+.ph-trim b { position: absolute; top: 12px; width: 2px; height: 20px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+.ph-ed-strip .ph-trim c-slider { position: absolute; inset: 10px 0 auto; width: auto; padding: 0; pointer-events: none; }
+.ph-trim c-slider input { pointer-events: none; }
+.ph-trim c-slider input::-webkit-slider-runnable-track { background: none; }
+.ph-trim c-slider input::-webkit-slider-thumb { pointer-events: auto; }
+.ph-trim-time { min-width: 108px; padding-right: 10px; text-align: right; font-size: var(--t-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Adjust: its groups, the group's tools, and what the picked one needs */
 .ph-adjust { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
 .ph-adjust .ph-groups { width: auto; gap: 20px; border: 0; }
@@ -216,6 +227,8 @@
   .ph-timeline .ph-sizer { margin-right: 0; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
+  .ph-trims .ph-ed-stage { margin-bottom: 196px; }
+  .ph-trim { order: 9; flex: 1 0 100%; width: auto; } .ph-trim-time { margin-left: auto; }
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }
   .ph-dial { width: 140px; }
   .ph-mixer .ph-act { width: 32px; }
@@ -373,3 +386,4 @@
   .ph-sq-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
   .ph-add-first { margin-top: 10vh; }
 }
+@media (pointer: coarse) { .ph-ed-strip .ph-trim c-slider { top: 0; } .ph-trim::before { left: 12px; right: 12px; } }

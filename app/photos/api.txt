@@ -25,6 +25,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
 crate: pub mod photos_search
+crate: pub mod photos_trim
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened

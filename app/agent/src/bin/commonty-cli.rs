@@ -74,6 +74,15 @@ fn when(secs: u64) -> String {
 
 type Named = std::collections::BTreeMap<String, String>;
 
+// "2.5-10": from there to there in seconds, either left out
+fn trim_asked(v: &str) -> Result<Value, String> {
+    let n = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or("--trim takes seconds, such as 2.5-10");
+    let (from, to) = v.split_once('-').filter(|t| *t != ("", "")).ok_or("--trim takes seconds, such as 2.5-10")?;
+    let mut out = json!({});
+    for (k, s) in [("from", from), ("to", to)] { if !s.is_empty() { out[k] = n(s)?.into(); } }
+    Ok(out)
+}
+
 // The words and options that follow a command. An option its row in the
 // table does not name is refused, before the command does anything; `--`
 // ends the options, for a name that starts with a dash
@@ -1028,6 +1037,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let v: serde_json::Value = serde_json::from_str(v).map_err(|_| format!("--{option} takes JSON"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v;
             }
+            if let Some(t) = named.get("trim") { tools.insert("trim".into(), trim_asked(t)?); }
             if let Some(like) = named.get("like") { tools.insert("like".into(), like.clone().into()); }
             for (name, v) in crop_asked(&named)? { tools.entry("crop").or_insert_with(|| json!({}))[name] = v; }
             for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
@@ -1438,6 +1448,12 @@ mod tests {
             { "kind": "upright", "from": [0.21, 0.9], "to": [0.24, 0.1] }, { "from": [0.1, 0.2], "to": [0.9, 0.2] }] }));
         assert_eq!(asked("x --guide off --frame off --straighten -2.5").unwrap(), json!({ "guides": [], "frame": null, "straighten": -2.5 }));
         for bad in ["--straighten left", "--guide 1,2,3", "--guide upright:a,b,c,d", "--frame 0,0,NaN,1", "--flip maybe"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_video_is_trimmed_from_and_to_seconds() {
+        assert_eq!(["2.5-10", "5-", "-30"].map(|s| trim_asked(s).unwrap()), [json!({ "from": 2.5, "to": 10.0 }), json!({ "from": 5.0 }), json!({ "to": 30.0 })]);
+        for bad in ["", "-", "5", "a-b", "1-2-3", "--3", "1-inf"] { assert!(trim_asked(bad).is_err(), "{bad}"); }
     }
 
     #[test]

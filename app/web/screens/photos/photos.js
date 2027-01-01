@@ -28,6 +28,7 @@ import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
+import { photoTrim } from "./trim.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import "./manylooks.js";
 import "./manylike.js";
@@ -1295,4 +1296,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoTrim, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };

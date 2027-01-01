@@ -274,6 +274,9 @@ impl<'a> Sending<'a> {
     pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, here: false, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
+    /// Nothing is sent from here: the next sync does
+    pub(crate) fn kept_here(&mut self) { self.here = true; }
+    pub(crate) fn failed_boxes(&self) -> bool { self.boxes_failed.load(std::sync::atomic::Ordering::SeqCst) }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -1010,6 +1013,7 @@ impl PhotosExt for Device {
         }
         // the looks, this photo through each, and another's colours
         if what == "filters" { return crate::photos_filters::window(self, action, shown); }
+        if what == "trim" { return crate::photos_trim::window(self, action, shown); }
         if what == "like" { return crate::photos_like::window(self, action, shown); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
