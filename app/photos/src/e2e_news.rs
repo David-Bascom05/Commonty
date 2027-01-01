@@ -34,7 +34,7 @@ fn what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off() {
     let does = |d: &Device, v: serde_json::Value| { let mut a = v; a["album"] = json!(w.album); d.photos(&a).unwrap() };
     let adds = |from: u8, n: u8| {
         let files = (from..from + n).map(|i| (format!("{i}.jpg"), jpeg(i), 1_700_000_000 + i64::from(i))).collect();
-        let ids: Vec<String> = ravi.photos_add(files).unwrap().as_array().unwrap().as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+        let ids: Vec<String> = ravi.photos_add(files).unwrap().as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
         does(&ravi, json!({ "do": "sharedAdd", "ids": ids }));
     };
     w.sync(&ann);
@@ -86,7 +86,7 @@ fn what_is_new_is_new_until_it_was_looked_at_on_any_device() {
         let l = d.photos(&json!({ "do": "sharedList" })).unwrap();
         l.as_array().unwrap().iter().find(|a| a["album"] == w.album.as_str()).unwrap()["new"].clone()
     };
-    let looks = |d: &Device| { let n = does(d, json!({ "do": "sharedNew" })); does(d, json!({ "do": "sharedLooked", "marks": n["marks"] })); n };
+    let looks = |d: &Device| { let n = does(d, json!({ "do": "sharedFresh" })); does(d, json!({ "do": "sharedLooked", "marks": n["marks"] })); n };
     let tablet = w.tablet();
     let _ = tablet.photos(&json!({ "do": "sharedSync", "album": w.album }));
     w.sync(&ann);
@@ -113,7 +113,7 @@ fn what_is_new_is_new_until_it_was_looked_at_on_any_device() {
     ids.sort(); new.sort();
     assert_eq!((new, &n["comments"]), (ids, &json!([w.photo])));
     assert_eq!(card(&ann), json!({ "first": false, "photos": 0, "comments": 0 }));
-    assert_eq!(does(&ann, json!({ "do": "sharedNew" }))["marks"], json!([]));
+    assert_eq!(does(&ann, json!({ "do": "sharedFresh" }))["marks"], json!([]));
 
     // and her tablet hears that it was looked at
     assert_eq!(card(&tablet)["photos"], 2);
