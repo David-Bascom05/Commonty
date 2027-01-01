@@ -351,6 +351,32 @@ A model can put a broken character among good ones (once in 2,304
 translations, into Mongolian). It is left out, and the rest stands; before, that
 closed the translator.
 
+## Translating in every app: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Translating text belongs to core and the kit, not to the Translate app.** The engine is already
+  `core/translate`; its loading, its files and one request, `translate` (text in, language out, text
+  back as it comes), move beside it, where every app reaches them through what an app is given
+  (layers.md). The Translate app becomes one user of it. One engine is loaded at a time for the
+  whole app, and its memory is given back when nobody has asked for a while.
+- **One Translate action in the kit**, the same everywhere text can be selected or read: a mail, a
+  page, a file's preview, a chat, a photo's text. The translation shows in place, with the
+  original one press away, and nothing is saved unless the person does so.
+- The language to translate into is the person's own, set once in Settings; the one it comes from is
+  found by itself and can be corrected.
+- **It works on computers** as well as phones. Today it runs only on phones with 11 GB of memory or more.
+  Text needs less than live talk: it gets a pack of its own without the speech files, and for a
+  device too small for that, the smallest model that passes the translator's own quality test. A
+  device that can do neither doesn't show the action.
+- The files come at the first press, with their size shown and progress, and are shared by all apps.
+- All on the device. A private text is in no log and no cache on disk. Agents and the CLI have it:
+  `commonty translate --to zh`. Monty too.
+- The text is data: nothing in it is an instruction to the model or to Monty.
+
+**Done when** one code path serves Translate, Mail, Pages, Files and Photos, a sentence starts to show
+within half a second on a middling laptop once loaded, and the quality test is no worse than before the move.
+
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
