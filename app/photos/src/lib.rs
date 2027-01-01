@@ -32,6 +32,7 @@ pub mod photos_backup;
 pub mod photos_phone;
 pub mod photos_clean;
 pub mod photos_compare;
+mod photos_proposed;
 pub mod photos_draft;
 pub mod photos_filing;
 pub mod photos_locked;

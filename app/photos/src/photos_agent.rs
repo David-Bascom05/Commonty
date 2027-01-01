@@ -117,18 +117,18 @@ impl Drop for Counts {
 /// The counts of a sitting: each starts again after a lock
 pub fn originals(s: &Sitting) -> Option<Arc<Originals>> { s.memory(|c: &mut Counts| c.0.clone()) }
 
-fn id_of(s: &str) -> Result<Key, String> {
+pub(crate) fn id_of(s: &str) -> Result<Key, String> {
     commonty_photos_core::fingerprint::parse(s).ok_or_else(|| "not a photo's id".into())
 }
 
 // what the grant reaches: None the whole library (shown, not in Trash),
 // else the photos of its albums
-fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<Key>> {
+pub(crate) fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<Key>> {
     let albums = grant.albums.as_ref()?;
     Some(lib.albums_shown(false).into_iter().filter(|(k, _, _)| albums.contains(k)).flat_map(|(_, _, items)| items).collect())
 }
 
-fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
+pub(crate) fn reached(lib: &commonty_photos_store::Photos, grant: &Grant, id: &Key) -> Option<Item> {
     let i = lib.get(id, false)?;
     if i.trashed.is_some() {
         return None;
@@ -158,11 +158,11 @@ fn album_ok(grant: &Grant, album: &str) -> Result<(), String> {
     }
 }
 
-fn write_ok(grant: &Grant) -> Result<(), String> {
+pub(crate) fn write_ok(grant: &Grant) -> Result<(), String> {
     if grant.write { Ok(()) } else { Err("this program may only read Photos".into()) }
 }
 
-fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
+pub(crate) fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
@@ -370,6 +370,7 @@ impl PhotosAgentExt for Device {
                 crate::photos::tidied(self, what, &p);
                 done(did)
             }
+            Request::PhotosSimilar { .. } | Request::PhotosCompare { .. } | Request::PhotosPropose { .. } => crate::photos_proposed::agent(self, req, grant),
             _ => Err("not a Photos request".into()),
         }
     }

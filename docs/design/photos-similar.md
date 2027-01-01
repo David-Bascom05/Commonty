@@ -127,3 +127,20 @@ edited, blurred, clutter and videos in under 40 ms each; series as above.
 - A date the kept one lacks is not offered yet: it needs the dates of `facts.rs`.
 - Edited copies in a shared album.
 - What was gone through is not known on the person's other devices.
+
+## For programs
+
+`app/photos/src/photos_proposed.rs`, and the commands `commonty photos similar`, `compare` and `propose`.
+
+- `photos.similar` gives the groups of Clean up with the same best and the same marks, why they are together, and
+  whether the app is less sure. `photos.compare` gives what is known of up to 100 photos, and how sharp each is on the
+  device's own pictures. Both need the permission to read alone. Hidden photos, those in Trash and those outside the
+  albums a program was given are in no answer; of a group it reaches one photo of, it is told nothing.
+- `photos.propose { keep, go }` needs the permission to write and moves nothing. The groups stand in Clean up as
+  **Proposed**, marked but not ticked, and go the way of every other: the person approves them, as they were shown.
+  What is never marked beforehand is not marked for a program either.
+- A proposal goes when a photo of it is hidden or in Trash, when the person went through the same photos, or when a later one has
+  a photo of it: of two that share photos an approval of both could take all. 1,000 wait at most. They are kept sealed
+  on this device alone.
+- A program's own `photos.trash` asks every time, as before.
+- Monty opens Clean up, lists what is similar and compares chosen photos. It does not propose.

@@ -18,6 +18,9 @@ commonty photos restore <id>
 commonty photos favourite <id> <id>
 commonty photos archive <id> <id>
 commonty photos hide <id>
+commonty photos similar --kind series
+commonty photos compare <id> <id>
+commonty photos propose --keep <id> <id> <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
@@ -25,6 +28,8 @@ commonty photos hide <id>
 - `export` numbers a name that is already there instead of replacing it.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
+- `similar` lists what [Clean up](clean-up.md) found, group by group.
+- `propose` moves nothing. What it proposes waits in **Photos**, **Clean up**, **Proposed**, for you to approve.
 - `favourite --off` takes photos out of Favourites.
 
 `list` shows each photo's id, and `albums` shows each album's.

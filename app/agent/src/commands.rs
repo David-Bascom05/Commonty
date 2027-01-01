@@ -375,6 +375,17 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "favourite", usage: "[--off] <id>...", note: "", about: "Makes photos favourites, at most 1,000 at a time.", opts: &[flag("off", "Takes them out of Favourites.")], does: Does::Changes, prints: "How many were changed." },
     Command { group: "photos", verb: "archive", usage: "[--off] <id>...", note: "", about: "Takes photos out of the timeline, at most 1,000 at a time. They stay in search and in their albums.", opts: &[flag("off", "Puts them back in the timeline.")], does: Does::Changes, prints: "How many were changed." },
     Command { group: "photos", verb: "hide", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Hidden, at most 1,000 at a time. No program can see them there.", opts: &[], does: Does::Asks, prints: "How many were hidden." },
+    Command {
+        group: "photos", verb: "similar", usage: "[--kind <kind>] [--limit <n>] [--skip <n>]", note: "", about: "Lists what Clean up found, group by group: copies, series of one moment, edited copies with their originals, blurred photos, clutter and large videos.",
+        opts: &[
+            opt("kind", "<kind>", "Only this kind: copies, series, edited, blurred, clutter or videos."),
+            opt("limit", "<n>", "At most this many groups. 100, unless you say."),
+            opt("skip", "<n>", "Not the first so many."),
+        ],
+        does: Does::Reads, prints: "A line for each group: its kind, how many photos, and why they are together, with `(less sure)` where Photos is. Then one a line, two spaces in: a photo's id, and `best` or `may go` where Clean up marks it so.",
+    },
+    Command { group: "photos", verb: "compare", usage: "<id> <id>...", note: "", about: "Says what is known of photos beside each other, at most 100.", opts: &[], does: Does::Reads, prints: "One a line: its id, when it was taken, its width and height, its size, how sharp it is, and `favourite` or `edited` where it is." },
+    Command { group: "photos", verb: "propose", usage: "--keep <id>[,<id>...] <id>...", note: "(you approve it in Photos)", about: "Proposes which photos of a group to keep. The others may go. It is shown in Clean up and moves nothing.", opts: &[opt("keep", "<id>[,<id>...]", "Those to keep. Needed.")], does: Does::Changes, prints: "How many may go." },
     // computers
     Command { group: "computer", verb: "list", usage: "", note: "", about: "Lists your computers.", opts: &[], does: Does::Reads, prints: "One computer a line: its name, its state, and the login and address, as `user@address`." },
     Command {

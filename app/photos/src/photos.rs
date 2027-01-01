@@ -418,7 +418,7 @@ pub(crate) fn tidied(device: &Device, done: photos_many::What, p: &Shared) {
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
-pub(crate) fn with_looks(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<(), String>) -> Result<(), String> { opened(device).and_then(|o| f(&o.lib, &o.looks)) }
+pub(crate) fn with_looks<T>(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<T, String>) -> Result<T, String> { opened(device).and_then(|o| f(&o.lib, &o.looks)) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 

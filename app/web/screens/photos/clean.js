@@ -19,6 +19,8 @@ const ask = (what, more = {}) => invoke("photos", { action: { do: what, ...more 
 const AT_ONCE = 1000;
 const n = (x, one, more = `${one}s`) => `${x.toLocaleString()} ${x === 1 ? one : more}`;
 const KINDS = {
+  // what programs on this computer proposed, and no one approved yet
+  proposed: { label: "Proposed", icon: "terminal", none: "Nothing proposed" },
   copies: { label: "Copies", icon: "copy", none: "No copies" },
   series: { label: "Series", icon: "queue", none: "No series" },
   edited: { label: "Edited copies", icon: "adjust", none: "No edited copies" },
@@ -105,7 +107,7 @@ function oneKind(p, out) {
     list = groupList({
       groups, choices: at.choices, facts, which: groups.map((_, i) => i), changed: () => draw(),
       open: compare, opens: is.loose ? "Look" : "Compare", icons: album ? "x" : p.kind === "clutter" ? "check" : "trash",
-      title: (i) => (i === unsure ? "Less sure: look at these first" : null),
+      title: (i) => (i !== unsure ? null : p.kind === "proposed" ? "Proposed by programs on this computer" : "Less sure: look at these first"),
       name: is.loose ? (i) => (!groups[i].first ? null : p.kind === "videos" ? n(groups.reduce((s, g) => s + g.ids.length, 0), "video") : monthOf(facts.get(groups[i].ids[0]))) : undefined,
       turnIn: is.loose ? null : (i, on) => { groups[i].in = on; },
       all: is.loose ? turnMonth : null,
