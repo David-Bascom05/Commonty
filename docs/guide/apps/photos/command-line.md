@@ -12,8 +12,8 @@ commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
 commonty photos memories
-commonty photos memories --from 2026-06-01 --to 2026-08-31
-commonty photos video --from 2026-06-01 --to 2026-08-31 --music song.mp3
+commonty photos memories --from 2026-06-01 --until 2026-08-31
+commonty photos video --from 2026-06-01 --until 2026-08-31 --music song.mp3
 commonty photos fonts
 commonty photos collage <id> <id> <id> --size a4 --template birthday --save birthday.pdf
 commonty photos collages
@@ -22,7 +22,7 @@ commonty photos album-remove <album> <id>
 commonty photos trash <id>
 ```
 
-- `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
+- `list` also takes `--album`, `--from`, `--until`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `memories` lists the memories of today with their photos, or the best photos of the days you name.

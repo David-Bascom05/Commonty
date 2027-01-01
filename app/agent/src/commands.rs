@@ -327,11 +327,11 @@ pub const COMMANDS: &[Command] = &[
     },
     // photos
     Command {
-        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]", note: "", about: "Lists photos and videos, newest first.",
+        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]", note: "", about: "Lists photos and videos, newest first.",
         opts: &[
             opt("album", "<id>", "Only this album."),
             opt("from", "<date>", "Taken on this day or later, as YYYY-MM-DD."),
-            opt("to", "<date>", "Taken on this day or before, as YYYY-MM-DD."),
+            opt("until", "<date>", "Taken on this day or before, as YYYY-MM-DD."),
             opt("search", "<text>", "Only those with these words in their details."),
             flag("photos", "Only photos."),
             flag("videos", "Only videos."),
@@ -368,19 +368,19 @@ pub const COMMANDS: &[Command] = &[
     },
     Command { group: "photos", verb: "albums", usage: "", note: "", about: "Lists your albums.", opts: &[], does: Does::Reads, prints: "One album a line: its id, how many photos it has, and its name." },
     Command {
-        group: "photos", verb: "memories", usage: "[--day <date> | --from <date> --to <date>]", note: "", about: "Lists the memories of a day, or the best photos of the days you name.",
+        group: "photos", verb: "memories", usage: "[--day <date> | --from <date> --until <date>]", note: "", about: "Lists the memories of a day, or the best photos of the days you name.",
         opts: &[
             opt("day", "<date>", "The day to remember on, as YYYY-MM-DD. Today, unless you say."),
             opt("from", "<date>", "The first of the days to pick from, as YYYY-MM-DD."),
-            opt("to", "<date>", "The last of them."),
+            opt("until", "<date>", "The last of them."),
         ],
-        does: Does::Reads, prints: "One memory a line: its days, how many photos it has, and its title; under it the id of each photo. With `--from` and `--to`, one id a line, at most 20.",
+        does: Does::Reads, prints: "One memory a line: its days, how many photos it has, and its title; under it the id of each photo. With `--from` and `--until`, one id a line, at most 20.",
     },
     Command {
-        group: "photos", verb: "video", usage: "--from <date> --to <date> [--title <text>] [--music <file>]", note: "", about: "Makes a video of the best photos of these days and adds it to your library. The app must run on a Linux computer that has ffmpeg.",
+        group: "photos", verb: "video", usage: "--from <date> --until <date> [--title <text>] [--music <file>]", note: "", about: "Makes a video of the best photos of these days and adds it to your library. The app must run on a Linux computer that has ffmpeg.",
         opts: &[
             opt("from", "<date>", "The first of the days, as YYYY-MM-DD."),
-            opt("to", "<date>", "The last of them."),
+            opt("until", "<date>", "The last of them."),
             opt("title", "<text>", "What to call it. Its days, unless you say."),
             opt("music", "<file>", "Music to play under it."),
         ],
