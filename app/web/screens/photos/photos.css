@@ -203,7 +203,10 @@
 .ph-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph-sq.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .ph-sq.picked::after { content: ""; position: absolute; inset: 0; background: rgba(47, 133, 90, .18); }
-.ph-shared-view { position: relative; height: calc(100vh - var(--header) - 120px - var(--corner-h, 0px)); }
+/* the photo, and under it what is said of it: scrolled in its own place, so
+   the page stays as high as the window */
+.ph-shared-one { height: calc(100vh - var(--header) - 120px - var(--corner-h, 0px)); overflow-y: auto; scrollbar-width: none; }
+.ph-shared-view { position: relative; height: calc(100% - 72px); }
 .ph-shared-mid { height: 100%; min-width: 0; display: flex; flex-direction: column; }
 .ph-shared-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; min-width: 0; }
 .ph-shared-mid .ph-controls { color: inherit; padding: 8px 16px 0; }
@@ -255,6 +258,20 @@
 /* albums (albums.js); colours and type from the kit */
 .ph-albums { padding-bottom: 20px; }
 .ph-cover { position: relative; }
+/* likes and comments (talk.js) */
+.ph-talk { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
+.ph-talk-likes { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink-3); }
+.ph-talk-list { display: flex; flex-direction: column; gap: 12px; }
+.ph-talk-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ph-talk-head span { color: var(--ink-4); font-size: 14px; }
+.ph-talk-head c-iconbutton { margin-left: auto; }
+.ph-talk-line p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ph-talk-write { display: flex; align-items: flex-end; gap: 8px; }
+.ph-talk-write[hidden] { display: none; }
+.ph-talk-write c-field { flex: 1; min-width: 0; }
+.ph-shared-view + .ph-talk { padding: 16px 16px 88px; margin: 0 auto; }
+.ph-said { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--navy-deep); color: #fff; font: 600 13px var(--sans); }
+.ph-said span { display: flex; align-items: center; gap: 4px; }
 .ph-shared-mark { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--navy-deep); color: var(--paper); }
 .ph-album-page { padding-bottom: 24px; }
 .ph-album-head { flex-shrink: 0; display: flex; gap: 20px; align-items: flex-end; }

@@ -699,6 +699,52 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+### Likes and comments
+
+Members who may add photos can like and comment on a photo and on the album.
+The code is core/photos/store/src/talk.rs and app/photos/src/photos_talk.rs.
+
+- Each member has one file in the album, `talk/<account>`: all they like and
+  say there. It is sealed under the album's keys as its entries are. A box
+  sees one more small object of the album that changes now and then.
+- It counts only if the account in its name signed it: the same signature, in
+  the access record, by which an album's entry counts. Pages judges each
+  change in one shared text by its writer; here each writer has a file, so the
+  file's signature is enough.
+- What a device has read it joins with what it reads next. The later change
+  of a comment or a like wins, and one taken back stays so. A member who puts
+  an older file back, or takes one away, changes nothing for those who read
+  the newer; the writer's own devices put it back.
+- Who manages the album can remove anybody's comment. Their removals are a file
+  of their own, `talk-off/<account>`, and count only if its signer might manage
+  the album when they signed it.
+- What a person does is written down on the device first, sealed, and shown at
+  once as waiting. It goes into the album behind the window, or after the next
+  unlock or sync.
+- Somebody taken out of the album can write nothing more: the boxes refuse
+  them, and nobody reads a file signed after. What they said before stays until
+  a manager removes it.
+- Somebody who may only view reads all of it and writes none: writing in an
+  album's space needs the right to add.
+- What a manager removed is no longer shown, but lies sealed in its writer's
+  own file until they delete it.
+
+Records (records.md) merges these things the same way, but does not yet tell an
+app who wrote a field or keep a member from changing another's record, and no
+box holds its logs yet. So the form stays behind one door: the app hands in
+what the person did (`Act`) and shows what counts (`Talk`).
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A member writes, changes or deletes in another's name | a file counts only as its own account signed it | `only_a_members_own_file_speaks_for_them` |
+| A member puts an older file back, or takes one away | joined with what was read before; its writer's devices put it back | `words_written_over_taken_away_or_put_back_to_older_ones_stay_as_they_were` |
+| Somebody who does not manage the album removes another's comment | removals count by the signer's right when they signed | `who_manages_takes_any_comment_out_and_nobody_else_does` |
+| Two devices at once, or one offline, lose a comment or bring one back | each thing is joined by itself, in any order | `two_devices_at_once_lose_nothing_and_what_was_taken_back_stays_so`, `joining_is_the_same_in_any_order` |
+| A box that does not answer makes a device write over what was said | an own file that does not come or read is never written over | `a_box_that_does_not_answer_or_a_file_that_does_not_read_is_never_written_over` |
+| A hostile file shows what it should not, or too much | ids, lengths, counts and direction marks are checked before anything shows | `a_hostile_file_shows_nothing_it_should_not` |
+| An older app drops what a newer one wrote | fields it does not know are kept | `what_a_newer_app_keeps_in_a_file_stays` |
+| Somebody taken out goes on writing | the boxes refuse; what waited on their device is dropped and they are told | `members_like_and_comment_offline_too_and_who_is_taken_out_writes_nothing_more` |
+
 ### A person's own albums
 
 An album has a name and its photos (`photos/a/<id>`), and beside them, in a

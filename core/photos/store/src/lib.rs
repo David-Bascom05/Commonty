@@ -22,6 +22,7 @@ pub mod library;
 pub mod marks;
 pub mod pmtiles;
 pub mod shared;
+pub mod talk;
 mod turns;
 pub mod tv;
 

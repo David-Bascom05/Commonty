@@ -9,7 +9,7 @@
 import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
-import { confirmPopup } from "../../kit/popup.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
@@ -24,6 +24,7 @@ import { librarySelect, addShared } from "./pick.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
+import { talk, counts as talkCounts } from "./talk.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
@@ -483,7 +484,8 @@ export const photos = {
   render(p) {
     if (inOrg()) {
       const page = photoShared.render({ space: currentSpace() });
-      photos.leave = photoShared.leave;
+      photos.leave = () => { photoShared.leave(); photos.changed = null; };
+      photos.changed = photoShared.changed;
       return page;
     }
     let view = p.view ?? "timeline";
@@ -1003,6 +1005,18 @@ export const photoShared = {
     let at = -1;
     // the stop of the video playing now, if one is
     let stopVideo = null;
+    // likes and comments: how many each photo has, and those on the screen
+    let said = {}, talking = null, popped = null;
+    const saidOn = (e) => {
+      const [likes = 0, lines = 0] = said[e.id] ?? [];
+      return likes + lines ? el("span", { className: "ph-said", ariaLabel: `${likes} likes, ${lines} comments` },
+        likes ? el("span", {}, icon("heart", 14), String(likes)) : null, lines ? el("span", {}, icon("comment", 14), String(lines)) : null) : null;
+    };
+    const count = async () => {
+      if (!album) return;
+      try { said = await talkCounts(album); } catch (e) { fail(e); return; }
+      for (const b of body.querySelectorAll(".ph-sq[data-id]")) { b.querySelector(".ph-said")?.remove(); const n = saidOn(b.dataset); if (n) b.append(n); }
+    };
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
@@ -1035,6 +1049,10 @@ export const photoShared = {
         v?.canAdd && entries.length && !selecting ? act("Select", () => { mode = "select"; draw(); }) : null,
         selecting ? act(removeText(), () => picked.size && send("sharedRemove", { ids: [...picked] }), true) : null,
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
+        selecting || !v ? null : act("Comments", () => {
+          talking = talk({ album, on: "" });
+          popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
+        }),
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
@@ -1059,6 +1077,7 @@ export const photoShared = {
         el("h2", { text: label }), el("div", { className: "ph-sq-grid" }, ...tiles.slice(from, to)))));
       else body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...tiles));
       drawGrid.tools = () => { tools.firstChild.textContent = removeText(); };
+      count();
     }
 
     // one photo, its screen picture, or a video playing as the viewer
@@ -1083,7 +1102,8 @@ export const photoShared = {
       const [before, after] = arrows(step);
       before.hidden = !entries[at - 1];
       after.hidden = !entries[at + 1];
-      body.replaceChildren(el("div", { className: "ph-shared-view" }, el("div", { className: "ph-shared-mid" }, stage), before, after));
+      talking = talk({ album, on: e.id });
+      body.replaceChildren(el("div", { className: "ph-shared-one" }, el("div", { className: "ph-shared-view" }, el("div", { className: "ph-shared-mid" }, stage), before, after), talking.root));
       if (e.media === 1) stopVideo = playIn(stage, sharedUrl(album, "m", e.id), e.id, asked, { album, id: e.id });
       photoShared.key = (k) => { if (k === "ArrowLeft") step(-1); else if (k === "ArrowRight") step(1); else if (k === "Escape") { mode = "grid"; draw(); } };
     }
@@ -1142,6 +1162,7 @@ export const photoShared = {
 
     function draw() {
       photoShared.key = null;
+      if (!popped) talking = null;
       if (mode !== "photo") { stopVideo?.(); stopVideo = null; }
       if (v) {
         if (!space) title.textContent = v.name;
@@ -1150,9 +1171,23 @@ export const photoShared = {
       }
       ({ grid: drawGrid, select: drawGrid, photo: drawPhoto, people: drawPeople, add: drawAdd })[mode]();
     }
-    const onKey = (e) => photoShared.key?.(e.key);
+    const onKey = (e) => { if (!e.target.closest?.("input, textarea")) photoShared.key?.(e.key); };
+    // another device's change: read again where the person is
+    photoShared.changed = (services) => {
+      if (!services.includes("photos") || !album) return;
+      talking?.read();
+      count();
+      invoke("photos", { action: { do: "sharedOpen", album } }).then((kept) => {
+        if (!kept || JSON.stringify(kept) === JSON.stringify(v)) return;
+        const open = mode === "photo" ? v?.entries[at]?.id : null;
+        v = kept;
+        sharedViews.set(album, v);
+        // (a photo on the screen stays; the steps from it are by what is there now)
+        if (open) { const i = v.entries.findIndex((e) => e.id === open); if (i >= 0) at = i; } else if (mode === "grid") draw();
+      }, fail);
+    };
     addEventListener("keydown", onKey);
-    photoShared.leave = () => { stopVideo?.(); removeEventListener("keydown", onKey); };
+    photoShared.leave = () => { photoShared.changed = null; stopVideo?.(); removeEventListener("keydown", onKey); };
     ready().then(async () => {
       if (space && !album) {
         const kept = await invoke("photos", { action: { do: "sharedFamily", org: space.id } });
