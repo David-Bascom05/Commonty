@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::find::Until;
 use commonty_shared_take::picked::{read_whole, Picked};
 use commonty_app_device::trust;
 use base64::Engine as _;
@@ -224,7 +225,7 @@ pub(crate) fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
 }
 
 // the list a filter shows, and whether it is this device's last copy
-fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
+pub(crate) fn listed(d: &Device, f: &MailFilter, until: Option<&Until>) -> Result<(MailList, bool), String> {
     let account = d.account_key()?;
     let (index, behind) = lists::here(d, &last_list(d, &account))?;
     let all = index.all();
@@ -232,6 +233,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let (mut missing, mut deleted, mut found) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
     let asked = f.text.as_deref().filter(|t| !t.is_empty()).map(Asked::of);
     let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
+    search.until = until.cloned();
     let mut read = std::collections::BTreeMap::new();
     let folders = crate::folders::here(d).names();
     let looks = records::here::<Labels>(d, LABELS);
@@ -853,7 +855,7 @@ impl MailExt for Device {
         let v = match op {
             // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
-                let (mut list, _) = listed(self, filter)?;
+                let (mut list, _) = listed(self, filter, None)?;
                 // the status is a walk of every file: asked for only when it
                 // is said
                 list.protection_warning = if !commonty_storage::protection::ON {
@@ -1118,7 +1120,7 @@ impl MailExt for Device {
     }
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
-        listed(self, f).map(|(list, _)| (list.entries, list.unread))
+        listed(self, f, None).map(|(list, _)| (list.entries, list.unread))
     }
 
     /// The newest unread mail of the inbox, and when it came, as a phone's

@@ -304,6 +304,7 @@ crate::photos_filters: pub fn list(b: &dyn Blobs) -> Value
 crate::photos_filters: pub fn make(b: &dyn Blobs, name: &str, of: &Recipe) -> Result<Value, String>
 crate::photos_filters: pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl Fn() -> Result<Vec<u8>, String>, others: &dyn Seen) -> Result<Value, String>
 crate::photos_filters: pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String>
+crate::photos_find: impl Finder for Photos
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)

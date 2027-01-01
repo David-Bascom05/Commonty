@@ -5,6 +5,7 @@
 //! or damaged is read from the messages again.
 use crate::asked::Asked;
 use commonty_app_device::device::Device;
+use commonty_app_device::find::Until;
 use commonty_app_device::shelf::{self, Kept, Shelf, Shelved};
 use commonty_app_device::sitting::OfSitting;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -74,6 +75,9 @@ pub(crate) struct Search {
     hits: HashMap<Arc<str>, u32>,
     // by part: looked through, and whether it could be read
     done: Vec<Option<bool>>,
+    /// As one types (find.rs): over at the next key, and a message that is
+    /// not on this device is asked of no box
+    pub(crate) until: Option<Until>,
 }
 
 #[derive(Default)]
@@ -91,6 +95,7 @@ impl Search {
         let mut now = if last.asked == *asked && turn(&last.shelf) == turn(&shelf) { last } else { Search { asked: asked.clone(), ..Default::default() } };
         now.done.resize(shelf.as_ref().map_or(0, Shelf::parts), None);
         now.shelf = shelf;
+        now.until = None;
         now
     }
 

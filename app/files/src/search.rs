@@ -251,10 +251,23 @@ impl OfSitting for Last {
 
 type Hit = (usize, commonty_words::Found);
 
+/// What a search of the texts found
+#[derive(Default)]
+pub(crate) struct Told {
+    /// the newest first
+    pub(crate) hits: Vec<(Shown, commonty_words::Found)>,
+    /// how many there are
+    pub(crate) n: usize,
+    /// files still to be read
+    pub(crate) left: usize,
+    /// another search took its place
+    pub(crate) old: bool,
+}
+
 /// The person's files that say every word of `typed`, in their text and their
 /// name together, each with the line found; the newest first. Only what is
 /// on this device is read: it is the same without a network
-pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
+pub(crate) fn said(d: &Device, typed: &str, most: usize, ended: &(dyn Fn() -> bool + Sync)) -> Result<Told, String> {
     if typed.chars().count() > 200 {
         return Err("that search is too long".into());
     }
@@ -263,13 +276,13 @@ pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
     let list = listed(&s)?;
     look(d);
     let left = s.memory(|r: &mut Reading| r.left).ok_or("locked")?;
-    let Some(shelf) = shelf::of::<Files>(d).filter(|_| !query.is_empty()) else { return Ok(json!({ "hits": [], "left": left })) };
+    let Some(shelf) = shelf::of::<Files>(d).filter(|_| !query.is_empty()) else { return Ok(Told { left, ..Told::default() }) };
     let (mine, before) = s.memory(|l: &mut Last| {
         l.asked += 1;
         let on = l.turn == shelf.turn() && !l.query.is_empty() && l.query.widens(&query);
         (l.asked, on.then(|| (l.parts, l.hits.clone())))
     }).ok_or("locked")?;
-    let newest = || s.memory(|l: &mut Last| l.asked) == Some(mine);
+    let newest = || s.memory(|l: &mut Last| l.asked) == Some(mine) && !ended();
     // a part none of whose texts said the shorter words is not opened again
     let parts: Vec<usize> = (0..shelf.parts()).filter(|n| before.as_ref().is_none_or(|(to, hits)| n >= to || shelf.ids_in(*n).any(|id| hits.contains(id)))).collect();
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).div_ceil(2).clamp(1, 4);
@@ -302,13 +315,14 @@ pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
     })?;
     let missed = missed.into_inner();
     if missed && shelf::of::<Files>(d).is_some_and(|now| now.turn() != shelf.turn()) && newest() {
-        return search(d, typed);
+        return said(d, typed, most, ended);
     }
     if missed {
         look(d);
     }
+    let over = ended();
     let kept = s.memory(|l: &mut Last| {
-        if l.asked != mine {
+        if l.asked != mine || over {
             return false;
         }
         (l.query, l.turn, l.parts, l.hits) = (query, shelf.turn(), shelf.parts(), hits);
@@ -316,15 +330,24 @@ pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
     }).ok_or("locked")?;
     if !kept {
         // typed on meanwhile: nobody waits for this one
-        return Ok(json!({ "hits": [], "left": left, "old": true }));
+        return Ok(Told { left, old: true, ..Told::default() });
     }
     found.sort_by_key(|(n, _)| *n);
-    let more = found.len() > SHOWN;
-    let hits: Vec<Value> = found.into_iter().take(SHOWN).map(|(n, f)| {
-        let file = &list.all[n].2;
+    let n = found.len();
+    let hits = found.into_iter().take(most).map(|(n, f)| (list.all[n].2.clone(), f)).collect();
+    Ok(Told { hits, n, left, old: false })
+}
+
+/// The same for Files' own page
+pub fn search(d: &Device, typed: &str) -> Result<Value, String> {
+    let told = said(d, typed, SHOWN, &|| false)?;
+    if told.old {
+        return Ok(json!({ "hits": [], "left": told.left, "old": true }));
+    }
+    let hits: Vec<Value> = told.hits.iter().map(|(file, f)| {
         json!({ "name": file.name, "size": file.size, "time": file.time, "line": f.line, "number": f.number, "page": f.page, "sheet": f.sheet, "row": f.row })
     }).collect();
-    Ok(json!({ "hits": hits, "more": more, "left": left }))
+    Ok(json!({ "hits": hits, "more": told.n > SHOWN, "left": told.left }))
 }
 
 fn in_part(shelf: &Shelf, part: usize, list: &Listed, query: &Query, found: &mut Vec<Hit>, said: &mut Vec<Arc<str>>) -> Option<()> {

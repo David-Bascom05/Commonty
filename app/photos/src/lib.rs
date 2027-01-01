@@ -89,6 +89,7 @@ mod photos_looked;
 mod photos_shared_view;
 mod photos_undo;
 pub mod photos_named;
+mod photos_find;
 mod photos_news;
 mod photos_saved;
 pub mod photos_portrait;
@@ -178,6 +179,9 @@ impl Service for Photos {
     fn after_sync(&self, device: &Device) {
         // what waited for a box (photos_talk.rs)
         device.behind("photos", |s| { s.device().photos_talk_send(); photos_looked::again(s.device()); photos_giving::round(s.device()); });
+    }
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&photos_find::Photos)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]
