@@ -733,6 +733,13 @@ parts.film = async () => {
       for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: size.width / 2, y: 300, button: "left", clickCount: 1 });
       await p.settles("window.__v.paused", "and so does a press on the picture");
     }
+    // the end, as a stream left open there says it: it waits for more
+    await p.run("(async () => { const v = window.__v; window.__ends = 0; v.addEventListener('filmend', () => window.__ends++); v.currentTime = v.duration - 0.15; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); v.pause(); })()");
+    hold(await p.run("window.__ends === 0"), "stopped by hand near its end is no end");
+    await p.key(" ");
+    await p.settles("window.__v.currentTime < 3 && !window.__v.paused", "played again at its end it is from the start");
+    await p.run("(async () => { const v = window.__v; v.currentTime = v.duration - 0.25; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); v.dispatchEvent(new Event('waiting')); })()");
+    await p.settles(`window.__ends >= 1 && window.__v.paused && ${bar("Play")}`, "its end is told, and the button says Play");
     await p.run("window.__bar.leave(); window.__v.pause()");
     await p.key(" ");
     hold(await p.run("window.__v.paused"), "gone, it hears no keys");
