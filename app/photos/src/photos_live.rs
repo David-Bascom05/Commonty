@@ -173,7 +173,12 @@ mod tests {
         assert_eq!(get(0, "original").unwrap().1, std::fs::read(into.join("IMG_1.JPG")).unwrap());
         assert!(d.photos(&json!({ "do": "moment", "id": id(0), "picture": "bm90IG9uZQ==" })).is_err());
         // covered: no film of it goes out, for the person or a program
-        d.photos(&json!({ "do": "edit", "id": id(0), "edits": { "markup": [{ "kind": "rect", "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2 }, "color": "#000000", "width": 0.01 }] } })).unwrap();
+        let cover = json!({ "markup": [{ "kind": "rect", "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2 }, "color": "#000000", "width": 0.01 }] });
+        let edit = |over: &serde_json::Value, seen: &serde_json::Value| d.photos(&json!({ "do": "edit", "id": id(0), "recipe": cover, "over": over, "seen": seen })).unwrap();
+        let said = edit(&json!(null), &json!([]));
+        // (how it played before is said first, as another edit would be)
+        let said = if said["changed"] == true { edit(&said["there"], &said["unseen"]) } else { said };
+        assert_eq!(said["ok"], true, "{said}");
         assert!(d.photos_download(&gif).is_err() && d.photos(&json!({ "do": "moment", "id": id(0), "picture": small })).is_err());
         for what in ["film", "quiet"] { assert!(get(0, what).unwrap_err().contains("edits") && program(0, what).is_err(), "{what}"); }
         assert_eq!(d.photos_download_start(&json!({ "ids": [id(0)] }), into).unwrap(), 1);
