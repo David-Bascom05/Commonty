@@ -391,14 +391,14 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Changes, prints: "The photo's new edit: `edit`, its number and what was set, as JSON. With `--preview`, what would be set, on standard error.",
     },
     Command {
-        group: "photos", verb: "select", usage: "<id> --point <x,y> | --box <x,y,w,h> | --circle <x,y,x,y,...> | --outline <x,y,x,y,...> | --words <text> | --ready subject|sky|background|people | --invert | --grow <part> | --soften <part> | --undo [--selection <selection>] [--add | --take] [--preview <file>] [--cutout <file>] [--force]", note: "", about: "Selects something in one photo, for `edit` to work on. Say one thing, by one of the options. Nothing of the photo changes. A selection lasts until the app locks.",
+        group: "photos", verb: "select", usage: "<id> --point <x,y> | --box <x,y,w,h> | --circle <x,y,x,y,...> | --outline <x,y,x,y,...> | --words <text> | --ready subject|sky|background|people|behind|text | --invert | --grow <part> | --soften <part> | --undo [--selection <selection>] [--add | --take] [--preview <file>] [--cutout <file>] [--force]", note: "", about: "Selects something in one photo, for `edit` to work on. Say one thing, by one of the options. Nothing of the photo changes. A selection lasts until the app locks.",
         opts: &[
             opt("point", "<x,y>", "The thing there. Places go from 0,0 at the top left to 1,1, in the photo as it was taken."),
             opt("box", "<x,y,w,h>", "Each thing wholly in this box."),
             opt("circle", "<x,y,x,y,...>", "The thing this line goes loosely round."),
             opt("outline", "<x,y,x,y,...>", "What this line goes round, as it is drawn."),
             opt("words", "<text>", "Everything the words name."),
-            opt("ready", "subject|sky|background|people", "One of those that are ready."),
+            opt("ready", "subject|sky|background|people|behind|text", "One of those that are ready."),
             flag("invert", "All that is not selected instead."),
             opt("grow", "<part>", "A wider edge, by this part of the photo's width, or narrower below 0."),
             opt("soften", "<part>", "A softer edge, by this part of the photo's width."),

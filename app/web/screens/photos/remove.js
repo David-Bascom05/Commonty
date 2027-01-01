@@ -155,7 +155,7 @@ export function remove(ed) {
     ask({ do: "selecting", words: true }).catch((e) => { if (shown()) ed.wrong(e); });
     const go = (what) => { shut(); select(what); };
     const field = el("c-field", { bare: true, label: "Find", placeholder: "red car", maxlength: 120, onkeydown: (e) => { if (e.key === "Enter" && field.value.trim()) go({ words: field.value.trim() }); } });
-    open(el("div", { className: "ph-find" }, field, ...READY.map(([name, label]) => el("c-button", { label, size: "small", variant: "secondary", onclick: () => go({ ready: name }) }))));
+    open(el("div", { className: "ph-find" }, field, ...[...READY, ...(model.text ? [["text", "Text"]] : [])].map(([name, label]) => el("c-button", { label, size: "small", variant: "secondary", onclick: () => go({ ready: name }) }))));
     field.focus();
   }
   const spot = (at) => work("Removing", async () => { last = null; await asked({ spot: at }, ed.recipe); });

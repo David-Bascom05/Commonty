@@ -165,7 +165,8 @@ photo's own pixels, and nothing is made up.
 
 ## Left
 
-Text, once the reader says where its lines are; words in other languages than English; a quicker box;
+Text: selecting it is built (`core/photos/select/src/texted.rs`), and answers once the
+reader of #2579 is joined, in two lines of `app/photos/src/photos_select.rs`; words in other languages than English; a quicker box;
 sharpening by a model; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.
