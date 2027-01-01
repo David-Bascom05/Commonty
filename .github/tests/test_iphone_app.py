@@ -40,6 +40,10 @@ class IphoneApp(unittest.TestCase):
             self.assertNotRegex(f, r"\.(mobileprovision|p12|cer|p8|xcodeproj/.*)$")
         self.assertEqual(re.findall(r'"--sign", "([^"]*)"', (ROOT / "app/ios/build.py").read_text()), ["-"])
 
+    def test_the_simulator_s_app_knows_no_live_address(self):
+        text = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertRegex(text, r'if cfg!\(all\(target_os = "ios", target_abi = "sim"\)\) \|\| [^\n]*TEST_MODES[^\n]*\{\n\s*commonty_app_device::signin::refuse_pinned\(\);')
+
     def test_the_newest_ios_there_is_and_a_phone_it_can_be(self):
         phone = lambda name, family="iPhone": {"name": name, "identifier": name, "productFamily": family}
         of = lambda version, phones, platform="iOS", available=True: {"version": version, "platform": platform, "isAvailable": available, "identifier": version, "supportedDeviceTypes": phones}

@@ -411,8 +411,9 @@ pub fn run() {
         }
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
-    // every test mode, said once: no address fleet.json pins (signin.rs)
-    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+    // every test mode, said once: no address fleet.json pins (signin.rs).
+    // A build for the iPhone's simulator is a test, however it is opened
+    if cfg!(all(target_os = "ios", target_abi = "sim")) || std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
         commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
