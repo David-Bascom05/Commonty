@@ -231,7 +231,7 @@ parts.many = async () => {
     hold(await n.run("(() => { const all = [...document.querySelectorAll('.ph-many-acts > *')].map((b) => b.getBoundingClientRect()); return all.length === 5 && all.every((r, i) => r.left >= 0 && r.right <= innerWidth && (!i || r.left >= all[i - 1].right)); })()"), `every act is on a screen of ${width}, none over another`);
     await n.press("More");
     await n.settles("document.querySelector('.c-menu button')", "More opens");
-    hold(await n.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()") === "Hide,Collage,Archive", "with Hide and what others add");
+    hold(await n.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()") === "Hide,Change date,Collage,Archive", "with Hide and what others add");
     await n.picture(`many-more-${width}`);
     await n.run("document.querySelector('.c-menu button').click()");
     await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
@@ -245,7 +245,7 @@ parts.one = async () => {
   await p.run(`Promise.all([import("./screens/photos/one.js"), import("./screens/photos/acts.js")]).then(([one, { addAct }]) => {
     window.__one = one; window.__told = []; window.__n = 0;
     one.onShown((o) => window.__told.push(o && window.__dev.all.findIndex((e) => e.id === o.id)));
-    one.addFact({ name: "People", at: 50, shows: (d, o) => "Ann, photo " + window.__n, act: { title: "Change", about: "Change who it is", does: (o) => { window.__changed = o.id; } } });
+    one.addFact({ name: "People", at: 50, shows: (d, o) => "Ann, photo " + window.__n, act: { title: "Say who", about: "Change who it is", does: (o) => { window.__changed = o.id; } } });
     one.addFact({ name: "Broken", at: 15, shows: () => { throw new Error("no"); } });
     one.addFact({ name: "Nothing", at: 16, shows: () => "" });
     one.addFact({ name: "Size", at: 30, shows: () => "another's words" });
@@ -263,7 +263,7 @@ parts.one = async () => {
   await p.settles(`${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,Place,People,File' || ${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,People,File'`, "each row in its place, the late ones too, a broken one left out");
   hold(await p.run("document.querySelector('.ph-facts').textContent.includes(\"another's words\") && !document.querySelector('.ph-facts').textContent.includes('megapixels')"), "a row said again is the later one");
   await p.picture("one-facts");
-  await p.press("Change");
+  await p.press("Say who");
   hold(await p.run("window.__changed === window.__dev.all[0].id"), "the row's button is told the photo");
   await p.run("window.__n = 1; window.__one.drawAgain(window.__dev.all[5].id)");
   await p.rest();
