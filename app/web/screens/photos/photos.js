@@ -29,6 +29,7 @@ import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
+import { peopleModel } from "./peoplemodel.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -1230,7 +1231,8 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
-    const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
+    const faces = peopleModel({ card, ask: (action) => invoke("photos", { action }), fail });
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }).finally(faces.read), some: (yes) => { itself.hidden = !yes; } });
     const itself = card("Done by itself", by.body);
     itself.classList.add("wide");
     itself.hidden = true;
@@ -1240,6 +1242,7 @@ export const photoSettings = {
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
         itself,
+        faces.card,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));

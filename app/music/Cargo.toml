@@ -32,12 +32,12 @@ zeroize = { version = "1", features = ["serde"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# NetworkManager: whether the network is metered; MPRIS: the media keys and the desktop's panel
+# MPRIS: the media keys and the desktop's panel
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
 [target.'cfg(windows)'.dependencies]
-# the connection's cost; the media keys and the system's panel
-windows = { version = "0.62", features = ["Foundation", "Media", "Media_Playback", "Networking_Connectivity", "Storage_Streams"] }
+# the media keys and the system's panel
+windows = { version = "0.62", features = ["Foundation", "Media", "Media_Playback", "Storage_Streams"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # the media controls tried over a line of their own, without a bus

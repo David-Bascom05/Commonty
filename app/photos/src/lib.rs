@@ -49,6 +49,7 @@ mod photos_undo;
 pub mod photos_named;
 pub mod photos_people;
 pub mod photos_people_look;
+pub mod photos_people_model;
 pub mod photos_search;
 pub mod photos_switches;
 pub mod photos_zoom;

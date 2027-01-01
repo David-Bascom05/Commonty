@@ -148,6 +148,12 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
   of Photos is, and read by no album, link or export.
 - **Shown** (`photos_people.rs`): worked out when the page is first opened, kept in memory until the lock, and again
   behind the window when something changed. A word said is shown at once.
+- **The model on the device** (`photos_people_model.rs`, Linux first): its three files are fetched by hash behind the
+  window (`core/ai/runtime/src/bring.rs`), go on where they stopped, and wait while the network costs money. `eyes` gives
+  the runner what looks, and ends the process when the runner lets it go. Only the files of the model in use and the next
+  stay on the disk.
+- **A file of one's own** is copied in by its hash and opened in the model's process; only one that compares faces is
+  chosen. It stays on the device where it was given: the others show its groups, and do not look themselves.
 - **The look** (`photos_people_look.rs`) is a step for Photos' one background runner, not a runner. It says which photos
   it still wants, the newest first, takes each one's screen picture, and keeps what it made 64 photos at a time.
 - **Another model**: its numbers are kept beside those in use. When it has seen every photo it takes over and the old
@@ -167,3 +173,9 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
 | A name lost by two devices at once | `photos_what_two_devices_say_of_people_at_once_is_all_kept` |
 | A program reads names without leave | `photos_a_program_has_names_only_with_leave_and_never_numbers` |
 | A hidden person is named somewhere | `photos_a_hidden_person_is_named_nowhere_and_their_photos_stay` |
+| A file of one's own that is broken or no model | `a_file_that_is_no_model_is_said_and_changes_nothing` |
+| A lock leaves a picture with the model | `a_file_of_ones_own_looks_and_a_lock_ends_it_with_the_picture` |
+| Another file comes from the address of a listed one | `photos_peoples_model_waits_for_wifi_and_is_only_the_file_the_list_names` |
+
+**Not built**: looking on macOS, Windows and phones (they show what a computer with Linux found). The runner that calls
+the step is the search's.

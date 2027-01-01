@@ -4,7 +4,7 @@ use crate::e2e_filing::two;
 use crate::photos::{library_of, parts, PhotosExt, Store};
 use crate::photos_after::tests::{nowhere, HIDES};
 use crate::photos_people::{self, Held};
-use crate::photos_people_look::{Eyes, Step};
+use crate::photos_people_look::{Blind, Eyes, Step};
 use crate::photos_agent::PhotosAgentExt;
 use commonty_agent::proto::{Grant, Request};
 use commonty_agent::server::Reply;
@@ -37,7 +37,7 @@ impl Squares {
 }
 impl Eyes for Squares {
     fn id(&self) -> &str { &self.id }
-    fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String> {
+    fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, Blind> {
         self.asked += 1;
         Ok((0..4).filter_map(|n| {
             let at = ((h / 2) * w + w * (2 * n + 1) / 8) * 3;
@@ -97,6 +97,25 @@ fn key(d: &Device, n: usize) -> Value { ask(d, json!({ "do": "people" }))["peopl
 fn in_view(d: &Device, view: &str) -> Vec<Value> {
     ask(d, json!({ "do": "open", "view": view }))["summary"].as_array().unwrap().iter()
         .flat_map(|m| ask(d, json!({ "do": "month", "view": view, "month": m["month"] })).as_array().unwrap().iter().map(|e| e["id"].clone()).collect::<Vec<_>>()).collect()
+}
+
+/// A model whose process is gone
+struct Nobody;
+impl Eyes for Nobody {
+    fn id(&self) -> &str { "0101010101010101010101010101010101010101010101010101010101010101" }
+    fn look(&mut self, _: usize, _: usize, _: &[u8]) -> Result<Vec<Face>, Blind> { Err(Blind::Gone("ended".into())) }
+}
+
+#[test]
+fn photos_one_not_looked_at_as_the_model_ended_is_looked_at_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, _) = with(dir.path(), &[]);
+    let id: [u8; 32] = hex::decode(add(&d, &[&[RED]], 0)[0].as_str().unwrap()).unwrap().try_into().unwrap();
+    let mut step = Step::begin(&d).unwrap().unwrap();
+    assert!(step.look(&d, &id, 1, 1, &[0; 3], &mut Nobody).is_err());
+    step.keep(&d).unwrap();
+    assert_eq!(look(&d, &mut Squares::new(1, 8)), 1, "it is still to be looked at");
+    assert_eq!(look(&d, &mut Squares::new(1, 8)), 0);
 }
 
 const ALL: &[&[[u8; 3]]] = &[&[RED, GREEN], &[RED], &[GREEN, RED], &[RED], &[GREEN], &[BLUE], &[]];

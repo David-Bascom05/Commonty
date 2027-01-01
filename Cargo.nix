@@ -7517,6 +7517,19 @@ rec {
             features = [ "rustls" ];
           }
           {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Foundation" "Networking_Connectivity" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" "async-io" ];
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
@@ -8437,7 +8450,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Foundation" "Media" "Media_Playback" "Networking_Connectivity" "Storage_Streams" ];
+            features = [ "Foundation" "Media" "Media_Playback" "Storage_Streams" ];
           }
           {
             name = "zbus";
@@ -8937,8 +8950,17 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "commonty-ai-faces";
             packageId = "commonty-ai-faces";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
           }
           {
             name = "commonty-app-core";
@@ -9025,6 +9047,12 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "testing" ];
+          }
+          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -9044,8 +9072,20 @@ rec {
             features = [ "jpeg" ];
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "rustls" ];
           }
         ];
 

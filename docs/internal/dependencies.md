@@ -124,7 +124,7 @@ dependency, (t) target-specific.
 | weezl | pdf (also via image/gif) | LZW, which PDFs use | **Keep**: decoder of untrusted data, bounded by the caller's output limit; at 0.1 |
 | windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
-| zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
+| zbus | app, app-device, app-music (t Linux) | logind (lock, sleep), whether the network is metered, the media keys | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |
 | zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |

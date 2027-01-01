@@ -2,7 +2,9 @@
 //! Search by what is in a photo: one runner for all of Photos, which calls
 //! this). The runner says when, gives each photo's screen picture once to all
 //! steps, and gives way to the person; here is which photos People still
-//! wants, what is made of one, and when a newly chosen model takes over.
+//! wants, what is made of one, and when a newly chosen model takes over. So:
+//! `begin`, then `photos_people_model::eyes(device, &step.model)` (none: not
+//! now), then `look` for each of `wants`, and `keep` at the end.
 use crate::photos::{library_of, Store};
 use commonty_ai_faces::{models, Face};
 use commonty_app_device::device::Device;
@@ -18,7 +20,16 @@ type Id = [u8; 32];
 pub trait Eyes {
     /// The hash its numbers are kept under
     fn id(&self) -> &str;
-    fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String>;
+    fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, Blind>;
+}
+
+/// Why a picture was not looked at
+#[derive(Debug)]
+pub enum Blind {
+    /// this one cannot be: the next may
+    Photo(String),
+    /// nothing looks any more (a lock, no memory for the model): the photo is still to be looked at
+    Gone(String),
 }
 
 /// So many photos are kept at once: a stop loses no more
@@ -62,7 +73,11 @@ impl Step {
     /// One photo's screen picture. One that cannot be looked at is done too: it stops nothing, and is not tried for ever
     pub fn look(&mut self, device: &Device, id: &Id, w: usize, h: usize, rgb: &[u8], eyes: &mut dyn Eyes) -> Result<(), String> {
         if eyes.id() != self.model { return Err("another model has been chosen".into()); }
-        let seen = eyes.look(w, h, rgb);
+        let seen = match eyes.look(w, h, rgb) {
+            Err(Blind::Gone(e)) => return Err(e),
+            Err(Blind::Photo(e)) => Err(e),
+            Ok(f) => Ok(f),
+        };
         let photo = hex::encode(id);
         // asked again: it may have been hidden while it was looked at
         let Some(month) = library_of(device)?.read().get(id, false).filter(|i| !i.hidden && i.trashed.is_none()).map(|i| entry(i).month()) else { return Ok(()) };
