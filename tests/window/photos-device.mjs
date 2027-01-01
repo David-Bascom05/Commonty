@@ -6,6 +6,7 @@
 export const DEVICE = (opts = {}) => `(${device})(${JSON.stringify(opts)});`;
 
 function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false }) {
+  if (phone) Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile" });
   let seed = 11;
   const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const hex = (n, w) => n.toString(16).padStart(w, "0");
@@ -67,7 +68,9 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     addedLater: () => [],
     trashKept: () => ({ days: 30 }),
     backupView: () => dev.backup ?? (phone ? { on: false, allowed: "none", folders: [], total: 0, there: 0 } : { folders: [] }),
-    backupSet: (a) => { dev.backup = { on: true, allowed: "all", wifi: true, charging: false, total: 1210, there: 840, running: true, folders: [{ at: 1, name: "Camera", on: true, count: 1210 }], ...dev.backup, ...(a.on === undefined ? {} : { on: a.on }) }; return dev.backup; },
+    backupSet: (a) => { dev.backup = { phone: true, on: true, allowed: "all", wifi: true, charging: false, total: 1210, there: 840, running: true, folders: [{ at: 1, name: "Camera", on: true, count: 1210 }], ...dev.backup, ...(a.on === undefined ? {} : { on: a.on }) }; return dev.backup; },
+    backupAdd: () => { dev.backup = { folders: [{ at: 0, name: "Pictures" }], running: true, done: 3, total: 40 }; return dev.backup; },
+    trashDays: (a) => { dev.keeps = a.days; return { ok: true }; },
     add: () => [],
     albums: () => albums.map((a) => ({ id: a.id, name: a.name, count: a.items.length, cover: a.items[0] ?? null, items: a.items, from: byId.get(a.items.at(-1))?.taken, to: byId.get(a.items[0])?.taken })),
     album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },

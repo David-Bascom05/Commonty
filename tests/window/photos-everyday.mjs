@@ -281,6 +281,70 @@ parts.time = async () => {
   }
 };
 
+// getting photos in and out: an empty library, a phone's bar, the backup's state
+parts.out = async () => {
+  const shown = (p) => p.run("[...document.querySelectorAll('.ph-first c-button')].map((b) => b.label).join()");
+  const here = async (p, sel, what) => p.settles(`document.querySelector(${JSON.stringify(sel)})?.offsetParent`, what);
+  const p = await photos(WIDE, { empty: true });
+  await here(p, ".ph-first", "an empty library offers ways in");
+  hold(await shown(p) === "Add photos,Import from Google Photos,Back up a folder", "on a computer these three");
+  hold(await p.run("![...document.querySelectorAll('.ph-main button')].some((b) => b.offsetParent && !b.closest('.ph-first')) && !document.querySelector('.ph-main').innerText.includes('0 photos')"), "and nothing else");
+  await p.picture("out-empty");
+  await p.press("Back up a folder");
+  await p.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup' && document.body.innerText.includes('Pictures')", "a folder picked, Backup shows it");
+  await p.picture("out-backup");
+  await p.close();
+  const f = await photos(WIDE, { empty: true }, "favourites");
+  await f.settles("document.querySelector('.ph-sizer').textContent === 'No favourites yet'", "no favourites is said so");
+  await f.close();
+  // while a backup runs the timeline says how far it is
+  for (const size of [WIDE, PHONE]) {
+    const r = await photos(size, { photos: 300, years: 1, phone: size === PHONE, backup: size === PHONE ? { phone: true, on: true, running: true, allowed: "all", folders: [], total: 1210, there: 840 } : { folders: [], running: true, done: 3, total: 40 } });
+    await r.settles(`(() => { const g = document.querySelector('.ph-going'); return g?.offsetParent && g.innerText.includes(${JSON.stringify(size === PHONE ? "69%" : "3 of 40")}); })()`, "the timeline says how far the backup is");
+    await r.picture("out-going");
+    hold(await r.run("(() => { const h = document.querySelector('.ph-head'); return [...h.children].filter((e) => e.offsetParent).every((e) => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1); })()"), "all of the head is on the screen");
+    await r.run("window.__dev.backup.running = false");
+    await r.settles("!document.querySelector('.ph-going').offsetParent", "and no more once it has ended");
+    await r.close();
+  }
+  // a phone: the sections are at the foot, the photos begin high and go down to them
+  const q = await photos(PHONE, { photos: 300, years: 1, phone: true });
+  const foot = () => q.run("[...document.querySelectorAll('.ph-nav button')].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).join()");
+  hold(await foot() === "Photos,Albums,Search,More", `at the foot: ${await foot()}`);
+  hold(await q.run("(() => { const n = document.querySelector('.ph-nav').getBoundingClientRect(), s = document.querySelector('.ph-scroll').getBoundingClientRect(), t = Math.min(...[...document.querySelectorAll('.ph-tile')].map((x) => x.getBoundingClientRect().top)); return n.bottom === innerHeight && Math.abs(s.bottom - n.top) <= 1 && t <= 145; })()"), "the photos go down to the bar, and begin high");
+  hold(await q.run("!document.querySelector('#monty .m-btn')?.offsetParent"), "Monty is not on the photos");
+  await q.picture("out-phone");
+  await q.press("More");
+  await q.settles("document.querySelector('[role=menu]')", "More opens");
+  hold(await q.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.innerText.trim()).join()") === "Favourites,Map,Hidden,Trash,Import,Backup,Ask Monty", "More has the rest");
+  await q.picture("out-more");
+  await q.run("[...document.querySelectorAll('[role=menu] button')].find((b) => b.innerText.trim() === 'Trash').click()");
+  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Trash' && document.querySelectorAll('.ph-left-days').length", "Trash opens, with the days each photo has left");
+  hold(await q.run("document.querySelector('.ph-left-days').textContent === '12 days'"), "twelve of them");
+  await q.settles("document.querySelector('#trash-days select')?.value === '30'", "and how long it keeps them");
+  await q.picture("out-trash");
+  await q.run("(() => { const s = document.querySelector('#trash-days select'); s.value = '90'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await q.settles("window.__dev.keeps === 90", "which is chosen there");
+  await q.press("Search");
+  await q.settles("document.activeElement?.type === 'search'", "Search goes to the field");
+  await q.run("window.__dev.backup = null");
+  await go(q, "photoSettings", {});
+  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup'", "Backup");
+  await q.run("document.querySelector('.ph-phone c-toggle button').click()");
+  await q.settles("document.querySelector('.ph-far b')?.textContent === '840 of 1,210 backed up'", "how far it is, first");
+  await q.picture("out-backup");
+  await q.close();
+  const e = await photos(PHONE, { empty: true, phone: true });
+  await here(e, ".ph-first", "a new phone");
+  hold(await shown(e) === "Back up this phone,Import from Google Photos,Add photos", "a phone is offered its backup first");
+  await e.picture("out-empty");
+  await e.close();
+  const w = await photos(WIDE, { photos: 800 }, "trash");
+  await w.settles("document.querySelector('.ph-left-days')?.textContent === '12 days'", "Trash on a computer");
+  await w.picture("out-trash");
+  await w.close();
+};
+
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
 for (const name of only) { await parts[name](); console.log(`${name}: looked at`); }
 await b.close();

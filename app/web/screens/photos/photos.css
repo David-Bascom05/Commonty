@@ -22,6 +22,13 @@
 .ph-timeline .ph-scroll { height: auto; }
 .ph-timeline .ph-sizer { width: auto; margin-right: 56px; }
 .ph-note { color: var(--ink-4); font-size: 14px; }
+.ph-add[hidden] { display: none; }
+@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 12px; right: 12px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
+.ph-far { display: flex; flex-direction: column; gap: 8px; }
+.ph-far:empty { display: none; }
+.ph-far b { font-size: var(--t-lg); }
+/* how long Trash still has it */
+.ph-left-days { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: var(--r-sm); background: var(--navy-deep); color: var(--paper); font-size: var(--t-xs); font-weight: 600; }
 /* each row and month its own: a picture arriving in one lays out and paints
    that row alone, and a row off screen (read ahead) is not laid out at all */
 .ph-month { position: absolute; left: 0; right: 0; display: flex; align-items: center; font-weight: 700; font-size: 17px; contain: strict; content-visibility: auto; }
@@ -164,13 +171,18 @@
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
   .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  /* the menu is one row above the page, moved sideways */
+  .ph-cards { align-content: start; }
+  /* the menu is the bar at the foot (kit/sidenav.js) */
   .ph-page { flex-direction: column; }
-  .ph-page .ph-nav { flex: none; flex-direction: row; gap: 20px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .ph-page .ph-nav button { flex: none; gap: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; font: 500 var(--t) var(--sans); color: var(--ink-4); }
-  .ph-page .ph-nav button[aria-selected="true"] { border-bottom-color: var(--green); font-weight: 600; color: var(--navy); }
-  .ph-page .ph-nav .icon { display: none; }
-  .ph-main { flex: 1; min-height: 0; padding: 12px 4px 0; }
+  .ph-page .ph-nav { flex: none; }
+  .ph-add .ph-btn { display: none; }
+  .ph-full .ph-main { padding: 12px 12px 20px; gap: 12px; }
+  /* Trash's own two things under its name */
+  .ph-timeline .ph-head.ph-two { flex-wrap: wrap; }
+  .ph-head.ph-two > #trash-days { order: 1; flex: 1; }
+  .ph-head.ph-two > .ph-btn { order: 1; }
+  .ph-head.ph-two > #trash-days::before { content: none; }
+  .ph-main { flex: 1; min-height: 0; padding: 4px 4px 0; gap: 4px; }
   .ph-timeline .ph-main { height: auto; padding-right: 4px; }
   /* one row whatever the month is called: the grid below never moves for it */
   .ph-timeline .ph-head { padding-right: 0; flex-wrap: nowrap; gap: 8px; }
