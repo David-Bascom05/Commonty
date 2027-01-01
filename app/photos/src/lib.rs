@@ -20,6 +20,8 @@ mod e2e_filing;
 mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_used;
+#[cfg(all(test, unix))]
+mod e2e_words;
 pub mod map;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
@@ -42,6 +44,7 @@ pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_words;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;

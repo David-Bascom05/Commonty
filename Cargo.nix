@@ -8892,6 +8892,10 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -12492,6 +12496,10 @@ rec {
           {
             name = "blake3";
             packageId = "blake3";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
           }
           {
             name = "commonty-photos-codecs";

@@ -52,6 +52,8 @@ struct Opened {
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
+    // the text read in them (photos_words.rs)
+    words: Arc<crate::photos_words::Held>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -398,6 +400,7 @@ pub fn read_again(device: &Device) {
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
+    crate::photos_words::again(device);
     // what is kept on this device is told by the library, read by now
     device.here_soon();
 }
@@ -406,6 +409,7 @@ fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
+pub(crate) fn words_of(device: &Device) -> Result<Arc<crate::photos_words::Held>, String> { opened(device).map(|o| o.words) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -450,7 +454,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), words: Arc::default(), deleted: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -480,11 +484,13 @@ fn found(device: &Device, p: &Shared, typed: &str, anew: bool) -> Result<(photos
     if !anew {
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
+    let words = crate::photos_words::open(device);
     let lib = p.read();
+    let words = words.read();
     let (albums, query) = (lib.albums_shown(false), photos_search::Query::of(typed));
     let of = photos_search::albums_of(&albums);
     let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums)).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds_or(i, *town, albums, |w| crate::photos_words::says(&words, i, w))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
     let ids = Arc::new(entries.iter().map(|e| (e.month(), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, &all) } else { Vec::new() };
@@ -528,7 +534,7 @@ fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Optio
 // A picture of the photo with its edits drawn, as the editor shows it. One
 // they cannot be drawn on is shown as it was taken, never where that would
 // uncover what is blurred
-fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+pub(crate) fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
     let Some(r) = saved_edit(device, i) else { return Ok(picture) };
     commonty_photos_render::edited(&picture, &r).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
@@ -995,6 +1001,11 @@ impl PhotosExt for Device {
             photos_draft::keep(&lib, &i, draft)?;
             return Ok(json!({ "ok": true }));
         }
+        if what == "words" {
+            // the text read in it, each line with its place (photos_words.rs)
+            let i = p.read().get(&id(action)?, shown).ok_or("no such photo")?.clone();
+            return Ok(crate::photos_words::of(self, &i, action["find"].as_str()));
+        }
         if what == "shot" {
             // how it was taken, as its details are looked at: read from the
             // original, on this device or the boxes, the library let go
@@ -1072,6 +1083,7 @@ impl PhotosExt for Device {
             return Ok(json!({ "gone": gone }));
         }
         let deleted = opened(self)?.deleted;
+        let _words = crate::photos_words::After(self);
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {

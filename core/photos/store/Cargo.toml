@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-photos-core = { path = "../core" }
+commonty-ai-reading = { path = "../../ai/reading" }
 commonty-photos-codecs = { path = "../codecs" }
 commonty-photos-render = { path = "../render" }
 commonty-storage-media = { path = "../../storage/media" }
