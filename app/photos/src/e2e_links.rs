@@ -308,6 +308,18 @@ fn what_others_add_to_an_album_waits_for_its_owner() {
     let got = opened(w.site, &address, None).unwrap().1;
     assert!(exif::read(&good).lat.is_some() && exif::read(&got["good.jpg"]).lat.is_none());
 
+    // a folder of the same name, sent from Files: what comes through that link
+    // is none of the album's
+    put(d, "Lake/plan.txt", b"row");
+    sync(d);
+    let files = ask(d, json!({ "do": "make", "app": "files", "from": ["Lake/"] }))["made"].as_str().unwrap().to_string();
+    let other = ready(d, &files)["address"].as_str().unwrap().to_string();
+    ask(d, json!({ "do": "set", "id": files, "until": 0, "password": null, "adds": true }));
+    until("that page may add", || { look(); opened(w.site, &other, None).unwrap().0.adds });
+    assert_eq!(add_to(&w, &other, "not for the album.jpg", &bad), 200);
+    until("it came", || { look(); (link(d, &files).unwrap()["added"]["count"] == 1).then_some(()) });
+    assert_eq!(waits()["count"], 1);
+
     // ended, the link leaves what nobody answered yet
     ask(d, json!({ "do": "end", "id": id }));
     until("it ended", || { look(); link(d, &id).is_none().then_some(()) });

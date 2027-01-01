@@ -137,11 +137,12 @@ impl Device {
             None => {
                 let name = safe_name(&seen.of(self, r, &Shown::default())?.0);
                 let called = |n: usize| if n == 1 { format!("{FOLDER}{name}/") } else { format!("{FOLDER}{name} ({n})/") };
-                // what an app asks about is what came through this link alone
-                let others: Vec<String> = match of {
-                    Some(_) => self.links_taking(seen)?.into_iter().map(|t| t.folder).chain(names_taken(&seen.c)).collect(),
-                    None => Vec::new(),
-                };
+                // what an app asks about is what came through its link alone:
+                // that folder is no other link's, made before it or after
+                let mut others: Vec<String> = self.links_taking(seen)?.into_iter().filter(|t| of.is_some() || t.of.is_some()).map(|t| t.folder).collect();
+                if of.is_some() {
+                    others.extend(names_taken(&seen.c));
+                }
                 (1..).map(called).find(|f| !others.iter().any(|o| o.to_lowercase().starts_with(&f.to_lowercase()))).ok_or("no name for its folder")?
             }
         };
@@ -441,5 +442,37 @@ impl Device {
             s.memory(|l: &mut Looking| (l.next, l.again) = (None, true));
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The record as an app from before approval knows it.
+    #[derive(Serialize, Deserialize)]
+    struct Before {
+        secrets: Vec<String>,
+        folder: String,
+        count: u64,
+        bytes: u64,
+        #[serde(default)]
+        broken: u64,
+        #[serde(default)]
+        took: BTreeMap<String, Here>,
+    }
+
+    #[test]
+    fn an_app_from_before_approval_reads_the_record_and_loses_no_key() {
+        let of = Some(("photos".to_string(), vec!["album/a".to_string()]));
+        let t = Taking { secrets: vec![Zeroizing::new("ab".into())], folder: format!("{FOLDER}Lake/"), count: 3, bytes: 9, broken: 1, took: BTreeMap::new(), of: of.clone() };
+        let old: Before = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
+        // what it writes back is read here: the key, the folder and the counts as they were
+        let back: Taking = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!((back.secrets[0].as_str(), &back.folder, back.count, back.bytes, back.broken), ("ab", &t.folder, 3, 9, 1));
+        assert_eq!(back.of, None);
+        // a link of Files is written as it always was
+        let files = serde_json::to_string(&Taking { of: None, ..t }).unwrap();
+        assert!(!files.contains("\"of\""));
     }
 }
