@@ -256,8 +256,12 @@ fn what_a_part_holds_is_one_while_the_library_is_open_and_gone_at_a_lock() {
     assert!(!std::sync::Arc::ptr_eq(&held, &parts(&d).unwrap()));
 }
 
-// A new way in that changes photos by itself is found here: they go through
-// photos_many.rs or photos_after.rs, which tell the parts
+// The files that change photos themselves, and tell the parts themselves
+// (`after`, `around`). One is added only where a change says more than
+// photos_many.rs does, in the same write; it has a test that it tells
+const TELL: &[&str] = &["photos_many.rs", "photos_after.rs"];
+
+// A new way in that changes photos by itself is found here
 #[test]
 fn nothing_else_hides_trashes_or_deletes_photos() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -265,9 +269,10 @@ fn nothing_else_hides_trashes_or_deletes_photos() {
     for f in std::fs::read_dir(src).unwrap() {
         let path = f.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name.starts_with("e2e") || ["photos_many.rs", "photos_after.rs", "photos_after_tests.rs"].contains(&name.as_str()) { continue; }
+        if !name.ends_with(".rs") || name.starts_with("e2e") || name == "photos_after_tests.rs" { continue; }
         read += 1;
         let text = std::fs::read_to_string(&path).unwrap();
+        if TELL.contains(&name.as_str()) { assert!(text.contains("after(") || text.contains("around("), "{name} tells nobody"); continue; }
         // (a file's tests stand at its end)
         for (n, line) in text.split("#[test]").next().unwrap().lines().enumerate() {
             let does = [".hide(", ".trash(", ".restore(", ".purge(", ".weekly(", ".refresh(&"].iter().find(|w| line.contains(**w));

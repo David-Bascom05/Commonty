@@ -24,7 +24,8 @@ Photos' design is [photos.md](photos.md).
 | emptying Trash, the weekly pass | `photos_after::around`, which finds the photos by how the library stood before |
 | another device's change, read from the boxes | `photos_after::refresh`, the same way. A photo is taken for deleted only when everything of the library could be read. |
 
-Who calls these holds no change of the library (`p.write()`).
+Who calls these holds no change of the library (`p.write()`). Where a change takes
+other photos with it (the parts of a stack), their ids are told too.
 
 **What a part holds in memory** (`app/photos/src/photos_parts.rs`)
 
@@ -38,7 +39,7 @@ Who calls these holds no change of the library (`p.write()`).
 | --- | --- | --- |
 | A hidden photo is still seen in something small kept of it, as its glance | every way in tells every part | `a_hidden_photo_is_kept_nowhere_however_it_was_hidden`, `an_import_shows_nothing_of_a_hidden_photo` |
 | A new part keeps something and has no line | the same test reads every record kept on this device and every part's memory, whoever wrote it, and looks for the photo | it fails for one that is made behind the window (`photos_prefetch`) or by what the test does |
-| A new way in tells nobody | the changes are made in two files alone | `nothing_else_hides_trashes_or_deletes_photos`, `every_way_in_tells_which_photos_and_what_was_done` |
+| A new way in tells nobody | the changes are made in two files alone; another that must make one itself is named in `TELL` in the test | `nothing_else_hides_trashes_or_deletes_photos`, `every_way_in_tells_which_photos_and_what_was_done` |
 | A part's memory outlives a lock | dropped with the library, and cleared for whoever still holds it | `what_a_part_holds_is_one_while_the_library_is_open_and_gone_at_a_lock` |
 
 A record that may name a hidden photo is listed in `MAY` in the test, with why.
