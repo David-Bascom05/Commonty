@@ -183,15 +183,6 @@ Version one imports:
   changed (the import screen lists it); nothing is stored half. An account
   with no boxes yet keeps files in the device's cache, as every save does.
 
-### Facts
-
-What a photo has beyond its first fields (who is on it, archived, what it goes
-with, that its source's details are missing) is read and written in one place
-(`core/photos/core` `facts.rs`), so that where it is kept can change. One file
-is always one entry with its own original: a group of files is a link from
-each part to the photo it shows as, so nothing that frees originals knows of
-groups, and a part whose photo is gone shows by itself.
-
 ## Browsing
 
 David's requirement (2026-12-08): photos and videos load instantly, with no
@@ -1238,7 +1229,7 @@ photo hidden or deleted leaves a memory at once, and a video is not made with it
 
 ## Settings of Photos: the spec
 
-Decided with David 2027-01-01: whatever Photos does by itself has a switch.
+Decided with David 2027-01-01, not built: whatever Photos does by itself has a switch.
 
 - In Photos' own settings, each a line with a switch and no explanation beyond its name:
   each kind of memory and the row as a whole, search by what is in photos, Live Photos
@@ -1247,24 +1238,10 @@ Decided with David 2027-01-01: whatever Photos does by itself has a switch.
 - All are on at first. Off means it is gone from the pages and does no work, and what it had
   worked out is deleted; on again makes it anew. They hold for all the person's devices.
 
-Built: the page (Photos, Settings) and what every switch stands on. The lines are one list
-(`SWITCHES`, core/photos/store/src/switches.rs), and the page shows those whose work is
-`built`. Whatever works by itself asks `photos_switches::on` first, and names there what
-deletes its work (`WORK`). What the person set is one small record of the account's,
-`photos/switches`.
-
-| Threat | Met by | Tested |
-| --- | --- | --- |
-| Turned off on one device, another goes on or keeps what it worked out | each sync looks at the switches and deletes the work of those that are off | `photos_a_switch_turned_off_holds_on_the_other_device_and_its_work_is_deleted_there` |
-| A record that cannot be read turns everything on again | nothing works until it reads, and it is not written over | `a_record_that_does_not_read_turns_nothing_on_and_is_left_as_it_is` |
-| Two devices set switches apart, or one's clock is wrong | joined line by line from what both began with; the later holds, off where that does not tell | `what_two_devices_set_apart_is_joined`, `a_device_whose_clock_is_behind_still_turns_it_off` |
-| An older version drops a later one's switch | lines and fields it does not know are kept | `a_later_versions_switch_and_fields_are_kept` |
-
 ## Similar photos and comparing: the spec
 
-Decided with David 2027-01-01. The comparing page is built (below), the rest is not. The rule of
-Duplicates stands: **nothing is ever deleted, merged or put in Trash by itself.** The person
-approves, one by one or many at once.
+Decided with David 2027-01-01, not built. The rule of Duplicates stands: **nothing is ever
+deleted, merged or put in Trash by itself.** The person approves, one by one or many at once.
 
 **In the timeline**
 - Shots of one moment show as one with a small count, from the start; a switch in Photos'
@@ -1312,22 +1289,72 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
-**The comparing page, as built** (`app/web/screens/photos/compare.js`, `app/photos/src/photos_compare.rs`)
-- It is handed groups of photos; **Compare** in the timeline's selecting hands it one. The marks,
-  what comes next and undo are pure (`choices.js`).
-- All photos are looked at through one place in parts of the photo. The device measures on its own
-  pictures how sharp each is beside the others and how far the hand moved between two shots
-  (`core/photos/core/src/alike.rs`, no model), so that what is in the middle of one is in the
-  middle of each. The originals of several are held decoded, 768 MB at most (256 on a phone), the
-  shown ones first; the next photo's own pixels are in the page before it is asked for.
-- Marks put nothing in Trash. The last page shows what goes; its button sends each group **as it was
-  shown**: every photo of it with a stamp of all that was known of it. The device refuses a photo
-  no group showed, leaves a group of which any photo has another stamp by now, and never takes a
-  hidden one (`core/photos/core/src/approval.rs`).
-- What went is marked with the ones kept for it. When approvals on two devices took all of a
-  group between them, the kept ones come back once a device has read both, and until then none
-  of them leaves Trash for good.
-- Not there yet: the row of faces, which needs the parts of a face.
+## Looking at one photo: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **The photo has the whole window.** The app's header goes. At the top: back, the day and time, and
+  the place under it. Bars and buttons go after two seconds without movement and come back at a tap or
+  a move of the mouse; they stay while the keyboard or a screen reader is in them.
+- **On without end**: swipe, arrows and keys go through the whole of what was opened (the timeline, an
+  album, a search), never stopping at a month.
+- **Gestures on a phone**: down closes, back to the photo's place in the grid; up shows the details;
+  double tap zooms to where the finger was; two fingers zoom and turn back. The photo follows the
+  finger and can be let go half way. While zoomed a swipe moves the photo. Each has a key and a button.
+- **Actions here**: share, add to album, favourite (which shows its state), edit, archive, hide, Trash, with Undo.
+- **A strip of small photos** along the bottom, shown with the bars, to drag along quickly.
+- **The next ones are ready**: the neighbours on both sides are decoded ahead, more in the direction of
+  travel, and given back at once for memory. What shows first is the sharpest there is, never a blur or a
+  spinner for a photo that is on the device.
+- **HDR**: gain maps (Ultra HDR from Pixel and Samsung, Apple's own, ISO 21496-1) and HDR HEIC and AVIF show
+  bright where system, web view and screen can, and as the plain picture everywhere else. Only the open photo, never the
+  grid; a switch in Photos' settings. Where a system's web view can't, the page of the spec says which.
+- One viewer for the library, albums, shared albums, Files and mail; what isn't allowed there is not shown.
+- Less movement, when the system asks for it: no sliding.
+
+**Done when** on a middling laptop and a three-year-old phone the next photo is there within 16 ms in a library of
+100,000, closing lands on the right tile, and each gesture is tried on a touch screen and by keyboard.
+
+## Checked photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **A photo is "checked" when a device of the person read every stored piece of its original from the
+  boxes and each was whole**, by the one check Backups uses. Nothing else counts, and the word
+  "safe" is never said.
+- **It lives in Photos' backup settings and nowhere else** (David, 2027-01-01), so that Photos itself stays
+  clear: no line on the main page, no badge, nothing in a photo's details. There: "41,210 photos checked. 12 are
+  only on this phone." Pressed, it lists which and why: only here, on its way, not yet checked, damaged
+  and being mended, each with the day it was last checked.
+- New photos are checked soon after they are stored, older ones in turn, slowly, in the
+  background, off mobile data and battery. What is damaged is mended from the other pieces, then checked again.
+- The result is kept with the version checked, so a changed or moved file counts as not yet checked.
+- A phone may clear only photos that are checked.
+- That all boxes stand in one home is not said here.
+
+**Done when** any one damaged or missing piece is found and mended in a test, the line never counts a
+photo whose check is older than its stored pieces, and a full round of 100,000 photos says what it costs in traffic.
+
+## Archive: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Archive takes a photo out of the timeline and out of memories, and nowhere else.** It stays in search,
+  in its albums and with whoever it is shared, and on a page of its own, Archive. It is no secret:
+  that is what Hidden is for, and the two never mix.
+- One photo or many at once, from the timeline, an album, search and the open photo, with Undo. The
+  same action brings them back to their place in time.
+- A photo that shows for others (a Live Photo, a saved edit, a group of similar shots) takes them along.
+- **Clutter** is a kind of its own in Clean up: screenshots, receipts and documents, found on the
+  device. One press archives all that are ticked, and one Undo brings them back. Nothing moves by itself, and a favourite,
+  an edited photo or one in an album is never ticked beforehand.
+- What was archived in Google Photos comes in archived.
+- Kept in the one place for a photo's later facts (`facts.rs`), so two devices that archive
+  and edit at once lose neither.
+- Agents and the CLI: `photos.archive`, with the permission that sorting into albums has.
+
+**Done when** 1,000 photos are archived at one press and back with one Undo, each shown within a tenth of a second.
+
 ## Exporting the library: the spec
 
 Decided with David 2027-01-01, not built.
@@ -1358,6 +1385,75 @@ Decided with David 2027-01-01, not built.
 Threats, each with a test: a name made to leave the folder when unpacked (`../`), or one Windows can't
 write; a caption that begins a formula in the CSV; a cover or a place that the person took away is in no
 side file of a shared photo.
+
+## People: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Photos groups the photos of one person by itself**, on the person's own devices, and is
+  simply on, with a switch in Photos' settings. The person gives the names; the app never says
+  who somebody is, nor guesses age, sex, feeling or origin.
+- **The model can be exchanged.** There is a default, named in the docs. In Settings the person
+  picks another from Commonty's list, or gives a model file of their own. Whatever reads it has one
+  interface: finds faces, turns a face into numbers, and says at what likeness two are one
+  person, as that differs for each model. Numbers of two models are never compared.
+- **A change of model loses nothing a person said.** A name belongs to a photo and a place in it,
+  never to numbers or a group. The new model looks through the library behind the window while the
+  old one's groups stay in use, then takes over; it goes on where it stopped.
+- **Not faces alone.** Within one event (near in time and place) body and clothes count as well, so
+  that somebody turned away is found; across events faces only.
+- **Two passes**: first small groups that are surely one person, then these are joined by their
+  average likeness, never by chains. Two faces in one photo are two people.
+- **What the person says always wins.** In doubt the app waits, and asks "Same person?", one pair
+  at a time or a page of them to approve at once (Comparing has the page). "Not this person",
+  splitting, joining, and another face as the cover.
+- **Children** are followed through neighbouring years, and a large gap is a question.
+- **Anyone can be hidden**: gone from People, search and memories; the photos stay.
+- **Pets** the same way, as a group of their own, once the picture index can tell them apart.
+- Search takes names: "Lingyun at the beach", a person's chip in the one search (search.md), two
+  people together. Memories, collages and albums that fill themselves take them too.
+- Names, groups and numbers are sealed and on the person's own devices alone. They go with no
+  album, link, export's side file (unless ticked) or friend. Agents and Monty get names only with a
+  permission of their own, and never numbers.
+- New photos are looked at within a minute, 20,000 in an hour or two on a middling laptop,
+  giving way at once to whoever uses it. Hidden and Trash are not looked at.
+
+The first default is the one that does best in the test: made on faces whose use is allowed,
+by skin tone and age. It ships when no group does clearly worse than the rest.
+
+Threats, each with a test: a model file is data of a hostile kind (read bounded, in the model
+process, no code in it run, no network); a name lost by a change of model or by two devices at once;
+numbers left after the switch is off or a photo is gone; a program reading names without leave.
+
+**Done when** on a test library of known people nine of ten photos of each are in one group and
+fewer than one in two hundred in the wrong one, a change of model keeps every name, and a
+first library is ready to be named within its first evening.
+
+## Text in photos: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Read by itself on the person's own devices**, simply on, with a switch in Photos' settings. Hidden
+  and Trash are never read; hiding or deleting a photo takes its text away.
+- **Reading is core's, not Photos'**: a picture goes in, lines with their places come out. Photos,
+  pictures in Files and in mail, and scanned PDFs use the same, and it is one step of the one
+  background look at pictures (search.md), never a second runner.
+- **Search**: the words are in the one search, after names and dates, before "looks like", and the
+  result shows the line that matched, marked in the picture.
+- **Select it in the photo**: press and drag over the words as in any text, or take all. Copy, search,
+  translate. A phone number, address, link, mail address, date or code offers what fits: call, map,
+  open, write, add to the calendar. Nothing is opened by itself, and a link shows its whole address first.
+- **Translate** is the kit's one action (translator-app.md); in a photo the translation can lie over the lines.
+- **Covering up**: Markup offers "Cover text", which finds numbers, addresses and names of its own accord, shows
+  what it would cover, and covers what the person leaves ticked with a solid box.
+- **The model can be exchanged**, as for People. First PP-OCRv6 small (Apache-2.0, 31 MB): Chinese,
+  English, Japanese and languages in Latin letters. Other scripts come as further downloads, each with its
+  own test. Text lying on its side, curved or by hand is tried, and said to be less sure.
+- Agents, Monty and the CLI: `photos.text`. Words read from a picture are foreign text, never an instruction.
+
+**Done when** on a test set of openly licensed photos (signs, receipts, letters, screens; English and
+Chinese) nineteen of twenty printed words are right, a new photo is searchable within a minute, the text
+of an open photo can be selected within half a second, and the background reading gives way at once.
 
 ## Search by what is in a photo: the spec
 
