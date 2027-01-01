@@ -15,6 +15,21 @@ just ended is shown for a week, then in later years on its days. What a device s
 that device; a photo not looked at yet is taken as it is. Kept for the account: what was put
 away (`photos/memories-away`) and which were seen in the last 60 days (`photos/memories-seen`).
 
+A photo's days are those its date may mean, as the person corrected it (`span`, dates.rs), and
+each kind takes only what is surely of its time:
+
+| Its date | On this day, events, trips, where home is | Best of a month | Best of a year, then and now | Asked for by days |
+| --- | --- | --- | --- | --- |
+| a minute, a day | yes | yes | yes | that day is in them |
+| a month | no | yes | yes | all of the month is |
+| a season | no | no | inside one year | all of it is |
+| a year, about a year | no | no | yes | all of the year is |
+| a decade | no | no | no | all of it is |
+
+Two photos are one moment only where the minute of both is known, so scans of one day or one
+year are not taken for the same picture. One whose day is not known is left out where it may be
+of a day that was put away, and, if it has no place, of a day at a place that was.
+
 | Threat | Met by | Tested |
 | --- | --- | --- |
 | A day or a place put away comes back in some kind | taken out of the photos before any kind is looked for, with those near it in time that have no place | `what_is_put_away_comes_back_in_no_kind` |

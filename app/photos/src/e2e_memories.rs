@@ -204,3 +204,26 @@ fn photos_a_video_shows_a_photo_with_its_edits_or_not_at_all() {
     let made = make(&t.laptop, Asked { ids: keys[..3].to_vec(), title: String::new(), music: None, size: (160, 90) }, |_| true).unwrap();
     assert_eq!(crate::photos::library_of(&t.laptop).unwrap().read().get(&made, false).unwrap().duration_ms, 2 * 3200, "the rest is made without it");
 }
+
+// the person's date counts, and not the file's: corrected, a photo leaves the
+// memory of the one and is in that of the other, on both devices
+#[test]
+fn photos_a_corrected_date_moves_a_photo_from_one_memory_to_another() {
+    let t = two();
+    add(&t, &[2022, 2024]);
+    let ids = |d: &Device| row(d).iter().map(|m| m["ids"].as_array().unwrap().iter().map(|i| i.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let was = ids(&t.laptop);
+    assert!(was.len() == 2 && was.iter().all(|m| m.len() == 5));
+    let moved = was[1][2].clone();
+    let corrected = |to: &str| ask(&t.laptop, json!({ "do": "datesSet", "ids": [moved], "change": { "date": to } }));
+    corrected("20 June 2024");
+    let of = |d: &Device, to: [usize; 2]| { let now = ids(d); now.len() == 2 && [now[0].len(), now[1].len()] == to };
+    assert!(of(&t.laptop, [6, 4]) && ids(&t.laptop)[0].contains(&moved));
+    until(&t.other, "the other device goes by the file", || of(&t.other, [6, 4]) && ids(&t.other)[0].contains(&moved));
+    // no day, so on none, and found by days only where all of its year is
+    corrected("about 1974");
+    assert!(of(&t.laptop, [5, 4]) && !ids(&t.laptop).concat().contains(&moved));
+    let n = |from, to| memories::between(&t.laptop, memories::day(from).unwrap(), memories::day(to).unwrap(), |_| true).unwrap().len();
+    assert_eq!((n("1974-01-01", "1974-01-01"), n("1974-01-01", "1974-06-30"), n("1974-01-01", "1974-12-31")), (0, 0, 1));
+    assert_eq!(n("2022-06-20", "2022-06-20"), 4);
+}

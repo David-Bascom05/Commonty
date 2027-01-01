@@ -544,11 +544,13 @@ crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)
 crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub paper: bool
 crate::memories: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Seen :: pub sharp: f32
 crate::memories: #[derive(Clone, Debug)] pub struct Photo
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub days: (i64, i64)
 crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub favourite: bool
 crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub id: [u8; 32]
 crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub local: i64
 crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub place: Option<(f64, f64)>
 crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub seen: Option<Seen>
+crate::memories: #[derive(Clone, Debug)] pub struct Photo :: pub timed: bool
 crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory
 crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub from: i64
 crate::memories: #[derive(Clone, Debug, PartialEq)] pub struct Memory :: pub ids: Vec<[u8; 32]>
@@ -563,6 +565,7 @@ crate::memories: impl Kind
 crate::memories: impl Kind :: pub const ALL: [Kind; 5]
 crate::memories: impl Kind :: pub fn key(self) -> &'static str
 crate::memories: impl Photo
+crate::memories: impl Photo :: pub fn of(id: [u8; 32], date: &Date, place: Option<(f64, f64)>, favourite: bool, seen: Option<Seen>) -> Photo
 crate::memories: impl<'a> Days<'a>
 crate::memories: pub const BLURRED: f32
 crate::memories: pub const MOST: usize
