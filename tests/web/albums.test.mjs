@@ -227,6 +227,6 @@ test("picking for an album offers the family's library first, and not one that m
     sharedFamily: () => (page.asked.at(-1).org === "f" ? { album: "lib", view: null } : { album: "x", view: { canAdd: false } }) };
   chooseAlbum(["1"], () => {});
   await settled();
-  const names = page.popped.body.all().filter((e) => e.tag === "c-button").map((e) => e.label);
-  assert.deepEqual(names, ["New album", "ourfamily library", "Maine", "Lake"]);
+  const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
+  assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
 });

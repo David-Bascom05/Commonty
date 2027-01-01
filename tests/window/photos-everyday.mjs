@@ -110,6 +110,95 @@ parts.heart = async () => {
   await p.close();
 };
 
+// many photos at once: the ring, a run, a drag, all; then what is done to them
+parts.many = async () => {
+  const toast = (t) => `[...document.querySelectorAll('.c-toast')].at(-1)?.textContent.includes(${JSON.stringify(t)})`;
+  const said = (n) => `document.querySelector('.ph-many:not([hidden]) h2')?.textContent === '${n} selected'`;
+  const spot = (p, n, dx = .5, dy = .5) => p.run(`(() => { const r = document.querySelectorAll('.ph-tile')[${n}].getBoundingClientRect(); return [r.left + ${dx <= 1 ? `r.width * ${dx}` : dx}, r.top + ${dy <= 1 ? `r.height * ${dy}` : dy}]; })()`);
+  const mouse = (p, type, [x, y], more = {}) => p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: type === "mouseMoved" ? 0 : 1, ...more });
+  const drag = async (p, from, to) => { await mouse(p, "mousePressed", from); for (let i = 1; i <= 6; i++) await mouse(p, "mouseMoved", [from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6]); await mouse(p, "mouseReleased", to); };
+  const count = (p, what) => p.run(`window.__dev.all.filter((e) => e.${what}).length`);
+  const p = await photos(WIDE, { photos: 300, years: 1 });
+  await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: (await spot(p, 1))[0], y: (await spot(p, 1))[1] });
+  await p.picture("many-hover");
+  const stood = await spot(p, 1, 16, 16);
+  await p.click(...stood);
+  await p.settles(said(1), "the ring takes its photo");
+  hold(String(await spot(p, 1, 16, 16)) === String(stood), "the grid stays where it was");
+  hold(await p.run("getComputedStyle(document.querySelector('.ph-tile.picked'), '::after').content") !== '""', "a picked photo under the mouse has its tick");
+  hold(await p.run("!document.querySelector('.ph-viewer')"), "and does not open it");
+  await mouse(p, "mousePressed", await spot(p, 5), { modifiers: 8 });
+  await mouse(p, "mouseReleased", await spot(p, 5), { modifiers: 8 });
+  await p.settles(said(5), "shift takes the run");
+  await p.picture("many-five");
+  await p.key("Escape");
+  await p.settles("document.querySelector('.ph-many').hidden && !document.querySelector('.ph-tile.picked')", "Escape ends it");
+  await drag(p, await spot(p, 0, 16, 16), await spot(p, 3));
+  await p.settles(said(4), "a drag from a ring paints");
+  // to Trash, and all back with one Undo
+  const before = await count(p, "trashed"), favourites = await count(p, "favourite");
+  await p.key("Delete");
+  await p.settles(toast("4 photos moved to Trash"), "it is said");
+  hold(await count(p, "trashed") === before + 4, "the four are in Trash");
+  await p.picture("many-trashed");
+  await p.press("Undo");
+  await p.settles(`window.__dev.all.filter((e) => e.trashed).length === ${before}`, "one Undo brings them all back");
+  await p.settles("document.querySelectorAll('.ph-tile canvas').length > 3", "the grid again");
+  // all there is, months not on the screen included
+  await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+  const all = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).length");
+  await p.settles(said(all), `Ctrl and A takes all ${all}`);
+  await p.press("Favourite");
+  await p.settles(toast("added to Favourites"), "all are favourites");
+  hold(await p.run("window.__dev.all.every((e) => e.trashed || e.hidden || e.favourite)"), "every one of them");
+  await p.press("Undo");
+  await p.settles(`window.__dev.all.filter((e) => e.favourite).length === ${favourites}`, "Undo leaves those that were favourites before");
+  // into an album, and out again with Undo: only what was not in it
+  await p.until("document.querySelectorAll('.ph-tile canvas').length > 3", "the grid");
+  await p.click(...await spot(p, 0, 16, 16));
+  await p.click(...await spot(p, 1));
+  await p.settles(said(2), "two");
+  await p.press("Add to album");
+  await p.settles("[...document.querySelectorAll('.ph-to .name')].some((n) => n.textContent === 'Iceland')", "the albums are offered");
+  await p.picture("many-albums");
+  const iceland = "window.__dev.albums.find((a) => a.name === 'Iceland').items.length", was = await p.run(iceland);
+  await p.run("[...document.querySelectorAll('.ph-to')].find((b) => b.textContent.includes('Iceland')).click()");
+  await p.settles(`${toast("Added to Iceland")} && ${iceland} === ${was + 2}`, "both are in it");
+  await p.press("Undo");
+  await p.settles(`${iceland} === ${was}`, "and out of it again");
+  // one that fails is said, and nothing is claimed
+  await p.click(...await spot(p, 0, 16, 16));
+  await p.run("window.__dev.fail = 'hide'");
+  await p.press("Hide");
+  await p.settles("document.querySelector('.c-toast.error')", "a failure is said");
+  hold(!await p.run(toast("photos hidden")), "and not called done");
+  await p.close();
+  // Trash offers Restore alone
+  const t = await photos(WIDE, { photos: 800 }, "trash");
+  await t.click(...await spot(t, 0, 16, 16));
+  await t.settles(said(1), "one in Trash");
+  await t.picture("many-in-trash");
+  hold(await t.run("[...document.querySelectorAll('.ph-many-acts > *')].map((b) => b.label).join()") === "Restore", "Trash offers Restore alone");
+  const gone = await count(t, "trashed");
+  await t.press("Restore");
+  await t.settles(`window.__dev.all.filter((e) => e.trashed).length === ${gone - 1}`, "it is restored");
+  await t.close();
+  // a phone: a held finger, the acts at the foot
+  const q = await photos(PHONE, { photos: 300, years: 1 });
+  const touch = (type, at) => q.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+  await touch("touchStart", await spot(q, 1));
+  await q.settles(said(1), "a held finger takes its photo");
+  const to = await spot(q, 4);
+  await touch("touchMove", to);
+  await q.settles(said(4), "and goes on painting");
+  await touch("touchEnd");
+  await q.tap(...await spot(q, 7));
+  await q.settles(said(5), "a tap takes one more");
+  await q.picture("many-phone");
+  hold(await q.run("(() => { const r = document.querySelector('.ph-many-acts').getBoundingClientRect(); return r.bottom === innerHeight && r.left === 0 && r.right === innerWidth && [...document.querySelectorAll('.ph-many-acts > *')].every((b) => b.getBoundingClientRect().right <= innerWidth); })()"), "the acts are at the foot, all on the screen");
+  await q.close();
+};
+
 const only = process.env.ONLY?.split(",") ?? Object.keys(parts);
 for (const name of only) { await parts[name](); console.log(`${name}: looked at`); }
 await b.close();

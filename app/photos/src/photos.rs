@@ -404,6 +404,14 @@ pub fn read_again(device: &Device) {
 }
 
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
+/// After hiding: the small pictures of what is hidden go. One that could not
+/// go is hidden all the same, and the next pass drops it.
+pub(crate) fn tidied(device: &Device, done: photos_many::What, p: &Shared) {
+    if matches!(done, photos_many::What::Hide(_)) {
+        if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); }
+    }
+}
+
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
@@ -1088,8 +1096,7 @@ impl PhotosExt for Device {
                 let what = photos_many::What::of(action["what"].as_str().unwrap_or_default(), action["on"].as_bool().unwrap_or(true))?;
                 (what, photos_many::many(&p, &b, what, &ids, now, shown)?, action["with"].as_str())
             };
-            // (it is hidden all the same: the next pass drops its glance)
-            if matches!(done, photos_many::What::Hide(_)) { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&p.read())) { eprintln!("photos: glances not tidied: {e}"); } }
+            tidied(self, done, &p);
             let undo = photos_undo::did(self, done.back(), &did.changed, with);
             return Ok(json!({ "changed": did.changed.iter().map(hex::encode).collect::<Vec<_>>(), "error": did.error, "undo": undo }));
         }

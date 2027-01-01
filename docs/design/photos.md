@@ -466,6 +466,7 @@ with 20,000 made-up photos.
 - Threats, each with a test: a hidden photo named among others while Hidden is
   locked (refused whole, and nothing changed); a list made long to hold the
   library (1,000); a program restoring or hiding what it may not see.
+- Built, but for a day's ring (it comes with the days) and Share.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
 
@@ -1366,6 +1367,9 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
+photos.restore { ids }                                                     only what this program itself moved to Trash since the unlock
+photos.favourite { ids, on }
+photos.hide    { ids }                                                     asks every time
 photos.exportAll                                                           asks every time
 ```
 
@@ -1375,7 +1379,7 @@ photos.exportAll                                                           asks 
   Read never imports, adds or removes. Hidden is never reachable by a
   program, nor Trash.
 - Risky steps ask every time, saying what they do: moving photos to Trash
-  (how many), exporting the whole library, and each thousand originals more
+  or to Hidden (how many), exporting the whole library, and each thousand originals more
   in one sitting.
 - Albums here are the person's own; shared albums come to programs later.
 - Checks at the edge: ids as the library makes them; dates as seconds;

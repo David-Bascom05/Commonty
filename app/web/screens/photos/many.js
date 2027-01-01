@@ -3,6 +3,9 @@
 // one Undo for just the photos it changed.
 "use strict";
 
+import "../../kit/button.js";
+import { el } from "../../kit/dom.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { invoke, toast, fail } from "../../app.js";
 
 const ask = (action) => invoke("photos", { action });
@@ -48,4 +51,45 @@ function offer(said, word, undone) {
     if (back.error) { fail(back.error); offer(said, word, undone); }
     if (back.changed.length) undone(back.changed);
   });
+}
+
+// A download of several goes on behind the window: how far it is, a way to
+// stop it, and at its end the files that were not saved. Followed again on
+// coming back to a page that shows one
+let going = false;
+export function saver() {
+  const box = el("div", { className: "ph-undo ph-saving", role: "status" });
+  box.hidden = true;
+  let shown = false;
+  const end = () => { going = false; shown = false; };
+  const look = async () => {
+    let s;
+    try { s = await ask({ do: "downloadState" }); } catch { end(); box.replaceChildren(); return; }
+    if (!box.isConnected) { shown = false; return; }
+    if (s.running) {
+      box.hidden = false;
+      box.replaceChildren(el("span", { text: `Saving ${s.done} of ${s.total}` }), el("c-button", { label: "Stop", size: "small", variant: "secondary", onclick: () => ask({ do: "downloadStop" }).catch(fail) }));
+      setTimeout(look, 500);
+      return;
+    }
+    end();
+    if (s.failed?.length) {
+      box.hidden = false;
+      box.replaceChildren(el("span", { className: "names", text: `Not saved: ${s.failed.join(", ")}` }), iconButton("Close", "x", () => { box.hidden = true; }, { className: "ph-plain" }));
+    } else {
+      box.hidden = true;
+      box.replaceChildren();
+      toast(s.stopped ? `Stopped, ${s.saved} saved` : "Saved");
+    }
+  };
+  const follow = () => { if (going && !shown) { shown = true; look(); } };
+  // true once the person picked where they go
+  const save = async (ids) => {
+    try {
+      const r = await ask({ do: "download", ids });
+      if (r?.saved) { going = true; follow(); }
+      return Boolean(r?.saved);
+    } catch (e) { fail(e); return false; }
+  };
+  return { box, follow, save };
 }

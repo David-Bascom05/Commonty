@@ -58,14 +58,14 @@ pub(crate) fn take(device: &Device, word: &str) -> Result<(What, Vec<Id>), Strin
 }
 
 #[cfg(all(test, unix, not(target_os = "android")))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::photos::PhotosExt;
     use commonty_app_device::testing::{alone, PIN};
     use serde_json::{json, Value};
 
     // a device with photos, Hidden not open
-    fn device(dir: &std::path::Path, n: u8) -> (Device, Vec<Value>) {
+    pub(crate) fn device(dir: &std::path::Path, n: u8) -> (Device, Vec<Value>) {
         crate::register();
         let d = alone(dir);
         d.unlock(Some(PIN)).unwrap();

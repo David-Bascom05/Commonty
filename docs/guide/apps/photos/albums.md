@@ -15,7 +15,7 @@ description: Make albums of your own, and put photos in them.
 2. Click the photos you want. Shift-click takes all up to there, a drag takes those you pass, and a click on a day takes the day.
 3. Click **Add**.
 
-From your library: click **Select**, pick photos, then **Add to album**. You can also drag a photo onto an album.
+From your library: [select photos](select.md), then click **Add to album**. You can also drag a photo onto an album.
 
 ## Change it
 
