@@ -6,7 +6,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { menu } from "../../kit/menu.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { dropper } from "./dropper.js";
 import { fromSource, toSource } from "./frame.js";
@@ -157,7 +156,7 @@ export function masks(ed, groups) {
         changed();
         red();
         const picks = all().map((m, i) => { const [, label, icon] = KINDS.find(([k]) => k === m.shape.kind) ?? [null, "Selection", "mask"]; return act(`${label} ${i + 1}`, icon, () => { drop?.stop(); waiting = null; at = i; redraw(); }, !waiting && i === at); });
-        const more = act("Add a mask", "plus", () => menu(more, KINDS.map(([kind, label, icon]) => ({ label, icon, onpick: () => add(kind) })), {}));
+        const more = act("Add a mask", "plus", () => import("../../kit/menu.js").then(({ menu }) => menu(more, KINDS.map(([kind, label, icon]) => ({ label, icon, onpick: () => add(kind) })), {}), ed.wrong));
         more.disabled = all().length >= MOST;
         const some = waiting || now();
         box.replaceChildren(...[el("div", { className: "ph-dots" }, ...picks, more),
