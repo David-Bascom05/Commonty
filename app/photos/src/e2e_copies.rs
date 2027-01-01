@@ -142,6 +142,26 @@ fn a_save_that_stops_leaves_the_album_with_all_of_it_or_none() {
     panic!("never saved");
 }
 
+// Who may only look at the album puts nothing into it, and no picture is drawn
+// or stored for it
+#[test]
+fn who_may_only_look_at_an_album_saves_no_picture_to_it() {
+    use commonty_app_org::prelude::*;
+    let (w, ann, ravi) = Family::new();
+    let ns = parse(&w.album).unwrap();
+    let id = key(&adds(&ravi, 40));
+    let asked = std::cell::Cell::new(0);
+    let tries = || save(&ravi, &ns, &[id], &|_| { asked.set(asked.get() + 1); Ok(original(41)) });
+    let org = |v: Value| ann.org(&serde_json::from_value::<commonty_app_core::org::Org>(v).unwrap()).unwrap();
+    org(json!({ "do": "remove", "id": w.family, "person": w.ravis, "pin": commonty_app_device::testing::PIN }));
+    org(json!({ "do": "add", "id": w.family, "username": "ravi", "rung": "read", "at": { "thing": ["photos", ns.thing] }, "pin": commonty_app_device::testing::PIN }));
+    let why = tries().unwrap_err();
+    assert!(why.contains("may not add"), "{why}");
+    assert_eq!(asked.get(), 0);
+    assert_eq!(ravi.with_client(|c| Ok(c.list_under("photos/drawn/").len())).unwrap(), 0);
+    assert_eq!(entries(&ann, &w.album), [w.photo.clone()]);
+}
+
 // "Only to my library" holds with photos that go in by themselves: an edited
 // one has its original's date, and stays out until the person adds it. Hidden
 // later, what was drawn of it goes too
