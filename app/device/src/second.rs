@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// `time` (seconds since 1970) where this computer is: "26 Dec 16.20"
-fn when(time: u64) -> String {
-    let local = libc::time_t::try_from(time).ok().and_then(|t| {
+/// `time` (seconds since 1970) where this computer is
+fn local(time: u64) -> Option<libc::tm> {
+    libc::time_t::try_from(time).ok().and_then(|t| {
         // SAFETY: a tm is plain numbers (and on Unix a pointer nothing here
         // reads); both calls write only to it
         unsafe {
@@ -23,8 +23,17 @@ fn when(time: u64) -> String {
             let ok = libc::localtime_s(&mut tm, &t) == 0;
             ok.then_some(tm)
         }
-    });
-    match local {
+    })
+}
+
+/// The day it is where this computer is, as "2026-12-26"
+pub fn today() -> Option<String> {
+    local(crate::device::now()).map(|tm| format!("{:04}-{:02}-{:02}", i64::from(tm.tm_year) + 1900, tm.tm_mon + 1, tm.tm_mday))
+}
+
+/// "26 Dec 16.20", where this computer is
+fn when(time: u64) -> String {
+    match local(time) {
         Some(tm) => {
             let month = usize::try_from(tm.tm_mon).ok().and_then(|m| MONTHS.get(m)).copied().unwrap_or_default();
             format!("{} {month} {:02}.{:02}", tm.tm_mday, tm.tm_hour, tm.tm_min)

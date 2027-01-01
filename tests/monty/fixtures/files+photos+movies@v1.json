@@ -136,9 +136,10 @@
   },
   {
    "id": "photos.backup",
-   "title": "Backup and Trash",
-   "description": "Whether this device's photos are backed up, and how long the Trash keeps photos",
+   "title": "Photos' settings",
+   "description": "Whether this device's photos are backed up, how long the Trash keeps photos, and what Photos does by itself",
    "say": [
+    "photos settings",
     "backup status",
     "photo backup",
     "backup settings"
@@ -282,6 +283,24 @@
    "description": "List the albums with how many photos each holds",
    "effect": "read",
    "params": []
+  },
+  {
+   "id": "photos.best-of",
+   "title": "The best of some days",
+   "description": "The best photos from one day to another, at most twenty",
+   "effect": "read",
+   "params": [
+    {
+     "name": "from",
+     "type": "text",
+     "max": 20
+    },
+    {
+     "name": "to",
+     "type": "text",
+     "max": 20
+    }
+   ]
   },
   {
    "id": "photos.album-add",

@@ -895,6 +895,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
+        // a memory's video with music: a file the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("memoryVideo") if action["music"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Music for the video").add_filter("Music", &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "aiff"]).blocking_pick_file();
+            let Some(music) = picked.and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "started": false })) };
+            commonty_app_photos::photos_film::start(&device, &action, Some(music))
+        }
         // several at once: into a folder the person picks
         #[cfg(not(target_os = "android"))]
         Some("download") if action["ids"].is_array() => {

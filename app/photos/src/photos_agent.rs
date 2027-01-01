@@ -173,7 +173,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
     };
     let words = text.map(|t| t.to_lowercase());
     let mut out: Vec<Item> = lib.library().items.values()
-        .filter(|i| !i.hidden && i.trashed.is_none())
+        .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| !favourites || i.favourite)
@@ -304,6 +304,17 @@ impl PhotosAgentExt for Device {
                     .map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect();
                 Ok(Reply::Json(json!(list)))
             }
+            Request::PhotosMemories { day, from, to } => {
+                let reach = reach(&p.read(), grant);
+                Ok(Reply::Json(crate::photos_memories::program(self, day.as_deref(), from.as_deref(), to.as_deref(), reach.as_ref())?))
+            }
+            Request::PhotosVideo { from, to, title, .. } => {
+                write_ok(grant)?;
+                if grant.albums.is_some() { return Err("this program was given albums alone, and a video is added to the library".into()); }
+                let music = input.map(std::fs::read).transpose().map_err(|e| e.to_string())?;
+                let id = crate::photos_film::program(self, &from, &to, title, music, || s.now())?;
+                Ok(Reply::Json(json!({ "id": hex::encode(id) })))
+            }
             Request::PhotosAlbumAdd { album, ids } | Request::PhotosAlbumRemove { album, ids } => {
                 write_ok(grant)?;
                 album_ok(grant, &album)?;
@@ -328,7 +339,7 @@ impl PhotosAgentExt for Device {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }
                 for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
+                    lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
             }
