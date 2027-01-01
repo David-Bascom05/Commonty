@@ -3121,6 +3121,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-collage"
+version = "0.1.0"
+dependencies = [
+ "commonty-fonts",
+ "commonty-photos-core",
+ "commonty-photos-pieces",
+ "fast_image_resize",
+ "image",
+ "jpeg-encoder",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
@@ -3156,6 +3170,17 @@ version = "0.1.0"
 dependencies = [
  "commonty-monty-api",
  "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-photos-pieces"
+version = "0.1.0"
+dependencies = [
+ "commonty-fonts",
+ "fast_image_resize",
+ "image",
+ "serde",
  "serde_json",
 ]
 
