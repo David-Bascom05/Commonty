@@ -264,7 +264,9 @@ test("stickers and words go with the photo when it is turned or mirrored, a cove
 });
 
 test("what is offered to cover goes on as one step, where it was in the edit it was found in", () => {
-  ed.recipe.markup = [heart()];
+  // (the editor's edit is always whole, editor.js)
+  ed.src = { w: 1000, h: 500 };
+  ed.recipe = { turns: 0, flip: false, straighten: 0, crop: null, markup: [heart()] };
   let steps = 0;
   ed.done = () => { steps++; };
   const from = { ...ed.recipe, flip: !ed.recipe.flip };
