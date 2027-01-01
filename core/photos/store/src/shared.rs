@@ -127,11 +127,17 @@ impl Shared {
     }
     fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<(usize, usize), String> {
         self.refresh(b)?;
-        self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
+        // a collage keeps its picture of a photo that leaves, or the photo stays
+        let leaving = self.read().leaving(now, all, open);
+        let checked = collages::before(b, &leaving)?;
+        let gone = self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, all, open)), |p, read| {
             // how long photos stay in Trash is set there
             if !read.listed(vec!["photos/settings".into()])?.iter().all(|n| read.got(n)) { return Err("how long Trash is kept could not be read".into()); }
-            p.purge_read(read, now, all, open, &|n| read.got(n))
-        })
+            p.purge_read(read, now, all, open, &|n| read.got(n) && checked.goes(n, || read.was(n)))
+        })?;
+        let left = self.read().collages_gone(&leaving);
+        collages::after(b, &left);
+        Ok(gone)
     }
 
     /// `Photos::weekly` the same way: an original is freed only if every

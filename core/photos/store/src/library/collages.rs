@@ -10,6 +10,9 @@
 use super::*;
 use commonty_photos_collage::{join, Collage};
 
+mod leaving;
+pub(crate) use leaving::{after, before};
+
 /// Where a collage's record is (the app saves it through core's saves)
 pub const DOCS: &str = "photos/collages/d/";
 const PICTURES: [&str; 2] = ["photos/collages/p/", "photos/collages/h/"];

@@ -10,11 +10,19 @@ use commonty_photos_store::{Added, Blobs, Photos, Shared};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+type Files = BTreeMap<String, Vec<u8>>;
+type Meanwhile = Box<dyn FnOnce(&mut Files) + Send>;
+// its files, and what another device does as the first picture is kept
 #[derive(Default)]
-struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
+struct Mem(Mutex<Files>, Mutex<Option<Meanwhile>>);
 impl Blobs for Mem {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".into()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(name.into(), bytes.to_vec()); Ok(()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut files = self.0.lock().unwrap();
+        files.insert(name.into(), bytes.to_vec());
+        if name.starts_with("photos/collages/p/") { if let Some(f) = self.1.lock().unwrap().take() { f(&mut files); } }
+        Ok(())
+    }
     fn delete(&self, name: &str) -> Result<(), String> { self.0.lock().unwrap().remove(name); Ok(()) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), blake3::hash(v).to_hex().to_string())).collect())
@@ -55,6 +63,34 @@ impl World {
 }
 
 #[test]
+fn a_collage_with_a_hidden_photo_is_hidden() {
+    let w = world(4);
+    // made with one
+    w.hide(&w.photos[0]);
+    let c = collage(&w.photos[..2]);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &c).unwrap();
+    let e = w.show(&id, &c, 1, T + 70);
+    assert!(w.p.read().get(&e, false).is_none() && w.p.read().get(&e, true).unwrap().hidden);
+    // and hidden later
+    let c = collage(&w.photos[2..]);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &c).unwrap();
+    let e = w.show(&id, &c, 2, T + 70);
+    assert!(w.p.read().get(&e, false).is_some());
+    assert_eq!(w.p.write().hide_collages(&w.b, T + 80).unwrap(), 0);
+    w.hide(&w.photos[3]);
+    assert_eq!(w.p.write().hide_collages(&w.b, T + 80).unwrap(), 1);
+    assert!(w.p.read().get(&e, false).is_none());
+    // and once it is gone for good
+    w.trash(&w.photos[3]);
+    w.p.purge(&w.b, T + 90, true, true).unwrap();
+    assert!(w.p.read().get(&w.photos[3], true).is_none());
+    let c = collages::read(&w.b, &id).unwrap();
+    assert!(w.p.read().collage_hidden(&w.b, &c).unwrap(), "what was hidden of it is still in it");
+}
+
+#[test]
 fn whoever_gets_its_picture_gets_nothing_of_the_photos() {
     let w = world(3);
     let c = collage(&w.photos);
@@ -69,6 +105,119 @@ fn whoever_gets_its_picture_gets_nothing_of_the_photos() {
         assert!(!entry.contains(&name) && !String::from_utf8_lossy(&file).contains(&name));
     }
     assert_eq!(file, sample(200, 250, 1));
+}
+
+#[test]
+fn a_photo_that_leaves_stays_in_its_collages() {
+    let w = world(3);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &collage(&w.photos[..2])).unwrap();
+    let [used, missing, other] = [w.photos[0], w.photos[1], w.photos[2]];
+    let picture = w.b.get(&screen_name(&used)).unwrap();
+    let kept = |p: &[u8; 32]| collages::read(&w.b, &id).unwrap().pages[0].tiles.iter().find(|t| t.photo == hex::encode(p)).and_then(|t| t.kept.clone());
+    for p in &w.photos { w.trash(p); }
+    // one whose picture cannot be kept does not leave
+    let lost = w.b.0.lock().unwrap().remove(&screen_name(&missing)).unwrap();
+    assert!(w.p.purge(&w.b, T + 90, true, true).is_err());
+    let here = |p: &[u8; 32]| w.p.read().library().get(p).is_some();
+    assert!(!here(&used) && here(&missing) && !here(&other));
+    assert_eq!(collages::picture(&w.b, &kept(&used).unwrap()).unwrap(), picture);
+    assert_eq!(w.b.names("photos/collages/p/").len(), 1, "one no collage has is not kept");
+    w.b.put(&screen_name(&missing), &lost).unwrap();
+    w.p.purge(&w.b, T + 91, true, true).unwrap();
+    assert!(!here(&missing) && collages::picture(&w.b, &kept(&missing).unwrap()).is_ok());
+    // while a collage cannot be read, nothing it may have leaves
+    let w = world(1);
+    w.b.put(&format!("photos/collages/d/{}", "0".repeat(32)), b"{").unwrap();
+    w.trash(&w.photos[0]);
+    assert!(w.p.purge(&w.b, T + 90, true, true).is_err());
+    assert!(w.p.read().library().get(&w.photos[0]).is_some());
+}
+
+#[test]
+fn the_picture_kept_has_the_photos_edit() {
+    use commonty_photos_core::recipe::{Mark, Recipe, Rect};
+    let covered = |r| Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, color: "#ff0000".into(), width: 0.2, opacity: None }], ..r };
+    let w = world(3);
+    let mut c = collage(&w.photos);
+    let id = collages::new_id().unwrap();
+    // one covered after it came, one covered and then turned in the collage,
+    // one only turned there
+    let plain = Recipe { turns: 1, ..Recipe::default() };
+    for (i, edit) in [(0, None), (1, Some(covered(plain.clone()))), (2, Some(plain.clone()))] {
+        let t = c.pages[0].tiles.iter_mut().find(|t| t.photo == hex::encode(w.photos[i])).unwrap();
+        if edit.is_some() { (t.w, t.h) = (120, 160); }
+        t.edit = edit;
+    }
+    collages::save(&w.b, &id, None, &c).unwrap();
+    for i in [0, 1] { w.p.write().change(&w.b, &w.photos[i], T + 50, |l| l.edit(&w.photos[i], Some(covered(Recipe::default())))).unwrap(); }
+    let bare: Vec<_> = w.photos.iter().map(|p| w.b.get(&screen_name(p)).unwrap()).collect();
+    for p in &w.photos { w.trash(p); }
+    w.p.purge(&w.b, T + 90, true, true).unwrap();
+    let after = collages::read(&w.b, &id).unwrap();
+    for (i, size, red) in [(0, (160, 120), true), (1, (120, 160), true), (2, (120, 160), false)] {
+        let t = after.pages[0].tiles.iter().find(|t| t.photo == hex::encode(w.photos[i])).unwrap();
+        let kept = collages::picture(&w.b, t.kept.as_ref().unwrap()).unwrap();
+        assert_ne!(kept, bare[i], "{i}: never the bare one");
+        let img = image::load_from_memory(&kept).unwrap().into_rgb8();
+        assert!(t.edit.is_none() && img.dimensions() == size && (t.w, t.h) == size, "{i}");
+        // its border of red, drawn in
+        let p = img.get_pixel(1, 1).0;
+        assert_eq!(p[0] > 200 && p[1] < 60 && p[2] < 60, red, "{i}: {p:?}");
+    }
+}
+
+#[test]
+fn a_hidden_photo_leaves_no_picture_in_a_collage_that_is_shown() {
+    let w = world(2);
+    let c = collage(&w.photos);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &c).unwrap();
+    let entry = w.show(&id, &c, 1, T + 40);
+    w.hide(&w.photos[0]);
+    w.trash(&w.photos[0]);
+    // the collage is not hidden yet: the photo waits, and nothing is kept of it
+    assert!(w.p.purge(&w.b, T + 90, true, true).is_err());
+    assert!(w.b.names("photos/collages/p/").is_empty() && w.b.names("photos/collages/h/").is_empty());
+    assert!(w.p.read().library().get(&w.photos[0]).is_some());
+    w.p.write().hide_collages(&w.b, T + 91).unwrap();
+    w.p.purge(&w.b, T + 92, true, true).unwrap();
+    assert!(w.p.read().library().get(&w.photos[0]).is_none());
+    assert!(w.b.names("photos/collages/p/").is_empty() && w.b.names("photos/collages/h/").len() == 1);
+    // and it stays Hidden, for the picture kept in it
+    let c = collages::read(&w.b, &id).unwrap();
+    assert!(w.p.read().collage_hidden(&w.b, &c).unwrap() && w.p.read().get(&entry, true).unwrap().hidden);
+    // it goes with the collage
+    w.trash(&entry);
+    w.p.purge(&w.b, T + 93, true, true).unwrap();
+    assert!(w.b.names("photos/collages/").is_empty());
+}
+
+// what another device does between the check and the photos' leaving
+#[test]
+fn a_photo_changed_while_trash_is_emptied_waits() {
+    let w = world(3);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &collage(&w.photos)).unwrap();
+    let [hidden, trashed, plain] = [w.photos[0], w.photos[1], w.photos[2]];
+    for p in [hidden, plain] { w.trash(&p); }
+    *w.b.1.lock().unwrap() = Some(Box::new(move |files| {
+        let mut set = |p: [u8; 32], k: &str, v: serde_json::Value| {
+            let e = files.get_mut(&format!("photos/e/{}", hex::encode(p))).unwrap();
+            let mut j: serde_json::Value = serde_json::from_slice(e).unwrap();
+            j[k] = v;
+            j["changed"] = (T + 80).into();
+            *e = serde_json::to_vec(&j).unwrap();
+        };
+        set(hidden, "hidden", true.into());
+        set(trashed, "trashed", (T + 80).into());
+    }));
+    let _ = w.p.purge(&w.b, T + 90, true, true);
+    assert!(w.b.1.lock().unwrap().is_none());
+    let there = |p: &[u8; 32]| !w.b.names(&format!("photos/e/{}", hex::encode(p))).is_empty();
+    assert!(there(&hidden), "hidden since its picture was kept");
+    assert!(there(&trashed), "in Trash since the collages were looked at");
+    assert!(!there(&plain));
 }
 
 #[test]
@@ -100,6 +249,21 @@ fn its_new_picture_takes_the_place_of_the_last() {
     assert_eq!(w.b.names("photos/gone/").len(), 1);
     assert!(lib.has_tile(&second) && !lib.has_tile(&first));
     assert_eq!(lib.summary(View::Timeline, false).iter().map(|m| m.count).sum::<u32>(), 4);
+}
+
+#[test]
+fn a_collage_goes_with_its_picture_and_comes_back_from_trash() {
+    let w = world(2);
+    let c = collage(&w.photos);
+    let id = collages::new_id().unwrap();
+    collages::save(&w.b, &id, None, &c).unwrap();
+    let e = w.show(&id, &c, 1, T + 70);
+    w.trash(&e);
+    assert_eq!(collages::read(&w.b, &id).unwrap(), c, "in Trash it is still whole");
+    w.p.write().change(&w.b, &e, T + 80, |l| l.restore(&e)).unwrap();
+    w.trash(&e);
+    w.p.purge(&w.b, T + 90, true, true).unwrap();
+    assert!(collages::all(&w.b).unwrap().is_empty() && w.p.read().library().items.len() == 2);
 }
 
 #[test]

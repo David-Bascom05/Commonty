@@ -50,3 +50,5 @@ What could go wrong, and the test for it (`core/photos/store/tests/collages.rs`)
   edit, also where the collage has an older one.
 - A Hidden photo leaves a picture where it can be seen: it waits until the collage is
   Hidden, and its picture is kept apart.
+- A photo is hidden, covered or put in Trash on another device while Trash is emptied: one
+  whose entry is not the one its picture was kept of waits for the next pass.
