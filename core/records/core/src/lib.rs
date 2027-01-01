@@ -7,6 +7,7 @@
 //! Nothing here reads a clock, draws randomness or touches a file: disk and
 //! sealing are passed in, so one script of calls runs one way (the simulator,
 //! `core/records/sim`).
+pub use commonty_records_rules as rules;
 pub mod access;
 pub mod batch;
 pub mod checkpoint;

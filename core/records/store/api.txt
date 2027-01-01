@@ -31,6 +31,7 @@ crate::app: impl Db :: pub fn syncer(&self) -> Result<Syncer, Error>
 crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
 crate::app: impl Db :: pub fn unsent(&self) -> Vec<crate::rejoin::Unsent>
+crate::app: impl Db :: pub fn withheld(&self) -> Option<crate::Withheld>
 crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool
 crate::app: impl Drop for Db
 crate::app: impl Edit<'_>
@@ -68,15 +69,19 @@ crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub length: u
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub signers: std::collections::BTreeMap<LogId, [u8; 32]>
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Admit { log: LogId, signer: [u8; 32], start: Vec<(LogId, u64)> }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Other { kind: u64, said: Vec<u8> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Remove { log: LogId, count: u64, last: Hash }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: SetAside { log: LogId, count: u64, last: Hash }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Vouch { id: Hash, writers: Vec<LogId> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub change: Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub number: u64
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub prev: Hash
 crate::chain: impl Chain
 crate::chain: impl Chain :: pub fn next(&self, change: Change) -> Link
+crate::chain: impl Chain :: pub fn says(&self, change: &Change) -> bool
 crate::chain: impl Chain :: pub fn take(&mut self, plain: &[u8]) -> bool
+crate::chain: impl Change
 crate::chain: impl Link
 crate::chain: impl Link :: pub fn decode(bytes: &[u8]) -> Option<Link>
 crate::chain: impl Link :: pub fn encode(&self) -> Vec<u8>
@@ -133,6 +138,7 @@ crate::seal: impl Keys :: pub fn open_as(&self, name: &str, bytes: &[u8]) -> Opt
 crate::seal: impl Keys :: pub fn page_dir(&self) -> String
 crate::seal: impl Keys :: pub fn page_name(&self, page: &commonty_records::Hash) -> String
 crate::seal: impl Keys :: pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>>
+crate::seal: impl Keys :: pub fn sealed_ahead(&self, name: &str, bytes: &[u8]) -> Option<[u8; 32]>
 crate::seal: impl Keys :: pub fn settled_name(&self, total: u64, log: &LogId) -> String
 crate::seal: impl Seal for Keys
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing
@@ -140,6 +146,9 @@ crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: 
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: Never
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: Now
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: Reads
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Withheld
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Withheld :: Changes
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Withheld :: Pages
 crate::store: #[derive(Debug)] pub enum Error
 crate::store: #[derive(Debug)] pub enum Error :: Chain
 crate::store: #[derive(Debug)] pub enum Error :: FirstBoxAway
@@ -150,6 +159,7 @@ crate::store: #[derive(Debug)] pub enum Error :: Missing(&'static str)
 crate::store: #[derive(Debug)] pub enum Error :: NewerApp
 crate::store: #[derive(Debug)] pub enum Error :: NoBox
 crate::store: #[derive(Debug)] pub enum Error :: Refused(Refused)
+crate::store: #[derive(Debug)] pub enum Error :: Unread
 crate::store: impl From<io::Error> for Error
 crate::store: impl Store
 crate::store: impl Store :: pub fn admitted(&self) -> bool
@@ -162,7 +172,8 @@ crate::store: impl Store :: pub fn open_as(dir: &Path, keys: Keys, accepts: Acce
 crate::store: impl Store :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
-crate::store: impl Store :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error>
+crate::store: impl Store :: pub fn withheld(&self) -> Option<Withheld>
+crate::store: impl Store :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(), Error>
 crate::store: impl Syncing<'_>
 crate::store: impl Syncing<'_> :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::store: impl Syncing<'_> :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>
@@ -170,6 +181,7 @@ crate::store: impl Syncing<'_> :: pub fn sync(&mut self, boxes: &[&dyn PieceStor
 crate::store: impl Syncing<'_> :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
 crate::store: impl std::error::Error for Error
 crate::store: impl std::fmt::Display for Error
+crate::store: impl std::fmt::Display for Withheld
 crate::store: pub struct Store
 crate::store: pub struct Store :: pub logs: Option<Box<dyn FnMut() -> LogId + Send>>
 crate::store: pub struct Store :: pub one_by_one: bool

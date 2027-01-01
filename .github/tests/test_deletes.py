@@ -306,11 +306,20 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/app.rs": {OWN: "save"},
+    "core/records/store/src/files.rs": {OWN: "doubt"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+        "a copy of it was set aside": "whole_or_aside",
+        OWN: "shut_since laid_out remake_other",
     },
     "core/records/store/src/store.rs": {
+        "a link left over where the box lost one before it: what it says is on this disk first, and said again after": "clear_left_over follow_first",
+        "a link by one who left, that no listed device put another after, and that would cut off what the box still holds or remove one still listed": "build_on_departed",
         "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+        "the true one is held here and put in its place: what is there is not what its name says, or a list that says nothing the first box's does not": "heal_links pages_right push",
+        "a checkpoint only offered, for the lower one that all go over to": "pull",
+        OWN: "rewrite_own",
     },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/ai.rs": {

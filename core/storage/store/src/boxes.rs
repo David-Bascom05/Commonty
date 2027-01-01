@@ -194,9 +194,10 @@ pub trait PieceStore: Send + Sync {
     fn takes_checkpoints(&self) -> io::Result<bool>;
     // whether the store keeps records (records.md, Boxes): each object written
     // once, and a dropped one kept for 90 days. A box says so
-    // (`FEATURE_RECORDS`); one that does not is never written records
+    // (`FEATURE_RECORDS`); one that does not is never written records, so a
+    // store that stands before another passes the question on
     fn takes_records(&self) -> io::Result<bool> {
-        Ok(true)
+        Ok(false)
     }
     // whether it takes shared spaces of any kind, those it has no name for
     // too (accounts.md, The access record): a box says so (`FEATURE_KINDS`),
@@ -1162,6 +1163,9 @@ impl PieceStore for DirStore {
     fn takes_checkpoints(&self) -> std::io::Result<bool> {
         Ok(true)
     }
+    fn takes_records(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
 }
 
 // free and total bytes of the disk holding `dir`
@@ -1661,6 +1665,9 @@ impl PieceStore for MemStore {
         Ok(vec![])
     }
     fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn takes_records(&self) -> std::io::Result<bool> {
         Ok(true)
     }
     fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {

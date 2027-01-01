@@ -48,8 +48,65 @@ def least (a : Std.U64) (b : Std.U64) : Result Std.U64 := do
   then ok a
   else ok b
 
+/-- [commonty_records_rules::most]:
+    Source: 'core/records/rules/src/lib.rs', lines 25:0-31:1 -/
+def most (a : Std.U64) (b : Std.U64) : Result Std.U64 := do
+  if a < b
+  then ok b
+  else ok a
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Leaving}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 34:9-34:14
+    Visibility: public -/
+def Leaving.Insts.CoreCloneClone.clone (self : Leaving) : Result Leaving := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Leaving}]
+    Source: 'core/records/rules/src/lib.rs', lines 34:9-34:14 -/
+@[reducible]
+def Leaving.Insts.CoreCloneClone : core.clone.Clone Leaving := {
+  clone := Leaving.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Leaving}]
+    Source: 'core/records/rules/src/lib.rs', lines 34:16-34:20 -/
+@[reducible]
+def Leaving.Insts.CoreMarkerCopy : core.marker.Copy Leaving := {
+  cloneInst := Leaving.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Left}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 47:9-47:14
+    Visibility: public -/
+def Left.Insts.CoreCloneClone.clone (self : Left) : Result Left := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Left}]
+    Source: 'core/records/rules/src/lib.rs', lines 47:9-47:14 -/
+@[reducible]
+def Left.Insts.CoreCloneClone : core.clone.Clone Left := {
+  clone := Left.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Left}]
+    Source: 'core/records/rules/src/lib.rs', lines 47:16-47:20 -/
+@[reducible]
+def Left.Insts.CoreMarkerCopy : core.marker.Copy Left := {
+  cloneInst := Left.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::leave]:
+    Source: 'core/records/rules/src/lib.rs', lines 60:0-64:1
+    Visibility: public -/
+def leave (l : Leaving) : Result Left := do
+  let gone ← most l.sent l.tried
+  let i ← least l.whole gone
+  let i1 ← most l.sent i
+  let «from» ← least l.ends i1
+  ok { «from», sure := (l.whole >= gone) }
+
 /-- [commonty_records_rules::saw_all]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 28:4-35:1
+    Source: 'core/records/rules/src/lib.rs', lines 69:4-76:1
     Visibility: public -/
 @[rust_loop]
 def saw_all_loop (needs : Slice Need) (i : Std.Usize) : Result Bool := do
@@ -66,54 +123,54 @@ def saw_all_loop (needs : Slice Need) (i : Std.Usize) : Result Bool := do
 partial_fixpoint
 
 /-- [commonty_records_rules::saw_all]:
-    Source: 'core/records/rules/src/lib.rs', lines 26:0-35:1
+    Source: 'core/records/rules/src/lib.rs', lines 67:0-76:1
     Visibility: public -/
 @[reducible]
 def saw_all (needs : Slice Need) : Result Bool := do
   saw_all_loop needs 0#usize
 
 /-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Cut}::clone]:
-    Source: 'core/records/rules/src/lib.rs', lines 39:9-39:14
+    Source: 'core/records/rules/src/lib.rs', lines 80:9-80:14
     Visibility: public -/
 def Cut.Insts.CoreCloneClone.clone (self : Cut) : Result Cut := do
   ok self
 
 /-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Cut}]
-    Source: 'core/records/rules/src/lib.rs', lines 39:9-39:14 -/
+    Source: 'core/records/rules/src/lib.rs', lines 80:9-80:14 -/
 @[reducible]
 def Cut.Insts.CoreCloneClone : core.clone.Clone Cut := {
   clone := Cut.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Cut}]
-    Source: 'core/records/rules/src/lib.rs', lines 39:16-39:20 -/
+    Source: 'core/records/rules/src/lib.rs', lines 80:16-80:20 -/
 @[reducible]
 def Cut.Insts.CoreMarkerCopy : core.marker.Copy Cut := {
   cloneInst := Cut.Insts.CoreCloneClone
 }
 
 /-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Agreed}::clone]:
-    Source: 'core/records/rules/src/lib.rs', lines 47:9-47:14
+    Source: 'core/records/rules/src/lib.rs', lines 88:9-88:14
     Visibility: public -/
 def Agreed.Insts.CoreCloneClone.clone (self : Agreed) : Result Agreed := do
   ok self
 
 /-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Agreed}]
-    Source: 'core/records/rules/src/lib.rs', lines 47:9-47:14 -/
+    Source: 'core/records/rules/src/lib.rs', lines 88:9-88:14 -/
 @[reducible]
 def Agreed.Insts.CoreCloneClone : core.clone.Clone Agreed := {
   clone := Agreed.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Agreed}]
-    Source: 'core/records/rules/src/lib.rs', lines 47:16-47:20 -/
+    Source: 'core/records/rules/src/lib.rs', lines 88:16-88:20 -/
 @[reducible]
 def Agreed.Insts.CoreMarkerCopy : core.marker.Copy Agreed := {
   cloneInst := Agreed.Insts.CoreCloneClone
 }
 
 /-- [commonty_records_rules::removed_covered]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 55:4-62:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 96:4-103:1 -/
 @[rust_loop]
 def removed_covered_loop
   (removed : Slice Cut) (i : Std.Usize) : Result Bool := do
@@ -129,13 +186,13 @@ def removed_covered_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::removed_covered]:
-    Source: 'core/records/rules/src/lib.rs', lines 53:0-62:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 94:0-103:1 -/
 @[reducible]
 def removed_covered (removed : Slice Cut) : Result Bool := do
   removed_covered_loop removed 0#usize
 
 /-- [commonty_records_rules::agreements_covered]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 66:4-73:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 107:4-114:1 -/
 @[rust_loop]
 def agreements_covered_loop
   («open» : Slice Agreed) (i : Std.Usize) : Result Bool := do
@@ -151,13 +208,13 @@ def agreements_covered_loop
 partial_fixpoint
 
 /-- [commonty_records_rules::agreements_covered]:
-    Source: 'core/records/rules/src/lib.rs', lines 64:0-73:1 -/
+    Source: 'core/records/rules/src/lib.rs', lines 105:0-114:1 -/
 @[reducible]
 def agreements_covered («open» : Slice Agreed) : Result Bool := do
   agreements_covered_loop «open» 0#usize
 
 /-- [commonty_records_rules::may_forget]:
-    Source: 'core/records/rules/src/lib.rs', lines 79:0-81:1
+    Source: 'core/records/rules/src/lib.rs', lines 120:0-122:1
     Visibility: public -/
 def may_forget
   (removed : Slice Cut) («open» : Slice Agreed) : Result Bool := do
@@ -167,44 +224,320 @@ def may_forget
   else ok false
 
 /-- [commonty_records_rules::MOST_STEP]
-    Source: 'core/records/rules/src/lib.rs', lines 84:0-84:35
+    Source: 'core/records/rules/src/lib.rs', lines 125:0-125:35
     Visibility: public -/
 @[global_simps, irreducible] def MOST_STEP : Result Std.U64 := 1#u64 <<< 20#i32
 
-/-- [commonty_records_rules::most_num]: loop 0:
-    Source: 'core/records/rules/src/lib.rs', lines 94:4-100:5
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Vote}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 128:9-128:14
+    Visibility: public -/
+def Vote.Insts.CoreCloneClone.clone (self : Vote) : Result Vote := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Vote}]
+    Source: 'core/records/rules/src/lib.rs', lines 128:9-128:14 -/
+@[reducible]
+def Vote.Insts.CoreCloneClone : core.clone.Clone Vote := {
+  clone := Vote.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Vote}]
+    Source: 'core/records/rules/src/lib.rs', lines 128:16-128:20 -/
+@[reducible]
+def Vote.Insts.CoreMarkerCopy : core.marker.Copy Vote := {
+  cloneInst := Vote.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::may_switch]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-153:1
     Visibility: public -/
 @[rust_loop]
-def most_num_loop
+def may_switch_loop (votes : Slice Vote) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len votes
+  if i < i1
+  then
+    let v ← Slice.index_usize votes i
+    if v.other
+    then
+      if v.held
+      then let i2 ← i + 1#usize
+           may_switch_loop votes i2
+      else ok true
+    else let i2 ← i + 1#usize
+         may_switch_loop votes i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_records_rules::may_switch]:
+    Source: 'core/records/rules/src/lib.rs', lines 141:0-153:1
+    Visibility: public -/
+def may_switch (lower : Bool) (votes : Slice Vote) : Result Bool := do
+  if lower
+  then may_switch_loop votes 0#usize
+  else ok false
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Word}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 157:9-157:14
+    Visibility: public -/
+def Word.Insts.CoreCloneClone.clone (self : Word) : Result Word := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Word}]
+    Source: 'core/records/rules/src/lib.rs', lines 157:9-157:14 -/
+@[reducible]
+def Word.Insts.CoreCloneClone : core.clone.Clone Word := {
+  clone := Word.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Word}]
+    Source: 'core/records/rules/src/lib.rs', lines 157:16-157:20 -/
+@[reducible]
+def Word.Insts.CoreMarkerCopy : core.marker.Copy Word := {
+  cloneInst := Word.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::vouched]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-190:1
+    Visibility: public -/
+@[rust_loop]
+def vouched_loop
+  (writers : Slice Word) (stands : Bool) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len writers
+  if i < i1
+  then
+    let w ← Slice.index_usize writers i
+    if w.then
+    then
+      if w.agreed
+      then
+        let stands1 ← if w.now
+                        then ok true
+                        else ok stands
+        let i2 ← i + 1#usize
+        vouched_loop writers stands1 i2
+      else ok false
+    else
+      if w.now
+      then
+        if w.covered > 0#u64
+        then ok false
+        else let i2 ← i + 1#usize
+             vouched_loop writers stands i2
+      else let i2 ← i + 1#usize
+           vouched_loop writers stands i2
+  else ok stands
+partial_fixpoint
+
+/-- [commonty_records_rules::vouched]:
+    Source: 'core/records/rules/src/lib.rs', lines 173:0-190:1
+    Visibility: public -/
+@[reducible]
+def vouched (writers : Slice Word) : Result Bool := do
+  vouched_loop writers false 0#usize
+
+/-- [commonty_records_rules::add_seen]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 196:4-199:5 -/
+@[rust_loop]
+def add_seen_loop
   (seen : Slice Need) (total : Std.U64) (i : Std.Usize) : Result Std.U64 := do
   let i1 := Slice.len seen
   if i < i1
   then
     let n ← Slice.index_usize seen i
-    let total1 ←
-      if n.upto != 0#u64
-      then
-        do
-        let i2 ← MOST_STEP
-        let i3 ← lift (core.num.U64.saturating_add n.upto i2)
-        let i4 ← least n.seen i3
-        ok (core.num.U64.saturating_add total i4)
-      else ok total
-    let i2 ← i + 1#usize
-    most_num_loop seen total1 i2
+    let i2 ← least n.seen n.upto
+    let total1 ← lift (core.num.U64.saturating_add total i2)
+    let i3 ← i + 1#usize
+    add_seen_loop seen total1 i3
   else ok total
 partial_fixpoint
 
+/-- [commonty_records_rules::add_seen]:
+    Source: 'core/records/rules/src/lib.rs', lines 193:0-201:1 -/
+@[reducible]
+def add_seen (total : Std.U64) (seen : Slice Need) : Result Std.U64 := do
+  add_seen_loop seen total 0#usize
+
 /-- [commonty_records_rules::most_num]:
-    Source: 'core/records/rules/src/lib.rs', lines 91:0-105:1
+    Source: 'core/records/rules/src/lib.rs', lines 210:0-220:1
     Visibility: public -/
-def most_num (n : Std.U64) (seen : Slice Need) : Result Std.U64 := do
-  let total ← lift (core.num.U64.saturating_add n 1#u64)
-  let total1 ← most_num_loop seen total 0#usize
+def most_num
+  (n : Std.U64) (seen : Slice Need) (closed : Std.U64) : Result Std.U64 := do
   let i ← MOST_STEP
-  let o ← lift (U64.checked_mul total1 i)
-  match o with
+  let o ← lift (U64.checked_mul closed i)
+  let more ← match o with
+               | none => ok core.num.U64.MAX
+               | some v => ok v
+  let i1 ← lift (core.num.U64.saturating_add n 1#u64)
+  let i2 ← add_seen i1 seen
+  let total ← lift (core.num.U64.saturating_add i2 more)
+  let o1 ← lift (U64.checked_mul total i)
+  match o1 with
   | none => ok core.num.U64.MAX
   | some v => ok v
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Place}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 223:9-223:14
+    Visibility: public -/
+def Place.Insts.CoreCloneClone.clone (self : Place) : Result Place := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Place}]
+    Source: 'core/records/rules/src/lib.rs', lines 223:9-223:14 -/
+@[reducible]
+def Place.Insts.CoreCloneClone : core.clone.Clone Place := {
+  clone := Place.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Place}]
+    Source: 'core/records/rules/src/lib.rs', lines 223:16-223:20 -/
+@[reducible]
+def Place.Insts.CoreMarkerCopy : core.marker.Copy Place := {
+  cloneInst := Place.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Stamp}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 231:9-231:14
+    Visibility: public -/
+def Stamp.Insts.CoreCloneClone.clone (self : Stamp) : Result Stamp := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Stamp}]
+    Source: 'core/records/rules/src/lib.rs', lines 231:9-231:14 -/
+@[reducible]
+def Stamp.Insts.CoreCloneClone : core.clone.Clone Stamp := {
+  clone := Stamp.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Stamp}]
+    Source: 'core/records/rules/src/lib.rs', lines 231:16-231:20 -/
+@[reducible]
+def Stamp.Insts.CoreMarkerCopy : core.marker.Copy Stamp := {
+  cloneInst := Stamp.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::stamp_before]:
+    Source: 'core/records/rules/src/lib.rs', lines 240:0-251:1
+    Visibility: public -/
+def stamp_before (a : Stamp) (b : Stamp) : Result Bool := do
+  if a.num != b.num
+  then ok (a.num < b.num)
+  else
+    if a.log != b.log
+    then ok (a.log < b.log)
+    else if a.n != b.n
+         then ok (a.n < b.n)
+         else ok (a.index < b.index)
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Ranked}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 255:9-255:14
+    Visibility: public -/
+def Ranked.Insts.CoreCloneClone.clone (self : Ranked) : Result Ranked := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Ranked}]
+    Source: 'core/records/rules/src/lib.rs', lines 255:9-255:14 -/
+@[reducible]
+def Ranked.Insts.CoreCloneClone : core.clone.Clone Ranked := {
+  clone := Ranked.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Ranked}]
+    Source: 'core/records/rules/src/lib.rs', lines 255:16-255:20 -/
+@[reducible]
+def Ranked.Insts.CoreMarkerCopy : core.marker.Copy Ranked := {
+  cloneInst := Ranked.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::counts_as]:
+    Source: 'core/records/rules/src/lib.rs', lines 264:0-270:1
+    Visibility: public -/
+def counts_as (w : Ranked) : Result Stamp := do
+  if w.repeats
+  then if w.first.num < w.own.num
+       then ok w.first
+       else ok w.own
+  else ok w.own
+
+/-- [commonty_records_rules::gives_way]:
+    Source: 'core/records/rules/src/lib.rs', lines 274:0-284:1
+    Visibility: public -/
+def gives_way (a : Ranked) (b : Ranked) : Result Bool := do
+  let first ← counts_as a
+  let second ← counts_as b
+  let b1 ← stamp_before first second
+  if b1
+  then ok true
+  else
+    let b2 ← stamp_before second first
+    if b2
+    then ok false
+    else stamp_before a.own b.own
+
+/-- [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Past}::clone]:
+    Source: 'core/records/rules/src/lib.rs', lines 287:9-287:14
+    Visibility: public -/
+def Past.Insts.CoreCloneClone.clone (self : Past) : Result Past := do
+  ok self
+
+/-- Trait implementation: [commonty_records_rules::{impl core::clone::Clone for commonty_records_rules::Past}]
+    Source: 'core/records/rules/src/lib.rs', lines 287:9-287:14 -/
+@[reducible]
+def Past.Insts.CoreCloneClone : core.clone.Clone Past := {
+  clone := Past.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_records_rules::{impl core::marker::Copy for commonty_records_rules::Past}]
+    Source: 'core/records/rules/src/lib.rs', lines 287:16-287:20 -/
+@[reducible]
+def Past.Insts.CoreMarkerCopy : core.marker.Copy Past := {
+  cloneInst := Past.Insts.CoreCloneClone
+}
+
+/-- [commonty_records_rules::make_again]:
+    Source: 'core/records/rules/src/lib.rs', lines 299:0-301:1
+    Visibility: public -/
+def make_again (p : Past) : Result Bool := do
+  if p.held
+  then if p.counts <= p.n
+       then ok (¬ p.made)
+       else ok false
+  else ok false
+
+/-- [commonty_records_rules::replaces_again]: loop 0:
+    Source: 'core/records/rules/src/lib.rs', lines 1:0-319:1
+    Visibility: public -/
+@[rust_loop]
+def replaces_again_loop
+  (i : Std.U128) (i1 : Std.U64) (i2 : Std.U32) (before : Slice Place)
+  (i3 : Std.Usize) :
+  Result Bool
+  := do
+  let i4 := Slice.len before
+  if i3 < i4
+  then
+    let p ← Slice.index_usize before i3
+    if p.log = i
+    then
+      if p.n = i1
+      then
+        if p.index = i2
+        then ok true
+        else let i5 ← i3 + 1#usize
+             replaces_again_loop i i1 i2 before i5
+      else let i5 ← i3 + 1#usize
+           replaces_again_loop i i1 i2 before i5
+    else let i5 ← i3 + 1#usize
+         replaces_again_loop i i1 i2 before i5
+  else ok false
+partial_fixpoint
+
+/-- [commonty_records_rules::replaces_again]:
+    Source: 'core/records/rules/src/lib.rs', lines 307:0-319:1
+    Visibility: public -/
+def replaces_again
+  (own : Std.U128) (there : Place) (before : Slice Place) : Result Bool := do
+  if there.log = own
+  then ok true
+  else replaces_again_loop there.log there.n there.index before 0#usize
 
 end RecordsRules

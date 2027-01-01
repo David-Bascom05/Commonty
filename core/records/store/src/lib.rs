@@ -15,7 +15,7 @@ pub mod seal;
 pub mod store;
 mod syncing;
 
-pub use store::{Accepts, Error, Standing, Store};
+pub use store::{Accepts, Error, Standing, Store, Withheld};
 
 /// The top of every name a records store keeps in an owner's space
 pub const DIR: &str = "records";

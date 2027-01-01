@@ -2,6 +2,7 @@
 
 One shared store for small typed records over Commonty storage, used by every
 app instead of each making its own. Approved by David, 2026-12-22.
+What must be true of it, and how each is shown: [records-safety.md](records-safety.md).
 
 ## In five minutes
 
@@ -87,7 +88,7 @@ does not know a field still merges it and passes it on byte for byte.
 | both | a write replaces the values its writer saw; the rest are all kept | passwords |
 | newest | as *both*, shown by the writer's time, then stamp | watch position, "last used" |
 | member | a set member is its own cell; adding beats a removal that had not seen it | labels, collections |
-| counter | each writer keeps its own running total; the value is their sum | plays |
+| counter | each writer keeps its own running total, under a name that begins with its log's (any other is not counted), and what it must add again after coming back with a new log stands beside that as a part of its own; the value is the sum of all | plays |
 
 *newest* reads the writer's clock only to choose what to show among values
 written apart. A write that saw a value replaces it, so a clock years ahead
@@ -114,9 +115,41 @@ The number is stated in the batch and bounded: at most 2^20 for each batch the
 writer says came before it. An honest number is always under that, even after
 seeing a dishonest high one. A writer who states a high number wins values written apart from
 theirs, which the tie-break would give them half the time anyway, and nothing
-written after seeing theirs: nobody can pin a value. Checking the number against
+written after seeing theirs: nobody can pin a value. A batch numbered no higher than one
+it says it saw is not taken, by anyone: an honest writer's never is. Checking the number against
 the batches it saw would need batches that may since have been cut off or
 cleaned up.
+
+**A write that repeats one.** Bringing a deleted record back writes its fields once more,
+and each such write names the stamp of the write it repeats. It is ranked by that stamp,
+and between the two by its own: it stands right after the write it repeats, and before
+every write that stood after that one. It keeps that one's time, too. So bringing
+back never beats what a person wrote since, seen or not. A write said to repeat one
+whose number is not below its own batch's repeats nothing. A count is never written so:
+only its own writer writes it.
+
+### What a change may carry besides
+
+A change in a batch is, in this order: the table, record, field, kind, set member and
+time; a byte of flags; the value, if there is one; what it replaces; and, if flag 4 is
+set, the extra part. The flags are 1 (it has a value), 2 (it creates the record) and 4
+(it has an extra part); any other bit makes the batch one of an unknown form.
+
+The extra part is its length and then its items, at least one, in rising order of their
+tags, each tag once. Numbers are varints in their shortest form.
+
+| Item | Bytes |
+| --- | --- |
+| any | tag, length, that many bytes |
+| 1, *repeats* | the number of the batch that held the first write; its log (16 bytes); its place in that log; the change's place in that batch |
+
+A value kept in a checkpoint carries the extra part of its change, as its length and its
+items after the value's bytes; length 0 if there is none. A reader **keeps an item whose
+tag it does not know, byte for byte**, and passes it on in the checkpoint, so its
+checkpoint is the same as everyone's. For the same reason such an item may never
+change how writes merge: whatever does that needs a new batch format, which an older
+version does not read and so does not agree over (Versions). An item 1 of another form
+is refused with its batch.
 
 ### Rights
 
@@ -157,6 +190,13 @@ them. A removal names the log, the last batch that counts and its hash.
   may write until the order of the boxes is changed.
 - A device that does not understand an access link stops writing that store
   until it is updated: an unknown kind of removal must never be ignored.
+- **A link can grow.** It is `CRA2`, its number, the hash of the one before, whether
+  it must be understood, its kind, and what that kind says, with its length. A new kind
+  that need not be understood is passed over and counted by devices that do not know
+  it; one that must be stops them. So a kind is added without a new form.
+- **A checkpoint can be vouched for.** Where the first box lost the part of the list a
+  checkpoint settled under, a device that still has it adds a link with the
+  checkpoint's hash and all who could write then (records-safety.md, G2).
 
 **When the first box is gone for good** (not built). The control plane names a
 new first box; the others then go on. It takes:
@@ -217,7 +257,11 @@ read copy the app sees is a file too, read a sealed page at a time, at most
 
 Replaced values and removed set members leave nothing behind: a device applies
 a batch only after everything its writer saw, so a value once replaced cannot
-arrive again. Restoring a deleted record writes its fields again.
+arrive again. Restoring a deleted record writes its fields again where a clean-up
+may forget them: not as new writes, but as repeats of the old ones (Order), so that
+what another wrote meanwhile stands. A device that brought a record back and then
+agrees to a clean-up that forgets it writes the rest it knows of the record in the
+same way before its agreement.
 
 A lying checkpoint never settles. A new device takes the last settled
 checkpoint and the batches after it. The checkpoint carries each agreeing

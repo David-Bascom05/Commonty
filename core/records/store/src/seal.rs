@@ -27,12 +27,14 @@ impl Keys {
         Keys { ring, device, store: store.to_string(), signers: Arc::default() }
     }
 
-    /// The writers as the chain names them, and this device for its own log
-    /// until it does
-    pub(crate) fn expect(&self, chain: &crate::chain::Chain, own: LogId) {
+    /// The writers as the chain names them, and this device for its own logs
+    /// until it does: the one in use, and one its changes are read from
+    pub(crate) fn expect(&self, chain: &crate::chain::Chain, own: &[LogId]) {
         let mut signers = self.signers.write().unwrap_or_else(|e| e.into_inner());
         signers.clone_from(&chain.signers);
-        signers.entry(own).or_insert_with(|| self.device.public());
+        for log in own {
+            signers.entry(*log).or_insert_with(|| self.device.public());
+        }
     }
 
     fn hidden(&self, what: &str, id: &[u8]) -> String {
@@ -70,6 +72,29 @@ impl Keys {
         format!("{}{}", self.page_dir(), self.hidden("page", page))
     }
 
+    /// Whether `name`, on a box, is batch `n` of `log` as its writer signed it:
+    /// told without the key it is sealed under
+    pub(crate) fn signed(&self, log: &LogId, n: u64, name: &str, bytes: &[u8]) -> bool {
+        let plain = self.batch_name(log, n);
+        let writer = self.signers.read().unwrap_or_else(|e| e.into_inner()).get(log).copied();
+        name == envelope::tagged(&plain, bytes) && envelope::read(&plain, bytes).is_some_and(|e| Some(e.signer) == writer)
+    }
+
+    /// What [`Seal::seal_local`] sealed, whichever generation it now says: a
+    /// bad byte there is told from a key not held. `Err`: the key is lacking
+    pub(crate) fn open_damaged(&self, sealed: &[u8]) -> Result<Option<Vec<u8>>, crate::store::Error> {
+        let Some((generation, body)) = sealed.split_at_checked(8) else { return Ok(None) };
+        if let Some(plain) = self.ring.gens.values().find_map(|keys| crypto::open(&keys.index, LOCAL, body).ok()) {
+            return Ok(Some(plain));
+        }
+        let g = u64::from_le_bytes(generation.try_into().unwrap_or_default());
+        // no account changes its keys so often: such a number is damage
+        match self.has(g) || g > self.ring.current().0.saturating_add(1 << 20) {
+            true => Ok(None),
+            false => Err(crate::store::Error::Keys),
+        }
+    }
+
     /// Whether the key of generation `g` is held
     pub(crate) fn has(&self, g: u64) -> bool {
         self.ring.gen(g).is_ok()
@@ -81,6 +106,13 @@ impl Keys {
         let signer = self.device.public();
         let sealed = crypto::seal(&keys.data, &envelope::bound(name, generation, &signer), plain).ok()?;
         Some(envelope::write(name, generation, self.device.as_ref(), &sealed))
+    }
+
+    /// Who signed what was kept as `name`, where it is under keys that are yet
+    /// to come
+    pub fn sealed_ahead(&self, name: &str, bytes: &[u8]) -> Option<[u8; 32]> {
+        let e = envelope::read(name, bytes)?;
+        self.ring.gen(e.generation).is_err().then_some(e.signer)
     }
 
     /// What was kept as `name`, and who signed it

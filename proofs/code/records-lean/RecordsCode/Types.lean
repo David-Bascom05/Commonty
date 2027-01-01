@@ -28,18 +28,84 @@ structure Need where
   need : Std.U64
   upto : Std.U64
 
+/-- [commonty_records_rules::Leaving]
+    Source: 'core/records/rules/src/lib.rs', lines 35:0-44:1
+    Visibility: public -/
+structure Leaving where
+  ends : Std.U64
+  sent : Std.U64
+  tried : Std.U64
+  whole : Std.U64
+
+/-- [commonty_records_rules::Left]
+    Source: 'core/records/rules/src/lib.rs', lines 48:0-55:1
+    Visibility: public -/
+structure Left where
+  «from» : Std.U64
+  sure : Bool
+
 /-- [commonty_records_rules::Cut]
-    Source: 'core/records/rules/src/lib.rs', lines 40:0-43:1
+    Source: 'core/records/rules/src/lib.rs', lines 81:0-84:1
     Visibility: public -/
 structure Cut where
   covered : Std.U64
   counted : Std.U64
 
 /-- [commonty_records_rules::Agreed]
-    Source: 'core/records/rules/src/lib.rs', lines 48:0-51:1
+    Source: 'core/records/rules/src/lib.rs', lines 89:0-92:1
     Visibility: public -/
 structure Agreed where
   covered : Std.U64
   ack : Std.U64
+
+/-- [commonty_records_rules::Vote]
+    Source: 'core/records/rules/src/lib.rs', lines 129:0-134:1
+    Visibility: public -/
+structure Vote where
+  held : Bool
+  other : Bool
+
+/-- [commonty_records_rules::Word]
+    Source: 'core/records/rules/src/lib.rs', lines 158:0-167:1
+    Visibility: public -/
+structure Word where
+  «then» : Bool
+  now : Bool
+  agreed : Bool
+  covered : Std.U64
+
+/-- [commonty_records_rules::Place]
+    Source: 'core/records/rules/src/lib.rs', lines 224:0-228:1
+    Visibility: public -/
+structure Place where
+  log : Std.U128
+  n : Std.U64
+  index : Std.U32
+
+/-- [commonty_records_rules::Stamp]
+    Source: 'core/records/rules/src/lib.rs', lines 232:0-237:1
+    Visibility: public -/
+structure Stamp where
+  num : Std.U64
+  log : Std.U128
+  n : Std.U64
+  index : Std.U32
+
+/-- [commonty_records_rules::Ranked]
+    Source: 'core/records/rules/src/lib.rs', lines 256:0-260:1
+    Visibility: public -/
+structure Ranked where
+  own : Stamp
+  repeats : Bool
+  first : Stamp
+
+/-- [commonty_records_rules::Past]
+    Source: 'core/records/rules/src/lib.rs', lines 288:0-296:1
+    Visibility: public -/
+structure Past where
+  counts : Std.U64
+  n : Std.U64
+  held : Bool
+  made : Bool
 
 end RecordsRules

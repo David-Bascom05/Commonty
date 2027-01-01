@@ -12,6 +12,7 @@ use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use ed25519_dalek::SigningKey;
 use std::collections::BTreeSet;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -57,6 +58,9 @@ impl PieceStore for Once {
         Ok(Vec::new())
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    fn takes_records(&self) -> io::Result<bool> {
         Ok(true)
     }
     commonty_storage::no_retention!();
@@ -168,6 +172,14 @@ fn copy(dir: &Path) -> Files {
     std::fs::read_dir(dir).unwrap().map(|f| f.unwrap()).filter(|f| f.path().is_file()).map(|f| (f.file_name(), std::fs::read(f.path()).unwrap())).collect()
 }
 
+/// What the histories did, said at the end: a search that stops reaching
+/// these finds nothing
+static DID: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+
+fn did(what: usize, by: u64) {
+    DID[what].fetch_add(by, Ordering::Relaxed);
+}
+
 fn history(seed: u64) {
     let mut rng = Rng(seed);
     let dir = tempfile::TempDir::new().unwrap();
@@ -194,6 +206,10 @@ fn history(seed: u64) {
         let what = rng.below(100);
         let store = d.store.get_or_insert_with(|| open(dir.path(), n, &gone, &logs));
         log.push((step, n, what));
+        did(0, u64::from(what < 35));
+        did(1, u64::from((35..70).contains(&what)));
+        did(2, u64::from((70..80).contains(&what)));
+        did(3, u64::from((80..84).contains(&what)));
         match what {
             0..=34 => {
                 let value = format!("{n}:{step}").into_bytes();
@@ -225,6 +241,7 @@ fn history(seed: u64) {
             // box, what was not is gone with the folder that held it
             85..=86 => {
                 if let Some((files, then)) = d.backup.clone() {
+                    did(4, 1);
                     d.store = None;
                     let home = dir.path().join(n.to_string());
                     std::fs::remove_dir_all(&home).unwrap();
@@ -235,7 +252,11 @@ fn history(seed: u64) {
                     d.wrote = if at(&then) > at(&d.synced) { then } else { d.synced.clone() };
                 }
             }
-            87..=91 => now += rng.below(100) * DAY,
+            87..=91 => {
+                let days = rng.below(100);
+                did(7, days);
+                now += days * DAY;
+            }
             // one bit of the journal goes bad: it is said, and recovered from
             92..=93 => {
                 d.store = None;
@@ -248,6 +269,7 @@ fn history(seed: u64) {
                 }
                 let at = rng.below(bytes.len() as u64) as usize;
                 bytes[at] ^= 1 << rng.below(8);
+                did(5, 1);
                 std::fs::write(&path, bytes).unwrap();
                 let store = begin(dir.path(), n, &gone, &logs, true, None);
                 // what it kept, or what a box already has
@@ -258,16 +280,20 @@ fn history(seed: u64) {
             _ => {
                 if (0..DEVICES).filter(|m| listed(&gone, *m)).count() > 2 {
                     gone.lock().unwrap().insert(public(n));
+                    did(6, 1);
                     d.store = None;
                 }
             }
         }
     }
     let left: Vec<usize> = (0..DEVICES).filter(|n| listed(&gone, *n) && devices[*n].wrote.is_some()).collect();
-    for _ in 0..4 {
+    for round in 0..4 {
         for &n in &left {
             let store = devices[n].store.get_or_insert_with(|| open(dir.path(), n, &gone, &logs));
+            let asked = store.unsent().len();
             store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: last sync {n} {e} {log:?}"));
+            // by then all is known: nothing is put to the person over and over
+            assert!(round < 3 || store.unsent().len() == asked, "seed {seed}: device {n} asks again; {log:?}");
         }
     }
     for &of in &left {
@@ -288,8 +314,17 @@ fn what_listed_devices_wrote_is_read_by_all_of_them() {
     let env = |name: &str, or| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
     let (from, n) = (env("STORE_FROM", 0), env("STORE_SEEDS", if cfg!(debug_assertions) { 20 } else { 200 }));
     // and those that once lost a write: after a recovery, a log closed below
-    // what was sent of it (406), a restored folder left out of the box (98)
-    for seed in (from..from + n).chain([98, 406]) {
+    // what was sent of it (406), a restored folder left out of the box (98), a
+    // log found closed in the middle of a sync (8500315), one closed on other
+    // batches than a restored folder held (9500978), an older folder recovered (20301687)
+    // or put back (30301924), a closed batch lost to damage (30205592), a fork
+    // noted lower than it was (30003087), a log closed below what a folder since
+    // put back had sent (50003598) and below what had settled (50102211), a list
+    // whose last links were by one since removed (170010031)
+    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924, 50003598, 50102211, 110101543, 120010722, 120102563, 120104813, 170010031]) {
         history(seed);
+        did(8, 1);
     }
+    let d: Vec<u64> = DID.iter().map(|d| d.load(Ordering::Relaxed)).collect();
+    println!("histories {} days {} writes {} syncs {} checkpoints offered {} closed {} folders put back {} journals damaged {} left {}", d[8], d[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6]);
 }

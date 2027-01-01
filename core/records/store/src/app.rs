@@ -33,8 +33,10 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+/// The file of the read copy
+pub(crate) const VIEW: &str = "view";
 /// The table that says which app version may write another
-const TABLES: &str = "_tables";
+pub(crate) const TABLES: &str = "_tables";
 const VERSION: &str = "version";
 const DELETED: &str = commonty_records::state::DELETED;
 // past this many changed records a sync builds the read copy again, and an
@@ -141,6 +143,7 @@ pub struct Edit<'a> {
     table: &'static str,
     log: LogId,
     cells: &'a Cells,
+    put_back: &'a dyn Fn(&str, &RecordId) -> Vec<Op>,
     ops: Vec<Op>,
     failed: bool,
 }
@@ -204,7 +207,11 @@ impl Edit<'_> {
     }
 
     pub fn restore(&mut self, id: RecordId) {
-        self.push(id, DELETED, Kind::Latest, b"", Some(&[0]));
+        // what this same change writes stands
+        let mut back = (self.put_back)(self.table, &id);
+        back.retain(|b| b.field == DELETED || !self.ops.iter().any(|o| o.record == id && o.field == b.field && o.member == b.member));
+        self.ops.retain(|o| !(o.record == id && o.field == DELETED));
+        self.ops.append(&mut back);
     }
 }
 
@@ -264,13 +271,15 @@ impl Drop for Db {
 /// How far the read copy has followed the store
 struct Mark {
     applied: Frontier,
+    settled: Option<commonty_records::Hash>,
+    own: bool,
     version: u64,
     log: LogId,
 }
 
 impl Mark {
     fn of(store: &Store, log: LogId) -> Mark {
-        Mark { applied: store.replica.applied().clone(), version: store.replica.access().version, log }
+        Mark { applied: store.replica.applied().clone(), settled: store.replica.settled_id(), own: store.replica.shows_own(), version: store.replica.access().version, log }
     }
 }
 
@@ -315,6 +324,11 @@ pub struct Db {
     log: LogId,
     declared: Declared,
     view: View<Local>,
+    /// what is read in place of a view found damaged, until it is built again
+    mended: OnceLock<Option<View<Local>>>,
+    /// the records whose change the copy kept on the device missed, as when the
+    /// disk was full: it is given none after them without them
+    missed: BTreeSet<(String, RecordId)>,
     dir: PathBuf,
 }
 
@@ -326,20 +340,20 @@ impl Db {
         let lock = crate::store::lock(dir)?;
         // a folder that lacks a file is said at once, not shown from a copy
         crate::files::check(dir, &keys)?;
-        let kept = copy::read(dir, &keys, &declared);
+        let kept = copy::read(dir, &keys, &declared, accepts(&keys.device.public()) == crate::store::Standing::Now);
         let (at, open_keys) = (dir.to_path_buf(), keys.clone());
         let open = move || Store::open_locked(&at, open_keys, accepts, lock);
         let (store, loading, log, view, seen) = match kept {
             Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view, None),
             None => {
-                let store = open()?;
-                let view = copy::save(dir, &keys, &declared, &store)?;
+                let mut store = open()?;
+                let view = copy::save(dir, &keys, &declared, &mut store)?;
                 let log = store.log();
                 let seen = Mark::of(&store, log);
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -348,12 +362,12 @@ impl Db {
     pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error> {
         let declared = indexes.0;
         let lock = crate::store::lock(dir)?;
-        let (store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
-        let view = copy::save(dir, &keys, &declared, &store)?;
+        let (mut store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
+        let view = copy::save(dir, &keys, &declared, &mut store)?;
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
-        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() }, recovered))
     }
 
     fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
@@ -385,8 +399,8 @@ impl Db {
     /// Reads from here on what a [`Syncer`] brought
     pub fn refresh(&mut self) -> Result<(), Error> {
         let shared = self.shared()?.clone();
-        let store = shared.lock().unwrap_or_else(|e| e.into_inner());
-        self.follow(&store, BTreeSet::new(), MOST_LAID)
+        let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.follow(&mut store, BTreeSet::new(), MOST_LAID)
     }
 
     fn table_id(table: &Table) -> RecordId {
@@ -410,14 +424,15 @@ impl Db {
     /// Writes what `change` does as one batch: on this device when it returns,
     /// on the boxes at the next sync
     pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
-        let log = self.log;
         let shared = self.shared()?.clone();
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        // a sync may have gone on to a new log since this copy last followed
+        let log = store.log();
         let needed = Self::needed(store.replica.cells(), table);
         if needed > table.version {
             return Err(Error::NewerApp);
         }
-        let mut edit = Edit { table: table.name, log, cells: store.replica.cells(), ops: Vec::new(), failed: false };
+        let mut edit = Edit { table: table.name, log, cells: store.replica.cells(), put_back: &|table, id| store.replica.put_back(table, id), ops: Vec::new(), failed: false };
         let out = change(&mut edit);
         let (mut ops, failed) = (edit.ops, edit.failed);
         if failed {
@@ -432,19 +447,21 @@ impl Db {
         }
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         store.write(ops, time)?;
-        self.follow(&store, touched, MOST_LAID_EDITING)?;
+        self.follow(&mut store, touched, MOST_LAID_EDITING)?;
         Ok(out)
     }
 
     /// Lays what changed over the read copy, keeping both on the device: the
     /// records `wrote` names and those that arrived since it last followed.
     /// With no saying what changed, or too long a list, the copy is built again
-    fn follow(&mut self, store: &Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
+    fn follow(&mut self, store: &mut Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         // a device that joined again writes under its new log
         let log = store.log();
-        let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied));
+        let touched = seen.as_ref().filter(|s| s.log == log && s.own == store.replica.shows_own() && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied, s.settled));
+        let missed = std::mem::take(&mut self.missed);
         let touched = touched.map(|mut t| {
+            t.extend(missed);
             t.extend(wrote);
             t
         });
@@ -454,10 +471,13 @@ impl Db {
                 for (table, id) in &touched {
                     self.view.changed(store.replica.cells(), table, *id);
                 }
-                copy::add(&self.dir, &self.keys, &self.declared, store, &touched);
+                if !copy::add(&self.dir, &self.keys, &self.declared, store, &touched) {
+                    self.missed = touched;
+                }
             }
             _ => self.view = copy::save(&self.dir, &self.keys, &self.declared, store)?,
         }
+        self.mended = OnceLock::new();
         *seen = Some(Mark::of(store, log));
         Ok(())
     }
@@ -484,6 +504,11 @@ impl Db {
         self.store().map_or_else(|_| Vec::new(), |s| s.unsent())
     }
 
+    /// What a box lost or holds back, to be shown to the person
+    pub fn withheld(&self) -> Option<crate::Withheld> {
+        self.store().ok()?.withheld()
+    }
+
     pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
         self.store()?.dismiss_unsent()
     }
@@ -494,13 +519,28 @@ impl Db {
         self.store().map_or(0, |s| s.not_on_boxes())
     }
 
+    /// Reads the copy, or, where a page of it turns out damaged, one built from
+    /// the store there and then: what is not shown would be taken for gone
+    fn read<T>(&self, f: impl Fn(&View<Local>) -> T) -> T {
+        let out = f(&self.view);
+        if !self.view.damaged() {
+            return out;
+        }
+        let mended = self.mended.get_or_init(|| {
+            let store = self.store().ok()?;
+            let image = view::build(store.replica.cells(), &self.declared, &Local(self.keys.clone()));
+            View::open(image, self.declared.clone(), Local(self.keys.clone()))
+        });
+        mended.as_ref().map_or(out, f)
+    }
+
     /// Up to `limit` records: a screen's first list
     pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId> {
-        self.view.list(table.name, limit)
+        self.read(|v| v.list(table.name, limit))
     }
 
     pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>> {
-        self.view.get(table.name, &id, field.spec().0)
+        self.read(|v| v.get(table.name, &id, field.spec().0))
     }
 
     pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String> {
@@ -522,28 +562,28 @@ impl Db {
     }
 
     pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String> {
-        let held = self.view.get(table.name, &id, set.0).unwrap_or_default();
+        let held = self.read(|v| v.get(table.name, &id, set.0)).unwrap_or_default();
         let mut r = Reader(&held);
         std::iter::from_fn(|| r.bytes().map(|m| String::from_utf8_lossy(m).into_owned())).collect()
     }
 
     pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64 {
-        self.view.get(table.name, &id, counter.0).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+        self.read(|v| v.get(table.name, &id, counter.0).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes))
     }
 
     /// The records whose field is exactly `value`
     pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId> {
-        self.view.find(table.name, field.spec().0, value.as_ref())
+        self.read(|v| v.find(table.name, field.spec().0, value.as_ref()))
     }
 
     /// The records whose field passes `keep`; reads that column of the table
     pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
-        self.view.scan(table.name, field.spec().0, keep)
+        self.read(|v| v.scan(table.name, field.spec().0, &keep))
     }
 
     /// The records holding every word of `text` in an indexed field
     pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId> {
-        self.view.search(table.name, text)
+        self.read(|v| v.search(table.name, text))
     }
 }
 
@@ -553,7 +593,9 @@ impl Db {
 mod copy {
     use super::*;
 
-    const FILE: &str = "view";
+    const FILE: &str = VIEW;
+    /// How much of each end of the journal tells it from another of its length
+    const ENDS: u64 = 4096;
 
     /// The image at the head of the file, behind its length. Opened for each
     /// read, so that no file is held while another takes its place
@@ -604,7 +646,16 @@ mod copy {
         let log: LogId = crate::files::log_of(dir).ok()??;
         w.raw(&log);
         for file in [crate::store::journal_path(dir, &log), dir.join("access")] {
-            w.varint(std::fs::metadata(file).map_or(0, |m| m.len()));
+            let mut ends = Vec::new();
+            let mut len = 0;
+            if let Ok(mut f) = std::fs::File::open(file) {
+                len = f.metadata().ok()?.len();
+                (&mut f).take(ENDS).read_to_end(&mut ends).ok()?;
+                f.seek(SeekFrom::Start(len.saturating_sub(ENDS))).ok()?;
+                f.take(ENDS).read_to_end(&mut ends).ok()?;
+            }
+            w.varint(len);
+            w.raw(&commonty_records::hash(&ends));
         }
         for list in [&declared.by_value, &declared.words] {
             w.varint(list.len() as u64);
@@ -616,10 +667,15 @@ mod copy {
         Some(w.0)
     }
 
-    fn entry(keys: &Keys, dir: &Path, declared: &Declared, log: LogId, records: &[(&str, RecordId, Option<Record>)]) -> Option<Vec<u8>> {
+    fn entry(keys: &Keys, dir: &Path, declared: &Declared, store: &Store, records: &[(&str, RecordId, Option<Record>)]) -> Option<Vec<u8>> {
         let mut w = Writer::default();
-        w.raw(&log);
+        w.raw(&store.log());
         w.bytes(&stamp(dir, declared)?);
+        // what a closed log wrote past its end shows while its device may write
+        w.u8(match store.set_aside_here() {
+            true => u8::from(store.replica.shows_own()),
+            false => 2,
+        });
         w.varint(records.len() as u64);
         for (table, id, state) in records {
             w.bytes(table.as_bytes());
@@ -638,8 +694,9 @@ mod copy {
         Some(out.0)
     }
 
-    /// The copy kept in `dir`, if it says what the journal does
-    pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared) -> Option<(LogId, View<Local>)> {
+    /// The copy kept in `dir`, if it says what the journal does. `writes`:
+    /// whether this device may write now
+    pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared, writes: bool) -> Option<(LogId, View<Local>)> {
         let image = FileImage::open(&dir.join(FILE))?;
         let changes = image.after()?;
         let mut r = Reader(&changes);
@@ -651,6 +708,7 @@ mod copy {
             let mut e = Reader(&plain);
             let log: LogId = e.array()?;
             let at = e.bytes()?.to_vec();
+            let own = e.u8()?;
             for _ in 0..e.count(18)? {
                 let table = text(e.bytes()?)?;
                 let id = e.array()?;
@@ -666,24 +724,31 @@ mod copy {
                 };
                 view.lay(&table, id, state);
             }
-            last = Some((log, at));
+            last = Some((log, at, own));
         }
-        let (log, at) = last?;
-        (at == stamp(dir, declared)?).then_some((log, view))
+        let (log, at, own) = last?;
+        (at == stamp(dir, declared)? && (own == 2 || (own == 1) == writes)).then_some((log, view))
     }
 
     /// Builds the copy from the store and keeps it
-    pub(super) fn save(dir: &Path, keys: &Keys, declared: &Declared, store: &Store) -> Result<View<Local>, Error> {
+    pub(super) fn save(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store) -> Result<View<Local>, Error> {
         let image = view::build(store.replica.cells(), declared, &Local(keys.clone()));
         let mut file = Writer::default();
         file.bytes(&image);
         let mut kept = false;
-        if let Some(stamp) = entry(keys, dir, declared, store.log(), &[]) {
+        // on the disk before the copy says it belongs to it
+        let synced = store.replica.keep().is_ok();
+        if let Some(stamp) = synced.then(|| entry(keys, dir, declared, store, &[])).flatten() {
             file.raw(&stamp);
             // a copy not kept only makes the next open slower
             kept = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None).is_ok();
         }
         drop(file);
+        // the one from before lacks what came since: what is added to it later
+        // would have it pass for this one
+        if !kept && std::fs::remove_file(dir.join(FILE)).is_err() {
+            let _ = std::fs::OpenOptions::new().write(true).open(dir.join(FILE)).and_then(|file| file.set_len(0));
+        }
         // read from the file from here on, and from memory only if none was kept
         let from_file = kept.then(|| FileImage::open(&dir.join(FILE))).flatten();
         match from_file {
@@ -694,21 +759,26 @@ mod copy {
     }
 
     /// Keeps the changed records after the image, not synced: a lost entry
-    /// only makes the next open slower
-    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &Store, touched: &BTreeSet<(String, RecordId)>) {
-        let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
-        let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return };
-        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(dir.join(FILE)) {
-            let _ = file.write_all(&entry);
+    /// only makes the next open slower. False if the file may lack them
+    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store, touched: &BTreeSet<(String, RecordId)>) -> bool {
+        if store.replica.keep().is_err() {
+            return false;
         }
+        let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
+        let Some(entry) = entry(keys, dir, declared, store, &records) else { return false };
+        std::fs::OpenOptions::new().append(true).open(dir.join(FILE)).and_then(|mut file| file.write_all(&entry)).is_ok()
     }
 }
 
 /// A place in an ordered list between two others (empty: the start or the end),
-/// kept in a [`Bytes`] field and compared byte by byte
+/// kept in a [`Bytes`] field and compared byte by byte. Two devices may have
+/// picked one place apart: nothing lies between those two, and the place given
+/// is after both
 pub fn position(after: &[u8], before: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut bounded = !before.is_empty();
+    // zeros at the end add no room below: nothing is between `a` and `a, 0`
+    let before = &before[..before.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1)];
+    let mut bounded = before > after;
     for i in 0.. {
         let low = u16::from(after.get(i).copied().unwrap_or(0));
         let high = if bounded { u16::from(before.get(i).copied().unwrap_or(0)) } else { 256 };

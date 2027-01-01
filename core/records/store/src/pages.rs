@@ -2,6 +2,8 @@
 //! behind its length and name, synced before the journal names one. Pages are
 //! sealed as they come. A torn end is cut off; a page damaged since reads as
 //! not what its name says, and whoever asked finds that out.
+use crate::files::doubt;
+use crate::journal::{folder, sync_names};
 use commonty_records::{Hash, PageStore};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -54,7 +56,8 @@ impl Held {
         }
         // what is past the last whole page was never synced and named
         if len < end {
-            file.set_len(len)?;
+            // Windows cuts nothing off through a file opened to append
+            OpenOptions::new().write(true).open(path)?.set_len(len)?;
         }
         Ok(Held { file, at, len })
     }
@@ -64,6 +67,21 @@ impl Held {
         self.file.seek(SeekFrom::Start(at.0))?;
         self.file.read_exact(&mut bytes)?;
         Ok(bytes)
+    }
+
+    /// The pages `keep` names, written whole into a file of their own
+    fn clear_into(&mut self, next: &Path, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()> {
+        let mut out = File::create(next)?;
+        #[cfg(unix)]
+        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        let wanted: Vec<(Hash, (u64, u32))> = self.at.iter().filter(|(name, _)| keep(name)).map(|(n, at)| (*n, *at)).collect();
+        for (name, at) in wanted {
+            let bytes = self.read(at)?;
+            out.write_all(&at.1.to_le_bytes())?;
+            out.write_all(&name)?;
+            out.write_all(&bytes)?;
+        }
+        out.sync_all()
     }
 }
 
@@ -100,6 +118,11 @@ impl PageStore for PageFile {
                 }
             }
             let size = u32::try_from(bytes.len()).ok().filter(|s| *s <= MOST_PAGE).ok_or_else(|| io::Error::other("a page too long"))?;
+            // one that found no more room left half a page, behind which none
+            // is found again: cut off first
+            if h.file.metadata()?.len() != h.len {
+                *h = Held::open(&self.path)?;
+            }
             let entry = [&size.to_le_bytes()[..], name, bytes].concat();
             h.file.write_all(&entry)?;
             // where it went, whoever else wrote meanwhile
@@ -111,7 +134,11 @@ impl PageStore for PageFile {
     }
 
     fn sync(&self) -> io::Result<()> {
-        self.with(|h| h.file.sync_data())
+        let done = self.with(|h| h.file.sync_data());
+        if done.is_err() {
+            doubt(folder(&self.path));
+        }
+        done
     }
 
     fn len(&self) -> u64 {
@@ -119,28 +146,22 @@ impl PageStore for PageFile {
     }
 
     fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()> {
-        let mut held = self.held()?;
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         let Some(h) = held.as_mut() else { return Ok(()) };
         let next = self.path.with_extension("next");
-        let mut out = File::create(&next)?;
-        #[cfg(unix)]
-        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-        let wanted: Vec<(Hash, (u64, u32))> = h.at.iter().filter(|(name, _)| keep(name)).map(|(n, at)| (*n, *at)).collect();
-        for (name, at) in wanted {
-            let bytes = h.read(at)?;
-            out.write_all(&at.1.to_le_bytes())?;
-            out.write_all(&name)?;
-            out.write_all(&bytes)?;
+        // until it takes the other's place, only room is lost
+        if h.clear_into(&next, keep).is_err() {
+            return Ok(());
         }
-        out.sync_all()?;
-        drop(out);
         // Windows does not rename over an open file
         *held = None;
-        fs::rename(&next, &self.path)?;
-        #[cfg(unix)]
-        if let Some(dir) = self.path.parent() {
-            File::open(dir)?.sync_all()?;
+        if fs::rename(&next, &self.path).is_err() {
+            return Ok(());
         }
-        Ok(())
+        let done = sync_names(folder(&self.path));
+        if done.is_err() {
+            doubt(folder(&self.path));
+        }
+        done
     }
 }

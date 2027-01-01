@@ -14,6 +14,9 @@ pub struct Access {
     since: BTreeMap<LogId, u64>,
     /// what each log must have applied before its first write
     starts: BTreeMap<LogId, Vec<(LogId, u64)>>,
+    /// the checkpoints a listed device vouched for, each with who could write
+    /// when it settled
+    vouched: BTreeMap<Hash, Vec<LogId>>,
 }
 
 impl Access {
@@ -46,6 +49,29 @@ impl Access {
             self.version += 1;
         }
     }
+    /// Reads `log` as if it ended there, though no list says so yet: for one that
+    /// makes its changes again before it says that. The version stays
+    pub fn end_at(&mut self, log: LogId, count: u64, last: Hash) {
+        if let Some(open @ None) = self.logs.get_mut(&log) {
+            *open = Some((count, last));
+        }
+    }
+
+    /// Takes the word of a listed device that the checkpoint `id` settled under
+    /// a list since lost, when `writers` could write
+    pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>) {
+        self.vouched.entry(id).or_insert(writers);
+        self.version += 1;
+    }
+    /// Who could write when the checkpoint `id` settled, if one vouched for it
+    pub fn vouched(&self, id: &Hash) -> Option<&[LogId]> {
+        self.vouched.get(id).map(Vec::as_slice)
+    }
+    /// A change this version does not know and may pass over: counted, so that
+    /// all devices number the list alike
+    pub fn pass(&mut self) {
+        self.version += 1;
+    }
     /// How many batches of `log` may count: none for a log never admitted
     pub fn upto(&self, log: &LogId) -> u64 {
         match self.logs.get(log) {
@@ -63,6 +89,10 @@ impl Access {
     }
     pub fn start(&self, log: &LogId) -> &[(LogId, u64)] {
         self.starts.get(log).map_or(&[], Vec::as_slice)
+    }
+    /// How much of `log` some writer must have seen before its first write
+    pub fn named(&self, log: &LogId) -> u64 {
+        self.starts.values().flatten().filter(|(of, _)| of == log).map(|(_, count)| *count).max().unwrap_or(0)
     }
     /// The logs that may still write
     pub fn open(&self) -> impl Iterator<Item = &LogId> {
