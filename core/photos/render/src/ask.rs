@@ -46,7 +46,7 @@ pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> 
 }
 
 // Adjust's sliders
-const SLIDERS: [&str; 12] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze"];
+const SLIDERS: [&str; 14] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation", "clarity", "dehaze", "sharpen", "noise"];
 // and what is more than one slider, as the edit keeps it
 const WHOLE: [&str; 2] = ["curves", "mixer"];
 
@@ -88,8 +88,8 @@ mod tests {
         asked(&mut r, json!({ "adjust": { "exposure": 0 } })).unwrap();
         assert!(r.is_empty(), "back at 0 it is no edit");
         // every tool of Adjust by its name, and back
-        for n in crate::adjust::TOOLS {
-            let to = match *n { "curves" => json!({ "light": [[0, 0.1], [1, 1]] }), "mixer" => json!({ "blue": [0, -50, 0] }), _ => json!(-2) };
+        for n in SLIDERS.iter().chain(&WHOLE) {
+            let to = match *n { "sharpen" | "noise" => json!(40), "curves" => json!({ "light": [[0, 0.1], [1, 1]] }), "mixer" => json!({ "blue": [0, -50, 0] }), _ => json!(-2) };
             assert_eq!(asked(&mut r, json!({ "adjust": { *n: to } })).unwrap()["adjust"][n], to, "{n}");
             assert!(r.tool(n).is_some());
             asked(&mut r, json!({ "adjust": { *n: null } })).unwrap();
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn what_is_refused_changes_nothing() {
         let mut r = Recipe::default();
-        for bad in [json!({ "unknown": {} }), json!({ "adjust": 3 }), json!({ "adjust": { "exposure": 9 } }), json!({ "adjust": { "exposure": "1" } }), json!({ "adjust": { "tint": 101 } }), json!({ "adjust": { "curves": 3 } }), json!({ "adjust": { "mixer": { "blue": 3 } } }), json!({ "adjust": { "exposure": 1, "turns": 2 } })] {
+        for bad in [json!({ "unknown": {} }), json!({ "adjust": 3 }), json!({ "adjust": { "exposure": 9 } }), json!({ "adjust": { "exposure": "1" } }), json!({ "adjust": { "tint": 101 } }), json!({ "adjust": { "noise": -1 } }), json!({ "adjust": { "curves": 3 } }), json!({ "adjust": { "mixer": { "blue": 3 } } }), json!({ "adjust": { "exposure": 1, "turns": 2 } })] {
             assert!(asked(&mut r, bad.clone()).is_err(), "{bad}");
             assert!(r.is_empty(), "{bad}");
         }

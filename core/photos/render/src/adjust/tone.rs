@@ -86,14 +86,21 @@ pub const FLOOR: f32 = 1.0 / 2048.0;
 pub fn stops(light: f32) -> f32 { fast::log2(light.max(0.0) + FLOOR) }
 impl Table {
     pub fn new(f: impl Fn(f64) -> f64) -> Self { Self((0..=MANY + 1).map(|i| f((i as f64 / f64::from(PER) + f64::from(LEAST)).exp2() - f64::from(FLOOR)) as f32).collect()) }
-    /// At so many `stops`; past either end as at it.
+    /// At so much light each; past either end as at it.
     #[inline(always)]
-    pub fn at(&self, stops: f32) -> f32 {
-        let x = ((stops - LEAST) * PER).clamp(0.0, MANY as f32);
-        let i = x as usize;
-        let (a, b) = (self.0[i], self.0[i + 1]);
-        a + (b - a) * (x - i as f32)
+    pub fn row(&self, light: &super::Row) -> super::Row {
+        let mut x = *light;
+        for v in &mut x { *v = ((stops(*v) - LEAST) * PER).clamp(0.0, MANY as f32); }
+        between(&self.0, x)
     }
+}
+
+/// `t` at each of `x`, which are places in it from 0 to its last but one,
+/// straight between two.
+#[inline(always)]
+pub(super) fn between(t: &[f32], x: super::Row) -> super::Row {
+    let last = t.len() - 2;
+    x.map(|x| { let i = (x as usize).min(last); let (a, b) = (t[i], t[i + 1]); a + (b - a) * (x - i as f32) })
 }
 
 #[cfg(test)]
@@ -141,10 +148,12 @@ mod tests {
         for k in [-1.0, 1.0] {
             let f = |v: f64| light(blacks(whites(contrast(level(v), k), k), k));
             let t = Table::new(f);
-            for i in 0..100_000 {
-                let v = f64::from(i) / 25_000.0;
-                let (a, b) = (level(f(v)), level(f64::from(t.at(stops(v as f32)))));
-                assert!((a - b).abs() * 255.0 < 0.05, "{k} {v}: {a} {b}");
+            let all: Vec<f32> = (0..100_096).map(|i| i as f32 / 25_000.0).collect();
+            for some in all.as_chunks::<{ crate::adjust::PIECE }>().0 {
+                for (v, to) in some.iter().zip(t.row(some)) {
+                    let (a, b) = (level(f(f64::from(*v))), level(f64::from(to)));
+                    assert!((a - b).abs() * 255.0 < 0.05, "{k} {v}: {a} {b}");
+                }
             }
         }
     }

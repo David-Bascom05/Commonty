@@ -20,6 +20,7 @@ fn strong() -> Vec<Recipe> {
         with(&[("exposure", -2.0), ("highlights", 100.0), ("shadows", -100.0), ("whites", 100.0), ("blacks", -100.0), ("contrast", -100.0), ("temperature", -100.0), ("saturation", 100.0), ("clarity", -100.0), ("dehaze", 100.0)]),
         and(and(with(&[("vibrance", -60.0), ("dehaze", -100.0)]), "curves", curves()), "mixer", mixer()),
         with(&[("exposure", 5.0), ("highlights", -100.0)]),
+        with(&[("noise", 60.0), ("sharpen", 60.0), ("contrast", 30.0)]),
     ]
 }
 
@@ -176,7 +177,90 @@ fn a_sky_made_too_bright_comes_back() {
     assert!(lost(&up) > 150_000 && lost(&back) == 0, "{} {}", lost(&up), lost(&back));
 }
 
-// numbers, kept in photos.md: cargo test --release -p commonty-photos-render --test adjust -- --ignored --nocapture
+// --- what is fine
+// grey noise of so many levels about 0, the same every time: sums of made-up
+// numbers, near enough a bell
+fn noise(i: u32) -> f32 {
+    let mut s = i.wrapping_mul(2_654_435_761) ^ 0x9e37_79b9;
+    (0..6).map(|_| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as f32 / u32::MAX as f32 - 0.5 }).sum::<f32>() * 1.414
+}
+fn noisy(img: &RgbImage, levels: f32) -> RgbImage {
+    let w = img.width();
+    RgbImage::from_fn(w, img.height(), |x, y| { let p = img.get_pixel(x, y); Rgb([0, 1, 2].map(|k| (f32::from(p[k]) + levels * noise((y * w + x) * 3 + k as u32 + 1)).round().clamp(0.0, 255.0) as u8)) })
+}
+fn off(a: &RgbImage, b: &RgbImage) -> f64 { (a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| f64::from(a.abs_diff(*b)).powi(2)).sum::<f64>() / a.as_raw().len() as f64).sqrt() }
+// each pixel a mean of itself and its four, `k` of them: the simplest way to
+// less noise, which what we do is held against
+fn blurred(img: &RgbImage, k: f32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    RgbImage::from_fn(w, h, |x, y| {
+        let at = |x: u32, y: u32, c: usize| f32::from(img.get_pixel(x.min(w - 1), y.min(h - 1))[c]);
+        Rgb([0, 1, 2].map(|c| ((1.0 - k) * at(x, y, c) + k / 4.0 * (at(x.saturating_sub(1), y, c) + at(x + 1, y, c) + at(x, y.saturating_sub(1), c) + at(x, y + 1, c))).round() as u8))
+    })
+}
+// what there is to lose: fine stripes and squares, faint and strong, and flat places
+fn chart() -> RgbImage {
+    RgbImage::from_fn(512, 512, |x, y| {
+        let (n, strong) = ([2, 3, 4, 6][(x / 128) as usize], [6.0, 14.0, 30.0, 60.0][(y / 128) as usize]);
+        let (i, j) = (x % 128, y % 128);
+        let v = if !(16..112).contains(&i) || !(16..112).contains(&j) { 0.0 } else if j < 64 { if i / n % 2 == 0 { strong } else { -strong } } else if (i / n + j / n) % 2 == 0 { strong } else { -strong };
+        Rgb([118.0 + v, 124.0 + v, 110.0 + v].map(|v: f32| v as u8))
+    })
+}
+
+#[test]
+fn noise_goes_and_detail_stays_more_than_with_a_blur_that_takes_as_much_detail() {
+    let (clean, flat) = (chart(), RgbImage::from_pixel(256, 256, Rgb([120, 126, 112])));
+    for levels in [4.0, 8.0] {
+        for much in [40.0, 100.0] {
+            let r = with(&[("noise", much)]);
+            let draw = |i: &RgbImage| Photo::of(i, i.dimensions()).draw(&r).unwrap();
+            // detail lost: how far a clean picture is off; noise left: in a flat place
+            let (lost, left) = (off(&draw(&clean), &clean), off(&draw(&noisy(&flat, levels)), &flat));
+            let (was, all) = (off(&noisy(&flat, levels), &flat), off(&draw(&noisy(&clean, levels)), &clean));
+            // the blur that loses as much
+            let (mut a, mut b) = (0.0, 0.8);
+            for _ in 0..12 { let k = (a + b) / 2.0; if off(&blurred(&clean, k), &clean) < lost { a = k } else { b = k } }
+            let (other, other_all) = (off(&blurred(&noisy(&flat, levels), b), &flat), off(&blurred(&noisy(&clean, levels), b), &clean));
+            eprintln!("noise of {was:.1} levels, slider {much}: {left:.1} left, {lost:.1} of detail lost; the blur that loses as much leaves {other:.1}; off in all {all:.1}, blur {other_all:.1}");
+            assert!(left < other, "{left} {other}");
+            assert!(all < off(&noisy(&clean, levels), &clean), "better than it was");
+        }
+    }
+}
+
+#[test]
+fn sharpening_makes_fine_things_clearer_without_a_light_line_or_more_noise() {
+    let r = with(&[("sharpen", 100.0)]);
+    let differ = |i: &RgbImage| { let (w, h) = i.dimensions(); let mut s = 0.0; for y in 0..h { for x in 1..w { s += f64::from(i.get_pixel(x, y)[1].abs_diff(i.get_pixel(x - 1, y)[1])); } } s / f64::from(w * h) };
+    // an edge a lens made soft
+    let soft = blurred(&blurred(&blurred(&chart(), 0.8), 0.8), 0.8);
+    let out = Photo::of(&soft, soft.dimensions()).draw(&r).unwrap();
+    let (a, b) = (differ(&soft), differ(&out));
+    eprintln!("sharpened: differences of neighbours from {a:.2} to {b:.2} levels");
+    assert!(b > a * 1.25);
+    for (d, l) in [(8u8, 250u8), (40, 200), (100, 125), (200, 245)] {
+        let img = RgbImage::from_fn(300, 200, |x, _| Rgb([if x < 148 { d } else if x > 152 { l } else { (f32::from(d) + f32::from(l - d) * (x - 147) as f32 / 6.0) as u8 }; 3]));
+        let out = Photo::of(&img, (300, 200)).draw(&r).unwrap();
+        for x in 0..300 { let v = out.get_pixel(x, 100)[0]; assert!(v + 2 >= d && v <= l.saturating_add(2), "{d} {l}: {v} at {x}"); }
+    }
+    let flat = RgbImage::from_pixel(256, 256, Rgb([120; 3]));
+    let n = noisy(&flat, 1.0);
+    let (was, now) = (off(&n, &flat), off(&Photo::of(&n, (256, 256)).draw(&r).unwrap(), &flat));
+    eprintln!("noise of {was:.2} levels is {now:.2} once sharpened");
+    assert!(now < was * 1.6, "{was} {now}");
+}
+
+// what the slow stages made is kept while another slider moves, and only then
+#[test]
+fn what_is_kept_is_never_another_edits() {
+    let img = noisy(&scene(320, 213), 6.0);
+    let photo = Photo::of(&img, (320, 213));
+    let edits = [with(&[("noise", 50.0)]), with(&[("noise", 50.0), ("exposure", 1.0)]), with(&[("exposure", 1.0)]), with(&[("noise", 80.0), ("exposure", 1.0)]), with(&[("noise", 50.0), ("shadows", 60.0), ("sharpen", 50.0)])];
+    for i in [0, 1, 2, 3, 4, 1, 0, 4, 2] { assert!(photo.draw(&edits[i]).unwrap() == Photo::of(&img, (320, 213)).draw(&edits[i]).unwrap(), "{i}"); }
+}
+
+// numbers, kept in docs/design/photos-editor.md: cargo test --release -p commonty-photos-render --test adjust -- --ignored --nocapture
 #[test]
 #[ignore = "measures time, in a release build"]
 fn how_long_a_drag_takes() {
@@ -189,6 +273,10 @@ fn how_long_a_drag_takes() {
     };
     time("exposure", &with(&[("exposure", 1.0)]));
     for n in SLIDERS { time(n, &with(&[(n, 50.0)])); }
+    time("sharpen", &with(&[("sharpen", 50.0)]));
+    time("noise, kept", &with(&[("noise", 50.0), ("exposure", 1.0)]));
+    let t: Vec<f64> = (1..6).map(|i| { let at = std::time::Instant::now(); std::hint::black_box(photo.draw(&with(&[("noise", i as f32 * 15.0)])).unwrap()); at.elapsed().as_secs_f64() * 1000.0 }).collect();
+    println!("noise itself moved: {t:.0?} ms");
     time("curves", &and(Recipe::default(), "curves", curves()));
     time("mixer", &and(Recipe::default(), "mixer", mixer()));
     for (i, r) in strong().iter().enumerate() { time(&format!("strong edit {i}"), r); }

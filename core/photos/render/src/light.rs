@@ -39,12 +39,18 @@ fn linear(v: f64) -> f64 { if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 
 // sRGB's curve both ways: each level's light, the light from which a level is
 // the next one, and where to begin looking for it
 struct Curve { light: [f32; 256], next: [f32; 256], from: [u8; BINS + 1] }
-const BINS: usize = 4096;
+// light falls into them by its logarithm, near enough: a float's own bits,
+// 256 to a stop, for 13 stops down from white. No two levels begin in one
+const BINS: usize = 13 * 256;
+const SHIFT: u32 = 15;
+const DARK: f32 = 1.0 / 8192.0;
+#[inline(always)]
+fn bin(v: f32) -> usize { ((v.to_bits() - DARK.to_bits()) >> SHIFT) as usize }
 fn curve() -> Curve {
     let light = std::array::from_fn(|i| linear(i as f64 / 255.0) as f32);
     let next: [f32; 256] = std::array::from_fn(|i| if i == 255 { f32::INFINITY } else { linear((i as f64 + 0.5) / 255.0) as f32 });
     let mut l = 0;
-    let from = std::array::from_fn(|b| { while next[l] <= b as f32 / BINS as f32 { l += 1; } l as u8 });
+    let from = std::array::from_fn(|b| { while next[l] <= f32::from_bits(DARK.to_bits() + ((b as u32) << SHIFT)) { l += 1; } l as u8 });
     Curve { light, next, from }
 }
 impl Curve {
@@ -52,10 +58,10 @@ impl Curve {
     // all is all, and what is no number is none
     #[inline(always)]
     fn level(&self, v: f32) -> u8 {
-        let v = v.clamp(0.0, 1.0);
-        let mut l = self.from[(v * BINS as f32) as usize];
-        while v >= self.next[l as usize] { l += 1; }
-        l
+        // (written so that no number, too, is the darkest)
+        let v = if v > DARK { v } else { DARK }.min(1.0);
+        let l = self.from[bin(v).min(BINS)];
+        l + u8::from(v >= self.next[l as usize])
     }
 }
 
@@ -66,6 +72,12 @@ impl Default for Screen { fn default() -> Self { Self(curve()) } }
 impl Screen {
     #[inline(always)]
     pub fn show(&self, px: &[[f32; 3]], out: &mut [[u8; 3]]) { for (q, p) in out.iter_mut().zip(px) { *q = through(&TO_SCREEN, *p).map(|v| self.0.level(v)); } }
+    /// The same of a row's piece.
+    #[inline(always)]
+    pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut [[u8; 3]]) {
+        crate::adjust::all(px, |p| through(&TO_SCREEN, p));
+        for (i, o) in out.iter_mut().enumerate() { *o = [self.0.level(px[0][i]), self.0.level(px[1][i]), self.0.level(px[2][i])]; }
+    }
 }
 
 /// `f` over the rows of `out` in parts, one a thread: the first row of each
