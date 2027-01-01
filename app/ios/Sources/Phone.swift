@@ -47,6 +47,8 @@ enum Phone {
     /// This folder, made if it is not there, goes into no backup, iCloud's or a computer's
     static func noBackup(_ path: String) throws {
         var folder = URL(fileURLWithPath: path, isDirectory: true)
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path + "/"
+        guard folder.resolvingSymlinksInPath().path.hasPrefix(home) else { throw Refusal.failed("\(path) is not in the app's own folder") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

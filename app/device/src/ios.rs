@@ -123,10 +123,12 @@ pub fn inbox() -> Option<std::path::PathBuf> {
 
 /// What the app and its window keep on this phone goes into no backup,
 /// iCloud's or a computer's: another phone is set up by signing in. `dir` is
-/// the app's own folder, in the phone's Library. Refused: nothing may be kept
+/// the app's own folder. Refused: nothing may be kept
 pub fn no_backup(dir: &Path) -> Result<(), String> {
-    let library = dir.ancestors().find(|p| p.file_name().is_some_and(|n| n == "Library")).ok_or("the app's folder is not in the phone's Library")?;
-    for kept in [dir, &library.join("Application Support"), &library.join("WebKit"), &library.join("HTTPStorages"), &library.with_file_name("Documents")] {
+    // iOS gives each app a home of its own, a simulator's too; Phone.swift refuses what is outside it
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("the phone names no folder for the app")?);
+    let library = home.join("Library");
+    for kept in [dir, &library.join("Application Support"), &library.join("WebKit"), &library.join("HTTPStorages"), &home.join("Documents")] {
         call("phone.noBackup", kept.to_string_lossy().as_bytes())?;
     }
     Ok(())

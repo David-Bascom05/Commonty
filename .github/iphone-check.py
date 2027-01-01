@@ -68,7 +68,10 @@ def main(args):
     at = Path(os.environ.get("CARGO_TARGET_DIR", f"{units.ROOT}/target"), "iphone-check").resolve()
     names = a.crates or sorted({n for t in targets for n in built(t)})
     print(f"{' and '.join(targets)}: {len(names)} crates", flush=True)
-    return subprocess.run(command(targets, names), cwd=units.ROOT, env=env_for(targets, at, os.environ)).returncode
+    # one after the other: tauri's build script writes app/tauri/gen, and for two
+    # targets at once one of them read the other's file half written
+    env = env_for(targets, at, os.environ)
+    return max([subprocess.run(command([t], names), cwd=units.ROOT, env=env).returncode for t in targets])
 
 
 if __name__ == "__main__":
