@@ -29,7 +29,7 @@ A video plays when you open it.
 
 A Live Photo or motion photo is one photo with a ring on its corner. Rest the mouse on it, or open it and hold your finger on it: it plays without sound. In the open photo, **Play** plays it and **Sound** turns its sound on.
 
-Turn off **Live Photos play by themselves** in Photos' **Settings** to have them play only with **Play**. One you have edited stays still.
+To have them play only with **Play**, turn that off in Photos' **Settings**. One you have edited stays still.
 
 ## Correct a date
 
