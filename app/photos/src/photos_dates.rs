@@ -99,12 +99,12 @@ pub fn plan(lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result
     for i in &items {
         let mut to = (*i).clone();
         for c in &changes { dates::make(&mut to, c, now)?; }
-        if dates::date(&to) == dates::date(i) && to.place == i.place && to.dates.right == i.dates.right { same += 1; }
+        if dates::date(&to) == dates::date(i) && to.place == i.place && to.dates().right == i.dates().right { same += 1; }
         rows.push((*i, to));
     }
     let row = |(i, to): &(&Item, Item)| json!({ "id": hex::encode(i.id), "name": i.name, "tile": lib.has_tile(&i.id),
         "was": shown(&dates::date(i)), "to": shown(&dates::date(to)), "wasPlace": near(&i.place), "toPlace": near(&to.place) });
-    let corrected = items.iter().filter(|i| i.dates.date.as_ref().is_some_and(|s| s.to.is_some())).count();
+    let corrected = items.iter().filter(|i| i.dates().date.is_some_and(|s| s.to.is_some())).count();
     Ok(json!({ "count": rows.len() - same, "same": same, "corrected": corrected, "first": rows.first().map(row), "last": rows.last().map(row) }))
 }
 
@@ -126,13 +126,13 @@ pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: b
         let mut lib = p.write();
         for i in some {
             // as it is now: gone, or hidden since, it is left
-            let Some(was) = lib.get(&i.id, open).map(|i| i.dates.clone()) else { continue };
+            let Some(was) = lib.get(&i.id, open).map(Item::dates) else { continue };
             let done = lib.change(&b, &i.id, now, |l| {
                 for c in &changes { l.correct(&i.id, c, now)?; }
                 Ok(())
             });
             if let Err(e) = done { failed = Some(e); break 'all; }
-            if let Some(made) = lib.library().get(&i.id).map(|i| i.dates.clone()).filter(|made| *made != was) { undo.push((i.id, was, made)); }
+            if let Some(made) = lib.library().get(&i.id).map(Item::dates).filter(|made| *made != was) { undo.push((i.id, was, made)); }
         }
     }
     let done = undo.len();
