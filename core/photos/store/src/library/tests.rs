@@ -270,11 +270,38 @@ fn a_pass_that_fails_is_tried_again() {
 }
 
 #[test]
+fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
+    use commonty_photos_core::facts::{As, Facts, With};
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("a.mov", b"moves".to_vec(), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[1], T, |l| l.set_facts(&a[1], &Facts { with: Some(With { of: a[0], part: As::Motion }), ..Facts::default() })).unwrap();
+    let in_view = |p: &Photos, v: View, open: bool| { let mut x: Vec<[u8; 32]> = p.listed(v, open).into_iter().map(|(_, i)| i).collect(); x.sort(); x };
+    let sorted = |x: &[[u8; 32]]| { let mut x = x.to_vec(); x.sort(); x };
+    assert_eq!(in_view(&p, View::Timeline, false), sorted(&[a[0], a[2]]));
+    let kept = p.files_of(&Kept::Photo(a[0])).unwrap();
+    assert!(kept.contains(&original(&p.library().get(&a[1]).unwrap().content)), "kept on a device with its picture");
+    p.change_all(&b, &a[0], T + 1, |l, i| l.hide(i, true)).unwrap();
+    assert!(p.get(&a[1], false).is_none() && in_view(&p, View::Timeline, false) == [a[2]] && in_view(&p, View::Hidden, true) == [a[0]]);
+    p.change_all(&b, &a[0], T + 2, |l, i| l.hide(i, false)).unwrap();
+    p.change_all(&b, &a[0], T + 3, |l, i| l.trash(i, T + 3)).unwrap();
+    assert_eq!((in_view(&p, View::Timeline, false), in_view(&p, View::Trash, false)), (vec![a[2]], vec![a[0]]));
+    // another device reads the same
+    let other = tempfile::tempdir().unwrap();
+    let mut q = device(other.path());
+    q.refresh(&b).unwrap();
+    assert!(q.library().get(&a[1]).unwrap().trashed.is_some());
+    p.purge(&b, T + 4, true, false).unwrap();
+    assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
+}
+
+#[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, id: None };
+    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, ..Given::default() };
     let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
     let one = p.library().get(&a[0]).unwrap();
     assert_eq!((one.taken, one.caption.as_deref(), one.favourite), (T - 5000, Some("a day"), true));
@@ -1152,4 +1179,54 @@ fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_
     two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
     let kept = two.album_kept(&album).unwrap().1;
     assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
+}
+
+#[test]
+fn a_live_photos_two_files_are_one_photo_however_they_come_in() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let (pic, mov) = (("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)));
+    for (first, then) in [(&pic, &mov), (&mov, &pic)] {
+        // one call after the other, as an iPhone hands them over; then both at once
+        for at_once in [false, true] {
+            let b = Mem::default();
+            let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let mut p = device(d.path());
+            let files = vec![up(first.0, first.1.clone(), T), up(then.0, then.1.clone(), T)];
+            let got: Vec<[u8; 32]> = if at_once { ids(&p.add(&b, files, T).unwrap()) } else { files.into_iter().flat_map(|f| ids(&p.add(&b, vec![f], T).unwrap())).collect() };
+            let (still, moving) = if first.0 == "IMG_1.JPG" { (got[0], got[1]) } else { (got[1], got[0]) };
+            for shown in [&p, &{ let mut q = device(other.path()); q.refresh(&b).unwrap(); q }] {
+                assert_eq!((shown.listed(View::Timeline, false).len(), shown.library().parts(&still)), (1, vec![moving]), "{} first, at once: {at_once}", first.0);
+            }
+            // both files are there as they came
+            assert_eq!((p.original(&b, &still, false).unwrap(), p.original(&b, &moving, false).unwrap()), (pic.1.clone(), mov.1.clone()));
+        }
+    }
+    // a film of another day with the same mark, and one that is cut short, stay as they are
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    ids(&p.add(&b, vec![up(pic.0, pic.1.clone(), T), up(mov.0, mov.1.clone(), T + 3 * 86_400), up("b.MOV", mov.1[..mov.1.len() - 9].to_vec(), T)], T).unwrap());
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+}
+
+#[test]
+fn live_photos_an_earlier_version_kept_as_two_are_joined() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    // as an earlier version left them: nothing asked, nothing joined
+    let got: Vec<[u8; 32]> = [("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)), ("other.jpg", jpeg(4))].into_iter().flat_map(|(n, f)| ids(&p.add(&b, vec![up(n, f, if n == "other.jpg" { T + 7000 } else { T })], T).unwrap())).collect();
+    for id in &got { p.change(&b, id, T, |l| { let i = l.items.get_mut(&hex::encode(id)).unwrap(); for k in ["mark", "looked", "with"] { i.other.remove(k); } Ok(()) }).unwrap(); }
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+    let mut asked = Vec::new();
+    while let Some(id) = p.library().unasked().first().copied() {
+        let m = p.own_moment(&b, &id).unwrap();
+        p.asked(&b, &id, &m, T + 1).unwrap();
+        asked.push(id);
+    }
+    assert_eq!(asked, [got[1], got[0]], "the film, then its picture, and no other");
+    assert_eq!((p.listed(View::Timeline, false).len(), p.library().parts(&got[0])), (2, vec![got[1]]));
 }

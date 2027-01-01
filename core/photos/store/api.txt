@@ -76,10 +76,14 @@ crate::joined: pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Ve
 crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub facts: Facts
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub hidden: bool
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub id: Option<[u8; 32]>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub offset: Option<i16>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub place: Option<(f64, f64)>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub taken: Option<i64>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub trashed: Option<i64>
 crate::library: #[derive(Debug, Default)] pub struct Aborts
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub left_trash: usize
@@ -119,8 +123,11 @@ crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name
 crate::library: impl Photos :: pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String>
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn already(&self, p: &Placed) -> Option<[u8; 32]>
+crate::library: impl Photos :: pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String>
 crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn draw_again(&mut self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String>
@@ -152,6 +159,7 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String>
 crate::library: impl Photos :: pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn pack_kept(&self, name: &str) -> bool

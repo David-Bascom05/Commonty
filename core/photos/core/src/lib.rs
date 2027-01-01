@@ -1,10 +1,13 @@
 //! Commonty Photos' rules, with no I/O and no image codec (docs/design/photos.md).
 //! A device makes everything here; boxes only ever hold it sealed.
+pub mod dates;
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
+pub mod facts;
 pub mod index;
 pub mod kept;
 pub mod library;
+pub mod live;
 pub mod mp4;
 pub mod pack;
 pub mod raw;
