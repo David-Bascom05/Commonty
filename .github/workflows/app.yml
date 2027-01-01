@@ -233,9 +233,10 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
-          # the tests' own code is not optimised, what they test is
-          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
+          # the tests' own code is not optimised, what they test is
+          rustc -O -o "$RUNNER_TEMP/test-rustc" "$GITHUB_WORKSPACE/.github/test-rustc.rs"
+          export RUSTC_WRAPPER="$RUNNER_TEMP/test-rustc"
           p=(); keystore=
           for u in $UNITS; do
             case $u in
@@ -498,9 +499,12 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
-          # the tests' own code is not optimised, what they test is (a script
-          # cargo cannot start on Windows)
-          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
+          # the tests' own code is not optimised, what they test is
+          rustc -O -o "$RUNNER_TEMP/test-rustc.exe" "$GITHUB_WORKSPACE/.github/test-rustc.rs"
+          export RUSTC_WRAPPER="$RUNNER_TEMP/test-rustc.exe"
+          # over a hundred test programs, linked by the linker Rust brings; the
+          # app and its commands, built before, by Microsoft's as they ship
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on

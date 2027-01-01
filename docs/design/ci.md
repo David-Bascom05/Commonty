@@ -1226,9 +1226,11 @@ only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
 
-A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
-(`.github/test-rustc.sh`): it was over half of their build, and they run as
-long as before, their time being that of the code under test.
+A crate's `tests/*.rs` are compiled without optimisation
+(`.github/test-rustc.rs`): it was over half of their build, and they run as
+long as before, their time being that of the code under test. Windows links
+its test programs with the linker Rust brings (`rust-lld`), as Linux does by
+itself; the app and its commands are linked by Microsoft's, as they ship.
 
 ## Merge queue of this repository
 
