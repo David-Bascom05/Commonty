@@ -21,12 +21,12 @@ export function settled(d, v, size) {
 }
 // past the last one it goes a little, and less the further
 export const held = (d, size) => Math.sign(d) * size * 0.25 * (1 - Math.exp(-Math.abs(d) / (size * 0.5)));
-// the finger's speed over its last moments before `t`, when it was let go:
-// `all` [{ x, y, t }]. One that rested first has none
+// the finger's speed over its last moments, in px a ms: `all` [{ x, y, t }],
+// let go at `until`. One that rested first has none
 export function speed(all, until = all.at(-1).t) {
-  const last = all.at(-1), from = all.find((p) => until - p.t < 90) ?? last;
-  const t = until - from.t;
-  return t < 8 ? [0, 0] : [(last.x - from.x) / t, (last.y - from.y) / t];
+  const last = all.at(-1), from = all.find((p) => last.t - p.t < 90) ?? last;
+  const t = last.t - from.t;
+  return t < 8 || until - last.t > 60 ? [0, 0] : [(last.x - from.x) / t, (last.y - from.y) / t];
 }
 
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -67,11 +67,11 @@ export function follow({ stage, root, beside, step, close, details }) {
   const now = () => stage.style.transform || "none";
   return {
     get on() { return Boolean(drag); },
-    // the first pixels of a finger alone on a fitted photo
-    begin(x, y, t, dx, dy) {
+    // the first pixels of a finger alone on a fitted photo, down since `since`
+    begin(x, y, t, dx, dy, since) {
       ending?.();
       const way = wayOf(dx, dy, root.scrollTop > 8);
-      drag = { way, x: x - dx, y: y - dy, top: root.scrollTop, all: [{ x, y, t }], calm: calm() };
+      drag = { way, x: x - dx, y: y - dy, top: root.scrollTop, all: [{ x: x - dx, y: y - dy, t: since }, { x, y, t }], calm: calm() };
       if (way === "side" && !drag.calm) { stage.classList.add("sliding"); bring(1); bring(-1); }
       if (way === "close" && !drag.calm) stage.classList.add("sliding");
     },

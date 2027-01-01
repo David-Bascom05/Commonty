@@ -139,6 +139,9 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
     byHand(false);
     wake();
   });
+  // a finger on the photo is ours alone: else the browser sees a throw in it,
+  // and the next tap, on whatever is there by then, only stops that
+  stage.addEventListener("touchmove", (e) => { if (e.cancelable && !e.target.closest("video")) e.preventDefault(); }, { passive: false });
   let pressed = -Infinity;
   left.addEventListener("pointerdown", (e) => {
     pressed = e.timeStamp;
