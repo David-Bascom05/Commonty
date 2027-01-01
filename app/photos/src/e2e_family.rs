@@ -31,7 +31,8 @@ impl Transport for Line {
 
 
 pub(crate) struct Family {
-    rt: tokio::runtime::Runtime,
+    // what runs the boxes and the service
+    _rt: Box<dyn std::any::Any>,
     tmp: tempfile::TempDir,
     url: String,
     owner_key: [u8; 32],
@@ -78,7 +79,7 @@ impl Family {
         let laptop = SigningKey::from_bytes(&[6; 32]);
         let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
         let none = String::new;
-        let mut w = Family { rt, tmp, url, owner_key, names_key, admin_public, _svc: Box::new(svc), away: Default::default(), boxes: vec![],
+        let mut w = Family { _rt: Box::new(()), tmp, url, owner_key, names_key, admin_public, _svc: Box::new(svc), away: Default::default(), boxes: vec![],
             recovery: none(), family: none(), album: none(), photo: none(), ravis: none() };
         let signed_up = |w: &Family, name: &str| {
             let d = w.device(name);
@@ -95,9 +96,10 @@ impl Family {
             let key = SigningKey::from_bytes(&[20 + n; 32]);
             let public = key.verifying_key().to_bytes();
             let gate = box_gate(public, owner_key, names_key, &w.url);
-            let path = serve_box(&w.rt, &w.tmp.path().join(format!("box{n}")), Kind::Plain, if n < 3 { &ann } else { &ravi }.test_storage_root(), gate, key);
+            let path = serve_box(&rt, &w.tmp.path().join(format!("box{n}")), Kind::Plain, if n < 3 { &ann } else { &ravi }.test_storage_root(), gate, key);
             BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
         }).collect();
+        w._rt = Box::new(rt);
         w.recovery = recovery;
         // a box takes nothing signed in the second it started
         std::thread::sleep(std::time::Duration::from_millis(1100));
