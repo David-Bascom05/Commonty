@@ -48,6 +48,7 @@ pub struct Spec {
 pub const TOOLS: &[Spec] = &[
     // in stops
     Spec { name: "exposure", version: 1, check: |t| slider(t, 5.0) },
+    Spec { name: "portrait", version: 1, check: crate::portrait::check },
 ];
 
 pub fn spec(name: &str) -> Option<&'static Spec> { TOOLS.iter().find(|s| s.name == name) }

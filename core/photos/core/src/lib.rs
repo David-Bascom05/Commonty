@@ -8,6 +8,7 @@ pub mod kept;
 pub mod library;
 pub mod mp4;
 pub mod pack;
+pub mod portrait;
 pub mod raw;
 pub mod recipe;
 pub mod takeout;

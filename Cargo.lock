@@ -3165,6 +3165,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "commonty-photos-core",
+ "commonty-photos-testing",
  "fast_image_resize",
  "hex",
  "image",

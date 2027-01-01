@@ -18,6 +18,7 @@ pub struct Stage {
 /// Every stage, in the order they run.
 pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
+    Stage { tools: &["portrait"], draw: crate::portrait::draw },
     // 2 light and colour: Adjust
     Stage { tools: &["exposure"], draw: exposure },
     // 3 looks: Filters
