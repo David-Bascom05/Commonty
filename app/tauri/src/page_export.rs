@@ -69,8 +69,16 @@ fn whole(place: PathBuf, ending: &str) -> PathBuf {
     if with.exists() { place } else { with }
 }
 
+/// Where a dialog that saves begins: the person's documents, or their home. Left
+/// to the system it can be the folder the app was started from
+#[cfg(not(target_os = "android"))]
+pub fn begins(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    [app.path().document_dir(), app.path().home_dir()].into_iter().flatten().find(|d| d.is_dir())
+}
+
 /// Asks where a file called `name` goes; None when the person closes the dialog.
-/// It begins in `folder`, or in the person's documents
+/// It begins in `folder`, or in the person's documents, or at home
 #[cfg(not(target_os = "android"))]
 pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     use tauri::Manager;
@@ -78,7 +86,7 @@ pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Resul
     let ending = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let kind = match ending.as_str() { "pdf" => "PDF", "html" => "Web page", _ => "Markdown" };
     let mut dialog = app.dialog().file().set_title("Export").set_file_name(name).add_filter(kind, &[&ending]);
-    if let Some(dir) = folder.or_else(|| app.path().document_dir().ok()).filter(|d| d.is_dir()) {
+    if let Some(dir) = folder.filter(|d| d.is_dir()).or_else(|| begins(app)) {
         dialog = dialog.set_directory(dir);
     }
     if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }

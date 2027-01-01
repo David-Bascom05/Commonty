@@ -102,10 +102,13 @@ pub enum Action {
         #[serde(default)]
         default_branch: Option<String>,
     },
-    Visibility { repo: String, public: bool },
-    // its issues, comments and rules that no box gives, and letting some go
-    Unread { repo: String },
-    SetAside { repo: String, ids: Vec<String> },
+    Visibility {
+        repo: String,
+        public: bool,
+        /// going private, without what no box gives back
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Last {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -134,7 +137,12 @@ pub enum Action {
         #[serde(default)]
         public: bool,
     },
-    Rename { repo: String, to: String },
+    Rename {
+        repo: String,
+        to: String,
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Delete { repo: String },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
@@ -1744,9 +1752,9 @@ impl Local {
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
-            Action::Rename { repo, to } => {
+            Action::Rename { repo, to, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::rename(c, &repo, &to, &fresh)?;
+                let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
                 self.forget(&repo);
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
@@ -2166,14 +2174,9 @@ impl Local {
             Action::ActionUpdates { repo } => to_json(crate::actions::updates(c, self, &repo)?),
             Action::ActionUpdate { repo, uses, to } => to_json(crate::actions::take(c, self, &repo, &uses, &to)?),
             Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
-            Action::Unread { repo } => {
-                let (records, away) = repo::unread(c, &repo)?;
-                Ok(json!({ "records": records, "away": away }))
-            }
-            Action::SetAside { repo, ids } => repo::set_aside(c, &repo, &ids).map(|()| Value::Null),
-            Action::Visibility { repo, public } => {
+            Action::Visibility { repo, public, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::move_to(c, &repo, public, &fresh)?;
+                let m = repo::move_to_with(c, &repo, public, &fresh, lose_missing)?;
                 let m = with_id(c, m, &fresh);
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
@@ -2341,20 +2344,7 @@ impl Local {
                 Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
                 Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
             }
-        } else if let (Some((_, m)), at_boxes) = repo::locate(c, repo) {
-            if m.public {
-                return Ok(());
-            }
-            // going private had not ended: only from a view that would show
-            // it ended elsewhere
-            if at_boxes {
-                if fresh.whole(c) {
-                    if let Err(e) = repo::move_to(c, repo, false, &fresh) {
-                        eprintln!("git: {repo}: not all private yet: {e}");
-                    }
-                }
-                return Ok(());
-            }
+        } else if let Some((_, m)) = repo::locate(c, repo).0.filter(|(_, m)| !m.public) {
             // a box that was away when it went private purges its public copy now
             if let Err(e) = repo::clean_public(c, repo, &m, &fresh) {
                 eprintln!("git: {repo}: the public copy left on a box not purged: {e}");

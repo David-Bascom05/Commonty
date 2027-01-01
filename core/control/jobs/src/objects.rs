@@ -61,6 +61,26 @@ pub fn get(store: &dyn PieceStore, object: &ObjectRef) -> Result<Vec<u8>, String
     Ok(out)
 }
 
+/// Whether a store that answers has no part of the object
+pub fn gone(store: &dyn PieceStore, object: &ObjectRef) -> Result<bool, String> {
+    parts(store, object).map(|p| p.is_empty())
+}
+
+/// Takes the object off a store, every part of it
+pub fn remove(store: &dyn PieceStore, object: &ObjectRef) -> Result<(), String> {
+    for part in parts(store, object)? {
+        store.delete(&part).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn parts(store: &dyn PieceStore, object: &ObjectRef) -> Result<Vec<String>, String> {
+    if !object.valid() {
+        return Err("object bounds".into());
+    }
+    store.list(&format!("{BASE}{}/", object.oid)).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +94,28 @@ mod tests {
         let r = put(&[&d], &bytes).unwrap();
         assert_eq!(get(&d, &r).unwrap(), bytes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_object_goes_whole_and_alone() {
+        let dir = std::env::temp_dir().join(format!("ci-objects-gone-{}", std::process::id()));
+        let on_disk = commonty_storage::boxes::DirStore::create(&dir).unwrap();
+        let in_memory = MemStore::new(1 << 30);
+        for s in [&on_disk as &dyn PieceStore, &in_memory] {
+            let big = put(&[s], &vec![7u8; PART + 1]).unwrap();
+            let other = put(&[s], b"another job's").unwrap();
+            assert!(!gone(s, &big).unwrap());
+            remove(s, &big).unwrap();
+            assert!(gone(s, &big).unwrap() && get(s, &big).is_err());
+            assert_eq!(get(s, &other).unwrap(), b"another job's");
+            // gone already is no fault, and a made-up name reaches nothing
+            remove(s, &big).unwrap();
+            assert!(remove(s, &ObjectRef { oid: "..".into(), size: 1 }).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // a store that does not answer has not said it is gone
+        in_memory.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(gone(&in_memory, &ObjectRef { oid: "ab".repeat(32), size: 1 }).is_err());
     }
 
     #[test]

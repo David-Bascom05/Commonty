@@ -14,7 +14,7 @@ fn device(dir: &std::path::Path) -> (Device, Arc<Slow>) {
     write_bound(dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
     let (d, slow) = with_slow_box(dir);
     let owner = d.with_client(|c| Ok(c.owner())).unwrap();
-    commonty_git::order::set(&owner, Some(std::sync::Arc::new(crate::gitworld::MemoryOrder::default())));
+    crate::gitworld::keep_order(&owner, Default::default());
     (d, slow)
 }
 
@@ -66,7 +66,6 @@ fn reads() -> Vec<Value> {
         json!({ "do": "actions", "repo": "garden" }),
         json!({ "do": "secrets", "repo": "garden" }),
         json!({ "do": "onFailure", "repo": "garden" }),
-        json!({ "do": "unread", "repo": "garden" }),
         json!({ "do": "images", "repo": "garden" }),
         json!({ "do": "library" }),
         json!({ "do": "search", "q": "garden" }),

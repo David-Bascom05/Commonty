@@ -130,8 +130,6 @@ pub fn changes(a: &Action) -> bool {
         | Action::EnvironmentWaiting { .. }
         | Action::EnvironmentApprove { .. }
         | Action::OnFailure { .. }
-        | Action::Unread { .. }
-        | Action::SetAside { .. }
         | Action::Releases { .. }
         | Action::ReleaseSave { .. }
         | Action::Caches { .. }
@@ -188,7 +186,6 @@ pub fn writes(a: &Action) -> bool {
                 | Action::SecretSet { .. }
                 | Action::SecretDelete { .. }
                 | Action::OnFailure { choice: Some(_), .. }
-                | Action::SetAside { .. }
                 | Action::Star { on: Some(_), .. }
                 | Action::Stars { show: Some(_), .. }
         )

@@ -35,15 +35,16 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
-            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
+BY_CARGO = {"accounts", "ai", "app-audit", "backup", "calendar", "ci", "cli", "compute", "contacts", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
 # no entry
 ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
-    "android-vm": "the phone walk under an emulator (KVM): not yet tried on a hosted runner",
+    "android-vm": "the phone walk under an emulator (KVM): by hand (vm.yml, check) until it has passed on a hosted runner",
+    "android-tv-vm": "the app on an Android TV emulator (KVM): by hand, as android-vm",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
     "ci-image-android": "a 40 GB runner image, built by the box that offers it",
@@ -82,6 +83,7 @@ FILES = {
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
+    "tests/extension/ownframe.test.mjs": (".github/tests/test_web.py", "tests/extension/ownframe.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
@@ -89,6 +91,7 @@ FILES = {
     "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
+    "tests/friends-whole/run.sh": ("tests/friends-whole/default.nix", "${./run.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
@@ -103,8 +106,16 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    "tests/android/tv.sh": None,  # the android-tv-vm check, above
+    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh and lost.sh
+    "tests/android/phone.sh": None,  # sourced by walk.sh and lost.sh
+    "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
+    "tests/dictation/gnome.sh": None,  # by hand: root, a 2 GB GNOME folder and a speech model
+    "tests/dictation/session.sh": None,  # run by gnome.sh, inside that folder
+    "tests/dictation/plasma.sh": None,  # by hand: root, a 2 GB KDE folder and a speech model
+    "tests/dictation/plasma_session.sh": None,  # run by plasma.sh, inside that folder
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)

@@ -5,6 +5,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: CannotOn(usize
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Damaged(&'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Encrypted
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Letter(char)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: NoRoom
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OffPage
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OtherFile
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Pdf(commonty_pdf::Error)
@@ -15,13 +16,32 @@ crate: impl From<commonty_pdf::Error> for Refused
 crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub mod lines
+crate: pub use album::
 crate: pub use arrange::
+crate: pub use attached::
+crate: pub use blank::
+crate: pub use contents::
+crate: pub use crop::
+crate: pub use details::
+crate: pub use flat::flat
 crate: pub use forms::
 crate: pub use join::join
+crate: pub use layered::keep_layers
+crate: pub use lighter::
+crate: pub use lock::
+crate: pub use made::
 crate: pub use marks::
+crate: pub use parted::
+crate: pub use photo::
 crate: pub use redact::
 crate: pub use retype::
 crate: pub use rewrite::may_delete
+crate: pub use running::
+crate: pub use sheets::
+crate: pub use shifted::
+crate: pub use totals::
+crate::album: pub const MOST_ALBUM: usize
+crate::album: pub fn album(photos: &[Photo], cancel: &Cancel) -> Result<Document, Refused>
 crate::anew: #[derive(Default)] pub struct Used(Dict)
 crate::anew: impl Used
 crate::anew: impl Used :: pub fn dict(self) -> Dict
@@ -51,9 +71,11 @@ crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>
 crate::append: pub const MOST_NUMBER: u32
 crate::append: pub const OF_ITS_SECTION: [&str; 14]
-crate::append: pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8>
+crate::append: pub fn alike(doc: &Document, a: &Dict, b: &Dict) -> bool
+crate::append: pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Result<Vec<u8>, Refused>
 crate::append: pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Object>) -> Result<(), Refused>
 crate::append: pub fn may_append(doc: &Document) -> Result<(), Refused>
+crate::append: pub fn may_read(doc: &Document) -> Result<(), Refused>
 crate::append: pub struct Clean<'a>
 crate::arrange: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Placed
 crate::arrange: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Placed :: pub page: usize
@@ -71,6 +93,33 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub about: String
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub name: String
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub page: Option<usize>
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub size: Option<u64>
+crate::attached: pub const MOST_ATTACHED: usize
+crate::attached: pub fn attach(doc: &Document, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Document, Refused>
+crate::attached: pub fn attached(doc: &Document, cancel: &Cancel) -> Result<Vec<Attached>, Refused>
+crate::attached: pub fn attachment(doc: &Document, n: usize, cancel: &Cancel) -> Result<Vec<u8>, Refused>
+crate::attached: pub fn detach(doc: &Document, n: usize, cancel: &Cancel) -> Result<Document, Refused>
+crate::blank: pub const MOST_BLANK: usize
+crate::blank: pub fn blanks(sizes: &[(f64, f64)], cancel: &Cancel) -> Result<Document, Refused>
+crate::blank: pub fn is_blank(doc: &Document, page: &Page, cancel: &Cancel) -> Result<bool, Refused>
+crate::blank: pub fn seen_part(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Option<Bounds>, Refused>
+crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To
+crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: Page(usize, f64)
+crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: There(usize)
+crate::contents: #[derive(Clone, Debug, PartialEq)] pub struct Entry
+crate::contents: #[derive(Clone, Debug, PartialEq)] pub struct Entry :: pub depth: usize
+crate::contents: #[derive(Clone, Debug, PartialEq)] pub struct Entry :: pub title: String
+crate::contents: #[derive(Clone, Debug, PartialEq)] pub struct Entry :: pub to: To
+crate::contents: pub const DEEPEST: usize
+crate::contents: pub const MOST_LINES: usize
+crate::contents: pub const MOST_TITLE: usize
+crate::contents: pub fn contents(doc: &Document, to: &[Entry], cancel: &Cancel) -> Result<Document, Refused>
+crate::crop: pub const LEAST_PAGE: f64
+crate::crop: pub fn crop(doc: &Document, pages: &[(usize, Option<Bounds>)], cancel: &Cancel) -> Result<Document, Refused>
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Curve(Point, Point, Point)
 crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Line(Point)
@@ -89,6 +138,18 @@ crate::cut: pub fn meets(q: &Quad, b: &Bounds) -> bool
 crate::cut: pub fn quad(m: Mat, [x0, y0, x1, y1]: Bounds) -> Quad
 crate::cut: pub type Point = (f64, f64)
 crate::cut: pub type Quad = [Point; 4]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub by: [String; 2]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub files: usize
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub said: [String; 4]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub scripts: usize
+crate::details: impl Hidden
+crate::details: pub const MOST_SAID: usize
+crate::details: pub fn bared(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::details: pub fn details(doc: &Document, cancel: &Cancel) -> Result<Details, Refused>
+crate::details: pub fn tell(doc: &Document, to: &[String; 4], cancel: &Cancel) -> Result<Document, Refused>
+crate::flat: impl<'a> Flat<'a>
+crate::flat: pub fn flat(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Text { lines: bool, most: Option<usize>, comb: bool }
@@ -96,39 +157,100 @@ crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Tick { state: 
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub align: u8
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub bounds: Bounds
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub color: [u8; 3]
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub drawn: bool
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub face: Face
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub kind: Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub locked: bool
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub name: String
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub of: u32
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub required: bool
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub size: f64
+crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub total: Option<Total>
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub struct Field :: pub value: String
 crate::forms: impl Chain
 crate::forms: pub fn fields(doc: &Document, page: &Page) -> Vec<Field>
 crate::forms: pub fn fill(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Document, Refused>
 crate::forms: pub fn has_form(doc: &Document) -> bool
 crate::forms: pub fn has_sums(doc: &Document) -> bool
+crate::forms: pub fn totals(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Vec<(u32, String)>, Refused>
 crate::join: impl<'a> Guest<'a>
 crate::join: pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused>
+crate::layered: pub fn keep_layers(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Good
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Low
+crate::lighter: impl Detail
+crate::lighter: pub fn lighter(doc: &Document, to: Detail, cancel: &Cancel) -> Result<Document, Refused>
+crate::lines: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub enum Face
+crate::lines: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub enum Face :: Sans
+crate::lines: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub enum Face :: SansBold
+crate::lines: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub enum Face :: Serif
+crate::lines: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub enum Face :: SerifBold
+crate::lines: impl Face
+crate::lines: impl Face :: pub fn base(self) -> &'static str
+crate::lines: impl Face :: pub fn of(base: &str) -> Face
+crate::lines: impl Face :: pub fn width(self, s: &str, size: f64) -> f64
 crate::lines: pub const PAD: f64
 crate::lines: pub const PITCH: f64
 crate::lines: pub const RISE: f64
 crate::lines: pub fn code(c: char) -> Option<u8>
 crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
 crate::lines: pub fn width(s: &str, size: f64) -> f64
+crate::lock: pub const MOST_PASSWORD: usize
+crate::lock: pub fn lock(doc: &Document, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Document, Refused>
+crate::lock: pub fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::lock: pub fn unlock(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::lock: pub fn whole(doc: &Document, cancel: &Cancel) -> Result<Plan, Refused>
+crate::lock: pub use commonty_pdf::crypt::SEAL_RANDOM
+crate::made: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Letters
+crate::made: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Letters :: pub color: [u8; 3]
+crate::made: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Letters :: pub face: Face
+crate::made: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Letters :: pub size: f64
+crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of
+crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of :: New(usize)
+crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of :: There(u32)
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Choice(Vec<String>)
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: One(String)
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Text { lines: bool }
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Tick
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Total(Vec<Of>)
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub bounds: Bounds
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub kind: Making
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub letters: Option<Letters>
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub name: String
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub page: usize
+crate::made: #[derive(Clone, Debug, PartialEq)] pub struct Made :: pub required: bool
+crate::made: pub const LEAST_FIELD: f64
+crate::made: pub const SIZES: std::ops::RangeInclusive<f64>
+crate::made: pub fn make(doc: &Document, on: &[Made], off: &[u32], cancel: &Cancel) -> Result<Document, Refused>
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Arrow
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Ellipse
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Line
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Rect
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Answer(usize, String)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 }
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Figure { figure: Figure, from: [f64; 2], to: [f64; 2], width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Line { boxes: Vec<Bounds>, through: bool }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Picture { from: [f64; 2], to: [f64; 2], photo: Option<Arc<Photo>> }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Stamp { at: [f64; 2], size: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Text { at: [f64; 2], size: f64, wide: f64 }
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub at: usize
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub by: String
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub text: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found
-crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<(String, String)>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<Answer>
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub at: usize
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub by: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mark: Mark
@@ -143,6 +265,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped :: pub wide:
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: Bounds
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub text: String
 crate::marks: impl Out
 crate::marks: pub const BOLD: f64
 crate::marks: pub const FRAME: f64
@@ -150,7 +273,11 @@ crate::marks: pub const MOST: usize
 crate::marks: pub const MOST_POINTS: usize
 crate::marks: pub const MOST_TEXT: usize
 crate::marks: pub const SIGN: f64
+crate::marks: pub const THICK: f64
+crate::marks: pub const THROUGH: f64
+crate::marks: pub const UNDER: f64
 crate::marks: pub fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64)
+crate::marks: pub fn head(width: f64) -> f64
 crate::marks: pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused>
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
@@ -159,6 +286,19 @@ crate::marks: pub fn tall(lines: usize, size: f64) -> f64
 crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
+crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part
+crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part :: pub bytes: usize
+crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part :: pub from: usize
+crate::parted: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Part :: pub to: usize
+crate::parted: pub fn parted(doc: &Document, most: usize, parts: usize, cancel: &Cancel) -> Result<Vec<Part>, Refused>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Photo
+crate::photo: impl Photo
+crate::photo: impl Photo :: pub fn read(file: &[u8], cancel: &Cancel) -> Result<Photo, Refused>
+crate::photo: impl Photo :: pub fn seen(&self) -> &[u8]
+crate::photo: impl Photo :: pub fn size(&self) -> (usize, usize)
+crate::photo: impl Photo :: pub fn weight(&self) -> usize
+crate::photo: pub const MOST_FILE: usize
+crate::photo: pub fn pictured(doc: &Document, page: &commonty_pdf::Page, at: usize, cancel: &Cancel) -> Result<Vec<u8>, Refused>
 crate::redact: impl Content<'_, '_>
 crate::redact: impl Face
 crate::redact: impl Said
@@ -170,30 +310,82 @@ crate::redact: pub struct Redacted :: pub doc: Document
 crate::redact: pub struct Redacted :: pub left: Vec<(String, Vec<usize>)>
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub bounds: Bounds
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub lines: usize
 crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub text: String
 crate::retype: impl Lines
 crate::retype: impl Show
+crate::retype: impl Show :: pub fn goes(&self, width: f64, space: bool) -> f64
 crate::retype: pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cancel) -> Result<Document, Refused>
 crate::retype: pub fn typed(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Typed>, Refused>
+crate::rewrap: impl Setter<'_>
+crate::rewrite: #[derive(Clone, Copy)] pub enum Lock<'a>
+crate::rewrite: #[derive(Clone, Copy)] pub enum Lock<'a> :: New(&'a Sealer)
+crate::rewrite: #[derive(Clone, Copy)] pub enum Lock<'a> :: None
+crate::rewrite: #[derive(Clone, Copy)] pub enum Lock<'a> :: Same
 crate::rewrite: impl Numbers
 crate::rewrite: impl<'a> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn catalog(&self) -> (u32, Dict)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn get(&self, num: u32) -> Arc<Object>
-crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict, which: &str) -> Vec<(Vec<u8>, Object)>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn part(&self, k: &str) -> Option<Dict>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn put_part(&mut self, k: &str, d: Dict)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn value(&self, d: &Dict, k: &str) -> Option<Arc<Object>>
 crate::rewrite: pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused>
-crate::rewrite: pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused>
+crate::rewrite: pub fn file(doc: &Document, plan: &Plan, lock: Lock, cancel: &Cancel) -> Result<Vec<u8>, Refused>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
+crate::rewrite: pub fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused>
 crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused>
 crate::rewrite: pub struct Plan
 crate::rewrite: pub struct Plan :: pub objects: Vec<(u32, Object)>
 crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
+crate::rewrite: pub struct Plan :: pub tight: bool
 crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::rewrite: pub struct Rewrite<'a>
 crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Numbers
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Watermark
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Words
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Numbers { text: String, top: bool, side: u8, size: f64, from: usize, first: u32}
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Picture { photo: Arc<Photo> }
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Watermark { text: String }
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Words { text: String, top: bool, side: u8, size: f64, from: usize }
+crate::running: impl Running
+crate::running: impl Runs
+crate::running: pub const MOST_RUNNING: usize
+crate::running: pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel) -> Result<Document, Refused>
+crate::running: pub fn running(doc: &Document, pages: &[Page], which: Runs) -> bool
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets :: Booklet
+crate::sheets: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Sheets :: Of(usize)
+crate::sheets: impl Paper
+crate::sheets: impl Sheets
+crate::sheets: impl Sheets :: pub fn each(n: u64) -> Option<Sheets>
+crate::sheets: pub fn sheets(doc: &Document, how: Sheets, cancel: &Cancel) -> Result<Document, Refused>
+crate::shifted: impl Found
+crate::shifted: pub const LEAST_PICTURE: f64
+crate::shifted: pub fn pictures(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Bounds>, Refused>
+crate::shifted: pub fn shift(doc: &Document, changes: &[(usize, usize, Option<Bounds>)], cancel: &Cancel) -> Result<Document, Refused>
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Average
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Least
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Most
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Product
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Sum
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Digits
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Digits :: pub after: usize
+crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Digits :: pub style: u8
+crate::totals: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Total
+crate::totals: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Total :: pub how: How
+crate::totals: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Total :: pub of: Vec<String>
+crate::totals: impl Reader<'_>
+crate::totals: pub fn digits(script: &str) -> Option<Digits>
+crate::totals: pub fn number(s: &str, style: Option<u8>) -> Option<(f64, usize, bool)>
+crate::totals: pub fn script(t: &Total) -> String
+crate::totals: pub fn total(script: &str) -> Option<Total>
+crate::totals: pub fn worked(t: &Total, values: &[String], digits: Option<Digits>) -> String
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)

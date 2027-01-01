@@ -1,0 +1,68 @@
+# commonty-contacts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] pub enum Kind
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] pub enum Kind :: Email
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] pub enum Kind :: Link
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] pub enum Kind :: Phone
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] pub enum Kind :: Postal
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub birthday: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub family: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub given: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub groups: Vec<String>
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub more: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub name: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub note: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub org: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub picture: Vec<u8>
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub role: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub uid: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Person :: pub ways: Vec<Way>
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Way
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Way :: pub kind: Kind
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Way :: pub label: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Way :: pub value: String
+crate: pub const MOST_FILE: usize
+crate: pub const MOST_GROUPS: usize
+crate: pub const MOST_MORE: usize
+crate: pub const MOST_PEOPLE: usize
+crate: pub const MOST_PICTURE: usize
+crate: pub const MOST_VALUE: usize
+crate: pub const MOST_WAYS: usize
+crate: pub const POSTAL: usize
+crate: pub use doubles::
+crate: pub use names::
+crate: pub use vcard::
+crate::doubles: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Why
+crate::doubles: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Why :: Email
+crate::doubles: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Why :: Name
+crate::doubles: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Why :: Phone
+crate::doubles: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Double
+crate::doubles: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Double :: pub a: usize
+crate::doubles: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Double :: pub b: usize
+crate::doubles: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Double :: pub why: Why
+crate::doubles: pub fn doubles(people: &[Person]) -> Vec<Double>
+crate::names: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum By
+crate::names: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum By :: Family
+crate::names: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum By :: Given
+crate::names: pub fn sort_key(p: &Person, by: By) -> String
+crate::names: pub fn sorted(people: &[Person], by: By) -> Vec<usize>
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Card
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Groups
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: More
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Picture
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Rest
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Text
+crate::vcard: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum What :: Ways
+crate::vcard: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read
+crate::vcard: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub left_out: Vec<LeftOut>
+crate::vcard: #[derive(Debug, Clone, Default, PartialEq, Eq)] pub struct Read :: pub people: Vec<Person>
+crate::vcard: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut
+crate::vcard: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut :: pub what: What
+crate::vcard: #[derive(Debug, Clone, PartialEq, Eq)] pub struct LeftOut :: pub who: String
+crate::vcard: impl Head
+crate::vcard: impl Iterator for Lines<'_>
+crate::vcard: impl Line
+crate::vcard: impl<'a> Lines<'a>
+crate::vcard: pub fn read(file: &[u8]) -> Read
+crate::vcard: pub fn write(people: &[Person]) -> String
