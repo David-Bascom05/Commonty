@@ -1384,7 +1384,9 @@ the locked app, Developer settings and hostile mail.
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no
 timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
-rests (a film) is looked at from 1.4 s on. The check must have been false
+rests is looked at from 1.4 s on. A clock that ticked before the act already is
+no unrest (the player of a playing film looks after its buffer twice a second), nor
+is getting the Map screen ready, once it was. The check must have been false
 before the act, or once it began; a check that holds all along proves nothing
 of its act, and the step fails. A step for what an act must leave as it is says
 why (`still`), and is looked at after 1.4 s, so what must not happen has time
