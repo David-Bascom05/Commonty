@@ -147,7 +147,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &N
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_family(&self, record: &str) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
-crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<(Vec<Item>, HashMap<Key, Vec<u8>>)>) -> Result<(), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<Pictures>) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8])

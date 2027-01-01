@@ -34,6 +34,8 @@ use std::collections::{BTreeMap, HashMap};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::Arc;
 
+/// Photos for an album, and their grid tiles by id
+pub(crate) type Pictures = (Vec<Item>, HashMap<Key, Vec<u8>>);
 // the album's space, as album.rs asks for it
 struct Space<'c, 'a> {
     c: &'c mut Content<'a>,
@@ -203,7 +205,7 @@ pub trait PhotosAlbumsExt {
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
-    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<(Vec<Item>, HashMap<Key, Vec<u8>>)>) -> Result<(), String>;
+    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<Pictures>) -> Result<(), String>;
     fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>;
     fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8]);
@@ -454,7 +456,7 @@ impl PhotosAlbumsExt for Device {
     }
 
     // the same, or pictures `drawn` for the album put into it
-    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<(Vec<Item>, HashMap<Key, Vec<u8>>)>) -> Result<(), String> {
+    fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<Pictures>) -> Result<(), String> {
         let s = self.this_sitting().ok_or("locked")?;
         let lib = crate::photos::library_of(self)?;
         let account = self.account_key()?;
