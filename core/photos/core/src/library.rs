@@ -318,7 +318,7 @@ impl Library {
     }
 
     fn shows(&self, i: &Item, view: View) -> bool {
-        match view {
+        self.lead(i).is_none() && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
