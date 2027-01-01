@@ -53,9 +53,10 @@ built of it, and how.
 - Another's photo in a shared album has beside it only what the album shows
   (`photos_anothers_photo_has_neither_its_place_nor_its_edits_beside_it`).
 - Who is on a photo is beside it only when that was ticked.
+- Decided: when a shared album can say that its photos may not be downloaded, the export leaves them
+  out and the page says how many. There is no such setting yet: each member can save an original
+  today, so each is in the export.
 
 ## Open
 
-- A shared album has no setting yet by which its photos may not be downloaded: each member can save an
-  original today, so each is in the export. When there is one, `photos_export.rs` asks it.
 - The files opened in Lightroom, digiKam, darktable and Immich, and unpacked on Windows and macOS.
