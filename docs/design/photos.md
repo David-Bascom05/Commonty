@@ -1289,6 +1289,32 @@ once never takes every photo of a group; Hidden ones are in no group.
 within 50 ms at 100%, a list of 1,000 groups scrolls without a stutter, and on 200 series sorted
 by hand the best is one the person would have kept in nine of ten.
 
+## Looking at one photo: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **The photo has the whole window.** The app's header goes. At the top: back, the day and time, and
+  the place under it. Bars and buttons go after two seconds without movement and come back at a tap or
+  a move of the mouse; they stay while the keyboard or a screen reader is in them.
+- **On without end**: swipe, arrows and keys go through the whole of what was opened (the timeline, an
+  album, a search), never stopping at a month.
+- **Gestures on a phone**: down closes, back to the photo's place in the grid; up shows the details;
+  double tap zooms to where the finger was; two fingers zoom and turn back. The photo follows the
+  finger and can be let go half way. While zoomed a swipe moves the photo. Each has a key and a button.
+- **Actions here**: share, add to album, favourite (which shows its state), edit, archive, hide, Trash, with Undo.
+- **A strip of small photos** along the bottom, shown with the bars, to drag along quickly.
+- **The next ones are ready**: the neighbours on both sides are decoded ahead, more in the direction of
+  travel, and given back at once for memory. What shows first is the sharpest there is, never a blur or a
+  spinner for a photo that is on the device.
+- **HDR**: gain maps (Ultra HDR from Pixel and Samsung, Apple's own, ISO 21496-1) and HDR HEIC and AVIF show
+  bright where system, web view and screen can, and as the plain picture everywhere else. Only the open photo, never the
+  grid; a switch in Photos' settings. Where a system's web view can't, the page of the spec says which.
+- One viewer for the library, albums, shared albums, Files and mail; what isn't allowed there is not shown.
+- Less movement, when the system asks for it: no sliding.
+
+**Done when** on a middling laptop and a three-year-old phone the next photo is there within 16 ms in a library of
+100,000, closing lands on the right tile, and each gesture is tried on a touch screen and by keyboard.
+
 ## Archive: the spec
 
 Decided with David 2027-01-01, not built.
