@@ -11,6 +11,7 @@ crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32,
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>
 crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
+crate: pub mod lines
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -34,6 +35,9 @@ crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::lines: pub fn corrected(img: &RgbImage, flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
+crate::lines: pub fn lines(img: &RgbImage) -> Vec<Seen>
+crate::lines: pub fn straightened(img: &RgbImage, flip: bool, turns: u8) -> Option<f64>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>

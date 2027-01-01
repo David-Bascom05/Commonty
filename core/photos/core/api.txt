@@ -1,4 +1,5 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod auto
 crate: pub mod exif
 crate: pub mod frame
 crate: pub mod guides
@@ -11,6 +12,12 @@ crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
 crate: pub use commonty_storage_media::fingerprint
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub from: (f64, f64)
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub length: f64
+crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub to: (f64, f64)
+crate::auto: pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
+crate::auto: pub fn levelled(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8) -> Option<f64>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
