@@ -3314,6 +3314,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-people"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
