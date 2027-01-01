@@ -35,7 +35,7 @@ inductive Event where
   | no | openNow | take | close
   /-- the recovery key was replaced -/
   | newRoot
-  /-- the device that named the contact was removed -/
+  /-- the device that named the contact was removed, or its removal was asked -/
   | namerGone
   deriving DecidableEq
 

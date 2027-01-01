@@ -116,8 +116,8 @@ and a salted hash of the contact's account.
   contact's name.
 - The week is counted by the log's time, so by the Worker alone. A Worker that lies can shorten it; the
   boxes' own count, 14 days from the ask at the least, stands all the same.
-- A device that is asked to be removed can't name or open. If the naming device is removed within the
-  week, or the recovery key is replaced within it, the naming ends.
+- A device that is asked to be removed can't name or open. If its removal is asked within the
+  week (the recovery key's own takes a week to be done), or the recovery key is replaced within it, the naming ends.
 - A new recovery key ends an ask and closes what is open.
 - One contact at a time. To choose another, the first is ended.
 - Asking, taking and every read also carry the signature of a device in the contact's account and the salt: the
