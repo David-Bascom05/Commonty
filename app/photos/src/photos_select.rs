@@ -127,7 +127,7 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
 /// What the editor asks; None where it is not about a selection. `hidden`:
 /// whether Hidden is open.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
-    matches!(what, "select" | "selecting" | "selectModel" | "selectGet" | "asked").then(|| {
+    matches!(what, "select" | "selecting" | "selectCut" | "selectModel" | "selectGet" | "asked").then(|| {
         if what == "selectGet" { model_get(device)?; }
         if matches!(what, "selectModel" | "selectGet") { return Ok(model_state(device)); }
         let i = crate::photos::id(action)?;
@@ -143,6 +143,21 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
                 said["shadow"] = json!(shade);
                 said
             }
+            "selectCut" => {
+                let r = crate::photos::recipe(&action["recipe"])?.unwrap_or_default();
+                let mask = match action["selection"].as_str() { Some(n) => selected(device, &By::Window, &i, n)?, None => commonty_photos_render::stays(&r)? };
+                let item = p.read().get(&i, hidden).cloned().ok_or("no such photo")?;
+                // a new photo is in the library for everyone who sees it
+                if item.hidden { return Err("take it out of Hidden first: the cut-out would not be hidden".into()); }
+                let bytes = cut(device, &item, &mask, &r)?;
+                may()?;
+                let stem = item.name.rsplit_once('.').map_or(item.name.as_str(), |(s, _)| s);
+                let up = || commonty_photos_store::library::Upload { name: format!("{stem} cut-out.png"), bytes: bytes.clone(), from: Some("added".into()), modified: item.taken, given: commonty_photos_store::Given { taken: Some(item.taken), ..Default::default() } };
+                match crate::photos::added_whatever_answers(device, || Ok(crate::photos::Bring::Whole(up())))? {
+                    commonty_photos_store::Added::Entry { id, .. } => json!({ "id": hex::encode(id) }),
+                    commonty_photos_store::Added::Failed(e) => return Err(e),
+                }
+            }
             // what photos.edit would do, done to the editor's edit and not saved
             _ => {
                 let mut r = crate::photos::recipe(&action["recipe"])?.unwrap_or_default();
@@ -154,6 +169,16 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
         may()?;
         Ok(said)
     })
+}
+
+/// What is selected in a photo by itself, a PNG as large as the original has
+/// it, with the edit's tools; of the screen's picture where this device cannot
+/// draw the original.
+pub(crate) fn cut(device: &Device, item: &commonty_photos_core::library::Item, mask: &Mask, r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
+    let (p, b) = (library_of(device)?, crate::photos::Store(device));
+    let lib = p.read();
+    let img = lib.original(&b, &item.id, false).and_then(|o| commonty_photos_render::source(&o)).or_else(|_| commonty_photos_render::source(&lib.image(&b, Size::Screen, &item.id, false)?))?;
+    commonty_photos_render::cutout(&img, (item.width, item.height), r, mask)
 }
 
 // its maker's, on this photo; nobody else learns that there is one

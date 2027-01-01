@@ -24,6 +24,7 @@ pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
     Stage { tools: &["remove"], draw: crate::remove::draw },
     Stage { tools: &["portrait"], draw: crate::portrait::draw },
+    Stage { tools: &["background"], draw: crate::background::draw },
     // 2 light and colour: Adjust
     Stage { tools: &["noise"], draw: |p, see| { adjust::detail::noise(p, see.amount("noise") / 100.0, see.scale); Ok(()) } },
     Stage { tools: adjust::TOOLS, draw: light_and_colour },

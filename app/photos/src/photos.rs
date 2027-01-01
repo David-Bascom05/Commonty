@@ -643,7 +643,7 @@ impl OfSitting for NoAnswer { const APP: &'static str = "photos"; }
 
 // A file the person added is in whether a box answers or not: straight to the
 // boxes, or where they did not take it, on this device until they do
-fn added_whatever_answers(d: &Device, file: impl Fn() -> Result<Bring, String>) -> Result<Added, String> {
+pub(crate) fn added_whatever_answers(d: &Device, file: impl Fn() -> Result<Bring, String>) -> Result<Added, String> {
     let s = d.this_sitting().ok_or("locked")?;
     let lately = s.memory(|n: &mut NoAnswer| n.0).flatten().is_some_and(|t| t.elapsed() < NO_ANSWER);
     let one = |here: bool| -> Result<(Added, bool), String> {

@@ -13131,6 +13131,10 @@ rec {
             packageId = "commonty-fonts";
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
@@ -13178,6 +13182,10 @@ rec {
           {
             name = "commonty-photos-testing";
             packageId = "commonty-photos-testing";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
           }
           {
             name = "hex";

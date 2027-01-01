@@ -189,3 +189,48 @@ fn a_things_shadow_is_found_and_nothing_else_dark() {
     none(&|x, y| if lies(x - 60.0, y + 190.0) { [0.4; 3] } else { [1.0; 3] });
     none(&|_, y| if (290.0..330.0).contains(&y) { [0.4; 3] } else { [1.0; 3] });
 }
+
+// stripes behind a red square that stands in the middle
+fn subject() -> (Vec<[f32; 3]>, Mask) {
+    let on = |x: u32, y: u32| (160..240).contains(&x) && (100..220).contains(&y);
+    let px = (0..400 * 300).map(|i| { let (x, y) = (i % 400, i / 400); if on(x, y) { [0.8, 0.02, 0.02] } else if (x / 4) % 2 == 0 { [0.1, 0.5, 0.1] } else { [0.1, 0.1, 0.5] } }).collect();
+    (px, Mask::new(400, 300, (0..400 * 300).map(|i| if on(i % 400, i / 400) { 255 } else { 0 }).collect()).unwrap())
+}
+
+#[test]
+fn what_is_behind_is_blurred_more_further_away_and_the_subject_stays() {
+    use commonty_photos_remove::{behind, Behind};
+    let (was, mask) = subject();
+    let mut px = was.clone();
+    behind(&mut px, 400, &mask, &Behind::Blur(1.0)).unwrap();
+    for y in 100..220 { for x in 160..240 { assert_eq!(px[y * 400 + x], was[y * 400 + x]); } }
+    // how much is left of the stripes in a row, away from the subject
+    let left = |y: usize| { let g = |x: usize| px[y * 400 + x][1]; (20..120).map(g).fold(0.0, f32::max) - (20..120).map(g).fold(1.0, f32::min) };
+    let (feet, middle, top) = (left(219), left(190), left(20));
+    assert!(feet > 0.3 && middle < feet && top < middle && top < 0.08, "{feet} {middle} {top}");
+    // nothing of the red is smeared round it
+    assert!(px.iter().enumerate().filter(|(i, _)| mask.cover()[*i] == 0).all(|(_, p)| p[0] < 0.11));
+}
+
+#[test]
+fn what_is_behind_is_exchanged_and_its_colour_leaves_the_edge() {
+    use commonty_photos_remove::{alone, behind, Behind};
+    // a red disc on green, its edge mixed of both as a camera has it
+    let much = |x: u32, y: u32| (60.5 - (x as f32 - 150.0).hypot(y as f32 - 100.0)).clamp(0.0, 1.0);
+    let all = || (0..200u32).flat_map(|y| (0..300u32).map(move |x| (x, y)));
+    let px: Vec<[f32; 3]> = all().map(|(x, y)| { let a = much(x, y); [0.7 * a, 0.6 * (1.0 - a), 0.0] }).collect();
+    let mask = Mask::new(300, 200, all().map(|(x, y)| (much(x, y) * 255.0).round() as u8).collect()).unwrap();
+    let mut blue = px.clone();
+    behind(&mut blue, 300, &mask, &Behind::Colour([0.0, 0.0, 1.0])).unwrap();
+    for ((x, y), p) in all().zip(&blue) {
+        let a = much(x, y);
+        assert!((p[0] - 0.7 * a).abs() < 0.03 && p[1] < 0.03 && (p[2] - (1.0 - a)).abs() < 0.03, "{x} {y} {p:?}");
+    }
+    for ((x, y), (c, a)) in all().zip(alone(&px, 300, &mask).unwrap()) { assert!((a - much(x, y)).abs() < 0.01 && (a < 0.1 || (c[0] > 0.6 && c[1] < 0.08)), "{x} {y} {c:?} {a}"); }
+    // another photo, half red and half blue, covers it all
+    let other: Vec<[f32; 3]> = (0..100 * 100).map(|i| if i % 100 < 50 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] }).collect();
+    let mut with = px.clone();
+    behind(&mut with, 300, &mask, &Behind::Photo(100, 100, &other)).unwrap();
+    assert!(with[300 * 5 + 5][0] > 0.99 && with[300 * 5 + 295][2] > 0.99);
+    assert!(behind(&mut with, 300, &mask, &Behind::Photo(100, 90, &other)).is_err() && behind(&mut with, 300, &mask, &Behind::Blur(2.0)).is_err());
+}

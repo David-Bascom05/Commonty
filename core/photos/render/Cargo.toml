@@ -12,6 +12,7 @@ commonty-fonts = { path = "../../fonts" }
 commonty-photos-remove = { path = "../remove" }
 commonty-photos-select = { path = "../select" }
 commonty-photos-types = { path = "../types" }
+base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 fast_image_resize = "6"
 jpeg-encoder = "0.7"
@@ -24,5 +25,6 @@ serde_json = "1"
 commonty-photos-testing = { path = "../testing" }
 sha2 = "0.10"
 hex = "0.4"
+base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jpeg-encoder = "0.7"

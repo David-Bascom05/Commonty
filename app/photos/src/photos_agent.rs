@@ -17,7 +17,7 @@ use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::{Upload, BIG};
 use crate::photos::Bring;
 use crate::photos_many::{self, What};
-use crate::photos_select::{select, By};
+use crate::photos_select::{select, selected, By};
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -437,6 +437,15 @@ impl PhotosAgentExt for Device {
                 let i = id_of(&a.id)?;
                 let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).ok_or("no such photo") };
                 may()?;
+                if a.cutout {
+                    // it is read from the original, and counts as one
+                    originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    let mask = selected(self, &By::Program(program.into()), &i, a.selection.as_deref().ok_or("say which selection")?)?;
+                    let item = may()?;
+                    let r = commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default();
+                    let bytes = crate::photos_select::cut(self, &item, &mask, &r)?;
+                    return Ok(Reply::Then(json!({ "selection": a.selection, "part": mask.part(), "size": bytes.len() }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                }
                 // the library is not held while the photo is looked at
                 let (mut said, mask, shade) = select(self, &By::Program(program.into()), &i, false, a.selection.as_deref(), a.how.as_deref(), &a.ask)?;
                 let bytes = { may()?; p.read().image(&b, Size::Screen, &i, false)? };

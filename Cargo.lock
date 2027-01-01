@@ -3340,6 +3340,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "commonty-fonts",
+ "base64 0.22.1",
  "commonty-photos-core",
  "commonty-photos-remove",
  "commonty-photos-select",

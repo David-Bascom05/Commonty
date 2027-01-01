@@ -30,6 +30,7 @@ crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
+crate: pub use background::
 crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use filters::looks_sheet
@@ -138,6 +139,8 @@ crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, Str
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
+crate::background: pub fn cutout(img: &RgbImage, whole: (u32, u32), recipe: &Recipe, mask: &Mask) -> Result<Vec<u8>, String>
+crate::background: pub fn stays(r: &Recipe) -> Result<Mask, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>

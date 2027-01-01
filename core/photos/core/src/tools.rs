@@ -76,6 +76,16 @@ pub const TOOLS: &[Spec] = &[
         if ok { Ok(()) } else { Err(format!("1 to {MOST_GONE} things taken out")) }
     } },
     Spec { name: "portrait", version: 1, check: crate::portrait::check },
+    // what is behind the subject: who stays, and one way to change the rest
+    Spec { name: "background", version: 1, check: |t| {
+        let way = match (t.num("blur"), t.set.get("colour").and_then(Value::as_str), t.set.get("photo").and_then(Value::as_str)) {
+            (Some(b), None, None) => b > 0.0 && b <= 100.0,
+            (None, Some(c), None) => c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+            (None, None, Some(_)) => true,
+            _ => false,
+        };
+        if way && t.set.len() == 2 && t.set.get("subject").is_some_and(Value::is_object) { Ok(()) } else { Err("a subject, and a blur from 0 to 100, a colour or a photo".into()) }
+    } },
 ];
 
 const MOST_GONE: usize = 300;

@@ -1158,6 +1158,17 @@ fn photos(args: &[String]) -> Result<(), String> {
             if named.contains_key("result") && !named.contains_key("remove") { return Err("--result goes with --remove".into()); }
             if named.contains_key("keep-shadow") && !named.contains_key("remove") { return Err("--keep-shadow goes with --remove".into()); }
             if let Some(r) = removes.into_iter().next() { tools.insert("remove".into(), r); }
+            let behind: Vec<serde_json::Value> = [
+                named.get("background-blur").map(|n| n.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| serde_json::json!({ "blur": n })).ok_or("--background-blur takes a number")),
+                named.get("background").map(|c| Ok(serde_json::json!({ "colour": c }))),
+                named.get("background-photo").map(|p| Ok(serde_json::json!({ "photo": p }))),
+                named.contains_key("keep-background").then_some(Ok(serde_json::Value::Null)),
+            ].into_iter().flatten().collect::<Result<_, _>>()?;
+            if behind.len() > 1 { return Err("one of --background, --background-blur, --background-photo and --keep-background at a time".into()); }
+            if let Some(mut b) = behind.into_iter().next() {
+                if let (Some(s), Some(b)) = (named.get("subject"), b.as_object_mut()) { b.insert("selection".into(), s.clone().into()); }
+                tools.insert("background".into(), b);
+            } else if named.contains_key("subject") { return Err("--subject goes with a background".into()); }
             for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
@@ -1200,17 +1211,20 @@ fn photos(args: &[String]) -> Result<(), String> {
                 };
                 ask.insert(what.into(), v);
             }
+            let cutout = named.get("cutout");
+            if cutout.is_some() && named.contains_key("preview") { return Err("--cutout or --preview, not both".into()); }
             let how = match (named.contains_key("add"), named.contains_key("take")) { (true, true) => return Err("--add or --take, not both".into()), (true, _) => Some("add".into()), (_, true) => Some("take".into()), _ => None };
-            let req = Request::PhotosSelect(PhotosSelect { id, selection: named.get("selection").cloned(), how, ask });
+            let req = Request::PhotosSelect(PhotosSelect { id, selection: named.get("selection").cloned(), how, cutout: cutout.is_some(), ask });
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
             let size = v["size"].as_u64().unwrap_or(0);
-            match named.get("preview").map(String::as_str) {
+            let to = cutout.or(named.get("preview"));
+            match to.map(String::as_str) {
                 Some("-") => eprintln!("{v}"),
                 _ => say!("{v}"),
             }
-            match named.get("preview") {
+            match to {
                 Some(dest) => picture(&mut c, size, dest, named.contains_key("force")),
                 // it comes with every answer
                 None => c.take(&mut std::io::sink(), size).map(|_| ()),
