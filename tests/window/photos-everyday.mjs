@@ -307,6 +307,33 @@ parts.one = async () => {
   hold(await q.run("![...document.querySelectorAll('.ph-bar .ph-act')].some((b) => b.ariaLabel === 'More') && !document.querySelector('.ph-fact c-button')"), "nothing there changes it");
   await q.close();
 };
+// photos whose day is not known stand under no day: after the days of their
+// month, or under their year or decade, which has no day's heading
+parts.unsure = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 120, years: 1, unsure: true });
+    const sc = "document.querySelector('.ph-scroll')", head = "document.querySelector('.ph-head h1').textContent";
+    const days = `[...document.querySelectorAll('.ph-date')].map((e) => e.querySelector('span').firstChild.textContent)`;
+    const mine = (e) => `document.querySelector('.ph-tile[data-id="' + ${e}.id + '"]')`;
+    const month = "window.__dev.all.find((e) => e.sure === 2)";
+    await p.run(`window.__to = (e) => { const s = ${sc}; s.scrollTop = 0; return new Promise((ok) => { const on = () => { const t = ${mine("e")}; if (t) { t.scrollIntoView({ block: "center" }); ok(true); } else { s.scrollTop += s.clientHeight / 2; setTimeout(on, 30); } }; on(); }); }`);
+    await p.run(`window.__to(${month})`);
+    await p.rest();
+    const label = await p.run(`(() => { const t = ${mine(month)}.getBoundingClientRect(); return [...document.querySelectorAll('.ph-date')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom <= t.top + 1 && t.top - r.bottom < 12 && Math.abs(r.left - t.left) < 2; }).map((e) => e.querySelector('span').firstChild.textContent).join(); })()`);
+    hold(/^[A-Z][a-z]+ \d{4}$/.test(label), `a photo known by its month stands under the month, not a day: "${label}"`);
+    await p.picture("unsure-month");
+    // its ring takes those alone
+    await p.run(`[...document.querySelectorAll('.ph-date')].find((e) => e.querySelector('span').firstChild.textContent === ${JSON.stringify(label)}).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))`);
+    await p.press(`Select ${label}`);
+    await p.settles("document.querySelector('.ph-many h2')?.textContent === '2 selected' && [...document.querySelectorAll('.ph-day-ring')].filter((b) => b.ariaPressed === 'true').length === 1", "the ring beside it takes those two, and no day is pressed");
+    await p.press("Done");
+    await p.run(`${sc}.scrollTop = ${sc}.scrollHeight`);
+    await p.settles(`[...document.querySelectorAll('.ph-month, .ph-sizer [role=heading]')].some((e) => e.textContent === '1974') && document.body.innerText.includes('1970s')`, "a year and a decade have headings of their own");
+    hold(!await p.run(`${days}.some((t) => /1974|1970|Jan 1$/.test(t))`), "and no day under them");
+    await p.picture("unsure-year");
+    await p.close();
+  }
+};
 
 // where one is in time: days, the month in the head, the years at the edge
 parts.time = async () => {

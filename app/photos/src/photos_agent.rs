@@ -192,7 +192,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, favourites: bool, al
     let query = text.map(|t| crate::photos_search::Query::of(t, crate::photos::search_now(lib, None)));
     let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice)));
     let mut out: Vec<Item> = lib.library().items.values()
-        .filter(|i| !i.hidden && i.trashed.is_none())
+        .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| in_album.as_ref().is_none_or(|r| r.contains(&i.id)))
         .filter(|i| !favourites || i.favourite)
@@ -347,7 +347,7 @@ impl PhotosAgentExt for Device {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }
                 for k in &keys {
-                    lib.change(&b, k, now, |l| l.trash(k, now))?;
+                    lib.change_all(&b, k, now, |l, i| l.trash(i, now))?;
                     s.memory(|t: &mut Trashed| { t.0.entry(program.to_string()).or_default().insert(*k, now); });
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))

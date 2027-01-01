@@ -2,6 +2,7 @@
 //! (docs/design/photos.md, Dates in words). Pure: words, today and which half
 //! of the earth in, days out. Years, months and "24 december" are the
 //! search's own (photos_search.rs), which asks this for the rest.
+use commonty_photos_core::dates::{read, Sure};
 use commonty_photos_core::index::civil;
 
 const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -104,6 +105,11 @@ pub fn when(words: &[String], at: usize, now: Now) -> Option<(usize, Days)> {
         "last" | "this" => return relative(word == "last", next?, now).map(|d| (2, d)),
         _ => {}
     }
+    // "1990s", "the 90s", as a date that is no surer is written
+    let decade = |w: &str| (w.ends_with('s') && w.contains(|c: char| c.is_ascii_digit())).then(|| read(w).ok()).flatten().filter(|d| d.sure == Sure::Decade)
+        .map(|d| { let from = d.local.div_euclid(86_400); Days::From(from, begins((civil(from).0 + 10) * 12) - 1) });
+    if let Some(days) = decade(word) { return Some((1, days)); }
+    if word == "the" { return next.and_then(decade).map(|d| (2, d)); }
     if let Some(first) = season(word, now.south) {
         // one over the new year is the year's it begins in
         return Some(match next.and_then(year) {
@@ -174,6 +180,12 @@ mod tests {
         assert!(winter.holds(on(2020, 1, 1)) && winter.holds(on(2020, 12, 1)) && !winter.holds(on(2020, 3, 1)));
         let (_, friday) = said("friday", 0, false).unwrap();
         assert!(friday.holds(on(2027, 1, 1)) && friday.holds(on(2026, 12, 25)) && !friday.holds(on(2027, 1, 2)));
+    }
+
+    #[test]
+    fn a_decade_is_its_ten_years() {
+        for t in ["1990s", "the 90s", "90s", "the 1990s"] { assert_eq!(span(t, (2027, 1, 1), false), "1990-01-01 1999-12-31", "{t}"); }
+        for t in ["the", "the house", "iphone 4s", "x100s"] { assert_eq!(said(t, 0, false), None, "{t}"); }
     }
 
     #[test]

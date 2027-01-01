@@ -54,12 +54,13 @@ pub(crate) fn each(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64) 
         for i in some {
             // (gone meanwhile, with Trash emptied: nothing to do)
             if lib.library().get(i).is_none_or(|x| what.so(x)) { continue; }
-            let one = lib.change(b, i, now, |l| match what {
-                What::Trash => l.trash(i, now),
-                What::Restore => l.restore(i),
-                What::Favourite(on) => l.favourite(i, on),
-                What::Hide(on) => l.hide(i, on),
-            });
+            // with what is shown as part of it: a Live Photo's film
+            let one = match what {
+                What::Trash => lib.change_all(b, i, now, |l, i| l.trash(i, now)),
+                What::Restore => lib.change_all(b, i, now, |l, i| l.restore(i)),
+                What::Favourite(on) => lib.change(b, i, now, |l| l.favourite(i, on)),
+                What::Hide(on) => lib.change_all(b, i, now, |l, i| l.hide(i, on)),
+            };
             if let Err(e) = one { did.error = Some(e); return did; }
             did.changed.push(*i);
         }

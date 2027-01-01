@@ -4,7 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
+import { invoke, go, fail, toast, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
@@ -12,6 +12,7 @@ import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { addFact, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
+import { day, full } from "./said.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { along } from "./along.js";
@@ -86,7 +87,7 @@ export function playIn(stage, url, id, opened, download) {
 
 // the details' own rows; others add theirs (one.js)
 addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
-addFact({ name: "Taken", at: 10, shows: (d) => when(d.taken) });
+addFact({ name: "Taken", at: 10, shows: (d) => full({ taken: d.taken, offset: d.offset_minutes, sure: d.sure }) });
 addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
 const shot = { id: null, p: null };
 const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
@@ -167,7 +168,7 @@ export const photo = {
     };
     // kept on this device, by its own id: what it is said to be there has
     // nothing of the photo but its day
-    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${when(line.now.taken, false)}` }];
+    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${day(line.now)}` }];
     const keeper = act("Keep on this device", onPhone() ? "phone" : "laptop", () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); });
     const drawKept = () => {
       if (!line.now?.taken) return;

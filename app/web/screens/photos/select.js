@@ -15,6 +15,7 @@ import { month, hiddenView, again } from "./photos.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
+import { SURE } from "./said.js";
 import { actsFor, fits, said } from "./acts.js";
 
 adopt("photos-select", `
@@ -109,7 +110,7 @@ export function selecting({ scroller, head, view, months, save }) {
   // a day's ring: pressed once all of the day is taken
   // (the ring is made as the mouse comes to a day, or as selecting starts: a
   // grid that only scrolls carries none)
-  const dayOf = (e) => { const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  const dayOf = (e) => { if (e.sure > SURE.month) return ""; const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${e.sure === SURE.month ? 0 : d.getUTCDate()}`; };
   function markDays() {
     const taken = new Map();
     for (const e of chosen.values()) { const d = dayOf(e); taken.set(d, (taken.get(d) ?? 0) + 1); }
