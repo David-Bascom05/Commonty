@@ -18,7 +18,8 @@ use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
-use commonty_photos_core::{exif, fingerprint, mp4, raw};
+use commonty_photos_core::facts::{self, Facts};
+use commonty_photos_core::{exif, fingerprint, mp4, raw, takeout};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -80,13 +81,15 @@ pub struct Given {
     pub place: Option<(f64, f64)>,
     pub caption: Option<String>,
     pub favourite: bool,
-    /// the clock of where it was, in minutes ahead of UTC
-    pub offset_minutes: Option<i16>,
-    /// in Hidden from the start, never shown before
-    pub hidden: bool,
     /// the entry's id, where the source gives the same one each time: brought
     /// in twice, or by two devices, it is one photo
     pub id: Option<[u8; 32]>,
+    /// minutes from UTC where it was taken, where the file does not say it
+    pub offset: Option<i16>,
+    /// it begins hidden, or in Trash since then
+    pub hidden: bool,
+    pub trashed: Option<i64>,
+    pub facts: Facts,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -582,19 +585,24 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     }
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
-    let item = Item {
-        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: up.given.offset_minutes.or(d.offset_minutes).unwrap_or(0),
+    let given = &up.given;
+    let offset = d.offset_minutes.or(given.offset).or_else(|| takeout::zone(given.taken?, d)).unwrap_or(0);
+    let mut item = Item {
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: offset,
         bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
             _ => None,
         },
-        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: up.given.hidden, trashed: None, edits: None,
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: given.favourite, hidden: given.hidden, trashed: given.trashed, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
         dated: true, other: Default::default(),
     };
+    // a video longer than any moving half is one of its own
+    let with = given.facts.with.filter(|_| m.kind == Kind::Video && (1..=facts::MOST_MOTION_MS).contains(&m.duration_ms));
+    item.set_facts(&Facts { with, ..given.facts.clone() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -1060,7 +1068,8 @@ impl Photos {
         let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
+            let mut item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
+            item.still_untouched();
             if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
                 out.push(Some(Added::Failed(format!("{name}: {e}"))));
                 continue;
@@ -1222,7 +1231,7 @@ impl Photos {
     /// date when the one it has is a later copy's. Whether it moved.
     pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String> {
         let mut moved = false;
-        self.change(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
+        self.change_own(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
         Ok(moved)
     }
 
@@ -1345,7 +1354,7 @@ impl Photos {
         let kind = format!("{:?}", p.kind).to_lowercase();
         let own = p.details.taken.map(|t| (t, p.details.offset_minutes));
         let camera = p.details.camera.clone();
-        self.change(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
+        self.change_own(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
     }
 
     // whether a pack is known for this very tile (none ever is for a whole picture)
@@ -1510,10 +1519,10 @@ impl Photos {
     // The one place Hidden is kept out (photos.md, Browsing): every view,
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
-    fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
+    fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
+        self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
@@ -1535,7 +1544,7 @@ impl Photos {
 
     /// The timeline's photos, in no order: Hidden and Trash never show here.
     pub fn timeline(&self) -> Vec<&Item> {
-        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none() && self.lib.lead(i).is_none()).collect()
     }
 
     /// A view's photos in the grid's order, each with its month: `summary`
@@ -1550,7 +1559,7 @@ impl Photos {
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
         let mut out: Vec<_> = self.lib.items.values()
-            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none())
+            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none() && self.lib.lead(i).is_none())
             .filter_map(|i| i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (i.id, p.lat, p.lon, i.taken)))
             .collect();
         out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
@@ -1574,8 +1583,21 @@ impl Photos {
     /// Whether an entry's pictures may be kept by the window's cache.
     pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
 
+    /// Change a photo and what is shown as part of it: hidden, in Trash or out of it, they are so together.
+    pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        // the photo itself last: cut off between, its parts show only as it does
+        for i in self.lib.parts(id).iter().chain([id]) { self.change(b, i, now, |l| f(l, i))?; }
+        Ok(())
+    }
+
     /// Change one entry and write that entry alone.
-    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
+    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, f) }
+
+    /// The same where it is no person's doing (an import, a file read again):
+    /// what nobody had changed is still so (`Item::untouched`).
+    pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, f) }
+
+    fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
@@ -1583,6 +1605,7 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
+        if own && before.untouched() { mine.still_untouched(); }
         let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),

@@ -7,6 +7,7 @@ pub mod names;
 pub mod xmp;
 pub mod zip;
 
+use crate::facts::{As, With};
 use crate::index::civil;
 use crate::library::{Item, Place};
 use crate::recipe::Recipe;
@@ -36,6 +37,7 @@ pub struct Photo {
     pub caption: Option<String>,
     pub favourite: bool,
     pub hidden: bool,
+    pub archived: bool,
     pub camera: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -44,6 +46,7 @@ pub struct Photo {
     pub albums: Vec<String>,
     pub edits: Option<Recipe>,
     pub edited: Option<String>,
+    pub motion_of: Option<String>,
     pub shared_by: Option<String>,
 }
 
@@ -51,11 +54,13 @@ impl Photo {
     /// What the library knows of it; its place in the zip, its hash, albums
     /// and edited copy are the export's to say.
     pub fn of(i: &Item) -> Photo {
+        let f = i.facts();
         Photo {
             id: hex::encode(i.id), name: i.name.clone(), bytes: i.bytes, kind: i.kind.clone(),
             taken: when(i.taken, i.offset_minutes), taken_seconds: i.taken, offset_minutes: i.offset_minutes,
-            place: i.place.clone(), caption: i.caption.clone().filter(|c| !c.is_empty()), favourite: i.favourite, hidden: i.hidden, camera: i.camera.clone(),
-            width: i.width, height: i.height, duration_ms: i.duration_ms, ..Photo::default()
+            place: i.place.clone(), caption: i.caption.clone().filter(|c| !c.is_empty()), favourite: i.favourite, hidden: i.hidden, archived: f.archived, camera: i.camera.clone(),
+            width: i.width, height: i.height, duration_ms: i.duration_ms, people: f.people,
+            motion_of: f.with.map(|With { of, part: As::Motion }| hex::encode(of)), ..Photo::default()
         }
     }
 }
@@ -166,13 +171,13 @@ photos          those in this zip, each with
   file            where it is in the zip
   name            what its file was called
   bytes, sha256   its length, and the SHA-256 of the file
-  kind            what it is ("image/jpeg")
+  kind            what it is ("jpeg", "video", "heic")
   taken           when it was taken, on the clock of where it was (ISO 8601)
   taken_seconds   the same in seconds since 1970 UTC
   offset_minutes  that clock, in minutes ahead of UTC
   place           lat and lon in degrees (WGS 84), or null
   caption         its text, or null
-  favourite, hidden   true or false
+  favourite, hidden, archived   true or false
   camera          what took it, or null
   width, height   in pixels
   duration_ms     a film's length; 0 for a photo
@@ -183,6 +188,8 @@ photos          those in this zip, each with
                   turned picture), brightness, contrast, warmth, saturation (-1
                   to 1), filter, trim (from and to, in ms) and markup
   edited          where the copy with the edit drawn in is, or null
+  motion_of       for the moving half of a Live or motion photo, the id of the
+                  photo it belongs to; else null
   shared_by       whose it is, when it came from a shared album; else null
 albums          each with
   id              its own name, which two albums never share

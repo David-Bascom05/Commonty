@@ -1,6 +1,7 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod exif
 crate: pub mod export
+crate: pub mod facts
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -56,6 +57,7 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Missing :: pub why: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub albums: Vec<String>
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub archived: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub bytes: u64
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub camera: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub caption: Option<String>
@@ -68,6 +70,7 @@ crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub hidden: bool
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub id: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub kind: String
+crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub motion_of: Option<String>
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub name: String
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub offset_minutes: i16
 crate::export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Photo :: pub people: Vec<String>
@@ -100,6 +103,7 @@ crate::export::names: impl Names :: pub fn apart(&mut self, name: &str) -> Strin
 crate::export::names: impl Names :: pub fn free(&self, name: &str) -> bool
 crate::export::names: impl Names :: pub fn take(&mut self, name: &str) -> String
 crate::export::names: pub fn bundle(told: &mut Names, folder: &str, name: &str, raw: bool) -> (String, String, String)
+crate::export::names: pub fn cut(s: &str, most: usize) -> &str
 crate::export::names: pub fn ending(name: &str) -> (&str, &str)
 crate::export::names: pub fn month(month: u32) -> String
 crate::export::names: pub fn safe(name: &str, else_: &str) -> String
@@ -125,6 +129,31 @@ crate::export::zip: impl<F: Read + Write + Seek> Zip<F> :: pub fn len(&self) -> 
 crate::export::zip: pub fn cost(name: &str, bytes: u64) -> u64
 crate::export::zip: pub fn walk<F: Read + Seek>(f: &mut F, see: &mut dyn FnMut(&Entry, &[u8])) -> Result<(Vec<Entry>, u64)>
 crate::export::zip: pub struct Zip<F>
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum As :: Motion
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub of: [u8; 32]
+crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pub part: As
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub archived: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub bare: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub import: Option<Import>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub at: i64
+crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub export: String
+crate::facts: impl Item
+crate::facts: impl Item :: pub fn facts(&self) -> Facts
+crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
+crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
+crate::facts: impl Item :: pub fn still_untouched(&mut self)
+crate::facts: impl Item :: pub fn untouched(&self) -> bool
+crate::facts: impl Library
+crate::facts: impl Library :: pub fn lead(&self, i: &Item) -> Option<&Item>
+crate::facts: impl Library :: pub fn parts(&self, id: &[u8; 32]) -> Vec<[u8; 32]>
+crate::facts: impl Library :: pub fn set_facts(&mut self, id: &[u8; 32], f: &Facts) -> Result<(), String>
+crate::facts: pub const MOST_MOTION_MS: u32
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -255,6 +284,7 @@ crate::library: impl Library :: pub fn purge(&mut self, now: i64, all: bool) -> 
 crate::library: impl Library :: pub fn raw_seen(&mut self, id: &[u8; 32], kind: &str, size: (u32, u32), camera: Option<String>, own: Option<(i64, Option<i16>)>) -> Result<bool, String>
 crate::library: impl Library :: pub fn redate(&mut self, id: &[u8; 32], own: Option<(i64, Option<i16>)>) -> Result<bool, String>
 crate::library: impl Library :: pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String>
+crate::library: impl Library :: pub fn set_details(&mut self, id: &[u8; 32], from: &Item) -> Result<(), String>
 crate::library: impl Library :: pub fn set_trash_days(&mut self, days: u32) -> Result<(), String>
 crate::library: impl Library :: pub fn take(&mut self, item: Item)
 crate::library: impl Library :: pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String>
@@ -371,13 +401,42 @@ crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
 crate::recipe: impl Recipe :: pub fn solid(self) -> Self
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Archive
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Locked
+crate::takeout: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Special :: Trash
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
-crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub album: Option<String>
+crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub archived: bool
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub description: Option<String>
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub favourite: bool
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub lat: Option<f64>
+crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub locked: bool
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub lon: Option<f64>
+crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub partner: bool
+crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub people: Vec<String>
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub taken: Option<i64>
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub title: Option<String>
-crate::takeout: pub fn pair(paths: &[String]) -> BTreeMap<&str, &str>
+crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub trashed: bool
+crate::takeout: #[derive(Clone, Debug, PartialEq)] pub enum Json
+crate::takeout: #[derive(Clone, Debug, PartialEq)] pub enum Json :: Album { title: String, about: Option<String> }
+crate::takeout: #[derive(Clone, Debug, PartialEq)] pub enum Json :: Other
+crate::takeout: #[derive(Clone, Debug, PartialEq)] pub enum Json :: Photo(Box<Sidecar>)
+crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part
+crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part :: pub after: String
+crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part :: pub before: String
+crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part :: pub export: String
+crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part :: pub number: u32
+crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a>
+crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub edited: BTreeSet<&'a str>
+crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub sidecar: BTreeMap<&'a str, &'a str>
+crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub still: BTreeMap<&'a str, &'a str>
+crate::takeout: pub fn is_archive(name: &str) -> bool
+crate::takeout: pub fn known_year(pattern: &str) -> bool
+crate::takeout: pub fn missing(parts: &[Part]) -> Vec<String>
+crate::takeout: pub fn pair(paths: &[String]) -> Pairs<'_>
 crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
+crate::takeout: pub fn part(name: &str) -> Option<Part>
+crate::takeout: pub fn read(json: &[u8]) -> Json
+crate::takeout: pub fn special(folder: &str) -> Option<Special>
+crate::takeout: pub fn year(folder: &str) -> Option<(String, i32)>
+crate::takeout: pub fn zone(taken: i64, file: &Details) -> Option<i16>

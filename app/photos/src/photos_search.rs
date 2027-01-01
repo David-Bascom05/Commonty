@@ -91,6 +91,7 @@ impl Query {
                 || albums.iter().any(|a| says(a, w))
                 || i.camera.as_deref().is_some_and(|c| says(c, w))
                 || i.caption.as_deref().is_some_and(|c| says(c, w))
+                || i.people().any(|p| says(p, w))
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
                 || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w.as_str())))
                 || (w.len() >= 3 && says(&i.name, w))
@@ -116,6 +117,7 @@ pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&
         if let Some(t) = town { add("place", t); }
         for a in *albums { add("album", a); }
         if let Some(c) = &i.camera { add("camera", c); }
+        for p in i.people() { add("person", p); }
         for k in kinds(i) { add("kind", k); }
         let (y, m, _) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
         let month = format!("{} {y}", MONTHS[(m - 1) as usize]);
@@ -148,9 +150,9 @@ mod tests {
 
     #[test]
     fn a_photo_is_found_by_its_day_place_album_camera_and_kind() {
-        let i = item(1, T, serde_json::json!({ "camera": "Apple iPhone 15", "caption": "Snow at last" }));
+        let i = item(1, T, serde_json::json!({ "camera": "Apple iPhone 15", "caption": "Snow at last", "people": ["Ana Ruiz"] }));
         let is = |q: &str| found(q, &i, Some("New York"), &["Grandma 90"]);
-        for q in ["2025", "dec", "December 2025", "24 december", "2025-12", "2025-12-24", "new york", "york, dec", "grandma", "iphone 15", "heic", "photos", "snow", "2041", "img_2041", "GRANDMA iphone december"] {
+        for q in ["2025", "dec", "December 2025", "24 december", "2025-12", "2025-12-24", "new york", "york, dec", "grandma", "iphone 15", "heic", "photos", "snow", "2041", "img_2041", "GRANDMA iphone december", "ruiz"] {
             assert!(is(q), "{q}");
         }
         for q in ["", "  ", "2024", "november", "23 december", "2025-12-25", "24", "boston", "video", "screenshot", "raw", "ork", "grandma boston", "41"] {
@@ -176,7 +178,7 @@ mod tests {
 
     #[test]
     fn suggestions_finish_the_word_and_count_what_they_leave() {
-        let (a, b, c) = (item(1, T, serde_json::json!({ "camera": "NIKON Z 50" })), item(2, T, serde_json::json!({})), item(3, T - 40 * 86_400, serde_json::json!({ "media": 1 })));
+        let (a, b, c) = (item(1, T, serde_json::json!({ "camera": "NIKON Z 50", "people": ["Zoe"] })), item(2, T, serde_json::json!({})), item(3, T - 40 * 86_400, serde_json::json!({ "media": 1 })));
         let (none, trip): (&[&str], &[&str]) = (&[], &["New trip"]);
         let all = [(&a, Some("New York"), trip), (&b, Some("New York"), none), (&c, Some("Boston"), none)];
         let of = |q: &str| suggest(q, &all).into_iter().map(|(w, n, s, k)| format!("{w}|{n}|{s}|{k}")).collect::<Vec<_>>();
@@ -184,6 +186,7 @@ mod tests {
         assert_eq!(of("new york nik"), ["camera|NIKON Z 50|new york NIKON Z 50|1"]);
         assert_eq!(of("boston vid"), ["kind|Videos|boston Videos|1"]);
         assert_eq!(of("nov"), ["month|November 2025|November 2025|1"]);
+        assert_eq!(of("zo"), ["person|Zoe|Zoe|1"]);
         assert!(of("").is_empty() && of("new ").is_empty() && of("Boston").is_empty() && of("zz").is_empty());
         // a suggestion taken finds as many as it said
         for (_, _, search, n) in ["new", "bos", "dec", "nik"].iter().flat_map(|q| suggest(q, &all)) {

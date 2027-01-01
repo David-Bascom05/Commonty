@@ -41,6 +41,8 @@ fn photos_an_exported_library_comes_back_as_it_was() {
     all[1].favourite = true;
     all[1].edits = Some(serde_json::from_value(json!({ "turns": 1, "brightness": 0.25 })).unwrap());
     all[2].hidden = true;
+    all[2].people = vec!["Ana".into(), "Bo".into()];
+    all[3].archived = true;
     let with = |n: &[usize]| n.iter().map(|i| (all[*i].clone(), files[*i].clone())).collect::<Vec<_>>();
     let (one, two) = (src.path().join("1.zip"), src.path().join("2.zip"));
     // two albums of one name stay two
@@ -58,7 +60,7 @@ fn photos_an_exported_library_comes_back_as_it_was() {
             let id = commonty_photos_core::fingerprint::parse(&a.id).unwrap();
             let i = lib.library().get(&id).unwrap();
             assert_eq!((i.taken, i.offset_minutes, &i.place, &i.caption, i.favourite, i.hidden, &i.name), (a.taken_seconds, a.offset_minutes, &a.place, &a.caption, a.favourite, a.hidden, &a.name));
-            assert_eq!(i.edits, a.edits);
+            assert_eq!((&i.edits, i.facts().people, i.facts().archived), (&a.edits, a.people.clone(), a.archived));
             assert_eq!(hex::encode(Sha256::digest(lib.original(&Store(&d), &id, true).unwrap())), a.sha256, "byte for byte");
         }
         let got = |n: u8| { let (a, x) = lib.album_kept(&hex::encode([n; 16])).unwrap(); (a.name, a.created, a.items.iter().map(|i| i[0]).collect::<Vec<_>>(), x) };
@@ -107,9 +109,9 @@ fn photos_an_import_of_an_export_goes_on_after_a_lock() {
     let files: Vec<(Photo, Vec<u8>)> = (1..=3).map(|n| (photo(n, &jpeg(n)), jpeg(n))).collect();
     zip_of(&z, 1, &files, vec![album(1, &[3, 1, 2])]);
     // as a stop half way leaves it: some photos in, no album, the zips kept
-    let found = own::read(std::slice::from_ref(&z)).unwrap();
+    let found = own::read(std::slice::from_ref(&z), &|| true).unwrap();
     keep(&d, std::slice::from_ref(&z)).unwrap();
-    photos(&d, &found.photos[..1], &|_| {}).unwrap();
+    photos(&d, &found.photos[..1], &|_| {}, &|| true, &mut Came::default()).unwrap();
     d.lock(Why::Asked);
     d.unlock(Some(PIN)).unwrap();
     d.photos(&json!({ "do": "session" })).unwrap();
@@ -118,4 +120,24 @@ fn photos_an_import_of_an_export_goes_on_after_a_lock() {
     assert_eq!(p.read().album_kept(&hex::encode([1; 16])).unwrap().0.items, [[3; 32], [1; 32], [2; 32]]);
     // at its end it is not gone on with again
     assert_eq!(p.read().local(KEPT).unwrap().unwrap(), b"[]");
+}
+
+#[test]
+fn photos_an_export_s_moving_halves_come_back_with_their_photo_and_later_changes_stay() {
+    let (t, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = open(t.path());
+    let z = src.path().join("x.zip");
+    let film = crate::e2e_takeout::video(2, 1);
+    let mut half = photo(1, &film);
+    (half.file, half.name, half.motion_of) = ("Photos/1.mp4".into(), "IMG_2.mp4".into(), Some(hex::encode([2; 32])));
+    // listed first, and brought in after its photo all the same
+    zip_of(&z, 1, &[(half, film), (photo(2, &jpeg(2)), jpeg(2))], vec![]);
+    import(&d, vec![z.clone()]);
+    let p = library_of(&d).unwrap();
+    assert_eq!(p.read().library().parts(&[2; 32]), [[1; 32]]);
+    assert_eq!(p.read().timeline().len(), 1);
+    // what the person changed since is not put back
+    p.write().change(&Store(&d), &[2; 32], now() as i64, |l| l.caption(&[2; 32], Some("mine".into()))).unwrap();
+    import(&d, vec![z]);
+    assert_eq!(p.read().library().get(&[2; 32]).unwrap().caption.as_deref(), Some("mine"));
 }

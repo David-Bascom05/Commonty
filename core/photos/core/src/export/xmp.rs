@@ -43,6 +43,7 @@ pub fn of(p: &Photo) -> Vec<u8> {
     // no standard has a favourite: five stars, which the others show, and our own
     if p.favourite { set("xmp:Rating", "5"); set("commonty:Favourite", "True"); }
     if p.hidden { set("commonty:Hidden", "True"); }
+    if p.archived { set("commonty:Archived", "True"); }
     if let Some(r) = p.edits.as_ref().and_then(|r| serde_json::to_string(r).ok()) { set("commonty:Edits", &r); }
     // an album's own "/" or "|" would read as a folder in it
     let flat = |sep: char| -> Vec<String> { p.albums.iter().map(|a| format!("Albums{sep}{}", a.replace(sep, "-"))).collect() };
