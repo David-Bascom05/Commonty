@@ -4,7 +4,6 @@
 // beside the video, which stays as it is. Loaded by photos.js only.
 "use strict";
 
-import "../../kit/slider.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
