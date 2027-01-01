@@ -294,6 +294,14 @@ knows no app.
   as it is. A mail's subject is not translated yet.
 - **The person's language** is one setting, Settings, This device, Translate
   into. It is kept on this device and is English until changed.
+- **From a terminal or a program:** `commonty translate --to zh`, the text on
+  standard input (cli.md; `translate.text` in agent.md). Its service, Translate,
+  is off to start with and asked for as the others are. Nothing of the person's is
+  read for it, and it fetches no file.
+- **Monty** may offer it where a company's model answers as him (monty.md, He does
+  things): the card shows the whole text and the language, and after the press
+  the device translates. The translation is shown in his window alone; the
+  company does not get it. His models on a box or a device offer nothing to do.
 - **Which devices.** A computer with 6 GB of memory: the engine was measured at
   1.9 GB while it works, half of it the file itself. A phone as for a talk, 11 GB.
 
@@ -314,7 +322,10 @@ Threats of its own, beside those below:
 | A picture's lines shown at each other's places | As many lines come back as went in, whatever the model writes | `a_list_of_lines_has_one_translation_for_each`, `typed::tests::as_many_lines_come_out_as_went_in` |
 | Markup in a translation runs in the page | It is set as text, never as HTML | `tests/window/translate.mjs`, "no mark-up in a translation is drawn or runs" |
 | A translation saved in the original's place | The original is not touched, and the copy has no field and no button | the same, "nothing is saved, and its words go", "and is as it was" |
-| A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates` |
+| A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates`; for Monty `app/web/monty/does.test.mjs`, "a text is translated here, after the press, and is only a text" |
+| A program's text is taken for more than a text, or its language for an order to the model | One field of plain text, and a language is a code | `a_text_to_translate_is_checked_at_the_edge` (`app/agent/src/proto.rs`) |
+| A program translates unasked, or uses the grant of another service | Its own switch, off, and its own Allow | `service_switches` (`app/core/src/settings.rs`), `an_allow_holds_for_the_same_bytes_until_the_lock` (`app/agent/tests/contract.rs`) |
+| Orders in a text make Monty do something | His line is one thing with known fields, done after a press, and what comes back is shown and never read for a line | `what_is_not_in_the_list_is_nothing` (`core/monty/src/does.rs`), and the same test of `does.test.mjs` |
 
 ## On the phone
 

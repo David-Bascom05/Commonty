@@ -121,6 +121,9 @@ fn help(args: &[String]) -> Option<String> {
         return Some(commands::usage());
     }
     let verb = args.get(1)?;
+    if asks(verb) && group == "translate" {
+        return commands::find(group, "").map(|c| c.help());
+    }
     if asks(verb) {
         let help = commands::help(&[group]);
         return (!help.is_empty()).then_some(help);
@@ -940,6 +943,22 @@ fn photos(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn translate(args: &[String]) -> Result<(), String> {
+    let (plain, named) = flags(args, commands::find("translate", "").ok_or_else(commands::usage)?)?;
+    if !plain.is_empty() {
+        return Err("the text goes on standard input: echo \"Good morning\" | commonty translate --to es".into());
+    }
+    let mut text = String::new();
+    // one byte more than is taken: what is longer is said, not cut
+    let most = commonty_agent::proto::MOST_BODY as u64 + 1;
+    std::io::stdin().take(most).read_to_string(&mut text).map_err(|_| "the text is not UTF-8")?;
+    let req = Request::TranslateText { text: text.replace("\r\n", "\n").trim_end().into(), to: named.get("to").cloned(), from: named.get("from").cloned() };
+    req.check()?;
+    let v = Client::connect(Service::Translate)?.call(&req)?;
+    say!("{}", safe(v["text"].as_str().unwrap_or("")));
+    Ok(())
+}
+
 fn computer(args: &[String]) -> Result<(), String> {
     // what follows the name is ssh's own, options too
     let own = if args.first().is_some_and(|v| v == "ssh") { args.get(1..2).unwrap_or(&[]) } else { args.get(1..).unwrap_or(&[]) };
@@ -1260,6 +1279,7 @@ fn main() -> ExitCode {
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
+        Some("translate") => translate(&args[1..]),
         _ => Err(commands::usage()),
     };
     match r {

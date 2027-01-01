@@ -12,7 +12,7 @@ import { barEnds } from "./bar.js";
 import { helps } from "./help.js";
 import { guides } from "../screens/docs/stub.js";
 import { unpack } from "../screens/docs/guide.js";
-import { able, asks, card, run } from "./does.js";
+import { able, asks, card, run, translates } from "./does.js";
 import { runnable, stops, label, here as toursHere, offered, ring } from "./tours.js";
 import { findControl } from "../kit/monty.js";
 
@@ -174,6 +174,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     let told = [];
     try {
       who = (await invoke("monty", { action: { do: "who" } })).who ?? null;
+      if (who?.away) await translates();
       if (who?.away) told = [...unpack((await guides())[1]).values()].map(({ id, title, description }) => ({ id, title, description }));
     } catch { /* the message says what is wrong */ }
     if (mine !== turn) return;

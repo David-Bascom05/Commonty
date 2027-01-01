@@ -104,7 +104,7 @@ pub const DEFAULT_PASSWORDS_MINUTES: u32 = 60;
 
 /// The services a program may use, each with its switch, in the order
 /// Developer settings shows them
-pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers", "passwords"];
+pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers", "passwords", "translate"];
 /// What a device with Developer settings on before the switches served
 const AGENT_SERVICES_BEFORE: &[&str] = &["git", "files", "mail", "photos", "computers"];
 
@@ -359,6 +359,7 @@ mod tests {
         assert!(!s.service_on("git"), "Developer settings off: nothing");
         s.developer = true;
         assert!(s.service_on("git") && s.service_on("computers"), "on before the switches: kept on");
+        assert!(!s.service_on("translate"), "newer than the switches: off");
         s.services = Some(vec![]);
         assert!(!s.service_on("git"), "turned on since: every switch starts off");
         s.services = Some(vec!["git".into()]);
