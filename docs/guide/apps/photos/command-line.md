@@ -11,14 +11,30 @@ commonty photos get <id> photo.jpg
 commonty photos import holiday/ --album <album>
 commonty photos export backup-folder --all
 commonty photos albums
+commonty photos fonts
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
+commonty photos edit <id> --exposure 0.5 --to <album>
+commonty photos edit <id> --straighten auto --shape 4:5
+commonty photos edit <id> --vignette -30 --grain 20
+commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
+commonty photos select <id> --point 0.4,0.6 --preview selected.jpg
+commonty photos edit <id> --remove <selection>
 commonty photos trash <id>
+commonty photos restore <id>
+commonty photos favourite <id> <id>
+commonty photos archive <id> <id>
+commonty photos hide <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
-- `trash` asks you in the app first.
+- `edit` saves an edited copy beside the photo and prints its id. Given a copy, it changes that copy, or saves one more with `--another`. `--to` puts it into an album too. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
+- `select` finds the thing at a place, in a box or inside a line, and prints the selection to use with `edit --remove`. Look at the preview first.
+- `edit --spot 0.4,0.6` takes out dust, a mark or a wire there. `edit --put-back` puts back the last thing taken out.
+- `trash` and `hide` ask you in the app first.
+- `restore` takes back only what this program moved to Trash since you unlocked the app.
+- `favourite --off` takes photos out of Favourites.
 
-`list` shows each photo's id, and `albums` shows each album's.
+`list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

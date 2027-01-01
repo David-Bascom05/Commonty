@@ -760,9 +760,9 @@ pub fn agent(
         Do::TurnOff => {
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, albums, level } => {
-            // for Photos, how much the person chose: read unless they said add
-            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
+        Do::Answer { id, allow, write, edit, albums, level } => {
+            // for Photos, how much the person chose: read unless they said add or edit
+            let grant = write.map(|write| commonty_agent::proto::Grant { write, edit: edit == Some(true), albums: albums.clone() });
             // a login that asks for the PIN (extension.md): the Allow is the PIN
             let proved = allow && agent.proof(id);
             if proved {
@@ -973,18 +973,32 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let d = app.dialog().file();
             let picked: Vec<std::path::PathBuf> = match what.as_str() {
                 "folders" => d.set_title("Folders with the Ente originals").blocking_pick_folders().unwrap_or_default(),
-                "takeout" => d.set_title("The Takeout folder").blocking_pick_folder().into_iter().collect(),
+                "takeout" => d.set_title("The parts of the Takeout export").add_filter("Takeout", &["zip", "tgz", "gz"]).blocking_pick_files().unwrap_or_default(),
+                "takeoutFolder" => d.set_title("The folder the Takeout export is in").blocking_pick_folder().into_iter().collect(),
+                "own" => d.set_title("The zips Commonty exported").add_filter("Zip", &["zip"]).blocking_pick_files().unwrap_or_default(),
+                "ownFolder" => d.set_title("The folder they were unpacked in").blocking_pick_folder().into_iter().collect(),
                 "records" => d.set_title("Ente's records (results.jsonl)").blocking_pick_file().into_iter().collect(),
                 "dump" => d.set_title("Ente's database dump").blocking_pick_file().into_iter().collect(),
-                _ => return Err("pick folders, takeout, records or dump".into()),
+                _ => return Err("pick folders, takeout, records, dump or an export".into()),
             }.into_iter().filter_map(|p| p.into_path().ok()).collect();
-            Ok(device.photos_import_picked(&what, picked))
+            Ok(device.photos_import_picked(what.strip_suffix("Folder").unwrap_or(&what), picked))
+        }
+        Some("importStop") => device.photos_import_stop(),
+        Some("importAgain") => {
+            device.photos_unlocked()?;
+            device.behind("photos", |s| match s.device().photos_import_again() {
+                Ok(found) => s.device().photos_import_run(found),
+                Err(e) => s.device().photos_import_failed(&e),
+            });
+            Ok(serde_json::json!({ "ok": true }))
         }
         Some("importStart") => {
             device.photos_unlocked()?;
             let source = action["source"].as_str().unwrap_or_default().to_string();
+            device.photos_import_choose(action["trash"] == true, action["partner"] != false);
             device.behind("photos", move |s| {
                 let device = s.device();
+                if source == "own" { return commonty_app_photos::photos_import_own::start(device); }
                 match device.photos_import_plan(&source, pin) {
                     Ok(found) => device.photos_import_run(found),
                     Err(e) => device.photos_import_failed(&e),
@@ -1392,6 +1406,12 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
 #[tauri::command(async)]
 pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.emoji(&action)
+})}
+
+/// The fonts every app shares and the person's own (docs/design/app.md, Fonts)
+#[tauri::command(async)]
+pub fn fonts(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.fonts(&action)
 })}
 
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the

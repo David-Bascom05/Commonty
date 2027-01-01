@@ -13,6 +13,7 @@ crate::app: #[derive(Clone)] pub struct Undo
 crate::app: #[derive(Clone, Copy, Debug)] pub struct Table
 crate::app: #[derive(Clone, Default)] pub struct Indexes(Declared)
 crate::app: impl Db
+crate::app: impl Db :: pub fn broken(&self) -> bool
 crate::app: impl Db :: pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>>
 crate::app: impl Db :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Db :: pub fn column<T: Send>(&self, table: &Table, field: impl Single, read: impl Fn(&[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
@@ -32,6 +33,8 @@ crate::app: impl Db :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts, ind
 crate::app: impl Db :: pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error>
 crate::app: impl Db :: pub fn refresh(&mut self) -> Result<(), Error>
 crate::app: impl Db :: pub fn refresh_told(&mut self) -> Result<Option<BTreeSet<String>>, Error>
+crate::app: impl Db :: pub fn row(&self, table: &Table, id: RecordId, fields: &[&str]) -> Vec<Vec<u8>>
+crate::app: impl Db :: pub fn rows<T: Send>(&self, table: &Table, fields: &[&str], read: impl Fn(&RecordId, &[&[u8]]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
 crate::app: impl Db :: pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId>
 crate::app: impl Db :: pub fn store(&self) -> Result<MutexGuard<'_, Store>, Error>
 crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
@@ -46,6 +49,7 @@ crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool
 crate::app: impl Drop for Db
 crate::app: impl Edit<'_>
 crate::app: impl Edit<'_> :: pub fn add(&mut self, id: RecordId, set: Set, member: &str)
+crate::app: impl Edit<'_> :: pub fn bytes(&self, id: RecordId, field: impl Single) -> Option<Vec<u8>>
 crate::app: impl Edit<'_> :: pub fn count(&mut self, id: RecordId, counter: Counter, more: u64)
 crate::app: impl Edit<'_> :: pub fn delete(&mut self, id: RecordId)
 crate::app: impl Edit<'_> :: pub fn holds(&self, id: RecordId, set: Set, member: &str) -> bool
@@ -69,6 +73,7 @@ crate::app: impl Table :: pub const fn name(&self) -> &'static str
 crate::app: impl Table :: pub const fn new(name: &'static str, version: u64) -> Table
 crate::app: impl Undo
 crate::app: impl Undo :: pub fn table(&self) -> &Table
+crate::app: pub fn members(held: &[u8]) -> impl Iterator<Item = &[u8]>
 crate::app: pub fn position(after: &[u8], before: &[u8]) -> Vec<u8>
 crate::app: pub struct Db
 crate::app: pub struct Edit<'a>
@@ -128,6 +133,7 @@ crate::home: impl Brought
 crate::home: impl Brought :: pub fn of(&self, app: &str) -> bool
 crate::home: impl Home
 crate::home: impl Home :: pub fn app(&self, name: &'static str) -> App
+crate::home: impl Home :: pub fn broken(&self) -> bool
 crate::home: impl Home :: pub fn care(&self) -> Result<Care, Error>
 crate::home: impl Home :: pub fn close(&self)
 crate::home: impl Home :: pub fn dismiss_unsent(&self) -> Result<(), Error>

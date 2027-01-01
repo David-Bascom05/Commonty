@@ -1748,7 +1748,7 @@ impl Device {
             return;
         }
         let settings = self.settings();
-        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+        let notify = crate::notify::refresh(&me, &settings, &self.feed.readers());
         if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
             self.feed.set_push(handle);
         }
@@ -2776,10 +2776,11 @@ impl Device {
         if matches!(name, "cacheMb" | "keepMobile") {
             self.here_soon();
         }
-        // a service's previews turned on or off: its keys in or out of the store
+        // a service's previews turned on or off, or a space's news: its keys
+        // in or out of the store, or quiet in it
         #[cfg(target_os = "android")]
-        if name == "previews" {
-            crate::notify::again(&|s| next.preview_on(s), &self.feed.readers());
+        if matches!(name, "previews" | "notes") {
+            crate::notify::again(&next, &self.feed.readers());
         }
         Ok(next)
     }
@@ -5096,7 +5097,7 @@ pub(crate) mod tests {
                     std::thread::yield_now();
                 }
                 let timed = |f: &dyn Fn()| { let began = Instant::now(); f(); began.elapsed() };
-                let state = timed(&|| d.save_file("photos/settings", b"state").unwrap());
+                let state = timed(&|| d.save_file("movies/prefs", b"state").unwrap());
                 let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
                 let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
                 let save = timed(&|| d.save_file("saved", b"saved").unwrap());
@@ -5120,7 +5121,7 @@ pub(crate) mod tests {
                 assert!(t < most(hurried && matches!(what, "save" | "change")), "aged {aged}, hurried {hurried}: {what} took {t:?}");
             }
             crate::testing::until_whole(&d);
-            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("photos/settings", b"state")] {
+            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("movies/prefs", b"state")] {
                 assert_eq!(d.get_file(name).unwrap(), bytes);
             }
         }

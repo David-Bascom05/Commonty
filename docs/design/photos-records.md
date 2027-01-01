@@ -1,10 +1,11 @@
 # Photos on Records
 
-Status: designed 2027-01-01. Photos' facts are in the person's Records store
+Status: built 2027-01-01 (`core/photos/store`: facts.rs, letting.rs, parts.rs); the
+simulator named below is not yet. Photos' facts are in the person's Records store
 ([records.md](records.md), The way in) and its bytes in files. Where a section
 of [photos.md](photos.md) describes a file of facts (`photos/e`, `photos/a`, `photos/ad`,
 `photos/marks`, `photos/gone`, `photos/settings`, `photos/state`), this one takes
-its place as it is built.
+its place.
 
 ## What is a record and what a file
 
@@ -34,13 +35,26 @@ code of Photos' own.
 
 | Field | Kind | Holds |
 | --- | --- | --- |
-| `file` | latest | what never changes: fingerprint, original's name, bytes, kind, name, camera, place, length, source; a version number first |
-| `taken`, `size`, `caption` | latest | the date and its offset; width and height; the words |
-| `favourite`, `hidden` | latest | yes, or nothing |
+| `file` | one value | what its file is: fingerprint, original's name, bytes, size, kind, name, camera, place, length, source, whether the file says a date; a version number first |
+| `remade` | one value | the same of a saved copy that became a file of its own; where it is there, `file` is not looked at |
+| `taken`, `caption`, `favourite`, `hidden`, `where` | newest | the date and its offset; the words; yes or no; a place put right |
+| `own`, `right`, `date`, `stands` | newest | what the file said before the first correction; "this date is right"; the date and the place a person said |
+| `said` | set | every date and place that was ever said: of two said apart the newer shows and the other is still here |
+| `people`, `archived`, `with`, `bare`, `import`, `copyOf`, `approved`, `series` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
 | `in` | set | `library` and `kept`: see below |
-| `trashed` | latest | when it went to Trash; means something only while it is there |
+| `trashed` | newest | when it went to Trash; means something only while it is there |
 | `edits` | kept | the whole recipe. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |
-| `gone` | kept | deleted for good: when, and by which device |
+| `gone` | kept | deleted for good: when, and by which device ("<seconds> <device>") |
+
+**Newest** means: of two values written apart, the one written later by its writer's
+clock shows, on every device. A value written by someone who saw another always takes its
+place, whatever the clocks say, so a clock that is years ahead pins nothing. Taking
+something off ("not a favourite") is a value too, for the store's own empty value only
+takes away what its writer saw. **One value** is for what never differs.
+
+A fact that is not in this table is refused when it is written, and said: kept nowhere, it
+would be gone at the next opening. A new one is one more line in `FACTS`, and an older app
+passes over the field and leaves it as it is.
 
 `in` says where a photo is:
 
@@ -57,12 +71,25 @@ needs: an adding that did not know of a removal stands, whatever the clocks say 
 whichever arrives first. An entry is never deleted as a record: a deleted record is
 forgotten at a clean-up, and then "deleted" could not be told from "not heard of yet".
 
-`photos.albums`, one record an album: `name`, `about`, `cover`, `by_hand`, `created`
-(latest) and `in` (set: `kept`). `photos.in`, one record for a photo in an album,
+`photos.albums`, one record an album: `name`, `about`, `cover`, `by_hand` (newest),
+`created` and `in` (set: `kept`). `photos.in`, one record for a photo in an album,
 its id made from both, so two devices adding the same photo make one: `album`,
 `photo`, `place` (a text between its neighbours', so a move writes one record) and
 `in`. Deleting an album writes one field, however large it is, and its Undo one more.
-`photos.settings`: one record with a fixed id.
+`photos.aside`, one record for an edit another took the place of. `photos.settings`: one
+record with a fixed id.
+
+**A saved copy** (`copyOf`) names its original's bytes as its own file, so they are needed
+for as long as it does. When the photo it was made from is gone for good, the copy is drawn
+and becomes a file of its own in one write: `remade` set, its edits and `copyOf` taken off.
+A device that did not know of it may write `file` meanwhile; that is not looked at any more.
+
+**A video that is part of a photo** (`with`) is an entry with an original of its own. It is
+in no view while its photo is there, and shows by itself once that is gone.
+
+**An import's photo is untouched** while no person changed it: a person's change of any
+part writes that into `import`, and an import's own changes do not, so both made apart
+leave it changed.
 
 A value this version cannot read, an entry without `file`, a later version number: the
 photo is shown as far as it reads, is not changed, and counts as needed everywhere
@@ -81,15 +108,19 @@ this order:
 2. **What needs it is read from the store as it is then**, not from the library in
    memory: every entry that is not deleted for good, every one that does not read, the
    changes of this device not sent yet (they are in the store already), those listed as
-   not put back (`Care::unsent`), and every shared album and family library this person
-   has photos in. One of them not read, or of an unknown form: the pass ends.
+   not put back (`Care::unsent`), every shared album and family library this person has
+   photos in, and every part of Photos that says it needs one (`parts.rs`, the one place
+   for that). One of them not read, or of an unknown form: the pass ends.
 3. **The deletion is a fact and old enough.** A content may go only if it has entries and
    all of them are deleted for good; a file no entry names is left alone. How old is
    core's to say, `commonty_storage::held`, for Photos as for Backups: 30 days and a step
    watched by this device, and 30 days since the date the deletion carries. What is
    watched is the *deletion*: the content with all its `gone` values. Deleted on two
    devices it is one, by the later date; put back and deleted again it is another and
-   waits anew. A `gone` dated in this device's future ends the pass.
+   waits anew. So is the version of the file part of it: a file that came meanwhile under
+   the same name starts a wait of its own, and one saved after the deletion is never judged,
+   for it may belong to a photo not heard of yet. A `gone` dated in this device's future
+   ends the pass.
 4. **Asked again right before each one**: `Device::records_heard`, and the entry as the
    store has it then.
 5. **Exactly what was judged goes**: the versions of the file seen in step 2, by
@@ -153,11 +184,18 @@ A photo's pictures and tile go as it is deleted for good; put back, they are mad
 from its original. Photos' week after the mark, its grace and its rule on how old a view
 may be are gone.
 
+Before photos leave Trash for good each part of Photos is asked which must stay
+(`Part::stays`): those two approvals took between them, each for the other, are on their way
+back. A part that cannot answer keeps them all.
+
+Once a day a device does all of it: what is over its time leaves Trash, then the pass
+over the originals. Only a pass that came to its end counts as the day's.
+
 ## Speed
 
 | | At most | How |
 | --- | --- | --- |
-| First list, 10 to 100,000 photos | 50 ms | the store's columns read once, side by side on all processors, into the library the screens know |
+| First list, 10 to 100,000 photos | 50 ms | the months and the newest month's photos straight from the store's columns; the library the screens know is read behind it |
 | A favourite on the device | 5 ms | one record written; the library in memory is in 256 parts, and a change copies one |
 | A favourite sent | 512 bytes | one field of one record |
 

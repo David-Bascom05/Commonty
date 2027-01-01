@@ -161,7 +161,7 @@ fn what_each_call_costs() {
     let calls: Vec<Call> = vec![
         ("directly: a text sealed, written, flushed", TEXT, 9, Box::new(|a, i| put(&format!("{a}{i}")))),
         ("saves.save, a new name", TEXT, 9, Box::new(|a, _| { d.saves(a).save(&format!("{a}/new/{}", new()), &text, None).unwrap(); })),
-        ("save_file, a screen's state", TEXT, 9, Box::new(|_, i| d.save_file("photos/settings", &text[i..]).unwrap())),
+        ("save_file, a screen's state", TEXT, 9, Box::new(|_, i| d.save_file("movies/prefs", &text[i..]).unwrap())),
         ("directly: a text read, opened", TEXT, 200, Box::new(|_, _| got("small"))),
         ("saves.read", TEXT, 200, Box::new(|a, _| { d.saves(a).read(&format!("{a}/waits/1")).unwrap().unwrap(); })),
         ("get_file, on this device", TEXT, 200, Box::new(|_, _| { d.get_file("photos/state").unwrap(); })),
@@ -269,12 +269,12 @@ fn a_small_file_is_there_when_storage_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let d = device(dir.path());
     for text in ["one", "two", "three"] {
-        d.save_file("photos/settings", text.as_bytes()).unwrap();
+        d.save_file("movies/prefs", text.as_bytes()).unwrap();
     }
     d.save_file("photos/other", b"kept").unwrap();
     d.lock(Why::Asked);
     d.unlock(Some(PIN)).unwrap();
-    assert_eq!(d.get_file("photos/settings").unwrap(), b"three");
+    assert_eq!(d.get_file("movies/prefs").unwrap(), b"three");
     assert_eq!(d.get_file("photos/other").unwrap(), b"kept");
     d.lock(Why::Asked);
 }

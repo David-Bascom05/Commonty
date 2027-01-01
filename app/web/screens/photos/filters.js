@@ -28,6 +28,14 @@ export function lookOf(r) {
   return [...own, ...steps.map(([f, full]) => [f, none(f) + (full - none(f)) * r.filter.strength])].map(([f, v]) => `${f}(${round(v)})`).join(" ");
 }
 
+// what lies over the photo, by the device alone (photos-core, over.rs): each
+// slider's name, where it starts, its least, and what it is where nothing is said
+const OVER = {
+  vignette: [["Vignette", "amount", -100, 0], ["Size", "size", 0, 50], ["Softness", "soft", 0, 50]],
+  grain: [["Grain", "amount", 0, 0], ["Size", "size", 0, 25]],
+};
+let open = null; // whose sliders are shown instead of the filter's
+
 const SIDE = 56; // a small picture's, on the page
 
 // the tab's tools: this photo as it is now, turned, cropped and adjusted, small
@@ -57,12 +65,28 @@ export function filters(ed, picture) {
     b.replaceChildren(at, el("span", { text: name ?? "None" }));
     return b;
   });
+  const own = el("div", { className: "ph-over" });
+  const overs = Object.entries(OVER).map(([name, rows]) => {
+    const b = iconButton(rows[0][0], name, () => { open = open === name ? null : name; show(); ed.room(); });
+    b.value = name;
+    return b;
+  });
+  const dots = () => { for (const b of overs) { b.ariaPressed = String(b.value === open); b.classList.toggle("set", Boolean(ed.tool(b.value))); } };
+  const sliders = (name) => OVER[name].map(([label, key, min, start]) => el("c-slider", { label, min, max: 100, from: min < 0 ? 0 : min, reset: start, value: ed.tool(name)?.[key] ?? start,
+    oninput: (e) => {
+      const { v: _, ...now } = ed.tool(name) ?? {}, to = { amount: 0, ...now, [key]: e.detail };
+      // (with no amount it is not there, and its size says nothing)
+      ed.use(name, to.amount ? to : null);
+      dots();
+    }, onchange: () => ed.done() }));
   function show() {
+    dots();
+    own.replaceChildren(...(open ? sliders(open) : [strong]));
     const f = ed.recipe.filter;
     for (const b of picks) b.ariaPressed = String(b.value === (f?.name ?? ""));
     strong.disabled = !f;
     strong.value = Math.round((f?.strength ?? 1) * 100);
   }
   show();
-  return [el("div", { className: "ph-looks", role: "toolbar", ariaLabel: "Filters" }, ...picks), el("i", { className: "ph-ed-line" }), strong];
+  return [el("div", { className: "ph-looks", role: "toolbar", ariaLabel: "Filters" }, ...picks), el("i", { className: "ph-ed-line" }), ...overs, own];
 }

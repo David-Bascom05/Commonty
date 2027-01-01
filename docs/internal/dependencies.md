@@ -30,6 +30,7 @@ dependency, (t) target-specific.
 
 | Dependency | Used by | For | Verdict |
 |---|---|---|---|
+| ab_glyph_rasterizer 0.1 | fonts | filling the outlines of words set in the shared fonts | **Keep**: in the tree through ab_glyph already, Apache-2.0, 600 lines, safe Rust |
 | ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**, at 0.2.33 (0.2.32 brought the yanked owned_ttf_parser 0.25.1) |
 | aes 0.9, cbc 0.2 | passwords | AES-256-CBC, the cipher of Bitwarden's EncString type 2, which the Bitwarden apps require | **Keep**: crypto; approved by David 2026-12-20 (docs/design/passwords.md); the 0.9 generation rsa 0.10 is on |
 | aes-gcm 0.10 | feed, mail | AES-GCM sealing | **Keep**: crypto |
@@ -54,7 +55,7 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
-| png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
+| png | pdf, photos-types (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached); Photos: what a PNG says of its colours, which image does not pass on, and writing 8 and 16 bits with a profile | **Keep**: already in the tree through image; at 0.18 |
 | flate2 | git, photos-store, pdf, sheets, words | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
@@ -65,16 +66,17 @@ dependency, (t) target-specific.
 | hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
 | hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
-| image | photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
+| image | photos-types, photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
 | iroh, iroh-relay, noq, portmapper | transport, network-testing, transport-testing, storage-net (d) | QUIC transport, relays, port mapping | **Keep**: QUIC/TLS |
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
-| jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
+| jpeg-encoder | photos-types, photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
+| libc | agent, ai-device, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`; ai-device: seccomp) | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
+| moxcms 0.8 | photos-types | colour profiles (ICC): parsing one from a photo, the tables some hold, and writing ours. Behind photos-types' `Photo` and `write`, no type of it outside; curves and matrices are worked out here. BSD-3-Clause or Apache-2.0; 1.9 MB of source, in the tree through image already, pure Rust | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types) |
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
 | objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
@@ -86,6 +88,7 @@ dependency, (t) target-specific.
 | qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
+| rawler 0.9 | photos-types | cameras' raw files: reading the makers' formats (Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, Leica, Samsung, DNG), each camera's black, white and colour matrix, and demosaicing. Behind photos-types' `open`, no type of it outside; white balance, lost highlights, brightness and colour are worked out here. Chosen over LibRaw 0.22 (C++, LGPL-2.1), whose 0.22.1 of April 2026 mended seven heap and integer overflows that a photo could reach: rawler is Rust, so such a file is an error. LibRaw reads more cameras. LGPL-2.1-only: its section 3 lets it be taken under the GPL 3, which the AGPL-3.0's section 13 joins with; the one exception in `deny.toml`. 1.5 MB of source packed, with jxl-oxide for DNGs packed as JPEG XL. Its DNG writer can load a system's libjxl; it is never called | **Keep**: untrusted-input parser; RAW approved by David 2027-01-01 (docs/design/photos.md, Photo types). Not read: Nikon's High Efficiency files |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
 | rcgen | transport, network-testing, transport-testing, loopback, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
 | reed-solomon-simd | storage | erasure coding | **Keep**: data loss |
@@ -96,7 +99,7 @@ dependency, (t) target-specific.
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, loopback (rustls-webpki d), storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
-| rustybuzz | photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
+| rustybuzz | fonts, photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
 | security-framework | app-keystore (t macOS) | Keychain | **Keep**: platform binding |
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
@@ -126,7 +129,7 @@ dependency, (t) target-specific.
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
-| zip | games-runner | mod archives | **Keep**: untrusted archive parser |
+| zip | games-runner, photos-import, photos-core (d) | mod archives; a photo library's own export, read back | **Keep**: untrusted archive parser |
 | zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
@@ -236,6 +239,11 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- SAM 2.1 tiny, Meta's model that finds the thing at a place in a photo (code
+  and weights Apache-2.0, 156 MB): run by this engine through a layer of our own
+  (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
+  photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
+  nothing of its container is parsed, as `sam.table` says where each number lies.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

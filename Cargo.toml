@@ -36,6 +36,7 @@ members = [
     "core/calendar",
     "core/ai/runtime",
     "core/ai/engine",
+    "core/ai/faces",
     "core/ai/device",
     "core/ai/box",
     "core/voice",
@@ -72,10 +73,19 @@ members = [
     "core/accounts/testing",
     "core/accounts/keys",
     "core/mail/core",
+    "core/fonts",
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",
+    "core/photos/types",
     "core/photos/render",
+    "core/photos/select",
+    "core/photos/look",
+    "core/photos/remove",
+    "core/photos/portrait",
+    "core/photos/testing",
+    "core/photos/pieces",
+    "core/photos/collage",
     "core/photos/store",
     "core/photos/import",
     "core/movies/core",
@@ -375,6 +385,29 @@ opt-level = 3
 # Photos' pictures are made on the device as it shows them: built fast in
 # every profile, so the walk's timing targets hold in a debug build too
 [profile.dev.package.commonty-photos-render]
+opt-level = 3
+[profile.dev.package.commonty-photos-look]
+opt-level = 3
+[profile.dev.package.commonty-photos-select]
+opt-level = 3
+[profile.dev.package.commonty-photos-remove]
+opt-level = 3
+
+[profile.dev.package.commonty-photos-types]
+opt-level = 3
+[profile.dev.package.moxcms]
+opt-level = 3
+[profile.dev.package.commonty-photos-portrait]
+opt-level = 3
+[profile.dev.package.commonty-photos-testing]
+opt-level = 3
+[profile.dev.package.commonty-photos-pieces]
+opt-level = 3
+[profile.dev.package.commonty-photos-collage]
+opt-level = 3
+[profile.dev.package.commonty-fonts]
+opt-level = 3
+[profile.dev.package.rawler]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):

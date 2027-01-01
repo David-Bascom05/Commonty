@@ -1,0 +1,156 @@
+// A made-up device for Photos' screens in a real window: a library that
+// answers as photos.rs does and can be changed, and pictures drawn in the
+// page. Everything is worked out from numbers, so each run is the same.
+//   DEVICE({ photos, years })  the script of a page (corner.mjs, page)
+// window.__dev in the page: the photos, and every request asked of it.
+export const DEVICE = (opts = {}) => `(${device})(${JSON.stringify(opts)});`;
+
+function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, backup = null, empty = false, slow = 0, org = false }) {
+  let seed = 11;
+  const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const hex = (n, w) => n.toString(16).padStart(w, "0");
+  const end = Date.parse(`${last}T00:00:00Z`) / 86400000, span = years * 365;
+  const TOWNS = ["New York", "Boston", "Lisbon", "Reykjavik", null];
+  // days with photos, newest first: most with a few, some with many
+  const all = [];
+  const days = Math.min(span, Math.max(1, Math.round(photos / 7)));
+  let day = end;
+  for (let d = 0; all.length < photos && !empty; d++) {
+    const left = photos - all.length, few = next();
+    const n = d >= days - 1 ? left : Math.min(left, few < 0.55 ? 1 + Math.floor(next() * 4) : few < 0.9 ? 5 + Math.floor(next() * 9) : 15 + Math.floor(next() * 25));
+    const town = TOWNS[Math.floor(next() * TOWNS.length)];
+    for (let i = 0; i < n; i++) {
+      const k = all.length, media = k % 23 === 7 ? 1 : 0;
+      all.push({ id: hex(k + 1, 16) + hex((k * 2654435761) >>> 0, 48), taken: day * 86400 + 20 * 3600 - Math.floor((i * 12 * 3600) / n), offset: 0, w: k % 5 ? 4000 : 3000, h: k % 5 ? 3000 : 4000,
+        media, duration: media ? 42000 + k : 0, tile: true, favourite: k % 9 === 4, hidden: false, trashed: k % 97 === 50 ? 1 : null, town, name: `IMG_${hex(k, 4)}.JPG`, caption: null });
+    }
+    day -= Math.max(1, Math.round(next() * 2 * (span / days)));
+  }
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const albums = empty ? [] : [{ id: hex(1, 32), name: "Iceland", items: all.slice(40, 90).map((e) => e.id) }, { id: hex(2, 32), name: "Grandma 90", items: all.slice(120, 140).map((e) => e.id) }];
+  const shared = empty ? [] : [{ album: hex(9, 32), name: "Lake house", count: 1, org: "o1", orgName: "Our family", canAdd: true, entries: [] }];
+  const dev = (window.__dev = { all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
+  const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
+  const dayOf = (e) => new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
+  const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
+  let listed = new Map();
+  const list = (view) => {
+    if (!listed.has(view)) listed.set(view, view.startsWith("search/") ? all.filter((e) => !e.hidden && !e.trashed && (dev.searches[view.slice(7)] ?? (() => false))(e)) : all.filter(SHOWN[view]));
+    return listed.get(view);
+  };
+  const given = (e) => ({ id: e.id, taken: e.taken, offset: e.offset, w: e.w, h: e.h, media: e.media, duration: e.duration, tile: e.tile, flags: (e.favourite ? 1 : 0) | (e.hidden ? 2 : 0) | (e.archived ? 16 : 0), edit: null, ...(e.trashed ? { left: 12 } : {}) });
+  const summary = (view) => {
+    const out = [];
+    for (const e of list(view)) {
+      const m = monthOf(e), d = dayOf(e);
+      if (out.at(-1)?.month !== m) out.push({ month: m, count: 0, days: [] });
+      const at = out.at(-1);
+      at.count++;
+      if (at.days.at(-1)?.[0] !== d) at.days.push([d, 0, ...(e.town ? [e.town] : [])]);
+      at.days.at(-1)[1]++;
+    }
+    return out;
+  };
+  const month = (view, m) => list(view).filter((e) => monthOf(e) === m).map(given);
+  const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; }, archive: (e, on) => { const was = Boolean(e.archived); e.archived = on; return was !== on; },
+    trash: (e) => { const was = e.trashed; e.trashed ??= 1; return !was; }, restore: (e) => { const was = e.trashed; e.trashed = null; return Boolean(was); } };
+  const changed = (dev.changed = (r) => { listed = new Map(); return r; });
+  const undos = new Map();
+  let words = 0;
+  const answers = {
+    session: () => ({ token: "t" }),
+    open: (a) => { const s = summary(a.view); return { token: "t", summary: s, first: s.length ? { month: s[0].month, entries: month(a.view, s[0].month) } : null, suggest: [] }; },
+    summary: (a) => summary(a.view),
+    month: (a) => month(a.view, a.month),
+    importState: () => dev.importing ?? { running: false, folders: [], failures: [], total: 0, done: 0, stage: "", failed: 0 },
+    addedLater: () => [],
+    trashKept: () => ({ days: 30 }),
+    backupView: () => dev.backup ?? (phone ? { on: false, allowed: "none", folders: [], total: 0, there: 0 } : { folders: [] }),
+    backupSet: (a) => { dev.backup = { on: true, allowed: "all", wifi: true, charging: false, total: 1210, there: 840, running: true, folders: [{ at: 1, name: "Camera", on: true, count: 1210 }], ...dev.backup, ...(a.on === undefined ? {} : { on: a.on }) }; return dev.backup; },
+    add: () => [],
+    albums: () => albums.map((a) => ({ id: a.id, name: a.name, count: a.items.length, cover: a.items[0] ?? null, items: a.items, from: byId.get(a.items.at(-1))?.taken, to: byId.get(a.items[0])?.taken })),
+    album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },
+    albumNew: (a) => { albums.unshift({ id: a.album, name: a.name, items: [] }); return { ok: true }; },
+    albumAdd: (a) => { const x = albums.find((y) => y.id === a.album); for (const i of a.ids) if (!x.items.includes(i)) x.items.push(i); return { ok: true }; },
+    albumRemove: (a) => { const x = albums.find((y) => y.id === a.album); x.items = x.items.filter((i) => !a.ids.includes(i)); return { ok: true }; },
+    albumDiscard: (a) => { const i = albums.findIndex((y) => y.id === a.album); const gone = !albums[i].items.length; if (gone) albums.splice(i, 1); return { discarded: gone }; },
+    sharedList: () => shared, sharedRefresh: () => shared,
+    sharedOpen: (a) => shared.find((s) => s.album === a.album),
+    sharedNew: (a) => { const s = { album: hex(50 + shared.length, 32), name: a.name, count: 0, org: a.org, orgName: "Our family", canAdd: true, entries: [] }; shared.push(s); return s; },
+    sharedAdd: (a) => { const s = shared.find((x) => x.album === a.album); for (const id of a.ids) if (!s.entries.some((e) => e.id === id)) s.entries.push({ id, by: "you", taken: byId.get(id).taken }); s.count = s.entries.length; return s; },
+    sharedRemove: (a) => { const s = shared.find((x) => x.album === a.album); s.entries = s.entries.filter((e) => !a.ids.includes(e.id)); s.count = s.entries.length; return s; },
+    sharedFamily: () => { throw new Error("no family"); },
+    details: (a) => { const e = byId.get(a.id); return { ...given(e), name: e.name, caption: e.caption, camera: "NIKON Z 50", bytes: 8300000, width: e.w, height: e.h, place: e.town ? { lat: 40.71, lon: -74 } : null, near: e.town }; },
+    caption: (a) => { byId.get(a.id).caption = a.text; return { ok: true }; },
+    shot: () => ({ exposure: 0.008, aperture: 6.3, iso: 400, focal: 35, lens: "NIKKOR Z 24-70mm" }),
+    deep: (a) => ({ width: byId.get(a.id).w, height: byId.get(a.id).h }),
+    download: () => ({ saved: true, count: 1 }), downloadState: () => ({ running: false, total: 2, done: 2, saved: 2, failed: [] }),
+    many: (a) => {
+      const did = a.ids.filter((i) => DO[a.what](byId.get(i), a.on ?? true)), BACK = { trash: ["restore"], restore: ["trash"] }[a.what] ?? [a.what, !(a.on ?? true)];
+      const word = a.with ?? (did.length ? `w${++words}` : null);
+      if (word) undos.set(word, { back: BACK, ids: [...(undos.get(word)?.ids ?? []), ...did] });
+      return changed({ changed: did, error: null, undo: word });
+    },
+    undo: (a) => { const { back: [what, on = true], ids } = undos.get(a.of); undos.delete(a.of); return changed({ changed: ids.filter((i) => DO[what](byId.get(i), on)), error: null, undo: null }); },
+    places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
+  };
+  for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
+  window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
+    if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {}, canScan: phone };
+    if (name === "org") return org ? [{ org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
+    if (name !== "photos") return new Promise(() => {});
+    const a = args.action;
+    dev.asked.push(a);
+    if (dev.slow) await new Promise((r) => setTimeout(r, dev.slow));
+    if (slow) await new Promise((r) => setTimeout(r, slow));
+    if (dev.fail === a.do || (a.do === "many" && dev.fail === a.what)) throw new Error("The device did not answer");
+    return answers[a.do] ? answers[a.do](a) : { ok: true };
+  } } };
+
+  // the pictures: hills under a sky, a sun, now and then water
+  const drawn = (w, h, k) => {
+    const c = new OffscreenCanvas(w, h), g = c.getContext("2d"), hue = (k * 47) % 360, low = k % 3;
+    const sky = g.createLinearGradient(0, 0, 0, h * 0.7);
+    sky.addColorStop(0, `hsl(${200 + (hue % 40)} 60% ${35 + low * 15}%)`);
+    sky.addColorStop(1, `hsl(${(hue % 60) + 10} 75% 78%)`);
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    g.fillStyle = "#fff6d8"; g.beginPath(); g.arc(w * (0.2 + (k % 7) / 10), h * 0.32, Math.min(w, h) * 0.07, 0, 7); g.fill();
+    for (let i = 0; i < 3; i++) {
+      g.fillStyle = `hsl(${(hue + i * 24) % 360} ${35 + i * 6}% ${46 - i * 13}%)`;
+      g.beginPath(); g.moveTo(0, h);
+      for (let x = 0; x <= 12; x++) g.lineTo((x / 12) * w, h * (0.56 + i * 0.13 + 0.07 * Math.sin(x * (0.7 + (k % 5) * 0.2) + i * 2 + k)));
+      g.lineTo(w, h); g.fill();
+    }
+    return c;
+  };
+  const KINDS = 40, tiles = [], jpeg = (c) => c.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+  const tile = (k) => (tiles[k % KINDS] ??= jpeg(drawn(256, 192, k % KINDS)));
+  dev.ready = Promise.all(Array.from({ length: KINDS }, (_, k) => tile(k)));
+  const of = (id) => parseInt(id.slice(0, 16), 16) - 1;
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+  Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
+    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?)\/([0-9a-f]{64})/.exec(url);
+    if (!at) return src.set.call(this, url);
+    const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;
+    const c = document.createElement("canvas");
+    c.width = Math.round(e.w * k); c.height = Math.round(e.h * k);
+    c.getContext("2d").drawImage(drawn(c.width, c.height, of(at[3]) % KINDS), 0, 0);
+    src.set.call(this, c.toDataURL("image/jpeg", 0.85));
+  } });
+  let sheet = null;
+  const real = window.fetch;
+  window.fetch = async (url, o) => {
+    const u = String(url);
+    if (!u.includes("/photo/")) return real(url, o);
+    const [, , , kind, ...rest] = new URL(u, location.href).pathname.split("/");
+    if (kind === "gl") {
+      const s = summary(rest[0]), n = s.reduce((a, m) => a + m.count, 0), b = new Uint8Array(4 + 8 * s.length + n * 49).fill(120), v = new DataView(b.buffer);
+      v.setUint32(0, s.length, true);
+      s.forEach((m, i) => { v.setUint32(4 + 8 * i, m.month, true); v.setUint32(8 + 8 * i, m.count, true); });
+      for (let i = 4 + 8 * s.length; i < b.length; i += 49) b[i] = 1;
+      return new Response(b);
+    }
+    if (kind === "gs") return new Response(await (sheet ??= jpeg(drawn(768, 1920, 3))));
+    return new Response(await tile(of(rest.at(-1))));
+  };
+}

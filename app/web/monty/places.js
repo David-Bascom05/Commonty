@@ -12,6 +12,7 @@ export const PLACES = {
   "files.home": ["files", { folder: "" }],
   "photos.timeline": ["photos", {}],
   "photos.favourites": ["photos", { view: "favourites" }],
+  "photos.archived": ["photos", { view: "archive" }],
   "photos.hidden": ["photos", { view: "hidden" }],
   "photos.trash": ["photos", { view: "trash" }],
   "photos.albums": ["photoAlbums", {}],

@@ -39,6 +39,8 @@ Code, tests and OS use the same areas.
     the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
     llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
     (`commonty-ai-device`): models on this device, in a process of their own.
+    `faces` (`commonty-ai-faces`): where faces are in a picture, and numbers that
+    tell two apart, by a model that can be exchanged.
     `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
     shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
@@ -153,6 +155,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
 | `popups-window`    | Popups, menus and lists beside a button in Chromium, from a phone's size to a wide window: inside the window, as large as what is in them, and put right when it grows |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
+| `photos-compare-window` | Comparing photos in Chromium: looked at in the same place, kept or not by key, press and swipe, nothing in Trash but what the last page showed |
 | `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |

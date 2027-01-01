@@ -22,6 +22,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
+crate: pub mod fonts
 crate: pub mod given
 crate: pub mod guest_words
 crate: pub mod here
@@ -43,6 +44,7 @@ crate: pub mod reads
 crate: pub mod records
 crate: pub mod recovery_test
 crate: pub mod saves
+crate: pub mod second
 crate: pub mod send
 crate: pub mod shared
 crate: pub mod shelf
@@ -587,6 +589,14 @@ crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64
 crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
 crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
 crate::files_open: impl OfSitting for Opening
+crate::fonts: impl Device
+crate::fonts: impl Device :: pub fn font_bytes(&self, id: &str, weight: u16) -> Result<Vec<u8>, String>
+crate::fonts: impl Device :: pub fn fonts(&self, action: &Value) -> Result<Value, String>
+crate::fonts: impl Device :: pub fn fonts_list(&self) -> Result<Value, String>
+crate::fonts: impl OfSitting for Held
+crate::fonts: impl Shelf for Device
+crate::fonts: pub const OWN: &str
+crate::fonts: pub fn listed(here: impl Fn(&File) -> bool) -> Vec<Value>
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub name: String
 crate::given: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] pub struct Binned :: pub thing: Option<String>
@@ -826,11 +836,11 @@ crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub name: String
 crate::notify: pub fn kept_secret(device: &[u8; 32], kept: &Value) -> Option<Zeroizing<[u8; 32]>>
-crate::notify: pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value
-crate::notify::phone: pub fn again(on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>)
+crate::notify: pub fn store(device: &[u8; 32], secret: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value
+crate::notify::phone: pub fn again(settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>)
 crate::notify::phone: pub fn forget()
 crate::notify::phone: pub fn public_for(service: &str, on: &dyn Fn(&str) -> bool) -> Option<String>
-crate::notify::phone: pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
+crate::notify::phone: pub fn refresh(device: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
 crate::notify::phone: pub fn set_names(prefix: String, names: Names)
 crate::on_tv: #[derive(Clone)] pub struct Shelf
 crate::on_tv: #[derive(Clone)] pub struct Shelf :: pub list: Arc<Listed>
@@ -1001,6 +1011,7 @@ crate::records: impl Device :: pub fn heard_all(&self) -> bool
 crate::records: impl Device :: pub fn records(&self, app: &'static str) -> Result<App, String>
 crate::records: impl Device :: pub fn records_dismiss(&self) -> Result<(), String>
 crate::records: impl Device :: pub fn records_heard(&self) -> bool
+crate::records: impl Device :: pub fn records_lent(&self, app: &'static str) -> impl Fn() -> Result<App, String> + Send + Sync + 'static
 crate::records: impl Device :: pub fn records_recover(&self) -> Result<(), String>
 crate::records: impl Device :: pub fn records_shown(&self) -> Result<Shown, String>
 crate::records: impl Device :: pub fn records_sync(&self) -> Result<(), String>
@@ -1108,6 +1119,7 @@ crate::saves: pub struct Folder
 crate::saves: pub struct Saves
 crate::saves: pub type Outcome = Receiver<Result<(), NotSaved>>
 crate::second: impl Device
+crate::second: pub fn minutes_from_utc(time: i64) -> i16
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device

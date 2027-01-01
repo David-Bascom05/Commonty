@@ -1081,6 +1081,7 @@ crate::client::missing: pub struct Resend
 crate::client::plan: #[derive(Default)] pub struct Plans
 crate::client::plan: impl Client
 crate::client::plan: impl Client :: pub fn plan(&self, name: &str) -> Result<Arc<FilePlan>, Error>
+crate::client::plan: impl Client :: pub fn plan_version(&self, path: &str, version: crate::VersionId) -> Result<Arc<FilePlan>, Error>
 crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Plans
 crate::client::plan: impl Drop for Ctx
 crate::client::plan: impl Drop for FilePlan

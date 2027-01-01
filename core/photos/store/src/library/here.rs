@@ -38,12 +38,16 @@ impl Photos {
         let ids: Vec<[u8; 32]> = match what {
             Kept::Photo(i) => vec![shown(i)?.id],
             Kept::Album(a) => self.lib.albums.get(a)?.items.iter().filter(|i| shown(i).is_some()).copied().collect(),
+            // all photos: one that is archived stays on the device
+            Kept::View(View::Timeline) => self.timeline().into_iter().map(|i| i.id).collect(),
             Kept::View(v) => self.listed(*v, false).into_iter().map(|(_, i)| i).collect(),
         };
         let mut names = BTreeSet::new();
         for i in &ids {
             let Some(item) = shown(i) else { continue };
             names.insert(original(&item.content));
+            // what moves of it
+            names.extend(self.lib.parts(i).iter().filter_map(|p| self.lib.get(p)).map(|p| original(&p.content)));
             // one with no picture yet has no tile either
             let tiles: Vec<_> = [Size::Grid, Size::Grid2x].iter().filter_map(|s| self.packs.at(*s, i)).collect();
             if !tiles.is_empty() {

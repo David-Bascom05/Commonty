@@ -305,6 +305,7 @@ crate::view: impl<S: Seal + Sync> View<S> :: pub fn laid(&self) -> usize
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn lay(&mut self, table: &str, id: RecordId, state: Option<Record>)
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn list(&self, table: &str, limit: usize) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn open(image: impl Image + 'static, declared: Declared, seal: S) -> Option<View<S>>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn rows<T: Send>(&self, table: &str, fields: &[&str], read: impl Fn(&RecordId, &[&[u8]]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn search(&self, table: &str, text: &str) -> Vec<RecordId>
 crate::view: pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8>

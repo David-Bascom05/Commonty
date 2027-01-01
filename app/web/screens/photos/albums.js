@@ -9,9 +9,12 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
-import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { SURE, day as said } from "./said.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths, ARCHIVED } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
+import { many, saver } from "./many.js";
 import { slideshow } from "./show.js";
+import { card as freshCard } from "./news.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
 
@@ -21,8 +24,10 @@ const ask = (action) => invoke("photos", { action });
 // a photo's own day, as its camera had it
 const local = (e) => new Date((e.taken + (e.offset ?? 0) * 60) * 1000);
 const day = (d, year = true) => d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
-function span(from, to) {
-  if (!from) return "";
+// `sure`: how sure the first and the last are (said.js)
+function span(from, to, sure = [0, 0]) {
+  if (from === null || from === undefined) return "";
+  if (Math.max(...sure) > SURE.day) { const [x, y] = [said({ taken: from, sure: sure[0] }), said({ taken: to ?? from, sure: sure[1] })]; return x === y ? x : `${x} – ${y}`; }
   const a = local({ taken: from }), b = local({ taken: to ?? from });
   if (day(a) === day(b)) return day(a);
   return `${day(a, a.getUTCFullYear() !== b.getUTCFullYear())} – ${day(b)}`;
@@ -74,13 +79,15 @@ export const photoAlbums = {
       const cover = el("span", { className: "ph-cover" });
       if (a.shared) {
         if (a.cover) picture(sharedThumbs, cover, sharedTile(a.album, a.cover, a.coverTile));
+        const fresh = freshCard(a.new);
+        if (fresh) cover.append(el("span", { className: "ph-new", ariaLabel: fresh.label, title: fresh.label, text: fresh.text }));
         cover.append(el("span", { className: "ph-shared-mark", ariaLabel: "Shared" }, icon("team", 16)));
       } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(ownThumbs, cover, tileUrl(a.cover)); }
       if (window.__albums.first < 0 && a.cover) window.__albums.first = performance.now() - t0;
       return el("button", { type: "button", className: "ph-album", dataset: a.shared ? { album: a.album } : { own: a.id }, // a whole cover is the button: the kit has no tile
         onclick: () => (a.shared ? go("photoShared", { album: a.album }) : go("photoAlbum", { album: a.id })) },
         cover, el("span", { className: "name", text: a.name }),
-        el("span", { className: "meta", text: a.shared ? `${a.count} · ${a.orgName}` : [a.count, span(a.from, a.to)].filter(Boolean).join(" · ") }));
+        el("span", { className: "meta", text: a.shared ? `${a.count} · ${a.orgName}` : [a.count, span(a.from, a.to, a.sure)].filter(Boolean).join(" · ") }));
     };
     const draw = () => {
       const list = [...(show === "shared" ? [] : mine), ...(show === "mine" ? [] : shared)];
@@ -187,7 +194,7 @@ function picking(grid, changed) {
 }
 
 const pickTile = (e) => {
-  const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${day(local(e))}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
+  const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${said(e)}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
     el("span", { className: "ph-check" }, icon("check", 14)));
   later(ownThumbs, b, tileUrl(e.id));
   return b;
@@ -219,7 +226,7 @@ export async function picker(main, there, { cancel, add }) {
     let box = null, was = "";
     for (const e of entries) {
       if (there.has(e.id)) continue;
-      const d = local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      const d = e.sure > SURE.day ? said(e) : local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
       if (d !== was) {
         was = d;
         box = el("div", { className: "ph-sq-grid" });
@@ -245,36 +252,6 @@ export async function picker(main, there, { cancel, add }) {
   new IntersectionObserver((s, o) => { if (!end.isConnected) o.disconnect(); else if (s.some((x) => x.isIntersecting)) fill(); }, { rootMargin: "100%" }).observe(end);
 }
 
-// A download of several goes on behind the window: how far it is, a way to
-// stop it, and at its end the files that were not saved. Followed again on
-// coming back to an album
-let downloading = false;
-function progress(box) {
-  let shown = false;
-  const end = () => { downloading = false; shown = false; };
-  const look = async () => {
-    let s;
-    try { s = await ask({ do: "downloadState" }); } catch { end(); box.replaceChildren(); return; }
-    if (!box.isConnected) { shown = false; return; }
-    if (s.running) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { text: `Saving ${s.done} of ${s.total}` }), button("Stop", () => ask({ do: "downloadStop" }).catch(fail), { variant: "secondary" }));
-      setTimeout(look, 500);
-      return;
-    }
-    end();
-    if (s.failed?.length) {
-      box.hidden = false;
-      box.replaceChildren(el("span", { className: "names", text: `Not saved: ${s.failed.join(", ")}` }), act("Close", "x", () => { box.hidden = true; }));
-    } else {
-      box.hidden = true;
-      box.replaceChildren();
-      toast(s.stopped ? `Stopped, ${s.saved} saved` : "Saved");
-    }
-  };
-  return () => { if (downloading && !shown) { shown = true; look(); } };
-}
-
 export const photoAlbum = {
   frame: "app",
   service: "Photos",
@@ -290,9 +267,7 @@ export const photoAlbum = {
     const change = (action) => { fresh = false; return ask(action); };
     const opened = async () => { const now = await ask({ do: "album", album: id }); noted(now.entries); return now; };
     const main = el("main", { className: "ph-main ph-album-page" });
-    const saving = el("div", { className: "ph-undo ph-saving", role: "status" });
-    saving.hidden = true;
-    const follow = progress(saving);
+    const saving = saver();
 
     // taken as done at once, so leaving meanwhile neither loses nor repeats it
     const edit = async (to) => {
@@ -310,7 +285,7 @@ export const photoAlbum = {
       const described = () => { const text = about.value.trim(); if (text !== (a.about ?? "")) edit({ about: text }); };
       about.addEventListener("change", described);
       typed = () => { named(); described(); };
-      const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
+      const inTime = [...entries].sort((a, b) => a.taken - b.taken), dates = entries.length ? span(inTime[0].taken, inTime.at(-1).taken, [inTime[0].sure, inTime.at(-1).sure]) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
       if (first) picture(ownThumbs, cover, tileUrl(first));
@@ -329,19 +304,26 @@ export const photoAlbum = {
       let tools;
       if (selecting) {
         const n = el("h2", { text: "0 selected" });
-        const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
+        const items = [{ value: "cover", label: "Set as cover" }, { value: "archive", label: "Archive" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
           try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
-          if (v === "download") download([...pick.chosen]);
+          if (v === "download") saving.save([...pick.chosen]);
+          else if (v === "archive") {
+            const to = !archived(), flag = (ids, on) => { const of = new Set(ids); for (const e of entries) if (of.has(e.id)) e.flags = on ? e.flags | ARCHIVED : e.flags & ~ARCHIVED; forgetMonths(); };
+            flag(await many("archive", [...pick.chosen], { on: to, undone: (ids) => flag(ids, !to) }), to);
+            drawAlbum();
+          }
           else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
         } });
+        const archived = () => pick.chosen.size > 0 && entries.every((e) => !pick.chosen.has(e.id) || e.flags & ARCHIVED);
         const pick = picking(grid, (size) => {
           n.textContent = `${size} selected`;
           remove.disabled = !size;
           items[0].disabled = size !== 1;
-          if (items[1]) items[1].disabled = !size;
+          for (const i of items.slice(1)) i.disabled = !size;
+          items[1].label = archived() ? "Put back in the timeline" : "Archive";
         });
         grid.append(...entries.map(pickTile));
         pick.ordered(entries.map((e) => e.id));
@@ -351,7 +333,7 @@ export const photoAlbum = {
         return;
       }
       for (const e of entries) {
-        const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${day(local(e))}`, dataset: { id: e.id }, // a whole picture is the button: the kit has no tile
+        const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${said(e)}`, dataset: { id: e.id }, // a whole picture is the button: the kit has no tile
           // the viewer stays among this album's photos, and comes back here
           onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media, tapped: performance.now(),
             w: e.w, h: e.h, from: { album: id, at: document.getElementById("view").scrollTop || 0 } }) });
@@ -376,14 +358,13 @@ export const photoAlbum = {
         share,
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
-          else if (v === "download") download(entries.map((e) => e.id));
+          else if (v === "download") saving.save(entries.map((e) => e.id));
           else remove();
         } }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
     }
 
     const phone = () => Boolean(status?.canScan);
-    const download = (ids) => ask({ do: "download", ids }).then((r) => { if (r?.saved) { downloading = true; follow(); } }, fail);
     const remove = async () => {
       try {
         const name = a.name;
@@ -406,8 +387,7 @@ export const photoAlbum = {
             theirs = made.album;
           }
           const ids = a.entries.map((e) => e.id);
-          // not all of them, for the blur in one: the own album stays
-          if (await addShared(theirs, ids) === false) return;
+          await addShared(theirs, ids);
           // hidden here, or added elsewhere meanwhile: the own one stays
           if ((await change({ do: "albumDelete", album: id, shared: ids }))?.kept) toast("Your album is kept too");
           a = null;
@@ -485,9 +465,9 @@ export const photoAlbum = {
       // the device checks again that it is empty and untouched
       if (fresh && !a.entries.length && a.name === UNTITLED) ask({ do: "albumDiscard", album: id, name: UNTITLED }).catch(() => {}); // left as an empty album, which the person can delete
     };
-    const root = el("div", { className: "ph-page" }, side("albums"), main, saving);
+    const root = el("div", { className: "ph-page" }, side("albums"), main, saving.box);
     // once it is on screen
-    ready().then(follow).catch(fail);
+    ready().then(saving.follow).catch(fail);
     return root;
   },
 };

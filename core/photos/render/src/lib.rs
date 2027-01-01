@@ -1,18 +1,32 @@
 //! Renditions made on the device at upload (photos.md, Browsing): the grid's
 //! square tile at 1x and 2x and the screen's picture, each the real image at
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
-//! use their camera's embedded preview. Decoding and resizing use SIMD
-//! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
+//! use their camera's embedded preview. Decoding (commonty-photos-types) and
+//! resizing use SIMD (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
 use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageReader, RgbImage};
-use std::io::Cursor;
+use image::DynamicImage;
 
+pub mod ask;
+mod crop;
 mod deep;
 mod edit;
+mod looked;
+mod seen;
+pub mod light;
+mod over;
+mod remove;
+pub mod lines;
+pub mod stages;
 mod text;
+pub mod warp;
 pub use deep::Deep;
-pub use edit::edited;
+pub use edit::{edited, edited_of, source};
+pub use image::RgbImage;
+pub use looked::Looked;
+pub use remove::{marked, worked_on, WORKED_ON};
+pub use seen::seen;
+pub use stages::Photo;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
@@ -31,21 +45,12 @@ pub struct Renditions {
     pub height: u32,
 }
 
-// the most pixels decoded: a crafted file cannot ask for gigabytes
-const MOST_PIXELS: u64 = 200_000_000;
-
+// a file's pixels as it holds them, not turned, in sRGB: its colour profile is
+// read, and what is drawn from here on needs none
 fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    let (w, h) = r.into_dimensions().map_err(|e| e.to_string())?;
-    if u64::from(w) * u64::from(h) > MOST_PIXELS { return Err("a picture too large to show".into()); }
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    r.decode().map_err(|e| e.to_string())
+    let photo = commonty_photos_types::open(bytes)?.turned(1);
+    let (w, h) = photo.size();
+    RgbImage::from_raw(w, h, photo.srgb()).map(DynamicImage::ImageRgb8).ok_or_else(|| "a picture".to_string())
 }
 
 fn upright(img: DynamicImage, orientation: u16) -> DynamicImage {
@@ -169,6 +174,14 @@ pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
 
 /// Colours to a side of a `glance`.
 pub const GLANCE_SIDE: u32 = 4;
+/// A picture in grey, its longer side `long` at the most: what the sums of
+/// `commonty_photos_core::alike` are made on.
+pub fn grey(picture: &[u8], long: u32) -> Result<commonty_photos_core::alike::Grey, String> {
+    let img = decode(picture)?.into_luma8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    Ok(commonty_photos_core::alike::Grey::new(w, h, img.into_raw()).ok_or("an empty picture")?.smaller(long as usize))
+}
+
 /// A glance: `GLANCE_SIDE` by `GLANCE_SIDE` colours, red, green and blue.
 pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize];
 

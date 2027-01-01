@@ -2,7 +2,9 @@
 //! the tables, how a fact is written, and the library read from them. Each
 //! fact is a field of its own, so what two devices changed apart is joined by
 //! the records and by nothing here.
-use commonty_photos_core::index::{self, Count};
+use commonty_photos_core::dates::{self, Before, Date, Dates};
+use commonty_photos_core::facts;
+use commonty_photos_core::index::Count;
 use commonty_photos_core::library::{Album, Details, Item, Library, Place, View};
 use commonty_photos_core::recipe::Recipe;
 use commonty_records::codec::{Reader, Writer};
@@ -32,9 +34,20 @@ const WHERE: Latest = Latest::new("where");
 // what is known of a photo beyond the first form (`Item::other`), each a field
 // of its own, so that two devices that change different ones both win. A name
 // that is not here is not written, and said: one more fact is one more line
-const FACTS: [Latest; 8] = [Latest::new("people"), Latest::new("archived"), Latest::new("with"), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series")];
-// what each of two devices said of its date is there until it is joined
-const DATES: Kept = Kept::new("dates");
+const FACTS: [Latest; 8] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series")];
+const ARCHIVED: &str = "archived";
+const WITH: &str = "with";
+// what a person said of when and where it was taken (`Item::dates`): a date said
+// on one device and a place on another are both there, and of two dates the one
+// that gives way is still among what was said
+const OWN: Latest = Latest::new("own");
+const RIGHT: Latest = Latest::new("right");
+const DATE: Latest = Latest::new("date");
+const STANDS: Latest = Latest::new("stands");
+const SAID: Set = Set::new("said");
+// the file of a saved copy whose original is gone: it is this from then on,
+// whatever a device that did not know of it writes of the one before
+const REMADE: Bytes = Bytes::new("remade");
 const GONE: Kept = Kept::new("gone");
 // where a photo or an album is (State); of an album, whether it is there
 const IN: Set = Set::new("in");
@@ -142,6 +155,8 @@ const CAMERA: u8 = 8;
 const FROM: u8 = 16;
 // the original's name is its fingerprint's text and what follows
 const BY_PRINT: u8 = 32;
+// nothing in the file says when it was taken
+const UNDATED: u8 = 64;
 
 fn file(i: &Item) -> Vec<u8> {
     let print = hex::encode(i.fp);
@@ -149,7 +164,7 @@ fn file(i: &Item) -> Vec<u8> {
     let mut w = Writer::default();
     w.u8(FORM);
     let flag = |on: bool, f: u8| if on { f } else { 0 };
-    w.u8(flag(i.screenshot, SCREENSHOT) | flag(i.dated, DATED) | flag(i.place.is_some(), PLACED) | flag(i.camera.is_some(), CAMERA) | flag(i.from.is_some(), FROM) | flag(rest.is_some(), BY_PRINT));
+    w.u8(flag(i.screenshot, SCREENSHOT) | flag(i.dated, DATED) | flag(i.place.is_some(), PLACED) | flag(i.camera.is_some(), CAMERA) | flag(i.from.is_some(), FROM) | flag(rest.is_some(), BY_PRINT) | flag(i.dates().file_only, UNDATED));
     w.raw(&i.id[16..]);
     w.raw(&i.fp);
     w.bytes(rest.unwrap_or(&i.content).as_bytes());
@@ -186,16 +201,17 @@ impl File<'_> {
     }
 }
 
-fn item(r: &RecordId, b: &[u8]) -> Option<Item> {
+// with whether nothing in the file says its date
+fn item(r: &RecordId, b: &[u8]) -> Option<(Item, bool)> {
     let f = File::of(b)?;
     let on = |x: u8| f.flags & x != 0;
     let mut id = [0; 32];
     id[..16].copy_from_slice(r);
     id[16..].copy_from_slice(f.id);
     let content = if on(BY_PRINT) { hex::encode(f.fp) + f.content } else { f.content.into() };
-    Some(Item { id, fp: f.fp, content, taken: 0, offset_minutes: 0, bytes: f.bytes, width: f.width, height: f.height, media: f.media, duration_ms: f.duration_ms,
+    Some((Item { id, fp: f.fp, content, taken: 0, offset_minutes: 0, bytes: f.bytes, width: f.width, height: f.height, media: f.media, duration_ms: f.duration_ms,
         name: f.name.into(), kind: f.kind.into(), camera: f.camera.map(Into::into), place: f.place, caption: None, screenshot: on(SCREENSHOT), favourite: false, hidden: false,
-        trashed: None, edits: None, from: f.from.map(Into::into), changed: 0, dated: on(DATED), other: Default::default() })
+        trashed: None, edits: None, from: f.from.map(Into::into), changed: 0, dated: on(DATED), other: Default::default() }, on(UNDATED)))
 }
 
 fn taken(i: &Item) -> Vec<u8> { [&number(i.taken)[..], &i.offset_minutes.to_le_bytes()].concat() }
@@ -215,6 +231,51 @@ fn text_of(r: &Recipe) -> Result<String, String> { serde_json::to_string(r).map_
 
 fn to_fact(b: &[u8]) -> Option<Value> { serde_json::from_slice(b).ok() }
 
+fn text<T: serde::Serialize>(v: &T) -> Result<String, String> { serde_json::to_string(v).map_err(|e| e.to_string()) }
+fn read<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<T> { serde_json::from_slice(given(b)).ok() }
+
+// all that was said of it, what is shown now too
+fn said(d: &Dates) -> Result<BTreeSet<String>, String> {
+    let date = d.date.iter().filter_map(|s| Some(Before { at: s.at, date: Some(s.to?), place: None }));
+    let place = d.place.iter().filter_map(|s| Some(Before { at: s.at, date: None, place: Some(s.to.clone()?) }));
+    d.earlier.iter().cloned().chain(date).chain(place).map(|b| text(&b)).collect()
+}
+
+fn write_dates(e: &mut Edit, r: RecordId, before: &Item, after: &Item) -> Result<(), String> {
+    let (was, is) = (before.dates(), after.dates());
+    let read = |i: &Item, d: &Dates| i.other.get("dates").is_none_or(|v| serde_json::to_value(d).is_ok_and(|d| d == *v));
+    if !is.other.is_empty() || !read(after, &is) { return Err("Photos keeps nothing else of a date".into()); }
+    fn put<T: serde::Serialize + PartialEq>(e: &mut Edit, r: RecordId, f: Latest, was: &Option<T>, is: &Option<T>) -> Result<(), String> {
+        if was != is { e.put(r, f, is.as_ref().map(text).transpose()?.as_deref().unwrap_or(NO)); }
+        Ok(())
+    }
+    put(e, r, OWN, &was.own, &is.own)?;
+    put(e, r, DATE, &was.date, &is.date)?;
+    put(e, r, STANDS, &was.place, &is.place)?;
+    if was.right != is.right { e.put(r, RIGHT, if is.right { YES } else { NO }); }
+    let (had, has) = (said(&was)?, said(&is)?);
+    for s in has.difference(&had) { e.add(r, SAID, s); }
+    for s in had.difference(&has) { e.remove(r, SAID, s); }
+    Ok(())
+}
+
+fn to_dates(file_only: bool, own: &[u8], right: &[u8], date: &[u8], stands: &[u8], all: &[u8]) -> Dates {
+    let mut d = Dates { file_only, right: !given(right).is_empty(), own: read(own), date: read(date), place: read(stands), ..Dates::default() };
+    let now = said(&d).unwrap_or_default();
+    let mut earlier: Vec<(Before, &[u8])> = members(all).filter(|m| !now.iter().any(|n| n.as_bytes() == *m)).filter_map(|m| Some((read::<Before>(m)?, m))).collect();
+    earlier.sort_by(|a, b| a.0.at.cmp(&b.0.at).then(a.1.cmp(b.1)));
+    d.earlier = earlier.into_iter().map(|b| b.0).collect();
+    d
+}
+
+// the date alone, as `dates::settle` works it out
+fn to_date(taken: &[u8], own: &[u8], date: &[u8]) -> Date {
+    let as_written = || { let (taken, offset) = to_taken(taken).unwrap_or_default(); Date { taken, offset, ..Date::default() } };
+    if given(own).is_empty() { return as_written(); }
+    let Some(own) = read::<dates::Own>(own) else { return as_written() };
+    match read::<dates::Set<Date>>(date) { Some(s) => s.to.unwrap_or(Date { taken: own.taken, offset: own.offset, ..Date::default() }), None => as_written() }
+}
+
 fn place_now(p: Option<&Place>) -> Vec<u8> { p.map_or(vec![0], |p| [&[1][..], &p.lat.to_le_bytes(), &p.lon.to_le_bytes()].concat()) }
 fn to_place(b: &[u8]) -> Option<Option<Place>> {
     let n = |at: usize| Some(f64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
@@ -227,7 +288,7 @@ fn write_facts(e: &mut Edit, r: RecordId, before: &Map<String, Value>, after: &M
         let (was, is) = (before.get(name), after.get(name));
         if was == is { continue; }
         let text = is.map(Value::to_string);
-        if name == "dates" { e.put(r, DATES, text.unwrap_or_default()); continue; }
+        if name == "dates" { continue; }
         let Some(at) = FACTS.iter().position(|f| f.name() == name) else { return Err(format!("Photos keeps no fact called {name}")) };
         e.put(r, FACTS[at], text.as_deref().unwrap_or(NO));
     }
@@ -249,7 +310,7 @@ impl std::ops::DerefMut for Read { fn deref_mut(&mut self) -> &mut Library { &mu
 
 // what an entry is read from, in `entry`'s order
 fn fields() -> Vec<&'static str> {
-    let mut all = vec![FILE.name(), TAKEN.name(), CAPTION.name(), FAVOURITE.name(), HIDDEN.name(), WHERE.name(), DATES.name(), EDITS.name(), GONE.name(), IN.name(), TRASHED.name()];
+    let mut all = vec![FILE.name(), TAKEN.name(), CAPTION.name(), FAVOURITE.name(), HIDDEN.name(), WHERE.name(), EDITS.name(), GONE.name(), IN.name(), TRASHED.name(), REMADE.name(), OWN.name(), RIGHT.name(), DATE.name(), STANDS.name(), SAID.name()];
     all.extend(FACTS.iter().map(|f| f.name()));
     all
 }
@@ -258,9 +319,9 @@ enum Entry { There(Box<Item>), Gone, Unread }
 
 // one entry of its fields' bytes, each empty where it has none
 fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
-    let &[file, taken, caption, favourite, hidden, place, dates, edits, gone, held, trashed, ref facts @ ..] = v else { return None };
+    let &[file, taken, caption, favourite, hidden, place, edits, gone, held, trashed, remade, own, right, date, stands, said, ref facts @ ..] = v else { return None };
     if file.is_empty() { return None; }
-    let Some(mut i) = item(r, file) else { return Some(Entry::Unread) };
+    let Some((mut i, undated)) = item(r, if remade.is_empty() { file } else { remade }) else { return Some(Entry::Unread) };
     match Holds::of(&mut members(held)).state(!gone.is_empty()) {
         State::Gone => return Some(Entry::Gone),
         State::Trash => i.trashed = Some(to_number(trashed).unwrap_or(0)),
@@ -271,47 +332,49 @@ fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
     if !caption.is_empty() { i.caption = String::from_utf8(caption.to_vec()).ok(); }
     (i.favourite, i.hidden) = (!favourite.is_empty(), !hidden.is_empty());
     if let Some(p) = to_place(place) { i.place = p; }
-    for (f, b) in FACTS.iter().map(|f| f.name()).zip(facts).chain([("dates", &dates)]) {
+    for (f, b) in FACTS.iter().map(|f| f.name()).zip(facts) {
         let b = given(b);
         if !b.is_empty() { if let Some(v) = to_fact(b) { i.other.insert(f.into(), v); } }
     }
+    if undated || [own, right, date, stands, said].iter().any(|b| !b.is_empty()) { i.set_dates(&to_dates(undated, own, right, date, stands, said)); }
     if !edits.is_empty() { (i.edits, i.changed) = (Some(recipe(edits)), edit_number(edits)); }
     Some(Entry::There(Box::new(i)))
 }
 
 /// The months of a view and its newest month's photos, in the grid's order, as
 /// `library` has them: a pass over what tells a photo's month and whether it is
-/// in the view, and one over the photos, which makes those of that month alone
+/// in the view, and then the photos of that month alone
 fn first(db: &Db, view: View, open: bool) -> (Vec<Count>, Vec<Item>) {
     if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Default::default(); }
-    let month = |taken: &[u8], favourite: &[u8], hidden: &[u8], gone: &[u8], held: &[u8]| {
-        let state = Holds::of(&mut members(held)).state(!gone.is_empty());
-        let (favourite, hidden) = (given(favourite), given(hidden));
-        let shown = state != State::Gone && (open || hidden.is_empty()) && view.holds(!hidden.is_empty(), !favourite.is_empty(), state == State::Trash);
-        let (taken, offset) = to_taken(taken).unwrap_or_default();
-        shown.then(|| index::month_of(taken, offset))
-    };
-    let mut months: BTreeMap<u32, usize> = BTreeMap::new();
-    for (_, m) in db.rows(&ENTRIES, &[TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name()], |_, v| month(v[0], v[1], v[2], v[3], v[4])) { *months.entry(m).or_default() += 1; }
-    let mut counted = months.clone();
-    while let Some(newest) = counted.keys().next_back().copied() {
-        let rows = db.rows(&ENTRIES, &fields(), |r, v| {
-            let &[file, taken, _, favourite, hidden, _, _, _, gone, held, ..] = v else { return None };
-            let m = month(taken, favourite, hidden, gone, held)?;
-            if m == newest { if let Some(Entry::There(i)) = entry(r, v) { return Some(Ok(*i)); } }
-            File::of(file).is_none().then_some(Err(m))
-        });
-        let (mut items, mut n) = (Vec::new(), months.clone());
+    struct Mini { month: Option<u32>, part_of: Option<RecordId> }
+    let of = [TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name(), OWN.name(), DATE.name(), ARCHIVED, WITH, FILE.name(), REMADE.name()];
+    let all = db.rows(&ENTRIES, &of, |_, v| {
+        let state = Holds::of(&mut members(v[4])).state(!v[3].is_empty());
+        if state == State::Gone { return None; }
         // one that does not read is not shown, and not counted
-        for (_, i) in rows { match i { Ok(i) => items.push(i), Err(m) => if let Some(n) = n.get_mut(&m) { *n -= 1; } } }
-        n.retain(|_, n| *n > 0);
-        if n.contains_key(&newest) {
-            items.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
-            return (n.into_iter().rev().map(|(month, n)| Count { month, count: n as u32 }).collect(), items);
-        }
-        counted = n;
-    }
-    Default::default()
+        File::of(if v[10].is_empty() { v[9] } else { v[10] })?;
+        let (favourite, hidden, archived) = (!given(v[1]).is_empty(), !given(v[2]).is_empty(), to_fact(given(v[7])) == Some(Value::Bool(true)));
+        let shown = (open || !hidden) && view.holds(hidden, favourite, state == State::Trash, archived);
+        let part_of = Some(given(v[8])).filter(|w| !w.is_empty()).and_then(to_fact).and_then(|w| facts::part_of(&w)).map(|id| record(&id));
+        Some(Mini { month: shown.then(|| dates::heading(&to_date(v[0], v[5], v[6]))), part_of })
+    });
+    // one shown as part of another is in no view
+    let at = |r: &RecordId| all.binary_search_by(|(x, _)| x.cmp(r)).ok().map(|n| &all[n].1);
+    let part = |r: &RecordId, m: &Mini| m.part_of.is_some_and(|l| l != *r && at(&l).is_some_and(|l| l.part_of.is_none()));
+    let shown: Vec<(RecordId, u32)> = all.iter().filter(|(r, m)| !part(r, m)).filter_map(|(r, m)| Some((*r, m.month?))).collect();
+    let mut months: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    for (_, m) in &shown { *months.entry((dates::rank(*m), *m)).or_default() += 1; }
+    let Some((_, newest)) = months.keys().next_back().copied() else { return Default::default() };
+    let of: Vec<RecordId> = shown.iter().filter(|(_, m)| *m == newest).map(|(r, _)| *r).collect();
+    let made = |r: &RecordId, v: &[&[u8]]| match entry(r, v) { Some(Entry::There(i)) => Some(*i), _ => None };
+    // a month of a few is read one by one, and not through all the others
+    let mut items: Vec<Item> = if of.len() > all.len() / 16 {
+        db.rows(&ENTRIES, &fields(), |r, v| of.binary_search(r).is_ok().then(|| made(r, v)).flatten()).into_iter().map(|(_, i)| i).collect()
+    } else {
+        of.iter().filter_map(|r| { let v = db.row(&ENTRIES, *r, &fields()); made(r, &v.iter().map(|b| &b[..]).collect::<Vec<_>>()) }).collect()
+    };
+    items.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
+    (months.into_iter().rev().map(|((_, month), count)| Count { month, count }).collect(), items)
 }
 
 pub(crate) fn library(db: &Db) -> Read {
@@ -390,7 +453,8 @@ impl Facts {
                 if i.hidden { e.put(r, HIDDEN, YES); }
                 if let Some(x) = i.edits.as_ref().filter(|x| !x.is_empty()) { e.put(r, EDITS, text_of(x)?); }
                 write_facts(e, r, &Map::new(), &i.other)?;
-                e.add(r, IN, LIBRARY);
+                write_dates(e, r, &Item { other: Map::new(), ..(*i).clone() }, i)?;
+                if let Some(at) = i.trashed { e.put(r, TRASHED, number(at)); } else { e.add(r, IN, LIBRARY); }
                 e.add(r, IN, KEPT);
             }
             Ok(())
@@ -402,18 +466,20 @@ impl Facts {
     pub(crate) fn change(&self, before: &Item, after: &Item) -> Result<(), String> {
         if before.edits != after.edits { return Err("a photo's edits are saved by themselves".into()); }
         let r = record(&after.id);
-        let there = self.read(|db| db.bytes(&ENTRIES, r, FILE))?;
+        // a copy that became a file of its own has it there
+        let (there, field) = self.read(|db| db.bytes(&ENTRIES, r, REMADE).map(|b| (Some(b), REMADE)).unwrap_or_else(|| (db.bytes(&ENTRIES, r, FILE), FILE)))?;
         // a place put right is a field of its own: `file` keeps the one it came with
-        let came = there.as_deref().and_then(|b| item(&r, b)).map_or_else(|| before.place.clone(), |i| i.place);
+        let came = there.as_deref().and_then(|b| item(&r, b)).map_or_else(|| before.place.clone(), |i| i.0.place);
         let file = |i: &Item| file(&Item { place: came.clone(), ..i.clone() });
         let whole = there.is_none_or(|b| b == file(before));
         if file(before) != file(after) && !whole { return Err("another device's app wrote more of this photo than this one knows".into()); }
         self.edit(&ENTRIES, |e| {
             // deleted for good by another device since it was shown
             if state_in(e, r) == State::Gone { return Err(GONE_FOR_GOOD.to_string()); }
-            if file(before) != file(after) { e.put(r, FILE, file(after)); }
+            if file(before) != file(after) { e.put(r, field, file(after)); }
             if before.place != after.place { e.put(r, WHERE, place_now(after.place.as_ref())); }
             write_facts(e, r, &before.other, &after.other)?;
+            write_dates(e, r, before, after)?;
             if taken(before) != taken(after) { e.put(r, TAKEN, taken(after)); }
             if before.caption != after.caption { e.put(r, CAPTION, after.caption.as_deref().unwrap_or(NO)); }
             for (field, was, is) in [(FAVOURITE, before.favourite, after.favourite), (HIDDEN, before.hidden, after.hidden)] {
@@ -432,6 +498,27 @@ impl Facts {
             }
             Ok(())
         })?
+    }
+
+    /// A saved copy is a file of its own from now on, `new`, with nothing of
+    /// its edits left to draw; all or nothing. Whether it was written: not
+    /// where its edits are others by now than `seen`
+    pub(crate) fn remade(&self, was: &Item, new: &Item, seen: &Edits) -> Result<bool, String> {
+        let r = record(&was.id);
+        let wrote = self.edit(&ENTRIES, |e| {
+            if state_in(e, r) == State::Gone { return Err(GONE_FOR_GOOD.to_string()); }
+            let now = Edits::of(e.kept(r, EDITS), Vec::new())?;
+            if now.edits != seen.edits || !now.unseen(&seen.unseen(&[])).is_empty() { return Ok(false); }
+            e.put(r, REMADE, file(new));
+            e.put(r, EDITS, "");
+            write_facts(e, r, &was.other, &new.other)?;
+            write_dates(e, r, was, new)?;
+            Ok(true)
+        })??;
+        // over another picture than this one is by now
+        let over = if wrote { self.read(|db| asides(db, r))? } else { Vec::new() };
+        if !over.is_empty() { self.edit(&ASIDE, |e| for (a, _) in over { e.remove(a, IN, KEPT); })?; }
+        Ok(wrote)
     }
 
     /// Those of them that are in Trash as they were judged, since the same
@@ -657,7 +744,7 @@ fn places(now: &[Option<Vec<u8>>]) -> Vec<Option<Vec<u8>>> {
 /// The entries deleted for good
 pub(crate) fn gone(db: &Db) -> Vec<Id> {
     let there: BTreeSet<RecordId> = db.column_of(&ENTRIES, IN, |_| Some(())).into_iter().map(|(r, ())| r).collect();
-    let read = |r: &RecordId| item(r, &db.bytes(&ENTRIES, *r, FILE)?).map(|i| i.id);
+    let read = |r: &RecordId| item(r, &db.bytes(&ENTRIES, *r, FILE)?).map(|i| i.0.id);
     db.column(&ENTRIES, GONE, |_| Some(())).into_iter().filter(|(r, ())| !there.contains(r)).filter_map(|(r, ())| read(&r)).collect()
 }
 
@@ -686,7 +773,8 @@ pub(crate) fn originals(db: &Db) -> Result<BTreeMap<String, Original>, String> {
     let unsure = || "a photo's record does not read, so no original goes".to_string();
     drop(db.store().map_err(|e| e.to_string())?);
     let mut items: BTreeMap<RecordId, Item> = BTreeMap::new();
-    for (r, i) in db.column_by(&ENTRIES, FILE, |r, b| Some(item(r, b))) { items.insert(r, i.ok_or_else(unsure)?); }
+    for (r, i) in db.column_by(&ENTRIES, FILE, |r, b| Some(item(r, b))) { items.insert(r, i.ok_or_else(unsure)?.0); }
+    for (r, i) in db.column_by(&ENTRIES, REMADE, |r, b| Some(item(r, b))) { items.insert(r, i.ok_or_else(unsure)?.0); }
     if db.list(&ENTRIES, usize::MAX).iter().any(|r| !items.contains_key(r)) { return Err(unsure()); }
     if unread_members(db) { return Err("an album's record does not read, so no original goes".into()); }
     let holds: BTreeMap<RecordId, Holds> = db.column_of(&ENTRIES, IN, |m| Some(Holds::of(m))).into_iter().collect();
@@ -751,15 +839,15 @@ mod tests {
             name: "Ünder.JPG".into(), kind: "jpeg".into(), camera: Some("Éclair".into()), place: Some(Place { lat: -1.5, lon: 179.25 }), caption: None, screenshot: true, favourite: false, hidden: false,
             trashed: None, edits: None, from: Some("import".into()), changed: 0, dated: true, other: Default::default() };
         let r = record(&i.id);
-        assert_eq!(item(&r, &file(&i)).unwrap(), i);
+        assert_eq!(item(&r, &file(&i)).unwrap().0, i);
         // what a later version adds is passed over; a part of one is none
         let mut later = file(&i);
         later[0] = 2;
         later.extend([1, 2, 3]);
-        assert_eq!(item(&r, &later).unwrap(), i);
+        assert_eq!(item(&r, &later).unwrap().0, i);
         for n in 0..file(&i).len() { assert!(item(&r, &file(&i)[..n]).is_none(), "{n}"); }
         i.content = "named otherwise".into();
         (i.camera, i.place, i.from) = (None, None, None);
-        assert_eq!(item(&r, &file(&i)).unwrap(), i);
+        assert_eq!(item(&r, &file(&i)).unwrap().0, i);
     }
 }

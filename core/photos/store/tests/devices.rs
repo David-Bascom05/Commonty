@@ -596,7 +596,7 @@ fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
     let mut w = world();
     let id = w.id;
     let known = [("people", json!(["Ana"])), ("archived", json!(true)), ("with", json!({ "of": hex::encode(w.other), "as": "motion" })), ("bare", json!(true)),
-        ("import", json!({ "export": "x", "at": 5 })), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "said": "1974" }))];
+        ("import", json!({ "export": "x", "at": 5 })), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "right": true }))];
     for (n, (name, v)) in known.iter().enumerate() { fact(&mut w, n % 2, &id, name, Some(v.clone())).unwrap(); }
     w.change(0, T, |l, id| l.favourite(id, true)).unwrap();
     w.sync();
@@ -611,6 +611,7 @@ fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
     w.both(|l| assert!(!l.get(&id).unwrap().other.contains_key("archived") && l.get(&id).unwrap().other.len() == known.len() - 1));
     // one Photos has no field for would be lost at the next opening
     assert!(fact(&mut w, 0, &id, "unheard", Some(json!(1))).is_err());
+    assert!(fact(&mut w, 0, &id, "dates", Some(json!({ "right": true, "unheard": 1 }))).is_err());
     w.both(|l| assert!(!l.get(&id).unwrap().other.contains_key("unheard")));
 }
 
@@ -746,4 +747,77 @@ fn one_put_back_and_deleted_again_or_hidden_since_is_not_in_what_trash_showed() 
         // with Hidden open, or as it is now: it goes
         assert_eq!(p.purge(b, T + 100, true, true).unwrap(), 1);
     }
+}
+
+// One photo's date and place corrected on two devices that had not seen each
+// other: the same on both, the later date; the other date, what the file says
+// and the original stay
+#[test]
+fn dates_corrected_apart_are_one_date_and_nothing_is_lost() {
+    use commonty_photos_core::dates::{self, Change};
+    use commonty_photos_core::library::Place;
+    for later in [0, 1] {
+        let mut w = world();
+        let id = w.id;
+        let at = |t: &str| Change::At(dates::read(t).unwrap());
+        let originals = |w: &World| { let b = &w.devices[0].0; b.list("photos/o/").unwrap().into_iter().map(|(n, v)| (b.get(&n).unwrap(), n, v)).collect::<Vec<_>>() };
+        let (before, file) = (originals(&w), dates::date(w.devices[0].1.library().get(&id).unwrap()));
+        let when = |d: usize| if d == later { T + 9 } else { T + 5 };
+        let said = ["about 1974", "June 1975"];
+        for d in [1 - later, later] {
+            w.change(d, when(d), |l, id| l.correct(id, &at(said[d]), when(d))).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        w.change(1, when(1), |l, id| l.correct(id, &Change::Place(Place { lat: 48.0, lon: 11.0 }), when(1))).unwrap();
+        w.change(0, T + 20, |l, id| l.favourite(id, true)).unwrap();
+        w.sync();
+        w.both(|l| {
+            let i = l.get(&id).unwrap();
+            assert_eq!(dates::words(&dates::date(i)), said[later]);
+            assert_eq!(i.dates().earlier.iter().filter_map(|b| b.date).map(|d| dates::words(&d)).collect::<Vec<_>>(), [said[1 - later]]);
+            assert_eq!(dates::file_date(i), file);
+            assert!(i.favourite && i.place == Some(Place { lat: 48.0, lon: 11.0 }), "{i:?}");
+        });
+        assert_eq!(w.devices[0].1.library().get(&id), w.devices[1].1.library().get(&id));
+        assert_eq!(originals(&w), before, "no original is written again");
+        // it stands under a heading of its own
+        assert!(w.devices[0].1.summary(commonty_photos_core::library::View::Timeline, false).iter().any(|m| m.month == [197400, 197506][later]));
+    }
+}
+
+// Undone on one device, it is undone on the other, which had it
+#[test]
+fn an_undone_date_is_undone_on_every_device() {
+    use commonty_photos_core::dates::{self, Change};
+    let mut w = world();
+    let id = w.id;
+    let was = w.devices[0].1.library().get(&id).unwrap().clone();
+    w.change(0, T + 5, |l, id| l.correct(id, &Change::At(dates::read("1974").unwrap()), T + 5)).unwrap();
+    w.sync();
+    let made = w.devices[0].1.library().get(&id).unwrap().dates();
+    // by a clock that runs behind
+    w.change(0, T + 1, |l, id| l.correct_undo(id, &was.dates(), &made, T + 1).map(drop)).unwrap();
+    w.sync();
+    w.both(|l| assert_eq!(l.get(&id).unwrap().taken, was.taken));
+}
+
+// What an import brought is as it left it until a person changes it, on any
+// device: an import that runs again on another one does not know better
+#[test]
+fn what_a_person_changed_of_an_import_is_changed_on_every_device() {
+    use commonty_photos_core::facts::{Facts, Import};
+    let mut w = world();
+    let id = w.id;
+    w.change(0, T, |l, id| { let f = Facts { import: Some(Import { export: "x".into(), at: 0 }), ..l.get(id).unwrap().facts() }; l.set_facts(id, &f) }).unwrap();
+    w.sync();
+    w.both(|l| assert!(l.get(&id).unwrap().untouched()));
+    let (b, p) = &mut w.devices[1];
+    p.change_own(b, &id, T, |l| l.hide(&id, true)).unwrap();
+    assert!(p.library().get(&id).unwrap().untouched(), "no person did it");
+    w.change(0, T, |l, id| l.caption(id, Some("mine".into()))).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let (b, p) = &mut w.devices[1];
+    p.change_own(b, &id, T, |l| l.favourite(&id, true)).unwrap();
+    w.sync();
+    w.both(|l| { let i = l.get(&id).unwrap(); assert!(!i.untouched() && i.favourite && i.hidden && i.caption.is_some()); });
 }

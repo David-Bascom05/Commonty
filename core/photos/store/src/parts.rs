@@ -30,7 +30,13 @@ pub trait Part: Send + Sync {
 }
 
 /// Every part that is asked: a new one is a line here
-pub(crate) fn all() -> Vec<Arc<dyn Part>> { Vec::new() }
+pub(crate) fn all() -> Vec<Arc<dyn Part>> { vec![Arc::new(Approved)] }
+
+/// Of a group of photos two approvals took whole, those on their way back
+struct Approved;
+impl Part for Approved {
+    fn stays(&self, _: &dyn Blobs, lib: &Library, _: &[Id]) -> Result<BTreeSet<Id>, String> { Ok(commonty_photos_core::approval::lost(lib)) }
+}
 
 pub(crate) fn stays(parts: &[Arc<dyn Part>], b: &dyn Blobs, lib: &Library, leaving: &[Id]) -> Result<BTreeSet<Id>, String> {
     let mut out = BTreeSet::new();

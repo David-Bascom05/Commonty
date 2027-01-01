@@ -445,3 +445,71 @@ fn every_part_is_asked_before_a_photo_leaves_trash_and_before_an_original_goes()
     *says.needs.lock().unwrap() = Some(BTreeSet::new());
     assert_eq!(l.run(&b, T + 72 * DAY).unwrap().originals, 2);
 }
+
+// Two approvals made apart, each keeping the other's photo: what they took
+// between them is on its way back, and never leaves Trash for good
+#[test]
+fn what_two_approvals_took_between_them_never_leaves_trash() {
+    use commonty_photos_core::approval;
+    let Two { b, mut one, mut two } = two();
+    let (x, y) = (add(&mut one, &b, 1), add(&mut one, &b, 2));
+    two.refresh(&b).unwrap();
+    for (p, go, kept) in [(&mut one, x, y), (&mut two, y, x)] {
+        p.change(&b, &go, T, |l| { l.trash(&go, T)?; approval::goes(l.items.get_mut(&go).unwrap(), &[kept]); Ok(()) }).unwrap();
+    }
+    one.refresh(&b).unwrap();
+    assert_eq!(one.purge(&b, T + 1, true, true).unwrap(), 0);
+    // one of them put there by hand is a person's, and so is the other then
+    one.change(&b, &x, T + 2, |l| { approval::forgets(l.items.get_mut(&x).unwrap()); Ok(()) }).unwrap();
+    assert_eq!(one.purge(&b, T + 3, true, true).unwrap(), 2);
+}
+
+// A saved copy lies over its original's bytes: they stay until the copy is a
+// file of its own, and that it stays, whatever a device that did not know of
+// it writes of the file before
+#[test]
+fn a_copy_keeps_its_originals_bytes_until_it_has_its_own() {
+    use commonty_photos_core::{copies::original_of, recipe::Recipe};
+    let Two { b, mut one, mut two } = two();
+    let x = add(&mut one, &b, 1);
+    let pictures = one.copied(&b, &x, false).unwrap();
+    let copy = one.copy(&b, &x, &Recipe { turns: 1, ..Recipe::default() }, pictures, T).unwrap();
+    delete(&mut one, &b, &x, T);
+    assert_eq!(daily(&one, &b, T, 60).0, 0, "the copy is drawn from it");
+    two.refresh(&b).unwrap();
+    let (shared, now) = (commonty_photos_store::Shared::new(one.p.clone()), T + 60 * DAY);
+    assert_eq!(commonty_photos_store::copies::write_out_all(&shared, &b, now), 1);
+    // away, the other device reads the date in the file it still has
+    two.p.change_own(&b, &copy, now, |l| l.redate(&copy, Some((T - 5 * DAY, None))).map(drop)).unwrap();
+    for p in [&mut one, &mut two] { p.refresh(&b).unwrap(); }
+    for p in [&one, &two] {
+        let i = p.get(&copy, false).unwrap();
+        assert!(original_of(i).is_none() && i.edits.is_none() && (i.width, i.height) == (480, 640), "{i:?}");
+        assert_ne!(p.original(&b, &copy, false).unwrap(), jpeg(1));
+    }
+    assert_eq!(daily(&one, &b, now, 60).0, 1, "what it was made from goes, for nothing needs it");
+    assert_eq!(originals(&b), 1);
+    assert!(two.original(&b, &copy, false).is_ok());
+}
+
+// what is stored not known, a new one goes nowhere: every name was held to be
+// taken once, and the search for a free one never ended
+#[test]
+fn a_photo_added_while_storage_does_not_list_is_said_not_to_be_added() {
+    struct Unlisted(Mem);
+    impl Blobs for Unlisted {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("away".into()) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+    let (say, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let b = Unlisted(Mem::default());
+        let mut p = device(&b.0, &b.0.world.dir());
+        let added = p.add(&b, vec![up("1.jpg", jpeg(1))], T);
+        let _ = say.send((added.map(|a| matches!(a[..], [Added::Failed(_)])), b.0.names().len()));
+    });
+    assert_eq!(said.recv_timeout(std::time::Duration::from_secs(60)).expect("it never ended"), (Ok(true), 0));
+}

@@ -11,25 +11,37 @@ use std::time::{Duration, Instant};
 const T: i64 = 1_700_000_000;
 
 // photos of some twenty years, each with what a phone's has: a place, a
-// camera; some named, favourite, hidden, edited, in Trash, deleted for good
+// camera; some named, favourite, archived, edited, in Trash, deleted for good,
+// some a live photo's video, and of some the date was put right
 fn photo(n: u32) -> Item {
     let fp = *blake3::hash(&n.to_le_bytes()).as_bytes();
     let mut id = *blake3::hash(&fp).as_bytes();
     let taken = T - i64::from(n) * 6_000;
     id[..6].copy_from_slice(&((taken as u64) * 1000).to_be_bytes()[2..]);
+    let mut other = serde_json::Map::new();
+    if n % 40 == 9 { other.insert("archived".into(), true.into()); }
     Item { id, fp, content: hex::encode(fp), taken, offset_minutes: 60, bytes: 3_000_000 + u64::from(n), width: 4032, height: 3024, media: 0, duration_ms: 0,
         name: format!("IMG_{n}.JPG"), kind: "jpeg".into(), camera: Some("Pixel 9 Pro".into()), place: Some(core::Place { lat: f64::from(n % 180) - 90.0, lon: f64::from(n % 360) - 180.0 }),
         caption: (n % 20 == 0).then(|| format!("the lake, {n}")), screenshot: false, favourite: n % 15 == 0, hidden: false, trashed: None, edits: None, from: Some("phone".into()),
-        changed: 0, dated: true, other: Default::default() }
+        changed: 0, dated: true, other }
 }
 
 fn filled(n: u32, world: &World, dir: &Path) -> Vec<Item> {
     let facts = world.facts(dir);
-    let all: Vec<Item> = (0..n).map(photo).collect();
+    let mut all: Vec<Item> = (0..n).map(photo).collect();
+    for i in (11..all.len().saturating_sub(1)).step_by(30) {
+        let of = hex::encode(all[i + 1].id);
+        all[i].other.insert("with".into(), serde_json::json!({ "of": of, "as": "motion" }));
+    }
     for part in all.chunks(2000) { facts.add(&part.iter().collect::<Vec<_>>()).unwrap(); }
     for (i, was) in all.iter().enumerate().filter(|(i, _)| i % 200 == 7) {
         facts.change(was, &Item { trashed: Some(T), ..was.clone() }).unwrap();
         if i % 400 == 7 { facts.delete(&[facts::Leaves { id: was.id, since: T, hidden: false }], T).unwrap(); }
+    }
+    for was in all.iter().skip(13).step_by(50) {
+        let mut right = was.clone();
+        commonty_photos_core::dates::make(&mut right, &commonty_photos_core::dates::Change::Shift(3600), T).unwrap();
+        facts.change(was, &right).unwrap();
     }
     for i in all.iter().skip(3).step_by(100) { facts.save_edit(&i.id, Some(&Recipe { turns: 1, ..Recipe::default() }), None, &[], &[]).unwrap(); }
     let some: Vec<[u8; 32]> = all.iter().skip(1).step_by(50).map(|i| i.id).collect();
@@ -60,7 +72,7 @@ fn a_library_opens_and_changes_at_once_however_large() {
             // and which have a tile, as the window is told
             assert!(first.iter().all(|i| p.has_tile(&i.id)));
             let took = t.elapsed();
-            assert!(first.len() == shown[0].count as usize && !first.is_empty() && shown.iter().map(|m| m.count).sum::<u32>() >= n - n / 100 - 1);
+            assert!(first.len() == shown[0].count as usize && !first.is_empty() && shown.iter().map(|m| m.count).sum::<u32>() >= n - n / 10 - 1);
             took
         }).collect());
         let p = crate::Shared::new(Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap());

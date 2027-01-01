@@ -1,0 +1,166 @@
+# Portrait, beside Meitu
+
+Every tool of Meitu's portrait, body and video portrait menus, with its
+counterpart in Portrait (photos.md, Portrait: the spec). Gone through again at
+each release of the tab. This is the plan; what is built is in "Built and not
+yet" at the end.
+
+Read on 2027-01-01 from Meitu's own pages: the App Store's version notes 12.6.0
+to 12.26.6 (March to December 2026), the features and academy pages of
+meituxiuxiu.com (June 2025 to December 2026), and the Mac app's listing. Names
+marked ° were found only in others' guides, some of them years old.
+
+**Not seen.** In every picture we found, the rows of sliders for the face, eyes,
+nose, lips, legs, chest and hips run off the edge, so a few more sliders may
+exist. Whoever has the app open should compare them by hand once. Meitu's web
+editor shows no portrait menu.
+
+How each of ours is done:
+
+- **sums**: worked out from the photo itself and the places found in it.
+- **shape**: the person is bent and the background is not.
+- **makes**: a part of the picture that was never photographed has to be made up
+  (an opened eye, straight teeth behind a brace). That takes a model that makes
+  pictures of people. None we found may be both used and passed on, with training
+  pictures whose terms allow it, so these wait for one (internal/photos-portrait-models.md).
+
+## Skin
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Smooth (light, medium, strong; whole or brushed), its "texture" mode° | `skin.smooth`, always with its texture kept | sums |
+| Skin texture, skin detail, HD skin° | `skin.detail` | sums |
+| Even skin; yellow correction | `skin.even`; `skin.warmth` to the cool side | sums |
+| Whitening, tone by a picked colour, tone history | `skin.light` both ways, `makeup.foundation` with any colour | sums |
+| Match face and body tone | `skin.match` | sums |
+| Shine removal; highlights | `skin.shine`; `skin.glow` | sums |
+| Spots and acne, by themselves or by a tap; the same on the body | `skin.blemishes`, a tap (`spots`) | sums |
+| Moles | kept by Auto; taken out by a tap only | sums |
+| Concealer brush, contour pen's skin tone | `conceal`, a brush | sums |
+| Wrinkles: forehead, eyes, smile lines, neck°, lips°, and a brush | `skin.forehead`, `.frown`, `.crow`, `.folds`, `.lips`, `.neck` | sums |
+| Plump and lift: cheeks, midface, inner corner; forehead, tear trough, eye socket, chin, nose base, mouth corners° | `skin.plump`, and by place `plump.cheeks`, `.forehead`, `.trough`, `.socket`, `.chin`, `.nose`, `.mouth` | sums |
+| Cakey makeup mended | `makeup.mend` | sums |
+| Hair on arms and legs | `skin.hairs` | sums |
+
+## Eyes, teeth, mouth
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Dark circles; tear trough | `eyes.under`; `plump.trough` | sums |
+| Bright eyes; red veins° | `eyes.iris`, `eyes.whites` | sums |
+| Catchlight | `eyes.light` | sums |
+| Coloured lenses in five sizes; pupil size | `eyes.lens` with any colour, `eyes.pupil` | sums, shape |
+| Red-eye (not in Meitu's list) | `eyes.red` | sums |
+| Double eyelid, seven kinds, each eye apart | `makeup.crease` in styles, each eye apart; `eyes.lid` | sums |
+| Size, height, length, distance, up and down, tilt°, inner corner°, lower lid° | `eyes.size`, `.tall`, `.wide`, `.apart`, `.up`, `.tilt`, `.corner`, `.lower` | shape |
+| Puffy lid, lid lift | `eyes.puff`, `eyes.lid` | sums, shape |
+| Gaze; closed eyes opened | `eyes.gaze`; `eyes.open` | makes |
+| Teeth whitened, stains | `teeth.white`, `teeth.stains` | sums |
+| Teeth straightened, brace taken off | `teeth.straight`, `teeth.brace` | makes |
+| Smile: mouth corners lifted | `mouth.smile` | shape |
+| A smile, a laugh, a closed smile, a stern face; mouth closed° | `mouth.laugh`, `mouth.close`, `mouth.stern` | makes |
+| Lips fuller, size°, position, tilt, M shape° | `mouth.full`, `.size`, `.up`, `.tilt`, `.bow` | shape |
+
+## Brows and lashes
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Position, thickness, spacing, tilt, arch | `brows.up`, `.thick`, `.apart`, `.tilt`, `.arch` | shape |
+| Shape and colour apart | `brows.fill` with any colour, and the above | sums |
+| Lashes in styles | `makeup.lashes` in styles | sums |
+
+## Hair
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Volume, crown, root lift in two strengths, flat and greasy hair fluffed | `hair.volume`, `hair.crown`, `hair.grease` | shape, sums |
+| Stray hairs: all, face, edge | `hair.strays` | sums |
+| Silky, glossy | `hair.silky`, `hair.gloss` | sums |
+| Dyed: natural, bright, by hand; streaks and a gradient; the contour pen's hair | `hair.colour` with any colour, over all, the tips or streaks (styles), or by a brush | sums |
+| Grown-out roots | `hair.roots` | sums |
+| Hairline, forehead's height; hair round the face | `hair.line`; `face.forehead`; `hair.frame` | shape |
+| Thin places and a wide parting filled | `hair.fill` | sums |
+| New hair grown; straight, curly, short, a fringe, flying strands | `hair.grow`, `hair.style` | makes |
+
+## Makeup
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Whole looks with a strength, by kind | `look`, ours and a person's own, with a strength | sums |
+| Look copied from a photo | `look` from a photo (its colours by place) | sums |
+| The old makeup neutralised | `makeup.clear` | sums |
+| Foundation; lipstick in colours, finishes and blends; lip liner | `makeup.foundation`; `makeup.lips` (matt, satin, gloss, blurred); `makeup.lipline` | sums |
+| Shadow, liner, lashes; under-eye fullness | `makeup.shadow`, `.liner`, `.lashes` in styles; `makeup.aegyo` | sums |
+| Blush by place and colour, highlight, contour, men's contour, nose shadow | `makeup.blush` in places, `.highlight`, `.contour`, `.nose` | sums |
+| Moles, freckles, dimples; glitter | `makeup.mark`, `.freckles`, `.glitter` | sums |
+| Painted motifs, tattoos, hair accessories | Markup's stickers and pen: on the photo, not on a person | there |
+| Left and right apart; anchor points moved | every tool of a pair takes `left` and `right`; `points` | sums |
+
+## Face
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| Width, small face, short face, smooth outline, V face, ready shapes, a shape saved | `face.width`, `.size`, `.short`, `.smooth`, `.v`; ready shapes and a person's own | shape |
+| Temples, cheekbones, jawline, chin's length, pointed chin | `face.temples`, `.cheekbones`, `.jaw`, `.chin`, `.point` | shape |
+| Double chin, and its Pro | `face.under` | sums, shape |
+| Head size, crown, forehead, midface, philtrum, lower face | `face.head`, `hair.crown`, `face.forehead`, `.middle`, `.philtrum`, `.lower` | shape |
+| Nose: size, lift, wings, root, bridge, tip, columella° | `nose.size`, `.up`, `.wings`, `.root`, `.bridge`, `.tip`, `.length` | shape, sums |
+| Both sides alike | `face.even` | shape |
+| Head turned, tilted, leaned | `face.turn`, `.nod`, `.lean`, a few degrees | shape |
+| Beard taken off or drawn | `hair.beard`: fuller and darker where it grows; taken off waits | sums, makes |
+| Face made sharper by a model | Remove's "Sharper" (photos.md), which makes up no face | there |
+
+## Body
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| One press in five styles | ready shapes: natural, athletic, muscular, long, slim | shape |
+| Height, or a zone stretched; long legs | `body.height`, `body.legs` | shape |
+| Waist, belly (two), thigh, calf, leg, straight legs | `body.waist`, `.belly`, `.thighs`, `.calves`, `.straight` | shape |
+| Arm, upper arm, forearm | `body.arms`, `.upper`, `.forearms` | shape |
+| Shoulders squared, trapezius, neck's length and width, straight back | `body.shoulders`, `.square`, `.trapezius`, `.neck`, `.slimneck`, `.back` | shape |
+| Chest lifted and sized, hips | `body.chest`, `.lift`, `.hips`, `.seat` | shape |
+| Head smaller beside the shoulders | `face.head` | shape |
+| Lines of belly, chest, neck and limbs stronger | `body.muscle` | sums |
+| Push brush in five sizes, and one that brings back | `push`, any size, and `hold` | shape |
+| Background kept straight, and a repair after | always; `hold`, a brush, keeps more | shape |
+
+## Everyone, video
+
+| Meitu | Here | How |
+| --- | --- | --- |
+| One press, with a strength; styles of it | Portrait Auto, with a strength; a person's own settings saved | sums |
+| The effect rubbed out in a place | `hold` on any tool's effect | sums |
+| Several faces, each by itself or together | each person, or everyone | |
+| Many photos at once | the same settings on many, one step to undo | |
+| A group photo worked on with friends | a shared album's edits (photos.md, Sharing), not this tab | |
+| Video and motion photo: the above without the made-up ones, set apart for parts of it; fill light; head to shoulders | step 4, every tool but those that make | |
+| Whole faces redrawn in a style ("younger", "Korean", "refined") | not done: it makes another face. Auto and looks keep the person's own | |
+
+## The groups, whole
+
+photos.md's table of groups, with what Meitu has and it lacked.
+
+| Group | Tools |
+| --- | --- |
+| Skin | Smooth with its texture kept, detail, even tone, lighter or warmer tone, face and body alike, shine and glow, wrinkles by place, fuller places (cheeks, temples, under the eyes), blemishes by themselves or by a tap, hairs on arms and legs, a concealer brush |
+| Eyes | Under-eyes, whites, iris, catchlight, colour (lenses), pupil, size, height, length, distance, position, tilt, corners, eyelids, closed eyes, gaze, red-eye |
+| Teeth and mouth | Whiten, stains, straighten, brace, smile and other expressions, lips' colour, fullness, size, position, tilt and bow |
+| Brows and lashes | Position, thickness, distance, tilt, arch, fullness, colour |
+| Hair | Volume, crown, stray hairs, smoothness, gloss, grease, roots, colour over all or in streaks, hairline, thin places, beard, fringe and other styles |
+| Makeup | Foundation, blush, contour, nose shadow, highlight, eye shadow, liner, crease, lashes, lipstick and its line, freckles, marks, glitter; whole looks, a person's own or taken from a photo; mending smudged makeup, clearing it |
+| Face shape | Width, length, jaw, chin, double chin, temples, cheekbones, forehead, middle and lower face, nose by its parts, mouth, head size and a small turn of it, fullness, both sides alike; ready shapes and a person's own |
+| Body | Height, neck, shoulders, back, chest, waist, belly, hips, arms and legs by their parts, straight legs, muscle; ready shapes; a free push and pull |
+
+## What was missing from our spec
+
+Missing from photos.md's table, and added here: the skin's detail, glow and match with the body;
+fuller places of the face; catchlight and eyelids; position and tilt of eyes,
+brows and mouth; hair's gloss, smoothness, thin places; freckles and marks; both
+sides alike; neck, chest, back and single parts of arms and legs; settings
+copied from a photo.
+
+## Built and not yet
+
+Finding faces, their parts, hair, skin and bodies is built
+(`core/photos/portrait`, internal/photos-portrait-models.md). No tool uses it yet.

@@ -1,7 +1,7 @@
 /* The photo viewer (viewer.js) and its zoom (look.js), over a dark ground */
 /* the photo is the whole window under the header; its details come up from
    under it as the page is scrolled */
-:is(.ph-viewer, .ph-shared-view) { --ph-shade: rgba(15, 31, 51, .7); }
+.ph-viewer { --ph-shade: rgba(15, 31, 51, .7); }
 /* no bar beside a photo: it takes the whole window */
 .ph-viewer { height: calc(100vh - var(--header)); overflow-y: auto; scrollbar-width: none; background: var(--navy-deep); color: #fff; }
 .ph-left { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
@@ -9,7 +9,8 @@
 .ph-bar .ph-act { pointer-events: auto; }
 .ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
-.ph-act.here { color: var(--green); }
+/* (the green of the dark ground: kit.css, .c-dark) */
+.ph-act.here { color: #7CCBA2; } /* green that reads on the viewer's navy, as the film player's */
 .ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .ph-stage.zoomed { touch-action: none; cursor: grab; }
 .ph-stage.panning { cursor: grabbing; }

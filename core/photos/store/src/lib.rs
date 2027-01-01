@@ -7,6 +7,11 @@
 //!
 //! In storage:
 //!   photos/colours         the editor's colours (colours.rs)
+//!   photos/memories-away   days and places never to be in memories (memories.rs)
+//!   photos/memories-seen   the memories seen lately
+//!   photos/switches        what Photos does by itself, on or off (switches.rs)
+//!   photos/looked/<album>  what was seen of a shared album (looked.rs)
+//!   photos/giving/<library>, photos/given/<library>/<n>  what goes into a family library by itself (giving.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/h/<id>          the same at half the size
@@ -20,14 +25,22 @@ extern crate self as commonty_photos_store;
 pub mod album;
 pub use commonty_storage_media::cache;
 pub mod colours;
+pub mod copies;
+pub mod drawn;
 pub mod facts;
 pub mod joined;
 pub mod letting;
 pub mod library;
+pub mod giving;
+pub mod looked;
+pub mod memories;
+pub mod news;
 mod packs;
 pub mod parts;
 pub mod pmtiles;
 pub mod shared;
+pub mod switches;
+pub mod talk;
 mod turns;
 pub mod tv;
 

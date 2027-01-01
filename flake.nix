@@ -119,6 +119,15 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          # the app on made-up photos, with no network (tests/photos/preview)
+          preview = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.callPackage ./tests/photos/preview/run.nix {
+                inherit (self.packages.${system}) commonty-app;
+              }
+            );
+          };
           cargo-nix = {
             type = "app";
             program = pkgs.lib.getExe (
