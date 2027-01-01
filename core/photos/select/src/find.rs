@@ -41,6 +41,8 @@ pub enum Ready {
     Background,
     /// each person by themselves
     People,
+    /// each person further off than those in front, and nobody in front
+    Behind,
     /// everyone but those at these places
     Others(Vec<Point>),
 }
@@ -131,6 +133,10 @@ pub trait Reading: Send + Sync {
     /// The masks are as large as the picture that was read. For a point: the
     /// whole thing first, then smaller parts of it. For all else: each thing.
     fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why>;
+
+    /// Reads what words and the ready ones need, where that is a second slow
+    /// part, so that the first of them is quick too.
+    fn ahead(&self) {}
 
     /// What was selected (`now`), put right by all the places tapped for it so
     /// far: each is in the thing (true) or not. None where this finder cannot

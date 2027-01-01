@@ -1004,6 +1004,8 @@ fn photos(args: &[String]) -> Result<(), String> {
                     },
                     "grow" | "soften" => number()?.into(),
                     "invert" | "undo" => true.into(),
+                    // everyone but those at these places
+                    "ready" if v == "others" => serde_json::json!({ "others": places(named.get("but").ok_or("others but whom? --but x,y")?)? }),
                     _ => v.clone().into(),
                 };
                 ask.insert(what.into(), v);

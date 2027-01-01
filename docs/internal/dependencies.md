@@ -241,6 +241,11 @@ this table when it lands.
   (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
   photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
   nothing of its container is parsed, as `sam.table` says where each number lies.
+- OWLv2 base (ensemble), Google's model that finds what words name in a photo
+  (code and weights Apache-2.0, 620 MB, and its list of word pieces, OpenAI's for
+  CLIP, MIT, 0.5 MB): run the same way (`native/shim_owl.cpp`, `src/owl.rs`,
+  `owl.table`), Google's own files by their hashes. Taught with public picture and
+  caption sets from the web; Google's card says it is meant for research.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

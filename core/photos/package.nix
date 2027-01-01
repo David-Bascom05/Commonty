@@ -25,7 +25,11 @@ if runTests then
   pkgs.linkFarm "commonty-photos-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test.overrideAttrs (_: { COMMONTY_TEST_SAM_MODEL = models.sam; });
+      path = (rust.tested m).test.overrideAttrs (_: {
+        COMMONTY_TEST_SAM_MODEL = models.sam;
+        COMMONTY_TEST_OWL_MODEL = models.owl;
+        COMMONTY_TEST_OWL_PIECES = models.owlPieces;
+      });
     }) members
   )
 else

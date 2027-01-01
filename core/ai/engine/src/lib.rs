@@ -5,6 +5,7 @@
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
+pub mod owl;
 pub mod sam;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
@@ -66,6 +67,10 @@ native! {
     fn ce_sam_look(s: *const Raw, rgb: *const c_float, threads: c_int) -> *mut Raw;
     fn ce_sam_forget(r: *mut Raw);
     fn ce_sam_ask(s: *const Raw, r: *const Raw, xy: *const c_float, say: *const c_int, n: c_int, before: *const c_float, threads: c_int, masks: *mut c_float, sure: *mut c_float, there: *mut c_float) -> c_int;
+    fn ce_owl_open(path: *const c_char, table: *const c_char) -> *mut Raw;
+    fn ce_owl_close(s: *mut Raw);
+    fn ce_owl_look(s: *const Raw, patches: *const c_float, across: c_int, down: c_int, threads: c_int, out: *mut c_float) -> c_int;
+    fn ce_owl_words(s: *const Raw, ids: *const c_int, last: c_int, threads: c_int, out: *mut c_float) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 

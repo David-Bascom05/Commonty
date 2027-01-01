@@ -66,13 +66,16 @@ pub struct Selecting {
     // the taps since the one that began it, each in the thing or not; empty
     // once anything but a tap was done
     places: Vec<(Point, bool)>,
+    // each thing that words, a ready one or a box found, so that a tap takes
+    // just that one off, or puts it back
+    things: Vec<Mask>,
 }
 
 impl Selecting {
     /// `picture`: the same that the finder read.
     pub fn new(photo: &str, picture: Picture) -> Result<Selecting, Why> {
         let mask = Mask::none(picture.w, picture.h)?;
-        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, vec![])], tapped: None, places: vec![] })
+        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, vec![])], tapped: None, places: vec![], things: vec![] })
     }
 
     /// Goes on with one that was kept.
@@ -80,7 +83,7 @@ impl Selecting {
         kept.check()?;
         let mask = kept.mask(photo)?.clone();
         if mask.size() != (picture.w, picture.h) { return Err(Why::Bad("mask's size")); }
-        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, kept.steps.clone())], tapped: None, places: vec![] })
+        Ok(Selecting { photo: photo.into(), picture, past: vec![(mask, kept.steps.clone())], tapped: None, places: vec![], things: vec![] })
     }
 
     fn now(&self) -> &(Mask, Vec<Step>) { &self.past[self.past.len() - 1] }
@@ -120,6 +123,13 @@ impl Selecting {
                 }
             }
         }
+        if let (Ask::Point(p), true) = (&ask, how != How::New) {
+            if let Some(mask) = self.one(p, how)? {
+                (self.tapped, self.places) = (None, vec![]);
+                self.push(mask, Step::Ask { ask, how })?;
+                return Ok(1);
+            }
+        }
         let places = match &ask { Ask::Point(p) if how == How::New => vec![(*p, true)], _ => vec![] };
         let mut tapped = None;
         let (found, n) = if let Some(m) = by_hand { (m, 1) } else {
@@ -136,7 +146,8 @@ impl Selecting {
                 tapped = Some((*p, which, before));
                 m.add(&all[which].mask)?;
             } else {
-                for f in &all { m.add(&f.mask)?; }
+                if how == How::New { self.things.clear(); }
+                for f in all { m.add(&f.mask)?; if how != How::Take { self.things.push(soft(f.mask, &self.picture)?); } }
             }
             (soft(m, &self.picture)?, n)
         };
@@ -151,6 +162,19 @@ impl Selecting {
         self.places = if tapped.as_ref().is_some_and(|(_, k, _)| *k == 0) { places } else { vec![] };
         self.tapped = tapped;
         Ok(n)
+    }
+
+    // the thing found before that is at `p`, off or on again; None where there
+    // is none, or nothing would change
+    fn one(&self, p: &Point, how: How) -> Result<Option<Mask>, Why> {
+        let on = |m: &Mask| m.at(p.x, p.y) >= 0.5;
+        if on(self.mask()) != (how == How::Take) { return Ok(None); }
+        let much = |m: &Mask| m.cover().iter().map(|&v| u64::from(v)).sum::<u64>();
+        // the smallest: one may stand in front of another
+        let Some(i) = (0..self.things.len()).filter(|&i| on(&self.things[i])).min_by_key(|&i| much(&self.things[i])) else { return Ok(None) };
+        let mut mask = self.mask().clone();
+        if how == How::Add { mask.add(&self.things[i])?; } else { mask.take(&self.things[i])?; }
+        Ok(Some(mask))
     }
 
     pub fn invert(&mut self) -> Result<(), Why> { self.change(Step::Invert) }

@@ -12,11 +12,14 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
 
 const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
+const READY = [["subject", "Subject"], ["background", "Background"], ["people", "People"], ["behind", "People behind"], ["sky", "Sky"]];
 const RESULTS = 3;
 
 export function remove(ed) {
   let tool = "tap", taking = false, size = 0.04;
-  let now = null; // what is selected: { id, mask, shadow }, each a canvas, no shadow where none was found
+  // what is selected: { id, mask, shadow, many }, each picture a canvas, no shadow where none was found; `many`: how many
+  // things words or a ready one found, each of which a tap takes off or puts back
+  let now = null;
   let shade = true; // whether the shadow goes too
   let line = null; // what is being drawn, in places of the edited picture
   let last = null; // the newest thing taken out: { id, which, before, after }, for another result of it
@@ -46,12 +49,16 @@ export function remove(ed) {
     on.getContext("2d").putImageData(new ImageData(tinted(mask, await unpacked(mask), edged), mask.w, mask.h), 0, 0);
     return on;
   }
+  // whether a place of the photo is selected
+  const on = (p) => now.mask.getContext("2d").getImageData(Math.min(now.mask.width - 1, Math.floor(p.x * now.mask.width)), Math.min(now.mask.height - 1, Math.floor(p.y * now.mask.height)), 1, 1).data[3] > 0;
   const select = (what) => work("Selecting", async () => {
-    const got = await ask({ do: "select", ask: what, selection: now?.id, how: now ? (taking ? "take" : "add") : "new" });
+    const off = taking || (now?.many && what.point && on(what.point)), named = what.words ?? what.ready;
+    const got = await ask({ do: "select", ask: what, selection: now?.id, how: now ? (off ? "take" : "add") : "new" });
     if (over) return;
     if (!got.found) nothing();
     if (!got.box) { now = null; taking = false; return; }
-    now = { id: got.selection, mask: await canvas(got.mask), shadow: got.shadow && await canvas(got.shadow, false) };
+    const many = named ? (off ? 0 : got.found) + (now?.many ?? 0) : now?.many && what.point ? Math.max(1, now.many + (got.found ? (off ? -1 : 1) : 0)) : 0;
+    now = { id: got.selection, mask: await canvas(got.mask), shadow: got.shadow && await canvas(got.shadow, false), many };
     last = null;
   });
   // the edit as the device leaves it, one step
@@ -85,6 +92,15 @@ export function remove(ed) {
   const cut = () => work("Saving", async () => { const got = await ask({ do: "selectCut", selection: now?.id, recipe: ed.recipe }); if (got.id) toast("Saved as a new photo"); });
   const shut = () => { if (!menu) return false; menu.remove(); menu = null; document.removeEventListener("pointerdown", away, true); return true; };
   function away(e) { if (!menu.contains(e.target)) shut(); }
+  // over the strip, and gone at a press elsewhere
+  function open(what) {
+    const over = ed.stage.getBoundingClientRect().bottom - bar.parentNode.getBoundingClientRect().top + 8;
+    menu = el("div", { className: "ph-menu ph-behind" }, what);
+    menu.style.bottom = `${over}px`;
+    what.style.maxHeight = `${ed.stage.clientHeight - over - 8}px`;
+    ed.stage.append(menu);
+    document.addEventListener("pointerdown", away, true);
+  }
   // the colours are the ones Markup keeps
   async function colours() {
     if (shut()) return;
@@ -92,12 +108,18 @@ export function remove(ed) {
     if (!shown() || !behind || menu) return;
     const all = colourMenu({ color: ed.tool("background")?.colour ?? "#ffffff", recent: kept.recent, saved: kept.saved, onchange: (c) => backed({ colour: c.color }),
       onsave: (s) => keep({ do: "colourSave", ...s }), onforget: (color) => keep({ do: "colourForget", color }) }).el;
-    const over = ed.stage.getBoundingClientRect().bottom - bar.parentNode.getBoundingClientRect().top + 8;
-    menu = el("div", { className: "ph-menu ph-behind" }, all);
-    menu.style.bottom = `${over}px`;
-    all.style.maxHeight = `${ed.stage.clientHeight - over - 8}px`;
-    ed.stage.append(menu);
-    document.addEventListener("pointerdown", away, true);
+    open(all);
+  }
+  // by name, or one of the ready ones; what is found is shown and counted, and nothing more
+  function find() {
+    if (shut()) return;
+    const words = model?.words;
+    if (!words?.ready) { open(el("div", { className: "ph-find" }, el("span", { text: "Find by name" }), words?.getting ? getting(words) : el("c-button", { label: `Download (${large(words)})`, size: "small", onclick: () => looked({ words: true }) }))); return; }
+    ask({ do: "selecting", words: true }).catch((e) => { if (shown()) ed.wrong(e); });
+    const go = (what) => { shut(); select(what); };
+    const field = el("c-field", { bare: true, label: "Find", placeholder: "red car", maxlength: 120, onkeydown: (e) => { if (e.key === "Enter" && field.value.trim()) go({ words: field.value.trim() }); } });
+    open(el("div", { className: "ph-find" }, field, ...READY.map(([name, label]) => el("c-button", { label, size: "small", variant: "secondary", onclick: () => go({ ready: name }) }))));
+    field.focus();
   }
   const spot = (at) => work("Removing", async () => { last = null; await asked({ spot: at }, ed.recipe); });
   const take = () => now && work("Removing", async () => {
@@ -114,17 +136,18 @@ export function remove(ed) {
   });
   // the model that tells things apart: until it is here they are told by colour
   let model = null;
-  async function looked(get = false) {
-    try { model = await ask({ do: get ? "selectGet" : "selectModel" }); } catch (e) { if (shown()) ed.wrong(e); return; }
-    if (!shown() || busy) return;
-    bar.replaceChildren(...parts());
-    if (model.getting) setTimeout(() => shown() && looked(), 1000);
+  async function looked(get = null) {
+    try { model = await ask({ do: get ? "selectGet" : "selectModel", ...get }); } catch (e) { if (shown()) ed.wrong(e); return; }
+    if (!shown()) return;
+    if (!busy) bar.replaceChildren(...parts());
+    if (menu?.querySelector(".ph-getting, .ph-find > span")) { shut(); find(); }
+    if (model.getting || model.words?.getting) setTimeout(() => shown() && looked(), 1000);
   }
+  const large = (m) => `${Math.round(m.size / 1e6)} MB`;
+  const getting = (m) => el("span", { className: "ph-getting", role: "status", text: `${Math.floor((m.got / m.size) * 100)}% of ${large(m)}` });
   function offer() {
     if (!model?.offered || model.ready) return [];
-    const size = `${Math.round(model.size / 1e6)} MB`;
-    return [el("i", { className: "ph-ed-line" }), model.getting ? el("span", { className: "ph-getting", role: "status", text: `${Math.floor((model.got / model.size) * 100)}% of ${size}` })
-      : el("c-button", { label: `Select better (${size})`, size: "small", variant: "secondary", onclick: () => looked(true) })];
+    return [el("i", { className: "ph-ed-line" }), model.getting ? getting(model) : el("c-button", { label: `Select better (${large(model)})`, size: "small", variant: "secondary", onclick: () => looked({}) })];
   }
   const clear = () => { now = last = null; taking = false; };
   function behinds() {
@@ -143,10 +166,12 @@ export function remove(ed) {
     if (behind && (now || ed.tool("background"))) return behinds();
     behind = false;
     const out = TOOLS.map(button);
+    if (model?.words?.offered) out.push(iconButton("Find", "search", find));
     if (tool === "brush") out.push(rule(), el("c-slider", { className: "ph-brush", label: "Size", min: 1, max: 20, value: Math.round(size * 100), oninput: (e) => { size = e.detail / 100; } }));
     // only while the edit is what it left: an undo or another step ends it
     if (last && last.after !== ed.recipe) last = null;
     if (now) {
+      if (now.many) out.push(rule(), el("span", { className: "ph-getting", role: "status", text: `${now.many} found` }));
       if (now.shadow) out.push(rule(), Object.assign(iconButton("Shadow", "shadow", () => { shade = !shade; again(); }), { ariaPressed: String(shade) }));
       out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
         iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
@@ -239,7 +264,8 @@ export function remove(ed) {
     },
     idle: () => behind,
     key(e) {
-      if (e.key === "Escape" && (shut() || behind)) { behind = false; now = null; again(); return true; }
+      if (e.key === "Escape" && shut()) return true;
+      if (e.key === "Escape" && behind) { behind = false; now = null; again(); return true; }
       if (behind) return false;
       if (e.key === "Escape" && (now || line)) { clear(); line = null; again(); return true; }
       if ((e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") && now) { take(); return true; }
