@@ -47,9 +47,11 @@ pub fn manifest() -> Manifest {
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
-            // agent.md: asks every time. Its undo is Restore in the Trash view,
-            // which is not an agent request, so no undo is published
-            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", None, "photos"),
+            // agent.md: asks every time; its undo is for what Monty itself moved there
+            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", Some("photos.restore"), "photos"),
+            action("photos.restore", "Restore from Trash", "Take photos just moved to the Trash out of it again", vec![ids()], Effect::Change, "photos.restore", None, "photos"),
+            action("photos.favourite", "Favourite photos", "Make the chosen photos favourites, or no longer", vec![ids()], Effect::Change, "photos.favourite", None, "photos"),
+            action("photos.hide", "Hide photos", "Move the chosen photos to Hidden, which opens with the PIN", vec![ids()], Effect::Risky, "photos.hide", None, "photos"),
         ],
         routines: vec![
             Routine {
@@ -261,6 +263,9 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "file these under the Kids album"),
         p("photos.album-remove", "take these out of the holiday album"), p("photos.album-remove", "remove the selected from this album"), p("photos.album-remove", "remove this photo from the album"),
         p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "pull these out of the Kids album"),
+        p("photos.restore", "take those photos out of the trash again"), p("photos.restore", "undo moving them to trash"), p("photos.restore", "bring the photos back from trash"), p("photos.restore", "put back what you just deleted from photos"), p("photos.restore", "restore the photos you moved to trash"),
+        p("photos.favourite", "make these photos favourites"), p("photos.favourite", "favourite this photo"), p("photos.favourite", "add the photo to my favourites"), p("photos.favourite", "mark these pictures as favourites"), p("photos.favourite", "take this photo out of my favourites"),
+        p("photos.hide", "hide these photos"), p("photos.hide", "hide this picture"), p("photos.hide", "move these photos to hidden"), p("photos.hide", "put this photo in hidden"), p("photos.hide", "make these photos private in hidden"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
     ]
