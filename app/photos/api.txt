@@ -9,11 +9,11 @@ crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_collage
 crate: pub mod photos_compare
 crate: pub mod photos_crop
 crate: pub mod photos_dates
 crate: pub mod photos_days
-crate: pub mod photos_collage
 crate: pub mod photos_draft
 crate: pub mod photos_filing
 crate: pub mod photos_film
@@ -82,7 +82,6 @@ crate::photos: pub enum Bring :: Parts(Parts, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
-crate::photos: pub fn hidden_now(device: &Device)
 crate::photos: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
 crate::photos: pub fn library_of(device: &Device) -> Result<Arc<Shared>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
@@ -191,6 +190,31 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
+crate::photos_collage: impl Kept for From<'_>
+crate::photos_collage: impl OfSitting for Held
+crate::photos_collage: impl Shelf for From<'_>
+crate::photos_collage: impl Sources for From<'_>
+crate::photos_collage: impl<'a> From<'a>
+crate::photos_collage: impl<'a> From<'a> :: pub fn new(d: &'a Device, open: bool) -> Result<Self, String>
+crate::photos_collage: pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String>
+crate::photos_collage: pub fn begin(from: &From, photos: &[[u8; 32]], template: Option<&str>, size: Option<&str>, title: &str) -> Result<Collage, String>
+crate::photos_collage: pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos_collage: pub fn file_name(d: &Device, a: &Value) -> Result<String, String>
+crate::photos_collage: pub fn having(d: &Device, photos: &[[u8; 32]], open: bool) -> Result<Vec<Value>, String>
+crate::photos_collage: pub fn hide(d: &Device)
+crate::photos_collage: pub fn list(d: &Device, open: bool) -> Result<Vec<Value>, String>
+crate::photos_collage: pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String>
+crate::photos_collage: pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), String>
+crate::photos_collage: pub fn own(b: &dyn Blobs) -> Value
+crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool) -> Result<[u8; 32], String>
+crate::photos_collage: pub fn sizes() -> Value
+crate::photos_collage: pub fn templates() -> Value
+crate::photos_collage: pub struct From<'a>
+crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, kind: &str, page: Option<u64>, taken: &mut dyn FnMut() -> Result<(), String>) -> Result<(String, Vec<u8>), String>
+crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
+crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
+crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
 crate::photos_compare: impl Default for Several<Deep>
 crate::photos_compare: impl<T> Several<T>
 crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)
@@ -219,31 +243,6 @@ crate::photos_days: pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entr
 crate::photos_days: pub fn order(a: &Entry, b: &Entry) -> Ordering
 crate::photos_days: pub fn stands(e: &Entry) -> Stands
 crate::photos_days: pub type Stands = (u32, u8)
-crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
-crate::photos_collage: impl Kept for From<'_>
-crate::photos_collage: impl OfSitting for Held
-crate::photos_collage: impl Shelf for From<'_>
-crate::photos_collage: impl Sources for From<'_>
-crate::photos_collage: impl<'a> From<'a>
-crate::photos_collage: impl<'a> From<'a> :: pub fn new(d: &'a Device, open: bool) -> Result<Self, String>
-crate::photos_collage: pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String>
-crate::photos_collage: pub fn begin(from: &From, photos: &[[u8; 32]], template: Option<&str>, size: Option<&str>, title: &str) -> Result<Collage, String>
-crate::photos_collage: pub fn file(d: &Device, a: &Value) -> Result<(String, Vec<u8>), String>
-crate::photos_collage: pub fn file_name(d: &Device, a: &Value) -> Result<String, String>
-crate::photos_collage: pub fn having(d: &Device, photos: &[[u8; 32]], open: bool) -> Result<Vec<Value>, String>
-crate::photos_collage: pub fn hide(d: &Device)
-crate::photos_collage: pub fn list(d: &Device, open: bool) -> Result<Vec<Value>, String>
-crate::photos_collage: pub fn made(d: &Device, c: &Collage, kind: &str, page: Option<u64>, open: bool) -> Result<Vec<u8>, String>
-crate::photos_collage: pub fn may_show(lib: &Photos, b: &dyn Blobs, entry: &[u8; 32]) -> Result<(), String>
-crate::photos_collage: pub fn own(b: &dyn Blobs) -> Value
-crate::photos_collage: pub fn show(d: &Device, id: &str, c: &Collage, open: bool) -> Result<[u8; 32], String>
-crate::photos_collage: pub fn sizes() -> Value
-crate::photos_collage: pub fn templates() -> Value
-crate::photos_collage: pub struct From<'a>
-crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, kind: &str, page: Option<u64>, taken: &mut dyn FnMut() -> Result<(), String>) -> Result<(String, Vec<u8>), String>
-crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
-crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
-crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -384,7 +383,7 @@ crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub error: Optio
 crate::photos_many: impl What
 crate::photos_many: impl What :: pub fn of(what: &str, on: bool) -> Result<What, String>
 crate::photos_many: pub const MOST: usize
-crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
+crate::photos_many: pub fn many(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_memories: #[derive(Default)] pub struct Looking(AtomicBool)
 crate::photos_memories: impl Drop for Done<'_>
 crate::photos_memories: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
@@ -399,10 +398,9 @@ crate::photos_memories: pub fn named(m: &Memory, today: i64) -> (String, String)
 crate::photos_memories: pub fn pass(device: &Device, lib: &Shared, one: &Looking)
 crate::photos_memories: pub fn program(device: &Device, on_day: Option<&str>, from: Option<&str>, to: Option<&str>, reach: Option<&std::collections::BTreeSet<[u8; 32]>>) -> Result<Value, String>
 crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Memory>, String>
-crate::photos_memories: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_memories: pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String>
+crate::photos_memories: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
-crate::photos_many: pub fn many(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -462,7 +460,7 @@ crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> 
 crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
-crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(crate::photos_days::Stands, Id)>>
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Program(String)
 crate::photos_select: #[derive(Clone, Debug, PartialEq, Eq)] pub enum By :: Window
@@ -484,6 +482,7 @@ crate::photos_similar: impl Looks
 crate::photos_similar: impl Looks :: pub fn forget(&self, l: &Locals) -> Result<(), String>
 crate::photos_similar: impl Looks :: pub fn found(&self, lib: &Photos) -> Found
 crate::photos_similar: impl Looks :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool, quiet: impl Fn()) -> Result<(), String>
+crate::photos_similar: impl crate::photos_parts::Part for Looks
 crate::photos_similar: impl similar::Seen for Seen<'_>
 crate::photos_similar: pub fn groups(looks: &Looks, lib: &Photos) -> Value
 crate::photos_similar: pub fn pass(device: &Device, lib: &Shared, looks: &Looks, quiet: impl Fn())
@@ -499,7 +498,6 @@ crate::photos_talk: impl Place for In<'_, '_>
 crate::photos_talk: pub trait PhotosTalkExt
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Value) -> Result<Value, String>
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
-crate::photos_search: pub type Found = std::sync::Arc<Vec<(crate::photos_days::Stands, Id)>>
 crate::photos_towns: pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)>
 crate::photos_undo: impl OfSitting for Lately
 crate::photos_zoom: impl<T> Default for Zoomed<T>

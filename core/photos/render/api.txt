@@ -19,9 +19,9 @@ crate: pub mod light
 crate: pub mod lines
 crate: pub mod matching
 crate: pub mod portrait
+crate: pub mod show
 crate: pub mod stages
 crate: pub mod warp
-crate: pub mod show
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -133,7 +133,6 @@ crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> R
 crate::ask: pub struct Ask :: pub name: &'static str
 crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
-crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn look(&self, name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
@@ -182,12 +181,6 @@ crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F>
 crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F> :: pub fn new(size: (u32, u32), screen: F) -> Self
 crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
 crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
-crate::remove: pub const WORKED_ON: u32
-crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
-crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask, shade: Option<&select::Mask>) -> Result<Vec<u8>, String>
-crate::remove: pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String>
-crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
-crate::seen: pub fn seen(tile: &[u8]) -> Option<Seen>
 crate::matching: pub const NAME: &str
 crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
@@ -300,6 +293,15 @@ crate::portrait::skin: pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32
 crate::portrait::skin: pub fn tone(s: &mut Sheet, skin: &Skin, one: &One)
 crate::portrait::skin: pub fn under(s: &mut Sheet, p: &Places, skin: &Plane, one: &One)
 crate::portrait::skin: pub fn wrinkles(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::remove: pub const WORKED_ON: u32
+crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask, shade: Option<&select::Mask>) -> Result<Vec<u8>, String>
+crate::remove: pub fn shadow_of(p: &select::Picture, mask: &select::Mask) -> Result<Option<select::Mask>, String>
+crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
+crate::seen: pub fn seen(tile: &[u8]) -> Option<Seen>
+crate::show: pub fn frame(now: &Slide, t: f32, next: Option<(&Slide, f32, f32)>, wide: u32, high: u32) -> Vec<u8>
+crate::show: pub fn slide(picture: &[u8], wide: u32, high: u32) -> Result<Slide, String>
+crate::show: pub struct Slide
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
@@ -320,9 +322,6 @@ crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
 crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
-crate::show: pub fn frame(now: &Slide, t: f32, next: Option<(&Slide, f32, f32)>, wide: u32, high: u32) -> Vec<u8>
-crate::show: pub fn slide(picture: &[u8], wide: u32, high: u32) -> Result<Slide, String>
-crate::show: pub struct Slide
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>
