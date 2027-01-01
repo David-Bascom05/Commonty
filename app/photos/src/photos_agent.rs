@@ -297,6 +297,16 @@ impl PhotosAgentExt for Device {
                 let ids: Vec<String> = pick(&lib, grant, false, album.as_deref(), from, to, text.as_deref(), None)?.iter().map(|i| hex::encode(i.id)).collect();
                 Ok(Reply::Json(json!({ "ids": ids })))
             }
+            #[cfg(not(target_os = "android"))]
+            Request::PhotosExportZips { .. } | Request::PhotosExportState if grant.albums.is_some() => Err("this needs the permission to read all of Photos".into()),
+            #[cfg(not(target_os = "android"))]
+            Request::PhotosExportZips { to, album, year, size } => {
+                // never the hidden ones: only the person ticks those
+                let ask = crate::photos_export::Ask { to: to.into(), album, year, size, ..Default::default() };
+                crate::photos_export::start(self, ask, &None).map(|n| Reply::Json(json!({ "photos": n })))
+            }
+            #[cfg(not(target_os = "android"))]
+            Request::PhotosExportState => crate::photos_export::state(self).map(Reply::Json),
             Request::PhotosAlbums => {
                 let lib = p.read();
                 let list: Vec<Value> = lib.albums_shown(false).into_iter()

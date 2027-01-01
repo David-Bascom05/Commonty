@@ -804,6 +804,44 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// "4GB", "500 MB", "none"
+fn zip_size(s: &str) -> Result<u64, String> {
+    let s = s.trim().to_uppercase();
+    if s == "NONE" { return Ok(0); }
+    let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+    let each = match s[end..].trim() { "MB" | "M" => 1e6, "GB" | "G" => 1e9, _ => return Err("a size like 4GB or 500MB, or none for one zip".into()) };
+    s[..end].parse::<f64>().ok().filter(|n| *n * each >= 1e8 && *n * each <= 1e15).map(|n| (n * each) as u64).ok_or_else(|| "a zip is at least 100MB".into())
+}
+
+// the app writes the zips and goes on without this command: it only tells how far it is
+fn export_zips(named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    for o in ["from", "until", "search", "edited"] {
+        if named.contains_key(o) { return Err(format!("--{o} is not for zips: leave out --to")); }
+    }
+    let (album, year) = (named.get("album").cloned(), named.get("year").map(|y| y.parse::<i32>().map_err(|_| "a year like 2026")).transpose()?);
+    if !named.contains_key("all") && album.is_none() && year.is_none() { return Err("say --all, --album or --year".into()); }
+    let folder = std::path::PathBuf::from(named.get("to").ok_or("into which folder?")?);
+    std::fs::create_dir_all(&folder).and_then(|()| folder.canonicalize()).map_err(|e| format!("{}: {e}", folder.display())).and_then(|folder| {
+        // (Windows' long form of a path is not one to show)
+        let to = folder.to_str().map(|t| t.strip_prefix(r"\\?\").unwrap_or(t).to_string()).ok_or("a folder whose name is text")?;
+        let req = Request::PhotosExportZips { to, album, year, size: named.get("zip-size").map_or(Ok(4_000_000_000), |s| zip_size(s))? };
+        req.check()?;
+        let mut c = Client::connect(Service::Photos)?;
+        c.call(&req)?;
+        let v = loop {
+            let v = c.call(&Request::PhotosExportState)?;
+            eprint!("\r{} of {}", v["done"], v["total"]);
+            if v["running"] != true && (v["over"] == true || !v["stage"].as_str().unwrap_or_default().is_empty()) { break v; }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
+        eprintln!();
+        for m in v["missing"].as_array().into_iter().flatten() { eprintln!("{}: {}", safe(m["file"].as_str().unwrap_or("")), safe(m["why"].as_str().unwrap_or(""))); }
+        say!("{} of {} exported to {}", v["written"], v["total"], safe(v["folder"].as_str().unwrap_or("")));
+        if v["over"] != true { return Err(format!("{}; it goes on by itself, or from Export in Photos", safe(v["stage"].as_str().unwrap_or("")))); }
+        match v["missed"].as_u64().unwrap_or(0) { 0 => Ok(()), n => Err(format!("{n} could not be read")) }
+    })
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -878,13 +916,14 @@ fn photos(args: &[String]) -> Result<(), String> {
             say!("{added} added, {already} already there, of {}", files.len());
             if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
         }
+        "export" if named.contains_key("to") => export_zips(&named),
         "export" => {
             let folder = std::path::PathBuf::from(plain.first().ok_or("into which folder?")?);
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             let req = Request::PhotosExport {
                 album: named.get("album").cloned(),
                 from: opt_date("from")?,
-                to: to_end(opt_date("to")?),
+                to: to_end(opt_date("until")?),
                 text: named.get("search").cloned(),
                 all: named.contains_key("all"),
             };
