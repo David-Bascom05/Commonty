@@ -4,6 +4,7 @@ pub mod alike;
 pub mod approval;
 pub mod exif;
 pub use commonty_storage_media::fingerprint;
+pub mod facts;
 pub mod index;
 pub mod kept;
 pub mod library;
