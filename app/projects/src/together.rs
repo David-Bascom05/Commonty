@@ -288,7 +288,7 @@ impl Known {
     }
 }
 
-type Mine = Vec<(Name, Vec<u8>)>;
+pub(crate) type Mine = Vec<(Name, Vec<u8>)>;
 
 /// Another's file as this device keeps it
 pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String> {
@@ -296,7 +296,7 @@ pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String> {
 }
 
 // the account's own files of shared teams, whichever of its devices wrote them
-fn mine(device: &Device) -> Result<Mine, String> {
+pub(crate) fn mine(device: &Device) -> Result<Mine, String> {
     let mut out = vec![];
     for name in crate::files(device)?.1.into_keys().filter(|n| n.shared) {
         if let Some(t) = device.saves(APP).read(&name.to_string())? {
@@ -366,6 +366,11 @@ fn named(a: &Record) -> BTreeSet<Key> {
 /// Carries this account's changes into its teams' namespaces and brings the
 /// others'. Whether anything of theirs came
 pub fn carry(s: &Sitting) -> Result<bool, String> {
+    carry_with(s, &mine(s.device())?)
+}
+
+// with the account's own files as they were read when the round began
+pub(crate) fn carry_with(s: &Sitting, mine: &Mine) -> Result<bool, String> {
     let device = s.device();
     use commonty_app_core::org::Org;
     use commonty_app_org::prelude::*;
@@ -373,11 +378,10 @@ pub fn carry(s: &Sitting) -> Result<bool, String> {
     for o in device.org(&Org::List)?.as_array().into_iter().flatten() {
         records.extend(o["id"].as_str().map(String::from));
     }
-    let mine = mine(device)?;
     let first = device.saves(APP).read_here(LOOKED)?.is_none();
     let (mut came, mut out) = (false, Ok(()));
     for record in records {
-        match space(s, &record, &mine, first) {
+        match space(s, &record, mine, first) {
             Ok(c) => came |= c,
             // the other spaces' still go; this one with the next round
             Err(e) => out = Err(e),
@@ -425,9 +429,12 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine, first: bool) -> Result<bo
     // made here and carried nowhere yet: any other is listed, or not theirs
     let made: BTreeSet<String> = known.0.iter().filter(|(t, s)| s.space == record && s.whole && s.files.is_empty() && mine.iter().any(|f| &f.0.team == *t)).map(|(t, _)| t.clone()).collect();
     let teams: Vec<String> = listed.union(&made).cloned().collect();
+    // made since this round read the account's own files (`mine`), and looked
+    // at by no round yet: it stays as it is and goes with the next one
+    let since: BTreeSet<String> = known.0.iter().filter(|(t, s)| s.space == record && s.whole && s.len == 0 && !teams.contains(t)).map(|(t, _)| t.clone()).collect();
     // no longer this person's to read
     let before = known.0.len();
-    for (t, s) in known.0.iter_mut().filter(|(_, s)| s.space == record) {
+    for (t, s) in known.0.iter_mut().filter(|(t, s)| s.space == record && !since.contains(*t)) {
         s.projects.retain(|p, _| projects.contains(p));
         s.whole = teams.contains(t);
         if !s.whole {

@@ -451,6 +451,30 @@ fn teams_made_one_after_the_other_all_reach_the_others() {
     assert!(names.iter().all(|n| there.contains(&json!(n))), "{there:?}");
 }
 
+#[test]
+fn a_team_made_between_a_rounds_two_readings_is_not_lost() {
+    let p = people("member");
+    let new = |name: &str, prefix: &str| ask(&p.ann, json!({ "do": "newTeam", "name": name, "prefix": prefix, "space": p.family }));
+    new("House", "HM");
+    round(&p.ann);
+    // a round reads the person's own files; Boat is made before it reads the
+    // list of teams (no other round begins meanwhile)
+    let s = p.ann.this_sitting().unwrap();
+    s.memory(|o: &mut crate::Open| o.carrying = true).unwrap();
+    let mine = crate::together::mine(&p.ann).unwrap();
+    new("Boat", "BT");
+    crate::together::carry_with(&s, &mine).unwrap();
+    s.memory(|o: &mut crate::Open| (o.carrying, o.again) = (false, false)).unwrap();
+    for d in [&p.ann, &p.ravi] {
+        round(d);
+    }
+    for d in [&p.ann, &p.ravi] {
+        let mut there: Vec<String> = teams(d).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        there.sort();
+        assert_eq!(there, ["Boat", "House"]);
+    }
+}
+
 // as a round that ended after the team was made once left it: made, kept in the
 // person's storage, and gone from the device's list before it was carried
 fn dropped(d: &Device, name: &str, prefix: &str, space: &str) -> String {
