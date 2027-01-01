@@ -1,12 +1,11 @@
 //! Renditions made on the device at upload (photos.md, Browsing): the grid's
 //! square tile at 1x and 2x and the screen's picture, each the real image at
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
-//! use their camera's embedded preview. Decoding and resizing use SIMD
-//! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
+//! use their camera's embedded preview. Decoding (commonty-photos-types) and
+//! resizing use SIMD (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
 use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageReader, RgbImage};
-use std::io::Cursor;
+use image::{DynamicImage, RgbImage};
 
 mod deep;
 mod edit;
@@ -31,21 +30,12 @@ pub struct Renditions {
     pub height: u32,
 }
 
-// the most pixels decoded: a crafted file cannot ask for gigabytes
-const MOST_PIXELS: u64 = 200_000_000;
-
+// a file's pixels as it holds them, not turned, in sRGB: its colour profile is
+// read, and what is drawn from here on needs none
 fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    let (w, h) = r.into_dimensions().map_err(|e| e.to_string())?;
-    if u64::from(w) * u64::from(h) > MOST_PIXELS { return Err("a picture too large to show".into()); }
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    r.decode().map_err(|e| e.to_string())
+    let photo = commonty_photos_types::open(bytes)?.turned(1);
+    let (w, h) = photo.size();
+    RgbImage::from_raw(w, h, photo.srgb()).map(DynamicImage::ImageRgb8).ok_or_else(|| "a picture".to_string())
 }
 
 fn upright(img: DynamicImage, orientation: u16) -> DynamicImage {
@@ -84,6 +74,12 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
+        // upright as they are opened
+        Kind::Tiff | Kind::Jxl => {
+            let photo = commonty_photos_types::open(original)?;
+            let (w, h) = photo.size();
+            renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
+        }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
@@ -96,7 +92,10 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
 /// to 8): a raw file's preview, read on its own (`raw::previews`), with
 /// the raw's orientation.
 pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String> {
-    let img = upright(decode(source)?, orientation).into_rgb8();
+    renditions(upright(decode(source)?, orientation).into_rgb8())
+}
+
+fn renditions(img: RgbImage) -> Result<Renditions, String> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 { return Err("an empty picture".into()); }
     let long = Size::Screen.pixels();

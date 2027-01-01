@@ -54,7 +54,8 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
-| png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
+| jxl-oxide 0.12 | photos-types | JPEG XL photos, and through rawler the DNGs packed as it: reading one. Behind photos-types' `open`, no type of it outside; its light by eye (XYB) is made colours here, as the library cuts a packed photo to sRGB first. Its memory has a limit. Chosen over libjxl (C++, which would need the sandbox). MIT or Apache-2.0; pure Rust, 2 MB of source with its parts | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). It does not write |
+| png | pdf, photos-types (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached); Photos: what a PNG says of its colours, which image does not pass on, and writing 8 and 16 bits with a profile | **Keep**: already in the tree through image; at 0.18 |
 | flate2 | git, photos-store, pdf, sheets, words | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
@@ -65,16 +66,17 @@ dependency, (t) target-specific.
 | hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
 | hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
-| image | photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
+| image | photos-types, photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
 | iroh, iroh-relay, noq, portmapper | transport, network-testing, transport-testing, storage-net (d) | QUIC transport, relays, port mapping | **Keep**: QUIC/TLS |
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
-| jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
+| jpeg-encoder | photos-types, photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
 | libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
+| moxcms 0.8 | photos-types | colour profiles (ICC): parsing one from a photo, the tables some hold, and writing ours. Behind photos-types' `Photo` and `write`, no type of it outside; curves and matrices are worked out here. BSD-3-Clause or Apache-2.0; 1.9 MB of source, in the tree through image already, pure Rust | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types) |
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
 | objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
@@ -86,6 +88,7 @@ dependency, (t) target-specific.
 | qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
+| rawler 0.9 | photos-types | cameras' raw files: reading the makers' formats (Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, Leica, Samsung, DNG), each camera's black, white and colour matrix, and demosaicing. Behind photos-types' `open`, no type of it outside; white balance, lost highlights, brightness and colour are worked out here. Chosen over LibRaw 0.22 (C++, LGPL-2.1), whose 0.22.1 of April 2026 mended seven heap and integer overflows that a photo could reach: rawler is Rust, so such a file is an error. LibRaw reads more cameras. LGPL-2.1-only: its section 3 lets it be taken under the GPL 3, which the AGPL-3.0's section 13 joins with; the one exception in `deny.toml`. 1.5 MB of source packed. Its DNG writer can load a system's libjxl; it is never called | **Keep**: untrusted-input parser; RAW approved by David 2027-01-01 (docs/design/photos.md, Photo types). Not read: Nikon's High Efficiency files |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
 | rcgen | transport, network-testing, transport-testing, loopback, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
 | reed-solomon-simd | storage | erasure coding | **Keep**: data loss |
@@ -111,6 +114,7 @@ dependency, (t) target-specific.
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |
+| tiff 0.11 | photos-types | TIFF photos: reading one, whatever its packing, and writing 16 bits a colour. Behind photos-types' `open` and `write`, no type of it outside; palettes, YCbCr, planes, floats and see-through are worked out here. Its memory has a limit. MIT; pure Rust, 0.3 MB of source, with fax for scans (MIT) | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). The image project's own |
 | tokio | 12 crates | async runtime | **Keep**: unavoidable for iroh, axum |
 | tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box, passwords | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
 | tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |

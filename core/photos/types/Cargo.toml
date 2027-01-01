@@ -1,0 +1,18 @@
+[package]
+name = "commonty-photos-types"
+description = "Photo files read into linear light in one wide colour space, and written with a right colour profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-photos-core = { path = "../core" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+jpeg-encoder = "0.7"
+jxl-oxide = "0.12"
+moxcms = "0.8"
+png = "0.18"
+# LGPL-2.1, used under its section 3 as GPL-3.0; a release is read before it is taken
+rawler = { version = "=0.9.0", default-features = false, features = ["crx"] }
+tiff = "0.11"
