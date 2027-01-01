@@ -38,16 +38,8 @@ crate::models: pub const FACE: File
 crate::models: pub const FACES: File
 crate::models: pub const PARTS: File
 crate::models: pub fn within<'a>(zip: &'a[u8], name: &str) -> Result<&'a[u8], String>
-crate::net: impl Act
-crate::net: impl Net
-crate::net: impl Net :: pub fn input(&self) -> &[usize]
-crate::net: impl Net :: pub fn read(b: &[u8]) -> Res<Net>
-crate::net: impl Net :: pub fn run(&self, input: &[f32]) -> Res<Vec<Vec<f32>>>
-crate::net: impl Steps
-crate::net: impl<'a> Table<'a>
-crate::net: pub struct Net
 crate::run: impl Model
 crate::run: impl Model :: pub fn input(&self) -> &[usize]
 crate::run: impl Model :: pub fn run(&self, x: &[f32]) -> Result<Vec<Vec<f32>>, String>
 crate::run: pub fn open(file: &[u8]) -> Result<Model, String>
-crate::run: pub struct Model(Net)
+crate::run: pub struct Model

@@ -89,6 +89,7 @@ crate: pub mod net
 crate: pub mod onnx
 crate: pub mod sam
 crate: pub mod reading
+crate: pub mod tflite
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -223,3 +224,7 @@ crate::reading: pub struct Files<'a>
 crate::reading: pub struct Files<'a> :: pub finds: &'a Path
 crate::reading: pub struct Files<'a> :: pub letters: &'a Path
 crate::reading: pub struct Files<'a> :: pub reads: &'a Path
+crate::tflite: impl Reading
+crate::tflite: impl<'a> Table<'a>
+crate::tflite: pub const MOST_BYTES: usize
+crate::tflite: pub fn read(b: &[u8]) -> Result<Graph, String>

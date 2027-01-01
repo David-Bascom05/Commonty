@@ -106,7 +106,7 @@ fn reals(v: &Field, into: &mut Vec<f32>) -> Result<(), String> {
     Ok(())
 }
 
-fn half(h: u16) -> f32 {
+pub(crate) fn half(h: u16) -> f32 {
     let (sign, exp, frac) = (u32::from(h >> 15) << 31, u32::from(h >> 10) & 31, u32::from(h) & 1023);
     match exp {
         0 => f32::from_bits(sign | 0x3f80_0000) * (frac as f32) * 2f32.powi(-24),
