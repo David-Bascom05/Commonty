@@ -52,3 +52,13 @@ What could go wrong, and the test for it (`core/photos/store/tests/collages.rs`)
   Hidden, and its picture is kept apart.
 - A photo is hidden, covered or put in Trash on another device while Trash is emptied: one
   whose entry is not the one its picture was kept of waits for the next pass.
+
+## The screens
+
+`app/web/screens/photos/collage/`: the page over the window, tabs above, one strip of
+tools under it. `pieces.js` has the tools for text and stickers, made for Markup too.
+Where each photo is, is worked out in the window so that a drag needs no answer from the
+device; `core/photos/collage/tests/cells.json` holds both sums to the same places.
+
+Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
+the whole editor for it waits for the editor to open on an edit that is handed to it.

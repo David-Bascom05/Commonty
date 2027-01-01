@@ -26,6 +26,8 @@ import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { photoEdit } from "./editor.js";
+import { photoCollage } from "./collage/collage.js";
+import { photoCollages } from "./collage/collages.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -387,6 +389,7 @@ const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
   { key: "favourites", label: "Favourites", icon: "check" },
   { key: "albums", label: "Albums", icon: "folder" },
+  { key: "collages", label: "Collages", icon: "grid" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
@@ -461,6 +464,7 @@ export function side(at) {
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
+    if (v === "collages") return go("photoCollages");
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
@@ -1274,4 +1278,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
+export const screens = { photos, photo, photoEdit, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, photoSettings, photoImport, photoMap };
