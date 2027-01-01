@@ -158,6 +158,11 @@ jobs:
         if: matrix.part == 'going-back'
         timeout-minutes: 45
         run: bash .github/storage/going_back.sh
+      # the members' app is protected, the admin's command has no storage
+      - name: The command their sign-in tests run
+        if: matrix.part == 'commonty-app-device' || matrix.part == 'commonty-app-photos'
+        timeout-minutes: 45
+        run: cargo build --locked --profile test -p commonty --bins
       - name: Its tests, protected
         if: matrix.part != 'going-back'
         timeout-minutes: 110
