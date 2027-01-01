@@ -12,9 +12,12 @@
 //!   photos/switches        what Photos does by itself, on or off (switches.rs)
 //!   photos/looked/<album>  what was seen of a shared album (looked.rs)
 //!   photos/giving/<library>, photos/given/<library>/<n>  what goes into a family library by itself (giving.rs)
+//!   photos/looks           the person's own looks (looks.rs)
+//!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/h/<id>          the same at half the size
+//!   photos/stickers        the person's own stickers and text styles (stickers.rs)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
 //!
 //! A shared album is a namespace of its own (album.rs).
@@ -28,6 +31,7 @@ pub mod colours;
 pub mod copies;
 pub mod drawn;
 pub mod facts;
+pub mod looks;
 pub mod joined;
 pub mod letting;
 pub mod library;
@@ -39,6 +43,7 @@ mod packs;
 pub mod parts;
 pub mod pmtiles;
 pub mod shared;
+pub mod stickers;
 pub mod switches;
 pub mod talk;
 mod turns;

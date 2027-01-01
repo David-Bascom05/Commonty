@@ -36,6 +36,7 @@ globalThis.window = globalThis;
 globalThis.devicePixelRatio = 1;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.document = new Node("document");
+document.querySelector = () => null; // no popup is up
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
@@ -74,7 +75,8 @@ globalThis.page = {
   markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
-  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;")
+  .replace(/import\("\.\.\/\.\.\/kit\/menu\.js"\)/g, "Promise.resolve(globalThis.page)");
 assert.ok(!/^import /m.test(code));
 const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 page.photoEdit = photoEdit;
@@ -570,5 +572,27 @@ test("an edit is saved as a copy, into the albums picked alone; a copy is change
   e = await opened();
   await e.press("Save as another");
   assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns]), e.edits(), page.at.id], [[["a", 1]], [], "b"]);
+  // a copy in an album is asked about as the first time, and stays there as it is
+  kept = { edits: { turns: 1 }, albums: [{ id: "x", name: "Trip" }] };
+  for (const [pick, albums] of [[1, ["x"]], [-1, []]]) {
+    e = await opened();
+    await e.press("Turn right");
+    await e.press("Save");
+    assert.deepEqual(page.choices.slice(1).map((i) => i.label), ["In Trip", "Only in my library"]);
+    page.choices.at(pick).onpick(); page.close();
+    await settled();
+    assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns, a.albums]), e.edits(), page.at.id], [[["a", 2, albums]], [], "b"]);
+  }
+  // its edits gone there is nothing to save, and it keeps them
+  e = await opened();
+  await e.press("Reset");
+  assert.deepEqual([photoEdit.holds(), e.screen.all().find((n) => n.label === "Save").disabled], [false, true]);
+  // in none it is changed itself, and nothing is asked
+  kept = { edits: { turns: 1 }, albums: [] };
+  e = await opened();
+  page.choices = null;
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual([copies(), e.edits().map((a) => [a.id, a.recipe.turns]), page.choices], [[], [["a", 2]], null]);
   kept = null;
 });

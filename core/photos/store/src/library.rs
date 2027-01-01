@@ -24,6 +24,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+pub mod collages;
 mod here;
 pub use here::Kept;
 
@@ -236,6 +237,8 @@ const MOST_HEADS: usize = 32 << 20;
 const PACK_HEAD: u64 = 64 << 10;
 // what of a big file is looked at to tell what it is
 const BIG_HEAD: u64 = 64 << 10;
+// the largest TIFF drawn: one is held whole for it
+const MOST_TIFF: u64 = 512 << 20;
 
 // a video's opening seconds, on this device only: where its playable file
 // starts in the kept form (8 bytes), then its first bytes
@@ -410,6 +413,12 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
         let d = raw::details(&head, preview.as_deref());
         let r = preview.and_then(|p| commonty_photos_render::picture(&p, d.orientation.unwrap_or(1)).ok());
         (r, d)
+    } else if kind == Kind::Tiff && len <= MOST_TIFF {
+        // a TIFF is large as a rule (16 bits a colour, hardly packed), so one
+        // is read whole for its pictures
+        let mut all = Vec::new();
+        open().map_err(io)?.take(len).read_to_end(&mut all).map_err(io)?;
+        (commonty_photos_render::make(&all).ok(), exif::read(&all))
     } else {
         (None, exif::read(&first))
     };
@@ -506,7 +515,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     // a video longer than any moving half is one of its own
     let with = given.facts.with.filter(|_| item.may_move());
     item.set_facts(&known::Facts { with, ..given.facts.clone() });
-    item.set_dates(&dates::Dates { file_only: up.given.taken.or(d.taken).or(m.created).is_none(), ..Default::default() });
+    item.set_dates(&dates::Dates { file_only: given.taken.or(d.taken).or(m.created).is_none(), ..given.facts.dates.clone() });
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
@@ -944,32 +953,34 @@ impl Photos {
     /// The photos in Trash that go for good now: all of them (emptying it;
     /// those hidden only while Hidden is open), or those whose time is over.
     pub(crate) fn leaving(&self, now: i64, all: bool, open: bool) -> Result<Vec<Leaves>, String> {
-        let trash: Vec<Leaves> = self.lib.items.values().filter_map(|i| Some(Leaves { id: i.id, since: i.trashed?, hidden: i.hidden })).collect();
-        if all { return Ok(trash.into_iter().filter(|l| open || !l.hidden).map(|l| Leaves { hidden: open, ..l }).collect()); }
+        let trash: Vec<Leaves> = self.lib.items.values().filter_map(Leaves::of).collect();
+        if all { return Ok(trash.into_iter().filter(|l| open || !l.hidden).collect()); }
         let over: BTreeSet<[u8; 32]> = crate::letting::over(&self.disk, trash.iter().map(|l| (l.id, l.since)), self.lib.trash_days, now)?.into_iter().collect();
-        // its time takes one that was hidden meanwhile as well
-        Ok(trash.into_iter().filter(|l| over.contains(&l.id)).map(|l| Leaves { hidden: true, ..l }).collect())
+        Ok(trash.into_iter().filter(|l| over.contains(&l.id)).collect())
     }
 
     /// Deleted for good, which is a fact of its own (photos-records.md);
     /// how many were. Their pictures are `tidy`'s, their originals `letting`'s.
     pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        let due = self.leaving(now, all, open)?;
-        let stays = parts::stays(&self.parts, b, &self.lib, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
-        let gone = self.purged(due.into_iter().filter(|l| !stays.contains(&l.id)).collect(), now)?;
-        for p in &self.parts { p.gone(b, &gone); }
-        Ok(gone.len())
+        let (due, was) = (self.leaving(now, all, open)?, self.library().clone());
+        let stays = parts::stays(&self.parts, b, &was, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
+        let gone = self.purged(due.into_iter().filter(|l| !stays.photos.contains(&l.id)).collect(), now)?;
+        for p in &self.parts { p.gone(b, &was, self.library(), &gone); }
+        stays.failed.map_or(Ok(gone.len()), Err)
     }
 
     // those of `due` that are still what was judged
     pub(crate) fn purged(&mut self, due: Vec<Leaves>, now: i64) -> Result<Vec<[u8; 32]>, String> {
         let gone = self.facts.delete(&due, now)?;
+        self.without(&gone);
+        Ok(gone)
+    }
+    fn without(&mut self, gone: &[[u8; 32]]) {
         let out: BTreeSet<&[u8; 32]> = gone.iter().collect();
-        for id in &gone { self.lib.drop_entry(id); }
+        for id in gone { self.lib.drop_entry(id); }
         let held: Vec<String> = self.lib.albums.iter().filter(|(_, a)| a.items.iter().any(|i| out.contains(i))).map(|(k, _)| k.clone()).collect();
         for k in held { if let Some(a) = self.lib.albums.get_mut(&k) { a.items.retain(|i| !out.contains(i)); } }
         self.lib.turn = None;
-        Ok(gone)
     }
 
     /// The pictures of photos deleted for good leave storage, those a pass
@@ -1335,18 +1346,19 @@ impl Photos {
         self.lib.items.values().filter(move |i| !closed && view.holds(i.hidden, i.favourite, i.trashed.is_some(), i.archived()) && self.shown(i, open) && self.lib.lead(i).is_none())
     }
 
-    /// The first screen: the months, and the newest one's photos. Answered
+    /// The first screen: how many photos stand under each heading and day, in
+    /// the grid's order, and the newest month's photos. Answered
     /// from the records alone while the library is not read yet: that goes on
     /// behind it, for what is asked next
-    pub fn first(&self, view: View, open: bool) -> Result<(Vec<index::Count>, Vec<Item>), String> {
+    pub fn first(&self, view: View, open: bool) -> Result<(Vec<facts::Stand>, Vec<Item>), String> {
         if !self.lib.ready() {
             let first = self.facts.first(view, open)?;
             self.lib.behind();
             return Ok(first);
         }
-        let months = self.summary(view, open);
-        let newest = months.first().map_or(Vec::new(), |m| self.month(view, m.month, open));
-        Ok((months, newest.iter().filter_map(|e| self.lib.get(&e.id).cloned()).collect()))
+        let stand = facts::stands(self.listed(view, open).into_iter().filter_map(|(_, id)| self.lib.get(&id)).map(facts::stands_at));
+        let newest = stand.first().map_or(Vec::new(), |((m, _), _)| self.month(view, *m, open));
+        Ok((stand, newest.iter().filter_map(|e| self.lib.get(&e.id).cloned()).collect()))
     }
 
     /// Newest month first

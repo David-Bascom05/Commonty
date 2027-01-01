@@ -21,13 +21,27 @@ crate: pub trait Faces: Send
 crate: pub trait Faces: Send :: fn id(&self) -> &str
 crate: pub trait Faces: Send :: fn likeness(&self) -> Option<Likeness>
 crate: pub trait Faces: Send :: fn look(&mut self, picture: &Picture) -> Result<Vec<Face>, String>
-crate: pub use find::Ready
+crate: pub use find::
 crate: pub use picture::Picture
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub enum Points
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub enum Points :: Near
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub enum Points :: Resting
+crate::find: #[derive(Debug, Clone, PartialEq)] pub struct Found
+crate::find: #[derive(Debug, Clone, PartialEq)] pub struct Found :: pub place: Place
+crate::find: #[derive(Debug, Clone, PartialEq)] pub struct Found :: pub points: Vec<At>
+crate::find: #[derive(Debug, Clone, PartialEq)] pub struct Found :: pub size: f32
+crate::find: #[derive(Debug, Clone, PartialEq)] pub struct Found :: pub sure: f32
 crate::find: impl Faces for Ready
+crate::find: impl Finder
+crate::find: impl Finder :: pub fn look(&mut self, picture: &Picture, points: Points) -> Result<Vec<Found>, String>
+crate::find: impl Finder :: pub fn open(finder: &[u8], points: &[u8], threads: u32) -> Result<Finder, String>
+crate::find: impl Found
 crate::find: impl Ready
 crate::find: impl Ready :: pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String>
 crate::find: pub const MOST: usize
+crate::find: pub struct Finder
 crate::find: pub struct Ready
+crate::find: pub type At = (f32, f32)
 crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants
 crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants :: pub less: f32
 crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants :: pub over: f32

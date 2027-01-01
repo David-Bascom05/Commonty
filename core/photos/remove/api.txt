@@ -1,7 +1,17 @@
 # commonty-photos-remove: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub use behind::
 crate: pub use fill::fill
 crate: pub use gone::Gone
+crate: pub use shadow::shadow
 crate: pub use spot::spot
+crate::behind: impl Edge
+crate::behind: impl Level
+crate::behind: pub enum Behind<'a>
+crate::behind: pub enum Behind<'a> :: Blur(f32)
+crate::behind: pub enum Behind<'a> :: Colour(Px)
+crate::behind: pub enum Behind<'a> :: Photo(u32, u32, &'a[Px])
+crate::behind: pub fn alone(px: &[Px], w: u32, subject: &Mask) -> Result<Vec<(Px, f32)>, Why>
+crate::behind: pub fn behind(px: &mut[Px], w: u32, subject: &Mask, with: &Behind) -> Result<(), Why>
 crate::fill: impl Dice
 crate::fill: impl Level
 crate::fill: pub fn fill(p: &Picture, mask: &Mask, which: u32) -> Result<Option<Gone>, Why>
@@ -12,4 +22,5 @@ crate::gone: impl Gone :: pub fn draw(&self, px: &mut[[f32; 3]], w: u32)
 crate::gone: impl Gone :: pub fn drawn(&self, p: &Picture) -> Picture
 crate::gone: impl Serialize for Gone
 crate::gone: impl<'de> Deserialize<'de> for Gone
+crate::shadow: pub fn shadow(p: &Picture, mask: &Mask) -> Result<Option<Mask>, Why>
 crate::spot: pub fn spot(p: &Picture, at: Point) -> Result<Option<Mask>, Why>

@@ -1190,6 +1190,13 @@ in
     cat log
     mv log $out
   '';
+  # a collage in a real Chromium at a phone's and a window's sizes: seen whole,
+  # its lines dragged, its words typed (tests/window/collage.mjs)
+  collage-window = inBrowser "collage-window" [ ] ''
+    node ${./window}/collage.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the shared fonts in a real Chromium: the words the Rust that writes files
   # draws, with the same files, look the same (tests/window/fonts.mjs)
   fonts-window = inBrowser "fonts-window" [ ] ''
@@ -1199,6 +1206,13 @@ in
   '';
   # and the crate's own tests
   fonts = pkgs.callPackage ../core/fonts/package.nix { runTests = true; };
+  # Photos' export in a real Chromium: what is asked, and what it says
+  # (tests/window/photos-export.mjs)
+  photos-export-window = inBrowser "photos-export-window" [ ] ''
+    node ${./window}/photos-export.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''

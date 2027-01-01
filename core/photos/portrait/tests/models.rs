@@ -6,7 +6,7 @@ use commonty_photos_core::found::{At, Found, Part};
 use commonty_photos_portrait::find::{Finder, Models, Seen};
 use commonty_photos_testing::madeup::{make, Look, Made, EYES, LIPS, OVAL};
 use commonty_photos_portrait::models::{within, ALL};
-use commonty_photos_portrait::net::Net;
+use commonty_photos_portrait::run::open;
 use std::sync::OnceLock;
 
 fn models() -> &'static Models {
@@ -86,15 +86,15 @@ fn a_foreign_file_is_refused_and_never_runs_away() {
     let f = common::files();
     let small = within(&f[1], "face_detector.tflite").unwrap();
     assert!(within(&f[1], "nothing").is_err() && within(b"PK", "x").is_err());
-    assert!(Net::read(b"").is_err() && Net::read(b"\0\0\0\0TFL3").is_err());
-    for n in (0..small.len()).step_by(small.len() / 300) { let _ = Net::read(&small[..n]); }
+    assert!(open(b"").is_err() && open(b"\0\0\0\0TFL3").is_err());
+    for n in (0..small.len()).step_by(small.len() / 300) { let _ = open(&small[..n]); }
     // bytes changed where it says what it is: refused, or a model that still runs
     let input = vec![0.5; 128 * 128 * 3];
     let mut ran = 0;
     for n in 0..1200u32 {
         let mut b = small.to_vec();
         for k in 0..3u32 { let h = (n * 3 + k).wrapping_mul(0x9e37_79b1); let at = if n % 2 == 0 { b.len() - 1 - (h as usize >> 8) % 30_000 } else { (h as usize >> 8) % 4_000 }; b[at] = (h >> 3) as u8; }
-        if let Ok(net) = Net::read(&b) { if ran < 25 && net.input() == [1, 128, 128, 3] { let _ = net.run(&input); ran += 1; } }
+        if let Ok(net) = open(&b) { if ran < 25 && net.input() == [1, 128, 128, 3] { let _ = net.run(&input); ran += 1; } }
     }
     for n in (0..f[3].len()).step_by(f[3].len() / 200) { let _ = within(&f[3][..n], "pose_detector.tflite"); }
 }

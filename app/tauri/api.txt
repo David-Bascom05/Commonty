@@ -352,6 +352,7 @@ crate::tvtest: pub fn start()
 crate::walk: #[cfg(desktop)] pub static PRINTS: std::sync::Mutex<crate::print::Waits>
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
 crate::walk: #[cfg(target_os = "linux")] pub fn prints_to() -> Option<std::path::PathBuf>
+crate::walk: impl commonty_photos_render::ask::Seen for WalkSeen
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]
 crate::walk: pub fn git(action: Value, space: Option<&str>) -> Result<Value, String>

@@ -285,6 +285,13 @@ pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, Str
     }
 }
 
+/// Part of an entry's original in its kept form, so that one of any size can
+/// be read without being held (photos core, export/original.rs).
+pub fn kept_range(e: &Shared, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String> {
+    let file = hex::decode(&e.original).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()))?;
+    reader.range(&file, start, len).map_err(|e| e.to_string())
+}
+
 /// A shared video as it plays (photos.md, Browsing: by ranges): its
 /// original's chunks, where the playable file starts in the kept form (a
 /// streamable kept form is itself playable), and that file's length.

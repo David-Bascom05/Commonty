@@ -7,24 +7,32 @@ use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
 use image::DynamicImage;
 
+pub mod adjust;
 pub mod ask;
 mod crop;
 mod deep;
 mod edit;
+mod background;
 mod looked;
 mod seen;
-pub mod light;
 mod over;
 mod remove;
+pub mod light;
+mod filters;
 pub mod lines;
+pub mod matching;
+pub mod portrait;
+pub mod show;
 pub mod stages;
 mod text;
 pub mod warp;
 pub use deep::Deep;
-pub use edit::{edited, edited_of, source};
+pub use background::{cutout, stays};
+pub use edit::{drawn, edited, edited_of, source};
+pub use filters::looks_sheet;
 pub use image::RgbImage;
 pub use looked::Looked;
-pub use remove::{marked, worked_on, WORKED_ON};
+pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
 pub use seen::seen;
 pub use stages::Photo;
 pub use text::{layer, Layer};
@@ -89,6 +97,12 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
+        // upright as they are opened
+        Kind::Tiff | Kind::Jxl => {
+            let photo = commonty_photos_types::open(original)?;
+            let (w, h) = photo.size();
+            renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
+        }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
@@ -101,7 +115,10 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
 /// to 8): a raw file's preview, read on its own (`raw::previews`), with
 /// the raw's orientation.
 pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String> {
-    let img = upright(decode(source)?, orientation).into_rgb8();
+    renditions(upright(decode(source)?, orientation).into_rgb8())
+}
+
+fn renditions(img: RgbImage) -> Result<Renditions, String> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 { return Err("an empty picture".into()); }
     let long = Size::Screen.pixels();
@@ -180,6 +197,12 @@ pub fn grey(picture: &[u8], long: u32) -> Result<commonty_photos_core::alike::Gr
     let img = decode(picture)?.into_luma8();
     let (w, h) = (img.width() as usize, img.height() as usize);
     Ok(commonty_photos_core::alike::Grey::new(w, h, img.into_raw()).ok_or("an empty picture")?.smaller(long as usize))
+}
+
+/// What is kept of a tile to tell its photo from others (similar.rs).
+pub fn look(tile: &[u8]) -> Option<commonty_photos_core::similar::Look> {
+    let img = decode(tile).ok()?.into_rgb8();
+    (img.width() == img.height()).then(|| commonty_photos_core::similar::Look::of(img.width() as usize, img.as_raw()))?
 }
 
 /// A glance: `GLANCE_SIDE` by `GLANCE_SIDE` colours, red, green and blue.

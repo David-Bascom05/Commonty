@@ -2,13 +2,16 @@
 //! the record is commonty_photos_store::giving). Only the person's own choice
 //! puts one in, a hidden one never goes, and one taken out stays out.
 use crate::photos::{library_of, PhotosExt, Store};
-use crate::photos_albums::{is_family, named, parse, PhotosAlbumsExt};
+use crate::photos_albums::{family, is_family, named, parse, PhotosAlbumsExt};
 use crate::photos_talk::millis;
 use commonty_accounts_worker::content::Namespace;
+use commonty_app_core::org::Org;
 use commonty_app_device::device::Device;
+use commonty_app_org::org::OrgExt;
 use commonty_photos_store::giving::{self, Choice};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, TryLockError};
 
 type Key = [u8; 32];
@@ -16,7 +19,7 @@ type Key = [u8; 32];
 // how many go in at once: between two such steps a change of mind is heard
 const STEP: usize = 50;
 // what another device hid or took out must be known here before one goes in
-const FRESH: u64 = 3600;
+pub(crate) const FRESH: u64 = 3600;
 
 fn id(v: &Value) -> Option<Key> { v.as_str().and_then(commonty_photos_core::fingerprint::parse) }
 // the person's own photos in a library, as it was last read or is now
@@ -28,12 +31,41 @@ fn kept(d: &Device, album: &str) -> Value { d.shared_cache_get(&format!("a/{albu
 /// After a sync, after a choice, and after a photo was hidden: each family
 /// library gets what its person's choice lets in, and gives up what they hid
 pub(crate) fn round(d: &Device) {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = match ONE.try_lock() { Ok(g) => g, Err(TryLockError::Poisoned(e)) => e.into_inner(), Err(TryLockError::WouldBlock) => return };
     if d.photos_unlocked().is_err() || !crate::photos::used_here(d) { return; }
+    let Ok(rounds) = crate::photos::parts(d).map(|p| p.of::<Rounds>()) else { return };
+    // asked for while one runs, which may be past this photo: it goes round again
+    rounds.asked.store(true, SeqCst);
+    while rounds.asked.load(SeqCst) {
+        let _one = match rounds.one.try_lock() { Ok(g) => g, Err(TryLockError::Poisoned(e)) => e.into_inner(), Err(TryLockError::WouldBlock) => return };
+        rounds.asked.store(false, SeqCst);
+        once(d);
+    }
+}
+
+#[derive(Default)]
+struct Rounds { one: Mutex<()>, asked: AtomicBool }
+impl crate::photos_parts::Part for Rounds {
+    fn locked(&self) {}
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, _: &Key) -> bool { false }
+}
+
+/// After photos were hidden: a family library does not keep them. It may wait
+/// for a box, so behind the window; not reached now, the next round does it
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    if a.now == crate::photos_after::Now::Hidden { a.device.behind("photos", |s| round(s.device())); }
+    Ok(())
+}
+
+fn once(d: &Device) {
+    if d.photos_unlocked().is_err() { return; }
     let chosen = match giving::choices(&Store(d)) { Ok(c) => c, Err(e) => return eprintln!("photos: {e}") };
     let mut families: BTreeSet<String> = chosen.iter().map(|c| c.album.clone()).collect();
     families.extend(d.shared_cache_get("albums").unwrap_or_default().as_array().into_iter().flatten().filter(|a| a["family"] == true).filter_map(|a| a["album"].as_str().map(String::from)));
+    // and one that was only ever opened by itself: in no list yet, but its view is kept
+    let orgs = d.org(&Org::List).unwrap_or_default();
+    families.extend(orgs.as_array().into_iter().flatten().filter_map(|o| Some(named(&family(o["id"].as_str()?).ok()?))).filter(|a| !kept(d, a).is_null()));
     for album in &families {
         if let Err(e) = hidden_out(d, album) { eprintln!("photos: a hidden photo is still in the family library: {e}"); }
     }

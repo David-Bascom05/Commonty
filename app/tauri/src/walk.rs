@@ -3022,7 +3022,7 @@ fn desktop() -> Vec<Step> {
         // adjusted; one picked is over the adjustments, by its strength, one
         // step each. (Their pixels cannot be read back, the photo comes by the
         // app's own scheme: what is drawn on each is watched instead.)
-        s("PhotoFilters", "(async () => { window.__looks = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 80) => new Promise((done) => setTimeout(done, n)), check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const look = () => q('.ph-ed-src').style.filter, slide = async (v) => { const i = q('.ph-ed-strip c-slider input'); i.value = v; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); }; __w.click('.ph-ed-parts button', 'Adjust'); __w.click('.ph-ed-strip .ph-act[aria-label=Brightness]'); await slide('20'); const drawn = [], g = CanvasRenderingContext2D.prototype, draws = g.drawImage; g.drawImage = function (from, ...at) { drawn.push({ from: from.src ?? from, on: this.canvas }); return draws.call(this, from, ...at); }; const t = performance.now(); __w.click('.ph-ed-parts button', 'Filters'); const took = performance.now() - t; g.drawImage = draws; const tiles = [...document.querySelectorAll('.ph-look')]; check('ten of them', tiles.length === 10, tiles.length); check('this photo in each', drawn.length === 11 && drawn[0].from === q('.ph-ed-src > img').src && tiles.every((b, i) => drawn[i + 1].from === drawn[0].on && drawn[i + 1].on === b.querySelector('canvas')), drawn.length); check('adjusted too, no two alike', new Set(tiles.map((b) => b.querySelector('canvas').style.filter)).size === 10 && tiles.every((b) => b.querySelector('canvas').style.filter.startsWith('brightness(1.2)'))); check('none has no strength', q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=Mono]'); await wait(); check('over the adjustments', /^brightness\\(1.2\\).*grayscale\\(1\\)$/.test(look()), look()); await slide('50'); check('by its strength', /grayscale\\(0.5\\)$/.test(look()), look()); check('picked', q('.ph-look[aria-pressed=true]').ariaLabel === 'Mono' && !q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=\"No filter\"]'); await wait(); check('and off', !look().includes('grayscale'), look()); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('undone', steps === 4 && look().startsWith('brightness(1)'), steps); window.__took = Math.round(took); window.__looks = said; })()", "=window.__looks && (window.__note = `filters up in ${window.__took} ms ${window.__looks.join('; ')}`) && !window.__looks.length"),
+        s("PhotoFilters", "(async () => { window.__looks = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 80) => new Promise((done) => setTimeout(done, n)), until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await wait(); return Boolean(f()); }, check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const shown = () => q('.ph-ed-src > img').src, slide = async (v) => { const i = q('.ph-ed-strip c-slider input'), was = shown(); i.value = v; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); return until(() => shown() !== was); }, pick = async (name) => { const was = shown(); __w.click(`.ph-look[aria-label=\"${name}\"]`); return until(() => shown() !== was); }; const taken = shown(), t = performance.now(); __w.click('.ph-ed-parts button', 'Filters'); const tiles = () => [...document.querySelectorAll('.ph-look')], made = (b) => { const c = b.querySelector('canvas'), d = c.getContext('2d').getImageData(c.width / 2, 0, 1, c.height).data; return d.some((v) => v) ? d.join() : ''; }; await until(() => tiles().length && made(tiles()[0])); const took = performance.now() - t; check('none and twenty', tiles().length === 21, tiles().length); check('no two alike', new Set(tiles().map(made)).size === 21, new Set(tiles().map(made)).size); check('none has no strength', q('.ph-ed-strip c-slider input').disabled); check('a look is drawn', await pick('Mono')); check('picked', q('.ph-look[aria-pressed=true]').ariaLabel === 'Mono' && !q('.ph-ed-strip c-slider input').disabled); check('by its strength', await slide('150')); __w.click('.ph-ed-strip .ph-act[aria-label=More]'); await until(() => q('.c-menu')); [...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === 'Save as a look').click(); await until(() => q('.c-popup input')); q('.c-popup input').value = 'Old street'; [...document.querySelectorAll('.c-popup c-button button')].find((b) => b.textContent === 'Save').click(); check('saved as one of mine', await until(() => tiles().some((b) => b.ariaLabel === 'Old street')) && !q('.c-popup')); __w.click('.ph-ed-strip .ph-act[aria-label=\"Match a photo\"]'); check('photos to match', await until(() => q('.ph-one .ph-sq'))); { const was = shown(); q('.ph-one .ph-sq').click(); check('matched', await until(() => shown() !== was) && await until(() => q('.ph-look[aria-pressed=true]')?.ariaLabel === 'Match')); } check('and off', await pick('No look') && shown() === taken); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('undone', steps === 4 && await until(() => shown() === taken), steps); window.__took = Math.round(took); window.__looks = said; })()", "=window.__looks && (window.__note = `looks up in ${window.__took} ms ${window.__looks.join('; ')}`) && !window.__looks.length"),
         // the eyedropper's glass, and the colour it took and copied (the walk's
         // press is no person's, which the clipboard asks for: what is written is read here)
         s("PhotoDropper", "(async () => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.__copied = await (await item.getType('text/plain')).text(); } } }); __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && window.__copied === window.__glass && (window.__told ||= document.querySelector('.ph-ed-waits').textContent === `${window.__glass} copied`) && !document.querySelector('.ph-lens') && (() => { __w.click('.ph-chip'); const took = document.querySelector('.c-col-numbers input[aria-label=HEX]')?.value; __w.click('.ph-chip'); return took === window.__glass; })()"),
@@ -3108,9 +3108,9 @@ fn desktop() -> Vec<Step> {
         // the boxes as they are drawn, the visible screen first
         s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
         s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
-        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
+        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = window.__photos.count; const look = () => { const now = window.__photos.count; if (now === start || now !== 12 * 300 + 21) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${window.__photos.count} photos, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
-        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
+        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && /20\\d\\d$/.test(document.querySelector('.ph-head h1')?.textContent) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
         // a month whose newest photos and videos have no picture the grid
         // can draw (videos, HEIC: David's library, 2026-12-14, a screen of
@@ -3124,7 +3124,7 @@ fn desktop() -> Vec<Step> {
         s("PhotosSearchPhoto", "document.querySelector('.ph-tile').click()", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0"),
         s("PhotosSearchBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.ph-head h1')?.textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.querySelectorAll('.ph-tile').length >= 20"),
         s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
-        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
+        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=/20\\d\\d$/.test(document.querySelector('.ph-head h1').textContent) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // the person's own album: its page, and back
         s("PhotoAlbumPage", "__w.click('.ph-album[data-own]')", "=document.querySelector('.ph-album-page c-inline-field input')?.value === 'Grandma 90' && document.querySelectorAll('.ph-album-page .ph-sq img').length >= 12"),
@@ -5808,7 +5808,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
-    ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${document.querySelector('.ph-count').textContent}, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && document.querySelector('.ph-count').textContent.replace(/\\D/g, '') === '3600' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
+    ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${window.__photos.count} photos, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && window.__photos.count === 3600 && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
     // a photo open again, as the steps after these find it
     ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
 ];
@@ -6335,7 +6335,17 @@ fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) 
 // the newest month's photos: more as the walk's import brings them
 fn month_count(k: u32) -> u32 { let each = months_and_each().1; if k == 0 { each + IMPORTED.load(Ordering::SeqCst) } else { each } }
 fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
-    json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k) })).collect::<Vec<_>>())
+    json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k), "days": walk_days(month_count(k)) })).collect::<Vec<_>>())
+}
+// a month's photos in days of 1 to 24, the last day first
+fn walk_days(count: u32) -> Vec<(u32, u32)> {
+    let (mut left, mut out) = (count, Vec::new());
+    for day in (1..=28).rev() {
+        let n = if day == 1 { left } else { left.min(1 + (day * 7) % 24) };
+        if n > 0 { out.push((day, n)); }
+        left -= n;
+    }
+    out
 }
 fn walk_month_of(k: u32) -> u32 { 202512 - (k / 12) * 100 - (k % 12) }
 fn walk_glances() -> Result<(Vec<u8>, &'static str, bool), String> {
@@ -6374,6 +6384,9 @@ fn photos(action: &Value) -> Result<Value, String> {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
         "addedLater" => Ok(json!([])),
+        "exportLook" => Ok(json!({ "photos": 18_516, "bytes": 84_300_000_000u64, "people": true, "years": [2026, 2025, 2024], "albums": [{ "id": "a1", "name": "Hallstatt" }] })),
+        "exportPick" => Ok(json!({ "folder": "/home/ann/Documents" })),
+        what if what.starts_with("export") => Ok(json!({ "there": false, "running": false })),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
             Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
@@ -6394,6 +6407,10 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
+        // the editor's picture through its tools, and its looks, as the app answers them
+        "look" => WALK_LOOK.draw(&[0; 32], &serde_json::from_value(action["recipe"].clone()).unwrap_or_default(), || Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(walk_screen(commonty_photos_core::pack::Size::Screen))?, (6048, 4024))), || true).map(|n| json!({ "n": n })),
+        "filters" if action["id"].is_null() => commonty_app_photos::photos_filters::general(action, &WALK_LOOKS),
+        "filters" => commonty_app_photos::photos_filters::of_photo(action, &WALK_LOOKS, (6048, 4024), || Ok(walk_screen(commonty_photos_core::pack::Size::Screen).clone()), &WalkSeen),
         "crop" => commonty_app_photos::photos_crop::crop(action, &commonty_photos_render::Looked::new((6048, 4024), || photo(&format!("walk/s/{}", action["id"].as_str().unwrap_or(""))).map(|p| p.0))),
         // the account's colours, as photos-store answers them: the saved ones
         // are kept, so they are there in an editor opened again
@@ -6430,7 +6447,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
-        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "many" if action["what"] == "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "changed": action["ids"], "undo": "1" })) }
         "open" | "month" if action["view"] == "hiddenTrash" => {
             let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
             if action["do"] == "month" { return Ok(there); }
@@ -6491,6 +6508,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!(there.iter().enumerate().map(|(n, title)| json!({ "key": title, "kind": if n == 0 { "trips" } else { "onThisDay" }, "title": title, "under": "9 to 16 August 2025", "days": "9 to 16 August 2025", "from": "2025-08-09", "to": "2025-08-16", "seen": false,
                 "place": { "lat": 38.7, "lon": -9.1, "km": 9, "name": "Lisbon" }, "photos": (0..5).map(|i| json!({ "id": photo_id(202512, n as u32 * 5 + i) })).collect::<Vec<_>>() })).collect::<Vec<_>>()))
         }
+        "memoryVideoState" => Ok(json!({ "can": true, "running": false, "done": 0, "total": 0, "made": null, "failed": null })),
         "memorySeen" => Ok(json!({ "ok": true })),
         "memoryAway" => { MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| *t != "Lisbon"); Ok(json!({ "key": "place" })) }
         "memoryBack" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = vec![]; Ok(json!([])) }
@@ -6501,6 +6519,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             if let Some(key) = action["key"].as_str() { off.retain(|k| k != key); if action["on"] == false { off.push(key.into()); } }
             Ok(json!(commonty_photos_store::switches::SWITCHES.iter().map(|s| json!({ "key": s.key, "name": s.name, "of": s.of, "on": !off.iter().any(|k| k == s.key) })).collect::<Vec<_>>()))
         }
+        "dayTowns" => Ok(json!([[202512, 28, "Bar Harbor"], [202512, 20, "Boston"]])),
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "albums" => {
@@ -6621,6 +6640,16 @@ impl commonty_photos_store::Blobs for MemBlobs {
         Ok(self.0.lock().unwrap_or_else(|e| e.into_inner()).range(prefix.to_string()..).take_while(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// the person's own looks, and the editor's picture drawn last
+static WALK_LOOKS: MemBlobs = MemBlobs(Mutex::new(std::collections::BTreeMap::new()));
+static WALK_LOOK: std::sync::LazyLock<commonty_app_photos::photos_look::Looks> = std::sync::LazyLock::new(Default::default);
+struct WalkSeen;
+impl commonty_photos_render::ask::Seen for WalkSeen {
+    fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { Err("no such photo".into()) }
+    fn look(&self, name: &str) -> Result<commonty_photos_core::recipe::Recipe, String> { commonty_photos_store::looks::read(&WALK_LOOKS).find(name).map(|l| l.edit()) }
+    fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> { commonty_photos_render::source(&photo(&format!("walk/g/{id}"))?.0) }
 }
 
 fn walk_arrive() {
@@ -6987,6 +7016,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         }
         // a view's photos in 16 colours each, as photos_glance.rs gives them
         "gl" => walk_glances(),
+        "l" => rest.split('/').next().and_then(|n| WALK_LOOK.file(&[0; 32], n.parse().ok()?)).map(|f| (f.to_vec(), "image/bmp", false)).ok_or_else(|| "no such picture".into()),
         // a screen of tiles as one small picture, as photos.rs makes it
         "gs" => {
             let tiles: Vec<_> = rest.split('-').map(|id| photo(&format!("/walk/g/{id}")).ok().map(|t| t.0)).collect();

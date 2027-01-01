@@ -8,6 +8,7 @@ crate: pub const MOST_PIXELS: u64
 crate: pub use open::
 crate: pub use profile::
 crate: pub use write::
+crate::jxl: impl Xyb
 crate::open: impl Photo
 crate::open: impl Photo :: pub fn fitted(&self, side: u32) -> Light
 crate::open: impl Photo :: pub fn light(&self) -> Light
@@ -33,9 +34,11 @@ crate::profile: impl Reading
 crate::profile: impl Space
 crate::profile: impl Space :: pub const ALL: [Space; 4]
 crate::profile: impl Space :: pub fn icc(self) -> Result<Vec<u8>, String>
+crate::tiff: impl Numbers
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Jpeg(u8)
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Png
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Png16
+crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Tiff
 crate::write: impl Coder
 crate::write: pub fn write(light: &Light, space: Space, format: Format) -> Result<Vec<u8>, String>

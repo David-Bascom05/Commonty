@@ -4,9 +4,11 @@
 //! (core/photos/import, own.rs).
 pub mod csv;
 pub mod names;
+pub mod original;
 pub mod xmp;
 pub mod zip;
 
+use crate::dates::{self, Date, Dates, Own, Set, Sure};
 use crate::facts::{As, With};
 use crate::index::civil;
 use crate::library::{Item, Place};
@@ -33,7 +35,17 @@ pub struct Photo {
     pub taken: String,
     pub taken_seconds: i64,
     pub offset_minutes: i16,
+    pub sure: String,
+    // what the file says, where the person corrected it, and when they did
+    pub file_taken: Option<String>,
+    pub file_taken_seconds: Option<i64>,
+    pub file_offset_minutes: Option<i16>,
+    pub date_corrected: Option<i64>,
+    pub date_checked: bool,
+    pub date_of_file: bool,
     pub place: Option<Place>,
+    pub file_place: Option<Place>,
+    pub place_corrected: Option<i64>,
     pub caption: Option<String>,
     pub favourite: bool,
     pub hidden: bool,
@@ -55,14 +67,38 @@ impl Photo {
     /// and edited copy are the export's to say.
     pub fn of(i: &Item) -> Photo {
         let f = i.facts();
+        let d = &f.dates;
+        let (date, place) = (d.date.as_ref().filter(|s| s.to.is_some()), d.place.as_ref());
+        let file = d.own.as_ref().filter(|_| date.is_some());
         Photo {
             id: hex::encode(i.id), name: i.name.clone(), bytes: i.bytes, kind: i.kind.clone(),
             taken: when(i.taken, i.offset_minutes), taken_seconds: i.taken, offset_minutes: i.offset_minutes,
+            sure: sure(dates::date(i).sure).into(), file_taken: file.map(|o| when(o.taken, o.offset)), file_taken_seconds: file.map(|o| o.taken), file_offset_minutes: file.map(|o| o.offset),
+            date_corrected: date.map(|s| s.at), date_checked: d.right, date_of_file: d.file_only,
+            // one that was taken away is said nowhere
+            file_place: d.own.as_ref().filter(|_| place.is_some_and(|s| s.to.is_some())).and_then(|o| o.place.clone()), place_corrected: place.map(|s| s.at),
             place: i.place.clone(), caption: i.caption.clone().filter(|c| !c.is_empty()), favourite: i.favourite, hidden: i.hidden, archived: f.archived, camera: i.camera.clone(),
             width: i.width, height: i.height, duration_ms: i.duration_ms, people: f.people,
             motion_of: f.with.map(|With { of, part: As::Motion }| hex::encode(of)), ..Photo::default()
         }
     }
+
+    /// What was said of its date and place, for the library it is read into.
+    /// `read`: the place its file has, as it was read there.
+    pub fn dates(&self, read: Option<Place>) -> Dates {
+        let mut d = Dates { file_only: self.date_of_file, right: self.date_checked, ..Dates::default() };
+        if self.date_corrected.is_none() && self.place_corrected.is_none() && !d.right { return d; }
+        d.own = Some(Own { taken: self.file_taken_seconds.unwrap_or(self.taken_seconds), offset: self.file_offset_minutes.unwrap_or(self.offset_minutes), place: self.file_place.clone().or(read) });
+        let sure = SURE.iter().find(|s| sure(**s) == self.sure).copied().unwrap_or_default();
+        d.date = self.date_corrected.map(|at| Set { at, to: Some(Date { taken: self.taken_seconds, offset: self.offset_minutes, sure }) });
+        d.place = self.place_corrected.map(|at| Set { at, to: self.place.clone() });
+        d
+    }
+}
+
+const SURE: [Sure; 7] = [Sure::Minute, Sure::Day, Sure::Month, Sure::Season, Sure::Year, Sure::About, Sure::Decade];
+fn sure(s: Sure) -> &'static str {
+    match s { Sure::Minute => "minute", Sure::Day => "day", Sure::Month => "month", Sure::Season => "season", Sure::Year => "year", Sure::About => "about", Sure::Decade => "decade" }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -128,7 +164,7 @@ pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Resu
     for a in &l.albums {
         let files: Vec<String> = a.photos.iter().filter_map(|p| file_of(p)).collect();
         // lines as Windows' Notepad ends them too
-        out.push((told.apart(&format!("Albums/{}.txt", names::safe(&a.name, "Album"))), files.iter().flat_map(|f| [f.as_str(), "\r\n"]).collect::<String>().into_bytes()));
+        out.push((told.apart(&format!("Albums/{}.txt", names::folder(&a.name, "Album"))), files.iter().flat_map(|f| [f.as_str(), "\r\n"]).collect::<String>().into_bytes()));
     }
     if !l.missing.is_empty() {
         out.push((numbered(MISSING, l.zip), l.missing.iter().map(|m| format!("{}: {}\r\n", m.file, m.why)).collect::<String>().into_bytes()));
@@ -175,13 +211,24 @@ photos          those in this zip, each with
   taken           when it was taken, on the clock of where it was (ISO 8601)
   taken_seconds   the same in seconds since 1970 UTC
   offset_minutes  that clock, in minutes ahead of UTC
+  sure            how much of the date is known: minute, day, month, season,
+                  year, about (that year) or decade. What is not known is at
+                  its beginning: a photo of 1974 is taken on 1 January
+  file_taken, file_taken_seconds, file_offset_minutes
+                  the same of the date in the file, when the person corrected
+                  it; else null
+  date_corrected  when they did, in seconds since 1970 UTC; else null
+  date_checked    true: the person looked at the date, and it is right
+  date_of_file    true: the date is only when its file was last written
   place           lat and lon in degrees (WGS 84), or null
+  file_place      the file's, when the person gave another; else null
+  place_corrected when they did or took it away, in seconds; else null
   caption         its text, or null
   favourite, hidden, archived   true or false
   camera          what took it, or null
   width, height   in pixels
   duration_ms     a film's length; 0 for a photo
-  people          who is in it
+  people          who is in it, when that was asked for
   albums          the names of its albums
   edits           how it was edited, or null: turns (quarter turns clockwise),
                   flip, straighten (degrees), crop (x, y, w, h: fractions of the

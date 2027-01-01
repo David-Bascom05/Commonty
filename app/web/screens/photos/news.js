@@ -3,7 +3,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import "../../kit/iconbutton.js";
 import { invoke, fail } from "../../app.js";
 
 const ask = (what, album, more) => invoke("photos", { action: { do: what, album, ...more } });

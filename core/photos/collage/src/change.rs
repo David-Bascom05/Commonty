@@ -153,7 +153,7 @@ impl Collage {
                 }
             }
             Change::Page { after } => {
-                let id = (1..).map(|i| format!("p{i}")).find(|n| c.pages.iter().all(|p| p.id != *n)).unwrap_or_default();
+                let id = (1..).map(|i| format!("p{now}-{i}")).find(|n| c.pages.iter().all(|p| p.id != *n)).unwrap_or_default();
                 let at = match after { Some(a) => c.pages.iter().position(|p| p.id == *a).ok_or("no such page")?, None => c.pages.len().saturating_sub(1) };
                 // it goes with the page before it
                 let mut p = c.pages.get(at).cloned().unwrap_or_default();
@@ -185,12 +185,13 @@ fn plain() -> Vec<Area> { vec![Area { at: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 
 // the photos' tiles onto a page, without a place yet
 fn take(p: &mut Page, photos: &[Fresh]) -> Result<(), String> {
     if p.tiles.len() + photos.len() > MOST_TILES { return Err(format!("a page holds {MOST_TILES} photos at most")); }
-    let mut n = p.tiles.iter().filter_map(|t| t.id.strip_prefix('t')?.parse::<u64>().ok()).max().unwrap_or(0);
     for f in photos {
-        n += 1;
-        p.tiles.push(Tile { id: format!("t{n}"), photo: f.photo.clone(), edit: f.edit.clone(), w: f.w, h: f.h, focus: f.seen.focus, faces: f.faces.clone(),
+        // named by the photo, so that what two people add at once are two
+        let name = f.photo.get(..12).unwrap_or(&f.photo);
+        let id = (1..).map(|n| if n == 1 { format!("t{name}") } else { format!("t{name}-{n}") }).find(|id| p.tile(id).is_none()).unwrap_or_default();
+        p.tiles.push(Tile { id, photo: f.photo.clone(), edit: f.edit.clone(), w: f.w, h: f.h, focus: f.seen.focus, faces: f.faces.clone(),
             score: f.seen.score * if f.favourite { 1.5 } else { 1.0 } * if f.faces.is_empty() { 1.0 } else { 1.15 }, color: Some(f.seen.color.clone()),
-            view: None, placed: false, at: None, z: 0.0, locked: false, frame: None, gone: false, other: Default::default() });
+            view: None, placed: false, at: None, z: 0.0, locked: false, frame: None, kept: None, other: Default::default() });
     }
     Ok(())
 }
@@ -214,7 +215,7 @@ fn dress(p: &mut Page, with: Option<&str>, aspect: f32, facts: &Facts) -> Result
             let mut n = 0;
             for x in &s.pieces {
                 let mut x = facts.say(x.clone(), with.unwrap_or_default());
-                x.id = loop { n += 1; let id = format!("m{n}"); if p.pieces.iter().all(|o| o.id != id) { break id; } };
+                x.id = loop { n += 1; let id = format!("m{n}-{}", with.unwrap_or_default()); if p.pieces.iter().all(|o| o.id != id) { break id; } };
                 x.z += top + n as f32;
                 p.pieces.push(x);
             }

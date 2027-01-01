@@ -54,9 +54,19 @@ with 20,000 made-up photos.
   its own file, with `addAct` in `acts.js`: a title, an icon, the views it is
   for, the fewest and the most photos, and what it does. It is under More; one
   that asks for it has a button of its own on a computer.
-- Built, but for a day's ring (it comes with the days) and Share.
+- Built, but for Share.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
+
+**One photo, and what other parts add to it**
+
+- `one.js`: `addFact` for a row of the details, in its place by number, with a
+  button after it if it can be changed; `addViewAct` for a thing to do with the
+  photo shown. What is for many and for one alike is said once, with `addAct`
+  and `one: true`. None of them stand where a photo is only looked at.
+- `onShown` tells which photo is shown, and `drawAgain(id)` has it read and
+  drawn again. Words being written in its caption are kept first.
+- Built.
 
 **Where one is in time**
 
@@ -66,8 +76,14 @@ with 20,000 made-up photos.
 - The month at the top of the grid stands in the head.
 - At the right edge the years, as a scroll bar: dragged, it says the month
   beside the hand; a click goes there. On a phone it shows while scrolling.
-- Days are counted by the device with the months (`days.rs`), so the grid is
-  laid out whole before any month is read.
+- A photo whose day is not known stands under no day: after the days of its
+  month, or under its season, year or decade, which have a heading alone.
+- Days are counted by the device with the months (`photos_days.rs`), so the grid is
+  laid out whole before any month is read. Their towns are asked for once the
+  first screen has drawn.
+- A day's photos stand together by the day where each was taken, whatever the
+  clock's offset, on every device alike.
+- Built.
 
 **Dates in words**
 
@@ -79,6 +95,14 @@ with 20,000 made-up photos.
   Seasons are by whole months, the northern ones unless most of the photos with
   a place were taken south of the equator. A word that is also a name still
   finds the name.
+- A date that is not sure is found only when all the time it may mean lies in
+  the days asked for (`dates::span`): "1974" finds "about 1974", "winter 1974"
+  does not. It is found by its own words too. "1990s" is ten years.
+- A winter is the year's it begins in. Weeks begin on Monday.
+- A program's search asks the same function, with the day in UTC.
+- Threat, with a test: a program finding out, by searching, the name of an album
+  it was not given.
+- Built.
 
 **In and out**
 

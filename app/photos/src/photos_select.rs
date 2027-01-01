@@ -89,8 +89,9 @@ fn step(s: &mut Selecting, photo: &Photo, name: &str, v: &Value, how: How) -> Re
 }
 
 /// What is asked done to `selection`, or to a new one. The photo is one the
-/// caller may see: who asks has checked that. The answer, and the mask.
-pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask), String> {
+/// caller may see: who asks has checked that. The answer, the mask, and the
+/// shadow Remove takes with it.
+pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask, Option<Mask>), String> {
     let how = match how { None | Some("new") => How::New, Some("add") => How::Add, Some("take") => How::Take, _ => return Err("how is new, add or take".into()) };
     let mut all = asked.iter();
     let (Some((name, v)), None) = (all.next(), all.next()) else { return Err("one thing at a time".into()) };
@@ -119,13 +120,14 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
     };
     let (w, h) = mask.size();
     let bounds = mask.bounds().map(|(x, y, bw, bh)| json!({ "x": x as f32 / w as f32, "y": y as f32 / h as f32, "w": bw as f32 / w as f32, "h": bh as f32 / h as f32 }));
-    Ok((json!({ "selection": name, "found": found, "part": mask.part(), "box": bounds }), mask))
+    let shade = if mask.is_empty() { None } else { commonty_photos_render::shadow_of(&photo.picture, &mask)? };
+    Ok((json!({ "selection": name, "found": found, "part": mask.part(), "box": bounds, "shadow": shade.is_some() }), mask, shade))
 }
 
 /// What the editor asks; None where it is not about a selection. `hidden`:
 /// whether Hidden is open.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
-    matches!(what, "select" | "selecting" | "selectModel" | "selectGet" | "asked").then(|| {
+    matches!(what, "select" | "selecting" | "selectCut" | "selectModel" | "selectGet" | "asked").then(|| {
         if what == "selectGet" { model_get(device)?; }
         if matches!(what, "selectModel" | "selectGet") { return Ok(model_state(device)); }
         let i = crate::photos::id(action)?;
@@ -136,9 +138,25 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
             "selecting" => { begin(device, &i, hidden)?; json!({ "ok": true }) }
             "select" => {
                 let ask = action["ask"].as_object().ok_or("say what to select")?;
-                let (mut said, mask) = select(device, &By::Window, &i, hidden, action["selection"].as_str(), action["how"].as_str(), ask)?;
+                let (mut said, mask, shade) = select(device, &By::Window, &i, hidden, action["selection"].as_str(), action["how"].as_str(), ask)?;
                 said["mask"] = json!(mask);
+                said["shadow"] = json!(shade);
                 said
+            }
+            "selectCut" => {
+                let r = crate::photos::recipe(&action["recipe"])?.unwrap_or_default();
+                let mask = match action["selection"].as_str() { Some(n) => selected(device, &By::Window, &i, n)?, None => commonty_photos_render::stays(&r)? };
+                let item = p.read().get(&i, hidden).cloned().ok_or("no such photo")?;
+                // a new photo is in the library for everyone who sees it
+                if item.hidden { return Err("take it out of Hidden first: the cut-out would not be hidden".into()); }
+                let bytes = cut(device, &item, &mask, &r)?;
+                may()?;
+                let stem = item.name.rsplit_once('.').map_or(item.name.as_str(), |(s, _)| s);
+                let up = || commonty_photos_store::library::Upload { name: format!("{stem} cut-out.png"), bytes: bytes.clone(), from: Some("added".into()), modified: item.taken, given: commonty_photos_store::Given { taken: Some(item.taken), ..Default::default() } };
+                match crate::photos::added_whatever_answers(device, || Ok(crate::photos::Bring::Whole(up())))? {
+                    commonty_photos_store::Added::Entry { id, .. } => json!({ "id": hex::encode(id) }),
+                    commonty_photos_store::Added::Failed(e) => return Err(e),
+                }
             }
             // what photos.edit would do, done to the editor's edit and not saved
             _ => {
@@ -151,6 +169,16 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
         may()?;
         Ok(said)
     })
+}
+
+/// What is selected in a photo by itself, a PNG as large as the original has
+/// it, with the edit's tools; of the screen's picture where this device cannot
+/// draw the original.
+pub(crate) fn cut(device: &Device, item: &commonty_photos_core::library::Item, mask: &Mask, r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
+    let (p, b) = (library_of(device)?, crate::photos::Store(device));
+    let lib = p.read();
+    let img = lib.original(&b, &item.id, false).and_then(|o| commonty_photos_render::source(&o)).or_else(|_| commonty_photos_render::source(&lib.image(&b, Size::Screen, &item.id, false)?))?;
+    commonty_photos_render::cutout(&img, (item.width, item.height), r, mask)
 }
 
 // its maker's, on this photo; nobody else learns that there is one
@@ -226,6 +254,21 @@ mod model {
             }
         });
         if began { Ok(()) } else { GETTING.store(false, Ordering::SeqCst); Err("locked".into()) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        // as large as the model and under its name, but not the model
+        #[test]
+        fn a_model_file_that_does_not_match_its_hash_is_never_opened() {
+            let dir = tempfile::tempdir().unwrap();
+            let d = commonty_app_device::testing::alone(dir.path());
+            let at = { store(&d).unwrap(); d.dir.join("models").join(SHA256) };
+            std::fs::File::create(&at).unwrap().set_len(SIZE).unwrap();
+            assert!(store(&d).unwrap().path(&file()).is_some(), "it is where the model is looked for");
+            assert!(open(&d).is_none());
+        }
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

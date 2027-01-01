@@ -19,6 +19,10 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
+mod e2e_collage;
+#[cfg(all(test, unix))]
+mod e2e_collage_agent;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -46,21 +50,29 @@ pub mod map;
 mod e2e_no_wait;
 pub mod photos;
 pub mod photos_adding;
+mod photos_after;
+mod photos_parts;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_collage;
+mod photos_collage_agent;
 pub mod photos_phone;
 pub mod photos_compare;
 pub mod photos_crop;
 pub mod photos_dates;
+pub mod photos_filters;
 pub mod towns;
 pub mod photos_draft;
+#[cfg(not(target_os = "android"))]
+pub mod photos_export;
 pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_film;
 pub mod photos_import_own;
 pub mod photos_look;
 pub mod photos_many;
@@ -68,8 +80,8 @@ pub mod photos_memories;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
-mod photos_copies;
 mod photos_giving;
+mod photos_copies;
 mod photos_looked;
 mod photos_shared_view;
 mod photos_undo;
@@ -77,9 +89,13 @@ pub mod photos_named;
 mod photos_news;
 mod photos_saved;
 pub mod photos_search;
+pub mod photos_days;
 pub mod photos_select;
+pub mod photos_similar;
 pub mod photos_switches;
 pub mod photos_talk;
+pub mod photos_towns;
+pub mod when;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
@@ -153,6 +169,7 @@ impl Service for Photos {
             photos::read_again(device);
             // one turned off on another device
             photos_switches::tidy(device);
+            photos_collage::hide(device);
         }
     }
     fn after_sync(&self, device: &Device) {

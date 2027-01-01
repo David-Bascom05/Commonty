@@ -10,13 +10,15 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 import { SURE, day as said } from "./said.js";
-import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths, ARCHIVED } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept, forgetMonths } from "./photos.js";
+import { ARCHIVED } from "./archive.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { many, saver } from "./many.js";
 import { slideshow } from "./show.js";
 import { card as freshCard } from "./news.js";
 import { currentSpace } from "../../space.js";
 import { searched } from "./search.js";
+import { ofAlbum } from "./collage/start.js";
 
 const UNDO_FOR = 12000;
 const ask = (action) => invoke("photos", { action });
@@ -342,7 +344,7 @@ export const photoAlbum = {
       }
       if (a.manual) byHand(grid);
       const stills = entries.filter((e) => e.media !== 1).map((e) => e.id);
-      const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
+      const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null, stills.length ? { value: "collage", label: "Make a collage" } : null,
         phone() ? null : { value: "download", label: "Download" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
       const share = act("Share", "invite", () => shareAlbum(orgs));
@@ -358,6 +360,7 @@ export const photoAlbum = {
         share,
         menu("More", things, null, { icon: "more", pick: (v) => {
           if (v === "slideshow") slideshow(stills);
+          else if (v === "collage") ofAlbum(id, a.name === UNTITLED ? "" : a.name, entries);
           else if (v === "download") saving.save(entries.map((e) => e.id));
           else remove();
         } }));

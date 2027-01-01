@@ -3,6 +3,7 @@
 //! approval that puts those not kept in Trash, which is the only way from
 //! here to there. Hidden photos are in none of it, whether Hidden is open.
 use crate::photos::{named, shown_as, whole_edit, with_edits, with_edits_id, Store};
+use crate::photos_after::{after, Now};
 use crate::photos_zoom::Zoomed;
 use commonty_app_device::device::{now, Device};
 use commonty_photos_core::alike::{moved, sharpness};
@@ -166,7 +167,7 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
     let mut lib = p.write();
     let as_shown = approval::check(lib.library(), &groups)?;
     let at = now() as i64;
-    let (mut went, mut stopped) = (Vec::new(), None);
+    let (mut went, mut gone, mut stopped) = (Vec::new(), Vec::new(), None);
     'all: for (g, _) in groups.iter().zip(&as_shown).filter(|(_, ok)| **ok) {
         let kept = g.kept();
         let on = approval::handed_on(lib.library(), &g.go, &kept);
@@ -180,6 +181,7 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
             // what went stays said, so that it can be taken back
             if let Err(e) = done { stopped = Some(e); break 'all; }
             went.push(hex::encode(id));
+            gone.push(*id);
         }
         if !kept.is_empty() {
             for (id, kept) in on {
@@ -189,6 +191,8 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
             }
         }
     }
+    drop(lib);
+    told(device, p, Now::Trashed, &gone);
     let changed: Vec<usize> = as_shown.iter().enumerate().filter(|(_, ok)| !**ok).map(|(n, _)| n).collect();
     Ok(json!({ "at": at, "went": went, "changed": changed, "stopped": stopped }))
 }
@@ -197,13 +201,21 @@ fn approve(device: &Device, p: &Shared, action: &Value) -> Result<Value, String>
 fn undo(device: &Device, p: &Shared, at: i64, ids: &[Id]) -> Result<Value, String> {
     let b = Store(device);
     let mut lib = p.write();
-    let mut back = 0;
+    let (mut back, mut done) = (Vec::new(), Ok(()));
     for id in ids {
         if lib.get(id, false).is_none_or(|i| i.trashed != Some(at)) { continue; }
-        lib.change_all(&b, id, now() as i64, restore)?;
-        back += 1;
+        done = lib.change_all(&b, id, now() as i64, restore);
+        if done.is_err() { break; }
+        back.push(*id);
     }
-    Ok(json!({ "back": back }))
+    drop(lib);
+    told(device, p, Now::Restored, &back);
+    done.map(|()| json!({ "back": back.len() }))
+}
+// every part of Photos hears of these, and of what is shown as part of them
+fn told(device: &Device, p: &Shared, now: Now, ids: &[Id]) {
+    let all: Vec<Id> = { let lib = p.read(); ids.iter().flat_map(|i| lib.library().parts(i).into_iter().chain([*i])).collect() };
+    after(device, now, &all);
 }
 fn restore(l: &mut commonty_photos_core::library::Library, id: &Id) -> Result<(), String> {
     l.restore(id)?;
@@ -287,6 +299,19 @@ mod on_a_device {
             let t = t.read();
             self.ids.iter().filter(|i| t.library().get(&id(i).unwrap()).is_some_and(|i| i.trashed.is_some())).cloned().collect()
         }
+    }
+
+    #[test]
+    fn a_moving_half_goes_and_comes_back_with_its_photo() {
+        use commonty_photos_core::facts::{As, Facts, With};
+        let h = here(3);
+        let (photo, half) = (id(&h.ids[0]).unwrap(), id(&h.ids[2]).unwrap());
+        library_of(&h.d).unwrap().write().change(&Store(&h.d), &half, 1_800_000_000, |l| l.set_facts(&half, &Facts { with: Some(With { of: photo, part: As::Motion }), ..Default::default() })).unwrap();
+        let did = h.ask(json!({ "do": "compareApprove", "groups": [{ "all": h.shown(&[0, 1]), "go": [h.ids[0]] }] })).unwrap();
+        assert_eq!(did["went"], json!([h.ids[0]]));
+        assert_eq!(h.trash(), [h.ids[0].clone(), h.ids[2].clone()]);
+        h.ask(json!({ "do": "compareUndo", "at": did["at"], "ids": did["went"] })).unwrap();
+        assert!(h.trash().is_empty());
     }
 
     #[test]

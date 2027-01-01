@@ -4,7 +4,7 @@ mod common;
 use common::{device, jpeg, Device, Mem};
 use commonty_photos_store::letting::{Freed, Old, Originals, There};
 use commonty_photos_store::library::{Added, Given, Upload};
-use commonty_photos_store::parts::{Needs, Part};
+use commonty_photos_store::parts::{Needs, Part, Stays};
 use commonty_photos_store::{Blobs, Photos};
 use commonty_records_store::app::{Set, Table, Text};
 use std::collections::BTreeSet;
@@ -407,10 +407,10 @@ fn another_devices_original_that_came_before_its_fact_stays() {
 #[derive(Default)]
 struct Says { stays: Mutex<Option<BTreeSet<Id>>>, needs: Mutex<Option<BTreeSet<String>>>, gone: Mutex<Vec<Id>> }
 impl Part for Says {
-    fn stays(&self, _: &dyn Blobs, _: &commonty_photos_core::library::Library, leaving: &[Id]) -> Result<BTreeSet<Id>, String> {
-        self.stays.lock().unwrap().clone().map(|s| leaving.iter().copied().filter(|i| s.contains(i)).collect()).ok_or("its picture was not kept".into())
+    fn stays(&self, _: &dyn Blobs, _: &commonty_photos_core::library::Library, leaving: &[Id]) -> Result<Stays, String> {
+        self.stays.lock().unwrap().clone().map(|s| Stays { photos: leaving.iter().copied().filter(|i| s.contains(i)).collect(), failed: None }).ok_or("its picture was not kept".into())
     }
-    fn gone(&self, _: &dyn Blobs, ids: &[Id]) { self.gone.lock().unwrap().extend(ids); }
+    fn gone(&self, _: &dyn Blobs, _: &commonty_photos_core::library::Library, _: &commonty_photos_core::library::Library, ids: &[Id]) { self.gone.lock().unwrap().extend(ids); }
     fn needs(&self, _: &dyn Blobs) -> Result<Needs, String> { self.needs.lock().unwrap().clone().map(|contents| Needs { contents, ..Needs::default() }).ok_or("a collage does not read".into()) }
 }
 

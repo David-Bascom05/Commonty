@@ -89,17 +89,26 @@ photos.list   { view?, album?, from?, to?, text?, kind?, limit?, after? }
 photos.get    { id, what }                   the photo's bytes (original, edited, screen, grid)
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
+photos.export.zips { to, album?, year?, size? }            zips into a folder; asks every time
+photos.export.state                                        how far it is, and what could not be read
 photos.albums
+photos.collages { of?, as?, page? }          the collages, templates and sizes; `of`: one whole; `as`: that one as jpeg, png or pdf
+photos.collage  { of?, ids, template?, size?, title?, set? }  makes one of these photos, or changes `of`
+photos.stickers                              the stickers for collages and Markup
 fonts.list                                   the fonts text can be set in (app.md, Fonts); allowed with Photos
+photos.memories { day? | from, to }          the memories of a day, or the best photos of some days
+photos.video  { from, to, title?, size? }    + the music's bytes; the video's id
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
 photos.select { id, selection?, how?, <what> }  something in a photo selected; + its picture
+photos.select { id, selection, cutout: true }   what is selected by itself, a PNG
 photos.edit   { id, was?, preview?, to?, another?, <tool>: {...} }  its tools by name, saved as a copy; + the picture with preview
 photos.restore { ids }                       only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }
 photos.archive { ids, on }
 photos.hide   { ids }                        asks every time
+photos.looks  { change? }                    the looks; or make, import, rename or delete one of the member's own
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

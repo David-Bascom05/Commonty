@@ -34,8 +34,9 @@ pub struct Look {
     pub lines: f32,
     pub circles: f32,
     pub shine: f32,
-    /// pores
+    /// pores, and unevenness a few millimetres wide
     pub pores: f32,
+    pub uneven: f32,
     /// the mouth open with its teeth seen, in centimetres
     pub open: f32,
     /// how yellow the teeth are, how red the whites of the eyes
@@ -54,7 +55,7 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Look { tone: 5, width: 640, height: 800, scale: 20.0, at: At { x: 0.5, y: 0.45 }, turn: 0.0, lean: 0.0, spots: 0.0, moles: 0.0, lines: 0.0, circles: 0.0, shine: 0.3, pores: 1.0, open: 0.0, yellow: 0.0, veins: 0.0,
+        Look { tone: 5, width: 640, height: 800, scale: 20.0, at: At { x: 0.5, y: 0.45 }, turn: 0.0, lean: 0.0, spots: 0.0, moles: 0.0, lines: 0.0, circles: 0.0, shine: 0.3, pores: 1.0, uneven: 0.0, open: 0.0, yellow: 0.0, veins: 0.0,
             red: false, glasses: false, beard: false, hair: [46, 32, 24], lined: true }
     }
 }
@@ -246,6 +247,8 @@ pub fn make(l: &Look) -> Made {
             let mut a = skin;
             a = less(a, blood, 0.10 * noise(fx * 0.5, fy * 0.5, 11) + 0.10 * (bump((fx.abs() - 4.2).hypot(fy + 2.0), 1.8) + bump(fx.hypot(fy - 0.2), 1.0)));
             a = less(a, [1.0; 3], l.pores * (0.045 * noise(fx * 14.0, fy * 14.0, 12) + 0.03 * noise(fx * 30.0, fy * 30.0, 13)));
+            a = less(a, blood, l.uneven * 0.16 * noise(fx * 2.6, fy * 2.6, 22));
+            a = less(a, brown, l.uneven * 0.16 * noise(fx * 2.1, fy * 2.1, 23));
             for s in SPOTS { a = less(a, blood, l.spots * 0.75 * rise(s[2], s[2] * 0.45, (fx - s[0]).hypot(fy - s[1]))); }
             for s in MOLES { a = less(a, brown, l.moles * 2.2 * rise(s[2], s[2] * 0.6, (fx - s[0]).hypot(fy - s[1]))); }
             for e in 0..2 {

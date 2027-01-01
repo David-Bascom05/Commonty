@@ -15,8 +15,9 @@ One runner for small networks, in `core/ai/engine`, for People and for whoever e
 A maker's own file is fetched by its hash and read as it is: nothing is converted or kept by us.
 
 **Steps it knows**: Conv (whole or each channel by itself, strides, padding, dilation), BatchNormalization,
-InstanceNormalization, PRelu, Relu, Sigmoid, Softmax, Add, Sub, Mul, MaxPool, AveragePool, GlobalAveragePool, Resize
-(nearest, by whole numbers), Pad, Reshape, Flatten, Transpose, Concat, Gemm, MatMul, and sums of shapes. Any other is
+InstanceNormalization, PRelu, Relu, Sigmoid, Clip, Softmax, Add, Sub, Mul, ReduceSum (one dimension), MaxPool,
+AveragePool, GlobalAveragePool, Resize (up by whole numbers: nearest, or linear by half pixels), ConvTranspose (a kernel as
+large as its stride), DepthToSpace, Pad, Reshape, Flatten, Transpose, Concat, Gemm, MatMul, and sums of shapes. Any other is
 refused by its name. A new one goes into `net.rs` (what it takes and makes) and, if ggml must do it, the shim.
 
 **Why convolutions of our own in ggml's graph.** Middle of nine runs, 4-core cloud computer:
@@ -39,7 +40,16 @@ the four makers' files).
 | A small file asks for huge memory or endless work | both are summed up before any room is made | `a_file_that_asks_for_too_much_is_refused_before_any_room_is_made` |
 | A file brings code, or names another file | only the steps above; functions, graphs inside a step and numbers kept elsewhere are refused | `nothing_in_a_file_is_run_and_nothing_outside_it_is_read` |
 
-**Open**: no Android, as the engine is not built there.
+**On a phone.** Android's app has this runner (64-bit ARM, and the emulator's x86-64) and the ggml it needs, without
+speech and language: `COMMONTY_NETS_ONLY` in `native/CMakeLists.txt`, asked for by `build.rs`. It adds 1.2 MB to the app's
+library, 0.5 MB of it packed (a small library with and without it, built as a release is). A TV of 32 bits has
+none, and says so. `nix build .#android-nets` builds the tests for the phone with the app's own NDK and Rust and runs them
+on its processor by qemu: the four makers' files give the numbers they give on a computer.
+
+An iPhone can take the same way: `build.rs` needs Apple's compiler and system named to CMake there, as `android()` does for
+the NDK, and nothing else. Until then it has none, and says so.
+
+**Open**: how fast it is on a real phone (qemu says nothing about that).
 
 ## The models, and one interface to them
 
@@ -51,6 +61,8 @@ below where they are not; `id()` is the model's hash, without which its numbers 
 - **A file of the person's own**: an ONNX network that turns a face, 112 by 112, into 32 to 2,048 numbers. How it wants
   its colours is told from how it begins; a maker may write it and the likeness into the file (`own.rs`). Where the
   likeness is not said, `likeness()` is `None`: it is to be measured on the person's photos.
+- **Finding alone** is `Finder`, for who draws on faces (Portrait): all 478 points in the photo's pixels, past its edge
+  too, the square round the face cut again until it rests. It opens no model that compares.
 - A face is found by FaceDetector, its eyes, nose and mouth by Face Mesh; turned upright by these, it goes to the
   model that compares.
 
@@ -96,3 +108,34 @@ needs an account and an agreement, so it was not used.
 
 **Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
 four pictures at a time.
+
+## Groups, and what the person says
+
+`core/photos/people` has no I/O and knows no model: it is given numbers, places and times.
+
+- **`group`**, in two passes. First each face, the clearest first, joins the group it is surely of, or begins one; then
+  the likest two groups become one, by the mean likeness of all faces of one to all of the other, until none are like
+  enough. So no chain of neighbours makes two people one. Where neighbouring years alone are more alike, they count: a
+  child of four is like itself at five. Over five years and more only a sure mean joins two; less is a question.
+- Two faces in one photo are two people. Unclear faces begin no group and teach none anything.
+- Within one event a face that is turned away is known by its clothes, where nobody else there wears the like.
+- **`said`** is one record for each person: name, hidden, cover, which faces are theirs or are not, who is somebody else,
+  and whom they were joined into. Each word is about a photo and a place in it, and has its time; two devices' records are
+  joined word by word. Joined people stay two records, so that it can be taken back.
+- A group has no id and is stored nowhere. It is worked out from the numbers and from what was said, so a change of model
+  has nothing to carry over.
+- A person of whom the user said that unlike faces are theirs has several looks, never the mean of them.
+
+Measured on the pictures of the test above, with every other face in them as strangers (2,536 faces):
+
+| Names taken from | People with 3 photos or more | In one group, AuraFace | SFace | In another's group |
+| --- | --- | --- | --- | --- |
+| the 601 pictures the test kept | 104 | 0.94 | 0.93 | 0 |
+| all 804 titles, as they stand | 119 | 0.82 | 0.81 | 13 of 682 |
+
+The truth lies between. The first leaves out pictures that were like none of their person's others, so it flatters. In the
+second eight of the 13 have a title of an event or of several people (a funeral, a wreath laid for somebody), so the name
+is wrong there and not the group; the other five may be real mistakes. **So nine of ten in one group, and fewer than one
+in 200 wrong, is not proven yet**: that takes a set of photos whose people were named by hand.
+
+20,000 made-up faces take 2.2 s on one thread.

@@ -44,6 +44,7 @@ pub fn open_place(place: &str, it: Option<&str>) -> Result<Open, String> {
         "photos.trash" => view("trash"),
         "photos.import" => view("import"),
         "photos.albums" => open("photoAlbums", vec![]),
+        "photos.collages" => open("photoCollages", vec![]),
         "photos.backup" => open("photoSettings", vec![]),
         "photos.album" => open("photoShared", vec![("album", key(item(it, "photos:album:")?).ok_or("not an album")?)]),
         "movies.all" => open("movies", vec![("tab", "all".into())]),

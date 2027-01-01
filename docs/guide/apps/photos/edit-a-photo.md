@@ -1,6 +1,6 @@
 ---
 title: Edit a photo
-description: Crop, turn, straighten, adjust the light and colour, add a filter, and draw on a photo.
+description: Crop, turn, straighten, adjust the light and colour, give it a look, and draw on a photo.
 ---
 
 Your edit is saved as a copy. The photo you opened stays as it was.
@@ -18,6 +18,9 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - The numbers beside the shapes are the size in pixels.
 3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
+   - **Match a photo** gives this photo the light and colours of another one. Pick the other photo.
+   - To keep what you made, click **More**, then **Save as a look**. It is among the small pictures on all your devices. **More** also renames and deletes a look of yours. Photos that have it stay as they are.
+   - **More**, then **Bring in a Lightroom preset**, reads an .xmp file. You are told what in it Photos has nothing for. It won't look the same to the last shade.
    - **Vignette** makes the corners darker or lighter, and **Grain** adds grain as film has. Press one again to get back to **Strength**.
 5. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
    - **Pick a colour from the photo** is the dropper beside **Colour**.
@@ -25,7 +28,7 @@ Your edit is saved as a copy. The photo you opened stays as it was.
    - **Blur** makes a part unreadable. Drag over it.
 6. Click **Save**. If the photo is in an album, pick whether the copy goes there too or stays **Only in my library**.
 
-Open the copy to change it again. **Save as another** keeps it and makes one more.
+Open the copy to change it again. If it is in an album, the one there stays as it is and you save a new one. **Save as another** keeps it and makes one more.
 
 Point at a symbol to see its name.
 

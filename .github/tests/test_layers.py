@@ -120,6 +120,7 @@ KEEPS = {
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_export.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["ALL", "W"], "no: the world map built into the app, and the towns it names"),
     "core/passwords/src/recent.rs": (["CHANGING"], "no: a turn, and nothing in it"),
@@ -150,6 +151,9 @@ KEEPS = {
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
+    "core/photos/collage/src/size.rs": (["ALL"], "no: public data built into the app, the sizes a page can have"),
+    "core/photos/collage/src/template.rs": (["ALL"], "no: public data built into the app, the templates"),
+    "core/photos/pieces/src/set.rs": (["ALL"], "no: public data built into the app, the drawn stickers"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
@@ -165,7 +169,7 @@ KEEPS = {
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
-NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/preview.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
 
 
 class Threads(unittest.TestCase):
@@ -240,6 +244,7 @@ WRITES = {
     "core/git/remote/src/about.rs": (2, 0, "no: a repository's languages, counted from it"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/photos/src/photos.rs": (1, 10, "no: a photo saved where the person picked; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos_export.rs": (3, 0, "no: the zips, in the folder the person picked; what is in them is in the library"),
     "app/photos/src/photos_filing.rs": (0, 1, "no: which of a phone's uploads are in the library; without it they are looked at again"),
     "app/photos/src/photos_locked.rs": (2, 1, "no: a lock file, and how far a locked phone's backup is: its photos stay on the phone; which uploads were given up is told again"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),

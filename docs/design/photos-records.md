@@ -1,7 +1,7 @@
 # Photos on Records
 
-Status: built 2027-01-01 (`core/photos/store`: facts.rs, letting.rs, parts.rs); the
-simulator named below is not yet. Photos' facts are in the person's Records store
+Status: built 2027-01-01 (`core/photos/store`: facts.rs, letting.rs, parts.rs; the
+simulator named below is `tests/model.rs`). Photos' facts are in the person's Records store
 ([records.md](records.md), The way in) and its bytes in files. Where a section
 of [photos.md](photos.md) describes a file of facts (`photos/e`, `photos/a`, `photos/ad`,
 `photos/marks`, `photos/gone`, `photos/settings`, `photos/state`), this one takes
@@ -15,6 +15,7 @@ its place.
 | Albums, what is in them, their order; how long Trash keeps | records | the same |
 | Originals (`photos/o`), pictures (`photos/s`, `h`), tile packs (`photos/p`) | files | large, or made again from the original |
 | The editor's colours (`photos/colours`) | file | one short list in an order of its own, joined as a whole; Records would give it nothing |
+| A collage (`photos/collages`) | file | a document of pages and tiles that only makes sense whole, joined by its own rule; its picture in the library is an entry like any other, whose `collage` names it |
 | The recent cache, an import's list, what waits on this device | this device | nobody else needs it |
 | Shared albums, the family library | files of their shared space | Records is the wrong base for them today: see below |
 
@@ -40,7 +41,7 @@ code of Photos' own.
 | `taken`, `caption`, `favourite`, `hidden`, `where` | newest | the date and its offset; the words; yes or no; a place put right |
 | `own`, `right`, `date`, `stands` | newest | what the file said before the first correction; "this date is right"; the date and the place a person said |
 | `said` | set | every date and place that was ever said: of two said apart the newer shows and the other is still here |
-| `people`, `archived`, `with`, `bare`, `import`, `copyOf`, `approved`, `series` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
+| `people`, `archived`, `with`, `bare`, `import`, `copyOf`, `approved`, `series`, `collage` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
 | `in` | set | `library` and `kept`: see below |
 | `trashed` | newest | when it went to Trash; means something only while it is there |
 | `edits` | kept | the whole recipe. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |
@@ -186,7 +187,10 @@ may be are gone.
 
 Before photos leave Trash for good each part of Photos is asked which must stay
 (`Part::stays`): those two approvals took between them, each for the other, are on their way
-back. A part that cannot answer keeps them all.
+back, and a collage first keeps its own picture of a photo it shows. A part that cannot answer
+keeps them all. A photo that changed after the parts were asked (put in Trash anew, hidden,
+edited) is not what they answered for, and waits. A photo a collage shows and has no picture of
+keeps its original (`Part::needs`).
 
 Once a day a device does all of it: what is over its time leaves Trash, then the pass
 over the originals. Only a pass that came to its end counts as the day's.
@@ -212,22 +216,22 @@ sees one file for each photo's facts.
 
 | Attack | Outcome | Test |
 | --- | --- | --- |
-| A put back and B deletes for good, neither knowing of the other, clocks years apart | the photo stays: an adding stands over a removal that did not know of it | simulator |
+| A put back and B deletes for good, neither knowing of the other, clocks years apart | the photo stays: an adding stands over a removal that did not know of it | simulator: `clocks_that_are_years_wrong` |
 | The entry arrives without its `in` (a batch kept back, a later version's) | a doubt: in the library, needed | `a_doubt_is_needed` |
-| A box hides a device's last batches | the other boxes' names for that log disagree, or there is one box and it *can* hide them: heard says yes wrongly. The bytes are then in the history, and the putting back brings them | simulator, lying box |
-| A box refuses the history's pieces later | the restoring says so and is tried again; the entry stays | simulator |
+| A box hides a device's last batches | the other boxes' names for that log disagree, or there is one box and it *can* hide them: heard says yes wrongly. The bytes are then in the history, and the putting back brings them | simulator: `boxes_that_lie` |
+| A box refuses the history's pieces later | the restoring says so and is tried again; the entry stays | simulator: `several_devices_and_boxes_that_fail` |
 | Two entries share one original, one deleted | the other needs it | `a_twin_keeps_the_original` |
 | The same bytes added again while the deletion waits | a new entry with a file of its own: what is not in the library is never leaned on | `never_leans_on_a_deleted_original` |
 | The same bytes added again under the same name just as the pass frees it | the version judged goes, the new one stays | `frees_only_what_it_judged` |
 | A putting back of this device, made while the pass runs | the entry is read again right before; the change is in the store when the person is told | `put_back_while_it_frees` |
-| A putting back sent by another device during the pass | asked again right before; between that question and the deleting, the history has it | simulator |
+| A putting back sent by another device during the pass | asked again right before; between that question and the deleting, the history has it | simulator: `boxes_that_lie` |
 | A device whose clock is in 2099 deletes for good | a date in the future ends the pass: nothing is freed for anyone until that day. Nothing is lost, and the screen names it | `a_date_to_come_frees_nothing` |
 | A device whose clock is in 1999 moves to Trash | the other devices watch it there for the whole time | `trash_is_watched` |
 | The file of what was watched is lost or damaged | counted anew: later, never sooner | `the_watch_lost_starts_anew` |
 | The records store is empty: a new device, a recovery, a wrong folder | no entry names the originals, and a file no entry names is never freed | `an_empty_store_frees_nothing` |
 | An older or newer app on another device | its batch does not read: heard says no | core: `heard.rs` |
-| Killed at any write | the next pass goes on; putting back twice gives the same bytes | simulator |
-| A deletion and a long-away device's favourite, caption or edit | the photo stays deleted, as only a putting back says "keep" | simulator |
+| Killed at any write | the next pass goes on; putting back twice gives the same bytes | simulator: `killed_anywhere_with_all_of_it_at_once` |
+| A deletion and a long-away device's favourite, caption or edit | the photo stays deleted, as only a putting back says "keep" | simulator: `several_devices_and_boxes_that_fail` |
 | Photos deleted for good pile up as records | about 300 bytes each, for good. 10,000 deleted photos are 3 MB | accepted |
 | Their captions and places stay, sealed, in the person's own store | a putting back needs them | question below |
 

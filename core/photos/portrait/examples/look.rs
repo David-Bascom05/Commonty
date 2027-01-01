@@ -1,5 +1,6 @@
 //! What is found in pictures, drawn on them, to be looked at:
 //! look <models folder> <out folder> <picture>...
+//! What was found is written beside them, as an edit keeps it.
 use commonty_photos_core::found::*;
 use commonty_photos_portrait::{find::*, models};
 fn main() {
@@ -16,6 +17,7 @@ fn main() {
         found.check().unwrap();
         let name = std::path::Path::new(p).file_stem().unwrap().to_string_lossy().to_string();
         println!("{name} {w}x{h} {} people, {} faces, {} bodies, {t:?}, {} bytes kept", found.people.len(), found.people.iter().filter(|p| p.face.is_some()).count(), found.people.iter().filter(|p| p.body.is_some()).count(), serde_json::to_string(&found).unwrap().len());
+        std::fs::write(format!("{}/{name}.json", a[1]), serde_json::to_string(&found).unwrap()).unwrap();
         // the same picture mirrored: how far its points are from these, a part of the eyes' distance,
         // and the skin's own colour
         let flip = image::imageops::flip_horizontal(&img);

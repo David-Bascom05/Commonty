@@ -93,6 +93,26 @@
    ]
   },
   {
+   "id": "photos.collages",
+   "title": "Collages",
+   "description": "Your collages, to open one or make a new one",
+   "say": [
+    "collages",
+    "photo collages"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.archived",
+   "title": "Archive",
+   "description": "The photos you took out of the timeline and kept",
+   "say": [
+    "archived photos",
+    "archive"
+   ],
+   "params": []
+  },
+  {
    "id": "photos.map",
    "title": "Map",
    "description": "Your photos on a map, by where they were taken",
@@ -136,9 +156,10 @@
   },
   {
    "id": "photos.backup",
-   "title": "Backup and Trash",
-   "description": "Whether this device's photos are backed up, and how long the Trash keeps photos",
+   "title": "Photos' settings",
+   "description": "Whether this device's photos are backed up, how long the Trash keeps photos, and what Photos does by itself",
    "say": [
+    "photos settings",
     "backup status",
     "photo backup",
     "backup settings"
@@ -284,6 +305,42 @@
    "params": []
   },
   {
+   "id": "photos.best-of",
+   "title": "The best of some days",
+   "description": "The best photos from one day to another, at most twenty",
+   "effect": "read",
+   "params": [
+    {
+     "name": "from",
+     "type": "text",
+     "max": 20
+    },
+    {
+     "name": "to",
+     "type": "text",
+     "max": 20
+    }
+   ]
+  },
+  {
+   "id": "photos.make-video",
+   "title": "Make a video",
+   "description": "Make a short video of the best photos from one day to another; it is added to Photos",
+   "effect": "change",
+   "params": [
+    {
+     "name": "from",
+     "type": "text",
+     "max": 20
+    },
+    {
+     "name": "to",
+     "type": "text",
+     "max": 20
+    }
+   ]
+  },
+  {
    "id": "photos.album-add",
    "title": "Add to an album",
    "description": "Add the chosen photos to an album",
@@ -320,9 +377,74 @@
    ]
   },
   {
+   "id": "photos.collage-make",
+   "title": "Make a collage",
+   "description": "Make a collage of photos the member has been shown, arranged on a page",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
    "id": "photos.move-to-trash",
    "title": "Move to Trash",
    "description": "Move the chosen photos to the Trash, where they stay until it is emptied",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.restore",
+   "title": "Restore from Trash",
+   "description": "Take photos just moved to the Trash out of it again",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.favourite",
+   "title": "Favourite photos",
+   "description": "Make the chosen photos favourites, or no longer",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.archive",
+   "title": "Archive photos",
+   "description": "Take the chosen photos out of the timeline, or put them back; they stay in their albums",
+   "effect": "change",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.hide",
+   "title": "Hide photos",
+   "description": "Move the chosen photos to Hidden, which opens with the PIN",
    "effect": "risky",
    "params": [
     {

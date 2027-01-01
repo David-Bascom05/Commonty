@@ -127,6 +127,26 @@ fn a_moment_is_told_on_the_clock_of_where_it_was() {
 }
 
 #[test]
+fn a_corrected_date_has_the_files_own_beside_it_and_a_place_taken_away_is_said_nowhere() {
+    use crate::dates::{date, make, read, Change};
+    let mut i = item(1, serde_json::json!({ "place": { "lat": 47.5625, "lon": 13.6493 } }));
+    make(&mut i, &Change::At(read("the 70s").unwrap()), T).unwrap();
+    make(&mut i, &Change::NoPlace, T + 1).unwrap();
+    let p = Photo::of(&i);
+    assert_eq!((p.sure.as_str(), p.taken.as_str(), p.file_taken.as_deref(), p.date_corrected), ("decade", "1970-01-01T00:00:00+01:00", Some(when(T, 60).as_str()), Some(T)));
+    let x = parsed(&xmp::of(&p));
+    assert_eq!((has(&x, "exif:DateTimeOriginal"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
+    assert_eq!((&p.place, &p.file_place, p.place_corrected), (&None, &None, Some(T + 1)));
+    for (n, f) in side_files(&Library { photos: vec![p.clone()], ..Library::default() }, &|_| None).unwrap() { assert!(!String::from_utf8(f).unwrap().contains("47.56"), "{n}"); }
+    let mut back = item(1, serde_json::json!({}));
+    back.set_dates(&p.dates(Some(Place { lat: 47.5625, lon: 13.6493 })));
+    assert_eq!((date(&back), &back.place, back.dates()), (date(&i), &None, i.dates()));
+    // one that is as its file says has nothing more
+    assert!(Photo::of(&item(2, serde_json::json!({}))).dates(None).is_empty());
+    for (h, folder) in [(197406, "1974/06 June"), (197400, "1974"), (197423, "1974"), (197050, "1970s")] { assert_eq!(names::month(h), folder); }
+}
+
+#[test]
 fn the_form_is_written_down_in_the_zip() {
     let p = Photo { place: Some(Place { lat: 1.0, lon: 2.0 }), ..Photo::default() };
     let l = Library { photos: vec![p], albums: vec![Album::default()], missing: vec![Missing::default()], ..Library::default() };
@@ -140,11 +160,12 @@ fn the_form_is_written_down_in_the_zip() {
 #[test]
 fn albums_are_lists_in_their_order_and_what_is_missing_is_named() {
     let album = |id: &str, name: &str, photos: &[&str]| Album { id: id.into(), name: name.into(), photos: photos.iter().map(|p| p.to_string()).collect(), ..Album::default() };
-    let l = Library { albums: vec![album("1", "Trip", &["b", "a", "gone"]), album("2", "../trip", &["a"])], missing: vec![Missing { file: "Photos/c.jpg".into(), why: "not there".into() }], ..Library::default() };
+    let l = Library { albums: vec![album("1", "Trip", &["b", "a", "gone"]), album("2", "trip", &["a"])], missing: vec![Missing { file: "Photos/c.jpg".into(), why: "not there".into() }], ..Library::default() };
     let files = side_files(&l, &|id| (id != "gone").then(|| format!("Photos/{id}.jpg"))).unwrap();
     let of = |n: &str| String::from_utf8(files.iter().find(|(f, _)| f == n).unwrap_or_else(|| panic!("no {n}")).1.clone()).unwrap();
     assert_eq!(of("Albums/Trip.txt"), "Photos/b.jpg\r\nPhotos/a.jpg\r\n");
     assert_eq!(of("Albums/trip (2).txt"), "Photos/a.jpg\r\n");
+    assert_eq!(names::folder("../trip: a/b", "Album"), ".._trip- a_b");
     assert_eq!(of(MISSING), "Photos/c.jpg: not there\r\n");
     assert_eq!(serde_json::from_str::<Library>(&of(LIBRARY)).unwrap(), l);
     // unpacked into one folder, no zip's own files are written over by another's

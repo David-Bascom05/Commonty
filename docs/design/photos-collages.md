@@ -26,3 +26,57 @@ collages and Markup alike.
 Its threats, each with a test: a template is read with an exact list of fields, so a link
 or code in one is refused; a picture taken as a sticker is checked for its size before it
 is read; a collage with numbers out of range is refused and not drawn.
+
+## Kept, and seen in the library
+
+`core/photos/store/src/library/collages.rs` is the one place that reads and writes them.
+
+- **The collage** is a record of its own. Two devices' or people's changes to one are
+  joined photo by photo and piece by piece, so neither is lost.
+- **Its picture** is a photo like any other, whose entry says which collage it is of. The
+  timeline, albums and sharing have that picture and nothing else. A new picture takes the
+  place of the last one: its albums, caption, heart and place as a cover go with it.
+- **A photo that leaves Trash for good** leaves its picture in the collages that have it
+  (`collages/leaving.rs`). The record says so before the photo goes.
+
+What could go wrong, and the test for it (`core/photos/store/tests/collages.rs`):
+
+- A collage shows a Hidden photo: one with a Hidden photo is Hidden, also when the photo is
+  hidden later or has left Trash. It cannot be shown again while the photo is Hidden.
+- Who is given a collage is given its photos: the picture and its entry name none of them.
+- A photo goes and a collage loses it: it stays in Trash while any collage cannot be read,
+  or its picture cannot be kept.
+- A photo covered in Markup comes back bare: the picture kept is drawn with the photo's
+  edit, also where the collage has an older one.
+- A Hidden photo leaves a picture where it can be seen: it waits until the collage is
+  Hidden, and its picture is kept apart.
+- A photo is hidden, covered or put in Trash on another device while Trash is emptied: one
+  whose entry is not the one its picture was kept of waits for the next pass.
+
+## Programs and the command line
+
+`app/photos/src/photos_collage_agent.rs` answers `photos.collages`, `photos.collage` and
+`photos.stickers` (agent.md). Every part of a collage can be set: a program reads one whole,
+changes it, and gives it back.
+
+- A program reaches a collage only if it reaches every photo in it, and never one that is
+  Hidden or in Trash. It makes and changes them only with "Read and add".
+- A collage a program gives back can only have photos it reaches, or that were in it. A
+  picture kept of a photo that is gone, or the person's own sticker, cannot be named to
+  get at it.
+- A collage saved as a file counts as so many originals as it has photos.
+
+## The screens
+
+`app/web/screens/photos/collage/`: the page over the window, tabs above, one strip of
+tools under it. `pieces.js` has the tools for text and stickers, made for Markup too.
+Where each photo is, is worked out in the window so that a drag needs no answer from the
+device; `core/photos/collage/tests/cells.json` holds both sums to the same places.
+
+A collage starts from nothing, from selected photos (`collage/start.js`, through the
+list of `acts.js`), or from an album: of a large one, 30 photos, its favourites first and
+the rest from all through it. Photos hidden many at once take their collages with them,
+and one Undo shows all again.
+
+Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
+the whole editor for it waits for the editor to open on an edit that is handed to it.

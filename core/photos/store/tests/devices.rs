@@ -466,6 +466,10 @@ fn two_edits_saved_at_the_same_moment_are_both_there() {
         assert_eq!(one, two, "the same on both");
         let all = one.unseen(&[]);
         assert!(all.len() == 2 && all.contains(&turned(1)) && all.contains(&turned(2)), "{one:?}");
+        // and it can be deleted as any other
+        let (b, p) = &mut w.devices[0];
+        p.change(b, &id, T + 6, |l| l.trash(&id, T + 6)).unwrap();
+        assert_eq!(p.purge(b, T + 7, true, true).unwrap(), 1);
     }
 }
 

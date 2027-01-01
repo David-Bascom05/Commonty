@@ -11,12 +11,12 @@ pub struct Picture {
     pub px: Vec<[f32; 3]>,
 }
 
-type Matrix = [[f64; 3]; 3];
+pub(crate) type Matrix = [[f64; 3]; 3];
 // BT.2087's, from BT.709's primaries (sRGB's) to BT.2020's, both of white D65
-const WIDE: Matrix = [[0.627_403_9, 0.329_283_0, 0.043_313_1], [0.069_097_3, 0.919_540_4, 0.011_362_3], [0.016_391_4, 0.088_013_3, 0.895_595_3]];
-const NARROW: Matrix = inverse(WIDE);
+pub(crate) const WIDE: Matrix = [[0.627_403_9, 0.329_283_0, 0.043_313_1], [0.069_097_3, 0.919_540_4, 0.011_362_3], [0.016_391_4, 0.088_013_3, 0.895_595_3]];
+pub(crate) const NARROW: Matrix = inverse(WIDE);
 
-const fn inverse(m: Matrix) -> Matrix {
+pub(crate) const fn inverse(m: Matrix) -> Matrix {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     [[(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
@@ -32,19 +32,25 @@ const fn single(m: Matrix) -> [[f32; 3]; 3] {
 const TO_WIDE: [[f32; 3]; 3] = single(WIDE);
 const TO_SCREEN: [[f32; 3]; 3] = single(NARROW);
 #[inline(always)]
-fn through(m: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) }
+pub(crate) fn through(m: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) }
 
 fn linear(v: f64) -> f64 { if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }
 
 // sRGB's curve both ways: each level's light, the light from which a level is
 // the next one, and where to begin looking for it
 struct Curve { light: [f32; 256], next: [f32; 256], from: [u8; BINS + 1] }
-const BINS: usize = 4096;
+// light falls into them by its logarithm, near enough: a float's own bits,
+// 256 to a stop, for 13 stops down from white. No two levels begin in one
+const BINS: usize = 13 * 256;
+const SHIFT: u32 = 15;
+const DARK: f32 = 1.0 / 8192.0;
+#[inline(always)]
+fn bin(v: f32) -> usize { ((v.to_bits() - DARK.to_bits()) >> SHIFT) as usize }
 fn curve() -> Curve {
     let light = std::array::from_fn(|i| linear(i as f64 / 255.0) as f32);
     let next: [f32; 256] = std::array::from_fn(|i| if i == 255 { f32::INFINITY } else { linear((i as f64 + 0.5) / 255.0) as f32 });
     let mut l = 0;
-    let from = std::array::from_fn(|b| { while next[l] <= b as f32 / BINS as f32 { l += 1; } l as u8 });
+    let from = std::array::from_fn(|b| { while next[l] <= f32::from_bits(DARK.to_bits() + ((b as u32) << SHIFT)) { l += 1; } l as u8 });
     Curve { light, next, from }
 }
 impl Curve {
@@ -52,10 +58,25 @@ impl Curve {
     // all is all, and what is no number is none
     #[inline(always)]
     fn level(&self, v: f32) -> u8 {
-        let v = v.clamp(0.0, 1.0);
-        let mut l = self.from[(v * BINS as f32) as usize];
-        while v >= self.next[l as usize] { l += 1; }
-        l
+        // (written so that no number, too, is the darkest)
+        let v = if v > DARK { v } else { DARK }.min(1.0);
+        let l = self.from[bin(v).min(BINS)];
+        l + u8::from(v >= self.next[l as usize])
+    }
+}
+
+/// What a screen shows of light: what is past its white, its black or its
+/// colours is cut off.
+pub(crate) struct Screen(Curve);
+impl Default for Screen { fn default() -> Self { Self(curve()) } }
+impl Screen {
+    #[inline(always)]
+    pub fn show(&self, px: &[[f32; 3]], out: &mut [[u8; 3]]) { for (q, p) in out.iter_mut().zip(px) { *q = through(&TO_SCREEN, *p).map(|v| self.0.level(v)); } }
+    /// The same of a row's piece.
+    #[inline(always)]
+    pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut [[u8; 3]]) {
+        crate::adjust::all(px, |p| through(&TO_SCREEN, p));
+        for (i, o) in out.iter_mut().enumerate() { *o = [self.0.level(px[0][i]), self.0.level(px[1][i]), self.0.level(px[2][i])]; }
     }
 }
 
@@ -84,11 +105,9 @@ impl Picture {
     /// As a screen shows it: here, and only here, what is past its white,
     /// its black or its colours is cut off.
     pub fn shown(&self) -> RgbImage {
-        let (c, w) = (curve(), self.width as usize);
+        let (s, w) = (Screen::default(), self.width as usize);
         let mut out = vec![[0u8; 3]; self.px.len()];
-        rows(&mut out, w, |y, part| {
-            for (q, p) in part.iter_mut().zip(&self.px[y * w..]) { *q = through(&TO_SCREEN, *p).map(|v| c.level(v)); }
-        });
+        rows(&mut out, w, |y, part| { let n = part.len(); s.show(&self.px[y * w..][..n], part); });
         RgbImage::from_raw(self.width, self.height, out.into_flattened()).unwrap_or_default()
     }
 

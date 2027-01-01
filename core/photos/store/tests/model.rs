@@ -433,7 +433,11 @@ impl World {
             if let Some(id) = new { self.bytes.insert(id, k as u32); }
             return;
         }
-        let (id, photo) = photos[self.rng.below(photos.len() as u64) as usize].clone();
+        let any = self.rng.below(photos.len() as u64) as usize;
+        // often the one just changed, by whichever device: changes made apart
+        let last = self.events.iter().rev().find_map(|e| match &e.did { Did::Add(p) | Did::Favourite(p, _) | Did::Hide(p, _) | Did::Caption(p, _) | Did::Edit(p, _) | Did::Trash(p) | Did::Restore(p) => Some(*p), _ => None });
+        let at = last.filter(|_| self.rng.below(2) == 0).and_then(|l| photos.iter().position(|(id, _)| *id == l)).unwrap_or(any);
+        let (id, photo) = photos[at].clone();
         self.n += 1;
         let n = self.n;
         if what < 84 {

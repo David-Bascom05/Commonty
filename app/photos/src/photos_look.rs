@@ -55,6 +55,13 @@ impl Looks {
     }
 }
 
+impl crate::photos_parts::Part for Looks {
+    fn locked(&self) { self.clear(); }
+    fn hidden_closed(&self) { self.clear(); }
+    #[cfg(test)]
+    fn holds(&self, id: &Id) -> bool { self.photo.held(id).is_some() || self.last().1.as_ref().is_some_and(|(i, _)| i == id) }
+}
+
 /// Its pixels as they are, in the one kind of file every window reads that
 /// takes no time to make: a slider waits for it
 pub(crate) fn bmp(img: &commonty_photos_render::RgbImage) -> Vec<u8> {

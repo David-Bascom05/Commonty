@@ -185,6 +185,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         assert_eq!(&laptop.photos_download_name(&serde_json::json!({ "id": id, "what": what })).unwrap(), name);
     }
     assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
+    // and its caption, place and camera, as the original has them
+    let library = crate::photos::library_of(&laptop).unwrap();
+    let mut item = library.read().get(&commonty_photos_core::fingerprint::parse(&id).unwrap(), false).unwrap().clone();
+    (item.caption, item.camera) = (Some("Low tide".into()), Some("Nikon Z 50".into()));
+    item.place = Some(commonty_photos_core::library::Place { lat: 42.36, lon: -71.06 });
+    let own = crate::photos::edited_file(&item, &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().1, item.edits.as_ref().unwrap()).unwrap();
+    let said = commonty_photos_core::exif::read(&own);
+    assert!(said.camera == item.camera && (said.lat.unwrap() - 42.36).abs() < 1e-6 && (said.lon.unwrap() + 71.06).abs() < 1e-6, "{said:?}");
+    assert!(own.windows(8).any(|w| w == b"Low tide"));
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
     // edits that cannot be read now: said, never the original in their place
@@ -272,7 +281,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let search = |typed: &str| ask(serde_json::json!({ "do": "open", "view": format!("search/{typed}") })).unwrap();
     let both = search("both");
     let month = both["summary"][0]["month"].clone();
-    assert!(both["summary"] == serde_json::json!([{ "month": 202311, "count": 2 }]) && both["first"]["entries"][0]["id"] == secret.as_str(), "{both}");
+    assert!(both["summary"] == serde_json::json!([{ "month": 202311, "count": 2, "days": [[14, 2]] }]) && both["first"]["entries"][0]["id"] == secret.as_str(), "{both}");
     assert_eq!(search("bo")["suggest"], serde_json::json!([{ "what": "album", "name": "Both", "search": "Both", "count": 2 }]));
     assert_eq!(search("november 14 beach")["first"]["entries"][0]["id"], id.as_str());
     assert_eq!(search("nothing like it")["summary"], serde_json::json!([]));
@@ -324,17 +333,37 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let on_hidden = |selection: Option<&str>| ask(serde_json::json!({ "do": "select", "id": secret, "selection": selection, "ask": { "invert": true } }));
     let made = on_hidden(None).unwrap()["selection"].as_str().unwrap().to_string();
     assert!(on_hidden(Some(&made)).is_ok());
+    // it is no background for a program, though Hidden is open, and its cut-out is no photo outside Hidden
+    let (may, half) = (commonty_agent::proto::Grant { write: false, edit: true, albums: None }, serde_json::json!({ "outline": [{ "x": 0.1, "y": 0.1 }, { "x": 0.4, "y": 0.1 }, { "x": 0.4, "y": 0.4 }] }));
+    let mut asked = serde_json::json!({ "do": "photos.select", "id": id });
+    asked["outline"] = half["outline"].clone();
+    let name = a_program_asks(&laptop, &asked, &may).unwrap().0["selection"].clone();
+    let behind = |photo: &str| a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "background": { "selection": name, "photo": photo } }), &may);
+    assert!(behind(&id).is_ok() && behind(&secret).unwrap_err().contains("no such photo"));
+    assert!(ask(serde_json::json!({ "do": "selectCut", "id": secret, "selection": made })).unwrap_err().contains("Hidden"));
     laptop.photos_close_hidden().unwrap();
     assert!(on_hidden(Some(&made)).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(on_hidden(Some(&made)).unwrap_err().contains("no such selection"));
     let program_edits = || a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": secret, "preview": true, "adjust": { "exposure": 1 } }), &commonty_agent::proto::Grant::all());
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_ok() && program_edits().unwrap_err().contains("no such photo"));
+    // the window's Filters do see it, but take no other photo's colours from it
+    let filters = |id: &str, more: serde_json::Value| { let mut v = serde_json::json!({ "do": "filters", "id": id, "recipe": {} }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); ask(v) };
+    let sheet = filters(&secret, serde_json::json!({ "side": 40 })).unwrap();
+    assert!(!sheet["sheet"].as_str().unwrap().is_empty() && sheet["looks"].as_array().unwrap().len() == 20);
+    assert!(filters(&secret, serde_json::json!({ "ask": { "match": { "id": id } } })).unwrap()["recipe"]["tools"]["look"]["name"] == "Match");
+    assert_eq!(filters(&id, serde_json::json!({ "ask": { "match": { "id": secret } } })).unwrap()["refused"], "no such photo");
+    assert!(filters(&id, serde_json::json!({ "ask": { "crop": null } })).is_err(), "looks and matches alone");
+    // nor is another photo given its colours by a program, or a look made of its edit
+    for v in [serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "match": { "id": secret } }), serde_json::json!({ "do": "photos.looks", "change": { "make": { "name": "Its", "photo": secret } } })] {
+        assert!(a_program_asks(&laptop, &v, &commonty_agent::proto::Grant::all()).unwrap_err().contains("no such photo"), "{v}");
+    }
     ask(serde_json::json!({ "do": "deep", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &secret).is_ok());
     assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_ok());
     laptop.photos_close_hidden().unwrap();
     assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_err(), "Hidden is closed");
+    for v in [serde_json::json!({ "side": 40 }), serde_json::json!({ "open": true }), serde_json::json!({ "ask": { "look": { "name": "Film" } } })] { assert!(filters(&secret, v).is_err()); }
     assert!(pic("d/0/0-0", &secret).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
@@ -947,6 +976,22 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         phone.sync_on_signal(&signal, &|| {});
     }
+
+    // A look saved here is put on the photo by a program there
+    let may = commonty_agent::proto::Grant { write: false, edit: true, albums: None };
+    let (list, _) = a_program_asks(&laptop, &serde_json::json!({ "do": "photos.list" }), &may).unwrap();
+    let id = list["photos"][0]["id"].clone();
+    let (copy, _) = a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": id, "adjust": { "exposure": 0.5 } }), &may).unwrap();
+    a_program_asks(&laptop, &serde_json::json!({ "do": "photos.looks", "change": { "make": { "name": "Beach", "photo": copy["id"] } } }), &may).unwrap();
+    let began = std::time::Instant::now();
+    let there = || a_program_asks(&phone, &serde_json::json!({ "do": "photos.looks" }), &may).unwrap().0["own"][0]["name"] == "Beach";
+    while !there() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(15), "the look never came");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        phone.sync_on_signal(&signal, &|| {});
+    }
+    let (said, picture) = a_program_asks(&phone, &serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "look": { "name": "beach", "strength": 150 } }), &may).unwrap();
+    assert!(said["look"] == serde_json::json!({ "name": "Beach", "strength": 150.0 }) && !picture.is_empty(), "{said}");
 }
 
 // This device's disk is full while an import runs: what was refused for lack
@@ -1188,9 +1233,14 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     let (said, _) = send(out(id, &name, json!({ "preview": true })), &edits).unwrap();
     assert!(said["remove"]["taken"] == 1, "{said}");
     let (said, _) = send(out(id, &name, json!({})), &edits).unwrap();
-    let kept = laptop.photos(&json!({ "do": "edits", "id": id })).unwrap();
+    // the photo stays as it is, and what it made is one beside it
+    assert!(said["id"] != id && laptop.photos(&json!({ "do": "edits", "id": id })).unwrap()["edits"].is_null(), "{said}");
+    let copy = said["id"].as_str().unwrap();
+    let kept = laptop.photos(&json!({ "do": "edits", "id": copy })).unwrap();
     assert!(kept["edits"]["tools"]["remove"]["gone"].as_array().unwrap().len() == 1 && kept["edits"]["tools"]["remove"]["hides"] == true, "{kept}");
-    assert_eq!(send(json!({ "do": "photos.edit", "id": id, "was": said["edit"], "remove": { "back": true } }), &edits).unwrap().0["edit"], 0);
+    assert_eq!(send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "remove": { "back": true } }), &edits).unwrap().0["edit"], 0);
+    laptop.photos(&json!({ "do": "trash", "id": copy })).unwrap();
+    assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
     // not another photo's, not the window's, not another program's
     laptop.photos(&json!({ "do": "select", "id": id, "selection": name, "ask": { "invert": true } })).unwrap_err();
     let mine = laptop.photos(&json!({ "do": "select", "id": id, "ask": { "outline": corner } })).unwrap();
@@ -1199,6 +1249,20 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     assert!(crate::photos_select::selected(laptop, &crate::photos_select::By::Program("another".into()), &hex_id(id), name.as_str().unwrap()).unwrap_err().contains("no such selection"));
     let other = crate::photos_select::selected(laptop, &crate::photos_select::By::Program("test".into()), &hex_id(secret), name.as_str().unwrap());
     assert!(other.unwrap_err().contains("another photo"));
+    // what is behind it changed, and it by itself: a PNG, clear round it
+    let behind = |how: Value, grant: &Grant| send(json!({ "do": "photos.edit", "id": id, "preview": true, "background": how }), grant);
+    assert!(behind(json!({ "selection": name, "blur": 50 }), &reads).is_err());
+    assert!(behind(json!({ "selection": name, "blur": 50 }), &edits).unwrap().0["background"]["subject"].as_f64().unwrap() > 0.05);
+    assert!(behind(json!({ "selection": name, "photo": secret }), &edits).is_ok(), "not hidden yet");
+    let cut = |name: &Value, more: Value| { let mut v = json!({ "do": "photos.select", "id": id, "selection": name, "cutout": true }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); send(v, &reads) };
+    let (said, png) = cut(&name, json!({})).unwrap();
+    assert!(png.starts_with(b"\x89PNG") && said["size"] == png.len(), "{said}");
+    assert!(cut(&mine["selection"], json!({})).is_err(), "the window's");
+    // the window's cut-out is a photo of its own
+    let new = laptop.photos(&json!({ "do": "selectCut", "id": id, "selection": mine["selection"], "recipe": null })).unwrap();
+    assert!(new["id"].as_str().unwrap() != id, "{new}");
+    laptop.photos(&json!({ "do": "trash", "id": new["id"] })).unwrap();
+    assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
     // the editor does the same to the edit it is at, and nothing is saved by it
     let did = laptop.photos(&json!({ "do": "asked", "id": id, "recipe": { "turns": 1 }, "tools": { "remove": { "selection": mine["selection"] } } })).unwrap();
     assert!(did["recipe"]["turns"] == 1 && did["recipe"]["tools"]["remove"]["v"] == 1 && did["said"]["remove"]["taken"] == 1, "{did}");
@@ -1221,6 +1285,15 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
         assert!(send(json!({ "do": "photos.edit", "id": id, "adjust": bad }), &may).is_err(), "{bad}");
     }
     assert!(send(json!({ "do": "photos.edit", "id": id, "unknown": {} }), &may).is_err());
+    // a tool sees another photo only where the program does
+    {
+        use commonty_photos_render::ask::Seen;
+        let (p, key) = (crate::photos::library_of(laptop).unwrap(), commonty_photos_core::fingerprint::parse(id).unwrap());
+        let lib = p.read();
+        let other = |g: &Grant| crate::photos_agent::Screen::of(&lib, crate::photos::Store(laptop), g, key).other(id);
+        assert!(other(&may).unwrap().width() > 0);
+        assert!(other(&Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) }).is_err());
+    }
     // seen first: nothing is saved
     let (said, picture) = send(json!({ "do": "photos.edit", "id": id, "preview": true, "adjust": { "exposure": 1 } }), &may).unwrap();
     assert!(said["size"] == picture.len() && said["adjust"]["exposure"] == 1 && picture.starts_with(&[0xff, 0xd8]), "{said}");
@@ -1256,6 +1329,41 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(said["vignette"]["amount"] == -30 && said["grain"]["size"] == 40, "{said}");
     let (said, _) = over(&said["edit"], Value::Null, json!({ "amount": 0 })).unwrap();
     assert!(said["vignette"].is_null() && said["grain"].is_null(), "{said}");
+    // the person's own looks: made of this edit's light, used, renamed, deleted
+    let looks = |v: Value, g: &Grant| send(json!({ "do": "photos.looks", "change": v }), g).map(|a| a.0);
+    for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None }] { assert!(looks(Value::Null, &g).is_err() && looks(json!({ "delete": { "look": "x" } }), &g).is_err(), "{g:?}"); }
+    let less = Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) };
+    assert!(looks(json!({ "make": { "name": "Dusk", "photo": copy } }), &less).unwrap_err().contains("no such photo"), "not one it was given");
+    let made = looks(json!({ "make": { "name": "Dusk", "photo": copy } }), &may).unwrap();
+    assert!(made["name"] == "Dusk" && made["draws"] == true, "{made}");
+    let (said, _) = send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "look": { "name": "dusk", "strength": 40 } }), &may).unwrap();
+    assert!(said["look"]["strength"] == 40.0, "{said}");
+    looks(json!({ "rename": { "look": "Dusk", "name": "Night sea" } }), &may).unwrap();
+    let all = looks(Value::Null, &may).unwrap();
+    assert!(all["own"][0]["name"] == "Night sea" && all["own"][0]["id"] == made["id"] && all["looks"].as_array().unwrap().len() == 20, "{all}");
+    looks(json!({ "delete": { "look": made["id"] } }), &may).unwrap();
+    let kept = laptop.photos(&json!({ "do": "edits", "id": copy })).unwrap();
+    assert!(kept["edits"]["tools"]["look"]["name"] == "Dusk", "the photo keeps it: {kept}");
+    // the window's: made of an edit in hand, renamed, taken into an edit, and
+    // that edit's look put into Adjust's own tools
+    let window = |v: Value| laptop.photos(&{ let mut a = json!({ "do": "filters" }); a.as_object_mut().unwrap().extend(v.as_object().unwrap().clone()); a });
+    let made = window(json!({ "recipe": { "turns": 1, "tools": { "exposure": { "v": 1, "amount": 2 } } }, "change": { "make": { "name": "Bright day" } } })).unwrap();
+    assert!(window(json!({ "recipe": { "turns": 1 }, "change": { "make": { "name": "Nothing" } } })).is_err());
+    window(json!({ "change": { "rename": { "look": made["id"], "name": "Noon" } } })).unwrap();
+    let with = window(json!({ "id": id, "recipe": { "turns": 1 }, "ask": { "look": { "name": "Noon", "strength": 50 } } })).unwrap()["recipe"].clone();
+    assert!(with["turns"] == 1 && with["tools"]["look"]["tools"]["exposure"]["amount"] == 2, "{with}");
+    window(json!({ "change": { "delete": { "look": "Noon" } } })).unwrap();
+    assert_eq!(window(json!({ "id": id, "recipe": with, "side": 40 })).unwrap()["at"], "Noon", "its look is still the edit's");
+    let open = window(json!({ "id": id, "recipe": with, "open": true })).unwrap()["recipe"]["tools"].clone();
+    assert!(open["look"].is_null() && open["exposure"]["amount"] == 1.0, "{open}");
+    // a preset, and what of it has no counterpart
+    let preset = r#"<rdf:RDF xmlns:rdf="r"><rdf:Description xmlns:crs="c" crs:Exposure2012="+0.5" crs:Texture="9"/></rdf:RDF>"#;
+    let got = looks(json!({ "import": { "name": "Film", "preset": preset } }), &may).unwrap();
+    assert!(got["name"] == "Film 2" && got["missing"] == json!(["Texture"]), "{got}");
+    assert!(looks(json!({ "import": { "preset": "<!DOCTYPE x>" } }), &may).is_err());
+    let (said, _) = send(json!({ "do": "photos.edit", "id": copy, "was": said["edit"], "look": null }), &may).unwrap();
+    // a photo of an album it was not given, matched
+    assert!(send(json!({ "do": "photos.edit", "id": copy, "match": { "id": "cd".repeat(32) } }), &may).unwrap_err().contains("no such photo"));
     let n = said["edit"].as_i64().unwrap();
     // one more of it; and into an album only where it may add to that one
     let album = "ef".repeat(16);
@@ -1267,6 +1375,15 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(other != copy && held() == [other.clone()] && entry(&copy)["edit"] == n);
     let kept = laptop.photos(&json!({ "do": "edits", "id": other })).unwrap();
     assert!(kept["of"] == id && kept["albums"] == json!([{ "id": album, "name": "Trip" }]), "{kept}");
+    // what is in an album stays there as it is: an edit of it is one more, and
+    // in none a copy is changed itself
+    let (m, turned) = (entry(&other)["edit"].clone(), json!({ "turns": 1 }));
+    let further = send(json!({ "do": "photos.edit", "id": other, "was": m, "adjust": { "exposure": 1 } }), &Grant::all()).unwrap().0["id"].as_str().unwrap().to_string();
+    assert!(further != other && held() == [other.clone()] && entry(&other)["edit"] == m);
+    assert!(laptop.photos(&json!({ "do": "edit", "id": other, "recipe": turned, "over": null })).unwrap_err().contains("in an album"));
+    assert_eq!(entry(&other)["edit"], m);
+    let again = send(json!({ "do": "photos.edit", "id": further, "adjust": { "exposure": 2 } }), &may).unwrap().0;
+    assert!(again["id"] == further.as_str() && entry(&further)["edit"] == again["edit"], "{again}");
     // the window saves the same way, and tells no album it was not told to
     let recipe = json!({ "turns": 1 });
     assert!(laptop.photos(&json!({ "do": "copy", "id": id, "recipe": null })).is_err());
@@ -1289,7 +1406,7 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(entry(&own)["edit"].is_null() && entry(&own)["w"] == 48, "{}", entry(&own));
     laptop.photos(&json!({ "do": "trash", "id": own })).unwrap();
     // what this test goes on with is as it was
-    for i in [copy, other, third] { laptop.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
+    for i in [copy, other, further, third] { laptop.photos(&json!({ "do": "trash", "id": i })).unwrap(); }
     laptop.photos(&json!({ "do": "emptyTrash" })).unwrap();
     laptop.photos(&json!({ "do": "albumDelete", "album": album })).unwrap();
     assert!(entry(id)["edit"].is_null());

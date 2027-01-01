@@ -143,7 +143,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Select");
   await p.run("[...document.querySelectorAll('.ph-tile')].slice(0, 3).forEach((t) => t.click())");
   await picture("dates-selected");
-  await press("Details");
+  await press("More");
   await press("Date");
   await p.until(`${SAY}?.querySelectorAll('.ph-dates-row').length === 2`, "the first and the last");
   await types("2019-07-01 10:00");

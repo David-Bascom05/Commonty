@@ -629,6 +629,8 @@ pub fn run() {
                     #[cfg(target_os = "android")]
                     commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
+                    #[cfg(not(target_os = "android"))]
+                    commonty_app_photos::photos_export::go_on(&device);
                     // device backups' schedule, and one a lock stopped (backups.rs)
                     backups::BackupsExt::backups_tick(&*device, &handle);
                     device.photos_add_resume();

@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{PhotosEdit, PhotosSelect, Request, Service};
+use commonty_agent::proto::{LookChange, PhotosCollage, PhotosEdit, PhotosSelect, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -740,7 +740,7 @@ fn takeout(file: &std::path::Path) -> (Option<i64>, Option<String>, Option<Strin
     (None, None, None)
 }
 
-const PICTURES: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2",
+const PICTURES: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2",
     "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
 
 // every photo or video under these files and folders, in name order
@@ -867,6 +867,63 @@ fn picture(c: &mut Client, size: u64, dest: &str, overwrite: bool) -> Result<(),
     out.flush().map_err(|e| e.to_string())
 }
 
+// and Filters': a look or another photo's colours, at one strength
+fn filters_asked(named: &Named) -> Result<serde_json::Map<String, Value>, String> {
+    let mut to = serde_json::Map::new();
+    let mut set = |tool: &str, key: &str, v: &String| -> Result<(), String> {
+        let mut o = json!({ key: v });
+        if let Some(s) = named.get("strength") { let [s] = numbers(s).ok_or("--strength takes a number from 0 to 200")?; o["strength"] = s.into(); }
+        to.insert(tool.into(), o);
+        Ok(())
+    };
+    match (named.get("look"), named.get("match")) {
+        (Some(_), Some(_)) => return Err("--look or --match, not both".into()),
+        (Some(l), None) if l == "off" => { to.insert("look".into(), Value::Null); }
+        (Some(l), None) => set("look", "name", l)?,
+        (None, Some(id)) => set("match", "id", id)?,
+        (None, None) => if let Some(s) = named.get("strength") { let [s] = numbers(s).ok_or("--strength takes a number from 0 to 200")?; to.insert("look".into(), json!({ "strength": s })); }
+    }
+    Ok(to)
+}
+
+// "4GB", "500 MB", "none"
+fn zip_size(s: &str) -> Result<u64, String> {
+    let s = s.trim().to_uppercase();
+    if s == "NONE" { return Ok(0); }
+    let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+    let each = match s[end..].trim() { "MB" | "M" => 1e6, "GB" | "G" => 1e9, _ => return Err("a size like 4GB or 500MB, or none for one zip".into()) };
+    s[..end].parse::<f64>().ok().filter(|n| *n * each >= 1e8 && *n * each <= 1e15).map(|n| (n * each) as u64).ok_or_else(|| "a zip is at least 100MB".into())
+}
+
+// the app writes the zips and goes on without this command: it only tells how far it is
+fn export_zips(named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    for o in ["from", "until", "search", "edited"] {
+        if named.contains_key(o) { return Err(format!("--{o} is not for zips: leave out --to")); }
+    }
+    let (album, year) = (named.get("album").cloned(), named.get("year").map(|y| y.parse::<i32>().map_err(|_| "a year like 2026")).transpose()?);
+    if !named.contains_key("all") && album.is_none() && year.is_none() { return Err("say --all, --album or --year".into()); }
+    let folder = std::path::PathBuf::from(named.get("to").ok_or("into which folder?")?);
+    std::fs::create_dir_all(&folder).and_then(|()| folder.canonicalize()).map_err(|e| format!("{}: {e}", folder.display())).and_then(|folder| {
+        // (Windows' long form of a path is not one to show)
+        let to = folder.to_str().map(|t| t.strip_prefix(r"\\?\").unwrap_or(t).to_string()).ok_or("a folder whose name is text")?;
+        let req = Request::PhotosExportZips { to, album, year, size: named.get("zip-size").map_or(Ok(4_000_000_000), |s| zip_size(s))? };
+        req.check()?;
+        let mut c = Client::connect(Service::Photos)?;
+        c.call(&req)?;
+        let v = loop {
+            let v = c.call(&Request::PhotosExportState)?;
+            eprint!("\r{} of {}", v["done"], v["total"]);
+            if v["running"] != true && (v["over"] == true || !v["stage"].as_str().unwrap_or_default().is_empty()) { break v; }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
+        eprintln!();
+        for m in v["missing"].as_array().into_iter().flatten() { eprintln!("{}: {}", safe(m["file"].as_str().unwrap_or("")), safe(m["why"].as_str().unwrap_or(""))); }
+        say!("{} of {} exported to {}", v["written"], v["total"], safe(v["folder"].as_str().unwrap_or("")));
+        if v["over"] != true { return Err(format!("{}; it goes on by itself, or from Export in Photos", safe(v["stage"].as_str().unwrap_or("")))); }
+        match v["missed"].as_u64().unwrap_or(0) { 0 => Ok(()), n => Err(format!("{n} could not be read")) }
+    })
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -941,13 +998,14 @@ fn photos(args: &[String]) -> Result<(), String> {
             say!("{added} added, {already} already there, of {}", files.len());
             if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
         }
+        "export" if named.contains_key("to") => export_zips(&named),
         "export" => {
             let folder = std::path::PathBuf::from(plain.first().ok_or("into which folder?")?);
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             let req = Request::PhotosExport {
                 album: named.get("album").cloned(),
                 from: opt_date("from")?,
-                to: to_end(opt_date("to")?),
+                to: to_end(opt_date("until")?),
                 text: named.get("search").cloned(),
                 all: named.contains_key("all"),
             };
@@ -991,6 +1049,84 @@ fn photos(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "memories" => {
+            let day = |k: &str| named.get(k).cloned();
+            let req = Request::PhotosMemories { day: day("day"), from: day("from"), to: day("to") };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            let ids = |v: &serde_json::Value, before: &str| {
+                for i in v["ids"].as_array().into_iter().flatten() { say!("{before}{}", i.as_str().unwrap_or("")); }
+            };
+            ids(&v, "");
+            for m in v["memories"].as_array().into_iter().flatten() {
+                let t = |k: &str| safe(m[k].as_str().unwrap_or(""));
+                say!("{} to {}  {:>2}  {}", t("from"), t("to"), m["ids"].as_array().map_or(0, Vec::len), t("title"));
+                ids(m, "  ");
+            }
+            Ok(())
+        }
+        "video" => {
+            let day = |k: &str| named.get(k).cloned().ok_or(format!("--{k} which day?"));
+            let mut music = match named.get("music") { Some(f) => Some(std::fs::File::open(f).map_err(|e| format!("{f}: {e}"))?), None => None };
+            let size = music.as_ref().map(|f| f.metadata().map(|m| m.len())).transpose().map_err(|e| e.to_string())?.unwrap_or(0);
+            let req = Request::PhotosVideo { from: day("from")?, to: day("to")?, title: named.get("title").cloned(), size };
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = match &mut music { Some(f) if size > 0 => c.call_with(&req, f)?, _ => c.call(&req)? };
+            say!("{}", v["id"].as_str().unwrap_or(""));
+            Ok(())
+        }
+        "collages" => {
+            let of = plain.first().cloned();
+            let req = Request::PhotosCollages { of: of.clone(), kind: None, page: None };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            if of.is_some() { say!("{}", serde_json::to_string_pretty(&v["collage"]).map_err(|e| e.to_string())?); return Ok(()) }
+            let text = |v: &Value| safe(v.as_str().unwrap_or(""));
+            for k in ["templates", "sizes"] {
+                if !named.contains_key(k) { continue; }
+                for t in v[k].as_array().into_iter().flatten() { say!("{:<20}  {}", text(&t["id"]), text(&t["name"])); }
+                return Ok(());
+            }
+            for c in v["collages"].as_array().into_iter().flatten() {
+                say!("{}  {:>4}  {}", text(&c["id"]), c["photos"].as_u64().unwrap_or(0), text(&c["title"]));
+            }
+            Ok(())
+        }
+        "collage" => {
+            let save = named.get("save").map(std::path::Path::new);
+            let kind = save.map(|f| match f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"),
+                _ => Err("a collage is saved as .jpg, .png or .pdf"),
+            }).transpose()?;
+            // (said before one is made, not after)
+            if let Some(f) = save.filter(|f| f.exists() && !named.contains_key("force")) { return Err(format!("{} is already there: add --force to replace it", f.display())); }
+            let set = named.get("set").map(|f| -> Result<Value, String> {
+                let text = if f == "-" { let mut t = String::new(); std::io::stdin().read_to_string(&mut t).map_err(|e| e.to_string())?; t } else { std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))? };
+                serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))
+            }).transpose()?;
+            let get = |k: &str| named.get(k).cloned();
+            let ask = PhotosCollage { of: get("of"), ids: plain.clone(), template: get("template"), size: get("size"), title: get("title"), set };
+            let only_saved = ask.of.is_some() && save.is_some() && ask == PhotosCollage { of: ask.of.clone(), ..PhotosCollage::default() };
+            let mut c = Client::connect(Service::Photos)?;
+            let id = if only_saved { ask.of.clone().unwrap_or_default() } else {
+                let req = Request::PhotosCollage(ask);
+                req.check()?;
+                c.call(&req)?["id"].as_str().unwrap_or("").to_string()
+            };
+            say!("{id}");
+            let (Some(dest), Some(kind)) = (save, kind) else { return Ok(()) };
+            let req = Request::PhotosCollages { of: Some(id), kind: Some(kind.into()), page: None };
+            req.check()?;
+            let v = c.call(&req)?;
+            take_to(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))
+        }
+        "stickers" => {
+            let v = Client::connect(Service::Photos)?.call(&Request::PhotosStickers)?;
+            for s in v["sets"].as_array().into_iter().flatten() { say!("set:{}", safe(s["name"].as_str().unwrap_or(""))); }
+            for s in v["own"].as_array().into_iter().flatten() { say!("{}", safe(s["of"].as_str().or(s["id"].as_str()).unwrap_or(""))); }
+            Ok(())
+        }
         "album-add" | "album-remove" => {
             let album = plain.first().ok_or("which album?")?.clone();
             let ids = plain[1..].to_vec();
@@ -1000,7 +1136,8 @@ fn photos(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "edit" => {
-            let id = plain.first().ok_or("which photo?")?.clone();
+            if plain.is_empty() { return Err("which photo?".into()); }
+            if plain.len() > 1 && (named.contains_key("was") || named.contains_key("preview")) { return Err("--was and --preview are for one photo".into()); }
             let mut tools = serde_json::Map::new();
             for (option, tool, name) in EDITS {
                 let Some(v) = named.get(*option) else { continue };
@@ -1012,20 +1149,45 @@ fn photos(args: &[String]) -> Result<(), String> {
             let removes: Vec<serde_json::Value> = [
                 named.get("remove").map(|s| {
                     let which = named.get("result").map_or(Ok(1), |r| r.parse::<u64>().ok().filter(|r| (1..=3).contains(r)).ok_or("--result is 1, 2 or 3"))?;
-                    Ok::<_, String>(serde_json::json!({ "selection": s, "which": which - 1 }))
+                    Ok::<_, String>(serde_json::json!({ "selection": s, "which": which - 1, "shadow": !named.contains_key("keep-shadow") }))
                 }),
                 named.get("spot").map(|p| Ok(serde_json::json!({ "spot": place(p)? }))),
                 named.contains_key("put-back").then(|| Ok(serde_json::json!({ "back": true }))),
             ].into_iter().flatten().collect::<Result<_, _>>()?;
             if removes.len() > 1 { return Err("one of --remove, --spot and --put-back at a time".into()); }
             if named.contains_key("result") && !named.contains_key("remove") { return Err("--result goes with --remove".into()); }
+            if named.contains_key("keep-shadow") && !named.contains_key("remove") { return Err("--keep-shadow goes with --remove".into()); }
             if let Some(r) = removes.into_iter().next() { tools.insert("remove".into(), r); }
+            let behind: Vec<serde_json::Value> = [
+                named.get("background-blur").map(|n| n.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| serde_json::json!({ "blur": n })).ok_or("--background-blur takes a number")),
+                named.get("background").map(|c| Ok(serde_json::json!({ "colour": c }))),
+                named.get("background-photo").map(|p| Ok(serde_json::json!({ "photo": p }))),
+                named.contains_key("keep-background").then_some(Ok(serde_json::Value::Null)),
+            ].into_iter().flatten().collect::<Result<_, _>>()?;
+            if behind.len() > 1 { return Err("one of --background, --background-blur, --background-photo and --keep-background at a time".into()); }
+            if let Some(mut b) = behind.into_iter().next() {
+                if let (Some(s), Some(b)) = (named.get("subject"), b.as_object_mut()) { b.insert("selection".into(), s.clone().into()); }
+                tools.insert("background".into(), b);
+            } else if named.contains_key("subject") { return Err("--subject goes with a background".into()); }
+            for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools });
-            req.check()?;
+            let all: Vec<Request> = plain.iter().map(|id| Request::PhotosEdit(PhotosEdit { id: id.clone(), was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools: tools.clone() })).collect();
+            for r in &all { r.check()?; }
+            if all.len() > 1 {
+                // one at a time, each said as it is done: one refused stops none of the others
+                let mut wrong = 0;
+                for (req, id) in all.iter().zip(&plain) {
+                    match Client::connect(Service::Photos).and_then(|mut c| c.call(req)) {
+                        Ok(mut v) => { v["of"] = id.as_str().into(); say!("{v}"); }
+                        Err(e) => { wrong += 1; eprintln!("{id}: {e}"); }
+                    }
+                }
+                return if wrong == 0 { Ok(()) } else { Err(format!("{wrong} of {} not edited", all.len())) };
+            }
+            let Some(req) = all.first() else { return Ok(()) };
             let mut c = Client::connect(Service::Photos)?;
-            let v = c.call(&req)?;
+            let v = c.call(req)?;
             let Some(dest) = preview else { say!("{v}"); return Ok(()) };
             eprintln!("{v}");
             picture(&mut c, v["size"].as_u64().unwrap_or(0), dest, named.contains_key("force"))
@@ -1049,21 +1211,45 @@ fn photos(args: &[String]) -> Result<(), String> {
                 };
                 ask.insert(what.into(), v);
             }
+            let cutout = named.get("cutout");
+            if cutout.is_some() && named.contains_key("preview") { return Err("--cutout or --preview, not both".into()); }
             let how = match (named.contains_key("add"), named.contains_key("take")) { (true, true) => return Err("--add or --take, not both".into()), (true, _) => Some("add".into()), (_, true) => Some("take".into()), _ => None };
-            let req = Request::PhotosSelect(PhotosSelect { id, selection: named.get("selection").cloned(), how, ask });
+            let req = Request::PhotosSelect(PhotosSelect { id, selection: named.get("selection").cloned(), how, cutout: cutout.is_some(), ask });
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
             let size = v["size"].as_u64().unwrap_or(0);
-            match named.get("preview").map(String::as_str) {
+            let to = cutout.or(named.get("preview"));
+            match to.map(String::as_str) {
                 Some("-") => eprintln!("{v}"),
                 _ => say!("{v}"),
             }
-            match named.get("preview") {
+            match to {
                 Some(dest) => picture(&mut c, size, dest, named.contains_key("force")),
                 // it comes with every answer
                 None => c.take(&mut std::io::sink(), size).map(|_| ()),
             }
+        }
+        "looks" => {
+            let arg = |n: usize, what: &str| plain.get(n).cloned().ok_or_else(|| what.to_string());
+            let change = match plain.first().map(String::as_str) {
+                None | Some("list") => None,
+                Some("make") => Some(LookChange::Make { name: arg(1, "what is it called?")?, photo: arg(2, "the edit of which photo?")? }),
+                Some("import") => {
+                    let file = arg(1, "which preset?")?;
+                    // no larger than what is read of one
+                    let mut text = String::new();
+                    std::fs::File::open(&file).and_then(|f| f.take(commonty_agent::proto::MOST_BODY as u64 + 1).read_to_string(&mut text)).map_err(|e| format!("{file}: {e}"))?;
+                    Some(LookChange::Import { name: plain.get(2).cloned(), preset: text })
+                }
+                Some("rename") => Some(LookChange::Rename { look: arg(1, "which look?")?, name: arg(2, "what is it called now?")? }),
+                Some("delete") => Some(LookChange::Delete { look: arg(1, "which look?")? }),
+                Some(w) => return Err(format!("no {w}: make, import, rename or delete a look, or nothing to list them")),
+            };
+            let req = Request::PhotosLooks { change };
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
+            Ok(())
         }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
@@ -1436,6 +1622,16 @@ mod tests {
             { "kind": "upright", "from": [0.21, 0.9], "to": [0.24, 0.1] }, { "from": [0.1, 0.2], "to": [0.9, 0.2] }] }));
         assert_eq!(asked("x --guide off --frame off --straighten -2.5").unwrap(), json!({ "guides": [], "frame": null, "straighten": -2.5 }));
         for bad in ["--straighten left", "--guide 1,2,3", "--guide upright:a,b,c,d", "--frame 0,0,NaN,1", "--flip maybe"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_look_is_asked_for_by_its_name_and_strength() {
+        let asked = |s: &str| flags(&words(s), row("photos", &words("edit"))?).and_then(|(_, n)| filters_asked(&n)).map(Value::Object);
+        assert_eq!(asked("x --look Film --strength 80").unwrap(), json!({ "look": { "name": "Film", "strength": 80.0 } }));
+        assert_eq!(asked("x --match ab").unwrap(), json!({ "match": { "id": "ab" } }));
+        assert_eq!(asked("x --strength 30").unwrap(), json!({ "look": { "strength": 30.0 } }));
+        assert_eq!(asked("x --look off").unwrap(), json!({ "look": null }));
+        for bad in ["--look Film --match ab", "--strength much", "--look Film --strength 1,2"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

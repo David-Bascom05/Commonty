@@ -1,4 +1,4 @@
-//! Small facts of a photo that came after the entry's first form (photos.md,
+//! Small facts of a photo that came after the entry's first form (photos-import.md,
 //! Facts): who is on it, archived, which photo it goes with, and its corrected
 //! date and place (dates.rs). They are read
 //! and written here alone, `Item::facts` and `Item::set_facts`, so that where
@@ -97,7 +97,9 @@ impl Item {
 
     /// Its date and place are shown by them from then on
     pub fn set_dates(&mut self, d: &Dates) {
-        if d.is_empty() { self.other.remove("dates"); } else { self.other.insert("dates".into(), json!(d)); }
+        // what a later version wrote, and this one does not read, stays
+        let read = |v: &Value| Dates::deserialize(v).is_ok();
+        if d.is_empty() { if self.other.get("dates").is_some_and(read) { self.other.remove("dates"); } } else { self.other.insert("dates".into(), json!(d)); }
         dates::settle(self);
     }
 
@@ -177,8 +179,11 @@ mod tests {
         assert_eq!(i.other["copyOf"], json!(hex::encode([3; 32])));
         let back: Item = serde_json::from_str(&serde_json::to_string(&i).unwrap()).unwrap();
         assert_eq!((back.facts(), &back.other["later"]), (f, &json!([1])));
+        // what it does not know stays, with facts set and with none
+        i.other.insert("dates".into(), json!({ "date": 5 }));
+        i.set_facts(&i.facts());
         i.set_facts(&Facts::default());
-        assert_eq!(i.other.len(), 1);
+        assert_eq!((&i.other["dates"], &i.other["later"], i.other.len()), (&json!({ "date": 5 }), &json!([1]), 2));
         // of a kind, or a shape, not known here: on its own
         for w in [json!({ "of": hex::encode([2; 32]), "as": "later" }), json!(7), json!({ "of": "x", "as": "motion" })] {
             i.other.insert("with".into(), w);

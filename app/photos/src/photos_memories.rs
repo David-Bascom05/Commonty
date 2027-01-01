@@ -8,6 +8,7 @@ use crate::map::near;
 use crate::photos::Store;
 use crate::photos_switches::on;
 use commonty_app_device::device::{now, Device};
+use commonty_photos_core::dates;
 use commonty_photos_core::exif::days_from_civil;
 use commonty_photos_core::index::{civil, Media};
 use commonty_photos_core::memories::{self, Away, Kind, Memory, Photo, Seen};
@@ -20,8 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // what was seen of each photo, sealed on this device alone
 const SEEN: &str = "memories-seen";
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/// The most photos of some days a program or a video asks for
-pub const MOST: usize = 200;
 
 type Looks = BTreeMap<String, Option<Seen>>;
 // one that does not read is made again
@@ -29,8 +28,9 @@ fn looks(lib: &Photos) -> Looks { lib.local(SEEN).ok().flatten().and_then(|b| se
 fn keep(lib: &Photos, all: &Looks) -> Result<(), String> { lib.put_local(SEEN, &serde_json::to_vec(all).map_err(|e| e.to_string())?) }
 
 // a photo that may be in a memory: no screenshot, no film; Hidden and Trash
-// are not in the timeline, and others' photos are not in the library
-fn may(i: &Item) -> bool { !i.hidden && i.trashed.is_none() && !i.archived() && !i.screenshot && i.media != Media::Video as u8 }
+// are not in the timeline, and others' photos are not in the library. Nor
+// is a collage in one: it may have photos of a day put away
+fn may(i: &Item) -> bool { commonty_photos_store::library::collages::of(i).is_none() && !i.hidden && i.trashed.is_none() && !i.archived() && !i.screenshot && i.media != Media::Video as u8 }
 
 /// Looks at the photos that were not yet, from the packs of tiles this device
 /// holds. `go` says whether to go on.
@@ -67,6 +67,9 @@ pub fn tidy(lib: &Photos) -> Result<(), String> {
     if all.len() == had { Ok(()) } else { keep(lib, &all) }
 }
 
+/// What follows a change to photos.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> { tidy(&a.lib.read()) }
+
 /// Whether a pass is under way, of the open library: one at a time.
 #[derive(Default)]
 pub struct Looking(AtomicBool);
@@ -93,33 +96,44 @@ pub fn forget(device: &Device) -> Result<(), String> {
 
 fn photos(lib: &Photos) -> Vec<Photo> {
     let looks = looks(lib);
-    lib.timeline().into_iter().filter(|i| may(i)).map(|i| Photo {
-        id: i.id,
-        local: i.taken + i64::from(i.offset_minutes) * 60,
-        place: i.place.as_ref().filter(|p| p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (p.lat, p.lon)),
-        favourite: i.favourite,
-        seen: looks.get(&hex::encode(i.id)).copied().flatten(),
+    lib.timeline().into_iter().filter(|i| may(i)).map(|i| {
+        let place = i.place.as_ref().filter(|p| p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (p.lat, p.lon));
+        // as the person corrected it, and as sure as they were
+        Photo::of(i.id, &dates::date(i), place, i.favourite, looks.get(&hex::encode(i.id)).copied().flatten())
     }).collect()
 }
 fn put_away(device: &Device) -> Result<Vec<Away>, String> { Ok(kept::away(&Store(device))?.into_values().map(|p| p.away).collect()) }
 
 /// The memories of a day, the ones not seen yet first.
-pub fn row(device: &Device, today: i64) -> Result<Vec<Memory>, String> {
+pub fn row(device: &Device, today: i64) -> Result<Vec<Memory>, String> { row_of(device, today, |_| true) }
+
+/// As `row`, of the photos one who asks may see: the others are in none, and
+/// nothing tells of them.
+pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String> {
     let b = Store(device);
     let s = commonty_photos_store::switches::read(&b)?;
     if !s.on("memories") { return Ok(vec![]); }
     let (lib, away) = (crate::photos::library_of(device)?, put_away(device)?);
-    let all = photos(&lib.read());
+    let mut all = photos(&lib.read());
+    all.retain(|p| may_see(&p.id));
     let mut out = memories::of(all, &away, |k| s.on(k.key()), today);
     kept::unseen_first(&mut out, &kept::seen(&b, today));
     Ok(out)
 }
 
-/// The best photos of some days, without what was put away.
-pub fn between(device: &Device, from: i64, to: i64, most: usize) -> Result<Vec<[u8; 32]>, String> {
+/// The best photos of some days, of those one who asks may see, without what was put away.
+pub fn between(device: &Device, from: i64, to: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<[u8; 32]>, String> {
+    let (lib, away) = (crate::photos::library_of(device)?, put_away(device)?);
+    let mut all = photos(&lib.read());
+    all.retain(|p| may_see(&p.id));
+    Ok(memories::between(all, &away, from, to, memories::MOST))
+}
+
+/// The photos that may be in a memory now: none hidden, deleted or put away.
+pub fn may_show(device: &Device) -> Result<std::collections::BTreeSet<[u8; 32]>, String> {
     let (lib, away) = (crate::photos::library_of(device)?, put_away(device)?);
     let all = photos(&lib.read());
-    Ok(memories::between(all, &away, from, to, most.clamp(1, MOST)))
+    Ok(memories::without(all, &away).iter().map(|p| p.id).collect())
 }
 
 /// A day as "2026-08-09", counted from 1970.
@@ -162,6 +176,20 @@ pub fn told(m: &Memory, today: i64) -> Value {
         "ids": m.ids.iter().map(hex::encode).collect::<Vec<_>>() })
 }
 
+/// A program's: the memories of a day (this one, unless it says), or the best
+/// photos of the days it names. `reach` is what it was given, None all of it.
+pub fn program(device: &Device, on_day: Option<&str>, from: Option<&str>, to: Option<&str>, reach: Option<&std::collections::BTreeSet<[u8; 32]>>) -> Result<Value, String> {
+    if !on(device, "memories") { return Err("memories are off in Photos' settings".into()); }
+    let may_see = |id: &[u8; 32]| reach.is_none_or(|r| r.contains(id));
+    if let (Some(from), Some(to)) = (from, to) {
+        let (from, to) = (day(from)?, day(to)?);
+        let ids = between(device, from, to, may_see)?;
+        return Ok(json!({ "days": days_named(from, to), "ids": ids.iter().map(hex::encode).collect::<Vec<_>>() }));
+    }
+    let today = match on_day { Some(d) => day(d)?, None => commonty_app_device::second::today().map_or(Ok(now() as i64 / 86_400), |d| day(&d))? };
+    Ok(json!({ "memories": row_of(device, today, may_see)?.iter().map(|m| told(m, today)).collect::<Vec<_>>() }))
+}
+
 fn away_named(a: &Away) -> String {
     match a {
         Away::Days { from, to } => days_named(*from, *to),
@@ -175,6 +203,7 @@ pub fn ask(device: &Device, action: &Value) -> Result<Value, String> {
     let b = Store(device);
     let text = |k: &str| action[k].as_str().ok_or(format!("say its {k}"));
     match action["do"].as_str() {
+        Some(d) if d.starts_with("memoryVideo") => crate::photos_film::ask(device, action),
         Some("memories") => {
             let today = day(text("day")?)?;
             let seen = kept::seen(&b, today);

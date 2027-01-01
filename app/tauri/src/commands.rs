@@ -895,6 +895,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
+        // a memory's video with music: a file the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("memoryVideo") if action["music"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Music for the video").add_filter("Music", &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "aiff"]).blocking_pick_file();
+            let Some(music) = picked.and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "started": false })) };
+            commonty_app_photos::photos_film::start(&device, &action, Some(music))
+        }
         // several at once: into a folder the person picks
         #[cfg(not(target_os = "android"))]
         Some("download") if action["ids"].is_array() => {
@@ -902,6 +911,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             let Some(to) = app.dialog().file().set_title("Save the photos").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
             let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        // every page of a collage as a picture of its own (photos_collage.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["collage"].is_string() && action["pages"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the pages").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = commonty_app_photos::photos_collage::pages_to(&device, &action, &to.into_path().map_err(|e| e.to_string())?)?;
             Ok(serde_json::json!({ "saved": true, "count": count }))
         }
         #[cfg(not(target_os = "android"))]
@@ -984,6 +1002,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(device.photos_import_picked(what.strip_suffix("Folder").unwrap_or(&what), picked))
         }
         Some("importStop") => device.photos_import_stop(),
+        #[cfg(not(target_os = "android"))]
+        Some("exportPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("The folder the zips go to").blocking_pick_folder().and_then(|p| p.into_path().ok());
+            commonty_app_photos::photos_export::picked(&device, picked)
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(what) if what.starts_with("export") => commonty_app_photos::photos_export::asked(&device, what, &action, &pin),
         Some("importAgain") => {
             device.photos_unlocked()?;
             device.behind("photos", |s| match s.device().photos_import_again() {

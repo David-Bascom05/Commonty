@@ -36,7 +36,7 @@ fn filled(n: u32, world: &World, dir: &Path) -> Vec<Item> {
     for part in all.chunks(2000) { facts.add(&part.iter().collect::<Vec<_>>()).unwrap(); }
     for (i, was) in all.iter().enumerate().filter(|(i, _)| i % 200 == 7) {
         facts.change(was, &Item { trashed: Some(T), ..was.clone() }).unwrap();
-        if i % 400 == 7 { facts.delete(&[facts::Leaves { id: was.id, since: T, hidden: false }], T).unwrap(); }
+        if i % 400 == 7 { facts.delete(&[facts::Leaves { id: was.id, since: T, hidden: false, edits: None }], T).unwrap(); }
     }
     for was in all.iter().skip(13).step_by(50) {
         let mut right = was.clone();
@@ -72,7 +72,7 @@ fn a_library_opens_and_changes_at_once_however_large() {
             // and which have a tile, as the window is told
             assert!(first.iter().all(|i| p.has_tile(&i.id)));
             let took = t.elapsed();
-            assert!(first.len() == shown[0].count as usize && !first.is_empty() && shown.iter().map(|m| m.count).sum::<u32>() >= n - n / 10 - 1);
+            assert!(first.len() == shown.iter().filter(|s| s.0.0 == shown[0].0.0).map(|s| s.1 as usize).sum::<usize>() && !first.is_empty() && shown.iter().map(|s| s.1).sum::<u32>() >= n - n / 10 - 1);
             took
         }).collect());
         let p = crate::Shared::new(Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap());

@@ -8,9 +8,11 @@ use commonty_accounts_core::access::{allows, Rung, Service, Where};
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_photos_core::library::Item;
+use commonty_photos_store::album::Shared;
 use commonty_photos_store::drawn;
+use commonty_storage::shared;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 type Key = [u8; 32];
 
@@ -137,4 +139,54 @@ pub(crate) fn let_go(d: &Device, ns: &Namespace, ids: &[Key]) {
     for id in ids {
         if let Err(e) = drawn::let_go(&Store(d), &named(ns), id) { eprintln!("photos: a picture drawn for an album is still kept: {e}"); }
     }
+}
+
+/// An album was read, `entries` of it. An app from before `photos/drawn/` that
+/// changes the album names what members may open without the pictures drawn for
+/// it; they are named again, behind the window
+pub(crate) fn heard(d: &Device, ns: &Namespace, me: &Key, entries: &[Shared]) {
+    match of_album(d, ns) {
+        Ok(drawn) if drawn.iter().any(|(id, _)| entries.iter().any(|e| e.id == *id && e.by == *me)) => {}
+        Ok(_) => return,
+        Err(e) => return eprintln!("photos: what was drawn for an album does not read: {e}"),
+    }
+    let (ns, mine) = (ns.clone(), entries.iter().filter(|e| e.by == *me).cloned().collect::<Vec<_>>());
+    d.behind("photos", move |s| if let Err(e) = open_again(s.device(), &ns, &mine) { eprintln!("photos: whether members can open the edited photos is not known: {e}"); });
+}
+
+// where an entry's files are, as the album says it
+#[derive(serde::Deserialize)]
+struct Files { original: String, screen: String, half: Option<String> }
+fn bundles(e: &Shared) -> Result<BTreeSet<Key>, String> {
+    let f: Files = serde_json::to_value(e).and_then(serde_json::from_value).map_err(|e| e.to_string())?;
+    let mut all = BTreeSet::new();
+    for file in [Some(f.original), Some(f.screen), f.half].into_iter().flatten() {
+        let file = hex::decode(file).map_err(|e| e.to_string())?;
+        all.extend(shared::bundles(&shared::decode(&file).map_err(|e| e.to_string())?.chunks));
+    }
+    Ok(all)
+}
+
+/// The same now, of this account's entries `mine`: whether any was missing. One
+/// is asked about, the last drawn: an app that knows of none leaves out all, one
+/// that is behind the last
+pub(crate) fn open_again(d: &Device, ns: &Namespace, mine: &[Shared]) -> Result<bool, String> {
+    // what this device was last told may lack what another of the person's drew
+    if !d.view_age().is_some_and(|a| a <= crate::photos_giving::FRESH) { return Ok(false); }
+    let (hidden, all) = (hidden(d, &named(ns))?, drawn::all(&Store(d), &named(ns))?);
+    let when: HashMap<Key, i64> = all.iter().map(|p| (p.item.id, p.at)).collect();
+    let (mut drawn, plain): (Vec<&Shared>, Vec<&Shared>) = mine.iter().partition(|e| when.contains_key(&e.id));
+    drawn.retain(|e| !hidden.contains(&e.id));
+    drawn.sort_by_key(|e| std::cmp::Reverse(when[&e.id]));
+    // a bundle only a drawn picture is in: one a photo of the album is in too
+    // is named for that photo, by any app
+    let mut others = BTreeSet::new();
+    for e in plain { others.extend(bundles(e)?); }
+    for e in drawn {
+        let Some(one) = bundles(e)?.difference(&others).next().copied() else { continue };
+        if d.users()?.content_granted(ns, &e.storage, &one)? { return Ok(false); }
+        crate::photos_albums::grant_again(d, ns)?;
+        return Ok(true);
+    }
+    Ok(false)
 }

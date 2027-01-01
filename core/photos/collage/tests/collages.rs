@@ -28,7 +28,7 @@ fn photos(n: usize, seed: u64) -> Vec<Fresh> {
             (0..1 + d.next() as usize % 3).map(|_| Rect { x: 0.2 + d.unit() * (0.6 - fw), y: 0.1 + d.unit() * (0.6 - fh), w: fw, h: fh }).collect()
         } else { vec![] };
         let c = [d.next() as u8, d.next() as u8, d.next() as u8];
-        Fresh { photo: format!("{:064x}", i + 1), w, h, taken: 1_780_000_000 + i as i64 * 3600, favourite: d.unit() < 0.1, faces,
+        Fresh { photo: format!("{:012x}{:052x}", seed * 1000 + i as u64 + 1, 0), w, h, taken: 1_780_000_000 + i as i64 * 3600, favourite: d.unit() < 0.1, faces,
             seen: Seen { score: 0.7 + d.unit() * 0.8, color: format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]), focus: (0.3 + d.unit() * 0.4, 0.3 + d.unit() * 0.4) }, ..Fresh::default() }
     }).collect()
 }
@@ -121,7 +121,7 @@ fn better_photos_are_larger() {
         let mut all = photos(12, seed + 40);
         for (i, p) in all.iter_mut().enumerate() { p.favourite = false; p.faces.clear(); p.seen.score = if i < 3 { 1.6 } else { 0.8 }; }
         let c = Collage::new("", Size::read("a4").unwrap(), None, &all, 0).unwrap();
-        for k in cells(&c.pages[0], c.size.aspect()) { if k.tile[1..].parse::<usize>().unwrap() <= 3 { good += k.w * k.h / 3.0 } else { dull += k.w * k.h / 9.0 } }
+        for k in cells(&c.pages[0], c.size.aspect()) { if c.pages[0].tiles[..3].iter().any(|t| t.id == k.tile) { good += k.w * k.h / 3.0 } else { dull += k.w * k.h / 9.0 } }
     }
     assert!(good > dull * 1.35, "{good} {dull}");
 }
@@ -134,12 +134,12 @@ fn shuffle_gives_another_and_what_was_placed_stays() {
     let go = Change::Shuffle { page: "p1".into() };
     c.change(&go, &[], None, 1).unwrap();
     assert!(first.iter().filter(|(k, v)| { let n = &at(&c)[*k]; (n.x - v.x).abs() + (n.y - v.y).abs() > 0.05 }).count() >= 5);
-    for id in ["t2", "t5"] { c.pages[0].tile_mut(id).unwrap().placed = true; }
+    let two = [1, 4].map(|i| { c.pages[0].tiles[i].placed = true; c.pages[0].tiles[i].id.clone() });
     let (was, mut moved) = (at(&c), 0);
     for _ in 0..8 {
         c.change(&go, &[], None, 1).unwrap();
         let now = at(&c);
-        for id in ["t2", "t5"] { let (a, b) = (&was[id], &now[id]); assert!((a.x - b.x).abs() + (a.y - b.y).abs() + (a.w - b.w).abs() + (a.h - b.h).abs() < 1e-3, "{a:?} {b:?}"); }
+        for id in &two { let (a, b) = (&was[id], &now[id]); assert!((a.x - b.x).abs() + (a.y - b.y).abs() + (a.w - b.w).abs() + (a.h - b.h).abs() < 1e-3, "{a:?} {b:?}"); }
         moved += now.iter().filter(|(k, v)| (v.x - was[*k].x).abs() + (v.y - was[*k].y).abs() > 0.02).count();
         assert_eq!(now.len(), 9);
     }
@@ -153,7 +153,8 @@ fn no_work_is_lost_between_the_ways() {
     let mut c = Collage::new("Rome", Size::read("post").unwrap(), None, &photos(7, 11), 0).unwrap();
     let to = |t: Option<&str>| Change::Template { page: "p1".into(), template: t.map(str::to_string) };
     let free = |on| Change::Free { page: "p1".into(), on };
-    c.pages[0].tile_mut("t3").unwrap().view = Some(View { x: 0.4, y: 0.6, zoom: 1.5 });
+    let (first, third) = (c.pages[0].tiles[0].id.clone(), c.pages[0].tiles[2].id.clone());
+    c.pages[0].tile_mut(&third).unwrap().view = Some(View { x: 0.4, y: 0.6, zoom: 1.5 });
     if let Some(Node::Split { parts, .. }) = &mut c.pages[0].areas[0].tree { parts[0].share *= 1.2; }
     c.pages[0].hand = true;
     let grid = cells(&c.pages[0], c.size.aspect());
@@ -161,7 +162,7 @@ fn no_work_is_lost_between_the_ways() {
     assert!(serde_json::to_string(&c).unwrap().contains("Rome"));
     let holiday = cells(&c.pages[0], c.size.aspect());
     c.change(&free(true), &[], None, 1).unwrap();
-    c.pages[0].tile_mut("t1").unwrap().at.as_mut().unwrap().turn = 12.0;
+    c.pages[0].tile_mut(&first).unwrap().at.as_mut().unwrap().turn = 12.0;
     let loose = cells(&c.pages[0], c.size.aspect());
     c.change(&free(false), &[], None, 1).unwrap();
     assert_eq!(cells(&c.pages[0], c.size.aspect()), holiday);
@@ -169,7 +170,7 @@ fn no_work_is_lost_between_the_ways() {
     assert_eq!(cells(&c.pages[0], c.size.aspect()), loose);
     c.change(&to(None), &[], None, 1).unwrap();
     assert_eq!(cells(&c.pages[0], c.size.aspect()), grid);
-    assert_eq!(c.pages[0].tile("t3").unwrap().view, Some(View { x: 0.4, y: 0.6, zoom: 1.5 }));
+    assert_eq!(c.pages[0].tile(&third).unwrap().view, Some(View { x: 0.4, y: 0.6, zoom: 1.5 }));
     // the template's own words went with it
     assert!(c.pages[0].pieces.is_empty());
 }
@@ -183,12 +184,14 @@ fn a_photo_more_or_less_leaves_a_page_made_by_hand_as_it_is() {
     let now = cells(&c.pages[0], 1.0);
     assert_eq!(now.len(), 7);
     assert_eq!(was.iter().filter(|a| now.contains(a)).count(), 5);
-    c.change(&Change::Remove { page: "p1".into(), tile: "t7".into() }, &[], None, 1).unwrap();
+    let id = |i: usize| c.pages[0].tiles[i].id.clone();
+    let (a, b, seventh) = (id(0), id(1), id(6));
+    c.change(&Change::Remove { page: "p1".into(), tile: seventh }, &[], None, 1).unwrap();
     assert_eq!(cells(&c.pages[0], 1.0).len(), 6);
-    c.change(&Change::Swap { page: "p1".into(), a: "t1".into(), b: "t2".into() }, &[], None, 1).unwrap();
+    c.change(&Change::Swap { page: "p1".into(), a: a.clone(), b: b.clone() }, &[], None, 1).unwrap();
     let swapped = cells(&c.pages[0], 1.0);
     let of = |v: &[Cell], id: &str| v.iter().find(|c| c.tile == id).map(|c| (c.x, c.y)).unwrap();
-    assert_eq!((of(&swapped, "t1"), of(&swapped, "t2")), (of(&was, "t2"), of(&was, "t1")));
+    assert_eq!((of(&swapped, &a), of(&swapped, &b)), (of(&was, &b), of(&was, &a)));
 }
 
 #[test]
@@ -290,5 +293,88 @@ fn every_template_is_drawn_in_every_shape() {
         c.pages[0].ground = Ground::Photo { tile: None, dim: 0.2 };
         for t in &mut c.pages[0].tiles { t.frame = Some(Frame { color: "#FFFFFF".into(), width: 0.05, foot: 0.0, shadow: true }); }
         draw(&c, &c.pages[0], 700, false, &Made).unwrap().save(format!("{to}/free.png")).unwrap();
+    }
+}
+
+// two at work at once: what each did is there, whichever way round
+#[test]
+fn two_who_work_at_once_lose_nothing() {
+    use commonty_photos_collage::join;
+    let bytes = |c: &Collage| serde_json::to_vec(c).unwrap();
+    let all = photos(12, 77);
+    let was = Collage::new("Us", Size::px(1080.0, 1350.0), Some("birthday"), &all[..9], 1000).unwrap();
+    let page = was.pages[0].id.clone();
+    // one adds two photos and moves a word, the other takes a photo out, adds
+    // another, writes a title and adds a page
+    let (mut a, mut b) = (was.clone(), was.clone());
+    a.change(&Change::Add { page: page.clone() }, &all[9..11], None, 1010).unwrap();
+    a.pages[0].pieces[0].at.x = 0.25;
+    let out = b.pages[0].tiles[2].id.clone();
+    b.change(&Change::Remove { page: page.clone(), tile: out.clone() }, &[], None, 1020).unwrap();
+    b.change(&Change::Page { after: None }, &all[11..], None, 1020).unwrap();
+    b.title = "Us two".into();
+    let joined = join(Some(&bytes(&was)), &bytes(&a), &bytes(&b)).unwrap();
+    assert_eq!(joined, join(Some(&bytes(&was)), &bytes(&b), &bytes(&a)).unwrap());
+    let c: Collage = serde_json::from_slice(&joined).unwrap();
+    c.check().unwrap();
+    assert_eq!((c.title.as_str(), c.pages.len(), c.changed), ("Us two", 2, 1020));
+    assert_eq!(c.pages[0].pieces[0].at.x, 0.25);
+    assert!(c.pages[0].tile(&out).is_none());
+    for p in &all[9..] { assert!(c.photos().contains(p.photo.as_str()), "a photo added is lost"); }
+    assert_eq!(c.pages[0].tiles.len(), 10);
+    assert_eq!(cells(&c.pages[0], c.size.aspect()).len(), 10, "each has its place");
+    // both add photos, and one another template: every photo is there once
+    let (mut a, mut b) = (was.clone(), was.clone());
+    a.change(&Change::Add { page: page.clone() }, &all[9..11], None, 1030).unwrap();
+    b.change(&Change::Add { page: page.clone() }, &all[10..], None, 1040).unwrap();
+    b.change(&Change::Template { page: page.clone(), template: Some("holiday".into()) }, &[], None, 1040).unwrap();
+    let c: Collage = serde_json::from_slice(&join(Some(&bytes(&was)), &bytes(&a), &bytes(&b)).unwrap()).unwrap();
+    assert_eq!((c.photos().len(), c.pages[0].tiles.len()), (12, 12));
+    assert!(c.pages[0].pieces.iter().all(|p| p.by.as_deref() == Some("holiday")), "words of the template that was left");
+    // both changed the same: the later
+    let (mut a, mut b) = (was.clone(), was.clone());
+    (a.title, a.changed) = ("First".into(), 1030);
+    (b.title, b.changed) = ("Second".into(), 1040);
+    let c: Collage = serde_json::from_slice(&join(Some(&bytes(&was)), &bytes(&a), &bytes(&b)).unwrap()).unwrap();
+    assert_eq!(c.title, "Second");
+    // one takes a photo away that the other works on: it stays
+    let (mut a, mut b) = (was.clone(), was.clone());
+    a.change(&Change::Remove { page, tile: out.clone() }, &[], None, 1050).unwrap();
+    b.pages[0].tile_mut(&out).unwrap().view = Some(View { x: 0.5, y: 0.5, zoom: 2.0 });
+    let c: Collage = serde_json::from_slice(&join(Some(&bytes(&was)), &bytes(&a), &bytes(&b)).unwrap()).unwrap();
+    assert_eq!(c.pages[0].tile(&out).unwrap().view.unwrap().zoom, 2.0);
+    assert!(join(None, b"x", &bytes(&a)).is_none());
+}
+
+// where each photo is, for pages of every kind: the window has the same sums
+// (tests/web/collage_cells.test.mjs reads this file too)
+#[test]
+fn the_window_and_the_device_place_photos_alike() {
+    let of = |c: &Collage| {
+        let aspect = c.size.aspect();
+        c.pages.iter().map(|p| {
+            let cells = commonty_photos_collage::cells(p, aspect);
+            let views: Vec<_> = cells.iter().map(|x| { let v = commonty_photos_collage::view_box(p.tile(&x.tile).unwrap(), x.w, x.h); [v.0, v.1, v.2, v.3] }).collect();
+            serde_json::json!({ "aspect": aspect, "page": p, "cells": cells.iter().map(|c| serde_json::json!([c.tile, c.x, c.y, c.w, c.h, c.turn, c.round])).collect::<Vec<_>>(), "views": views })
+        }).collect::<Vec<_>>()
+    };
+    let mut all = Vec::new();
+    for (with, size, n) in [(None, "post", 7), (Some("instant"), "square", 5), (Some("scrapbook"), "wide", 6), (Some("calendar"), "a4", 3)] {
+        let mut c = Collage::new("", Size::read(size).unwrap(), with, &photos(n, 3), 1_780_000_000).unwrap();
+        c.pages[0].tiles[0].view = Some(commonty_photos_collage::View { x: 0.2, y: 0.9, zoom: 2.5 });
+        c.pages[0].tiles[1].view = Some(commonty_photos_collage::View { x: 0.5, y: 0.5, zoom: 0.1 });
+        c.pages[0].tiles[2].faces = vec![commonty_photos_core::recipe::Rect { x: 0.7, y: 0.1, w: 0.2, h: 0.3 }];
+        all.extend(of(&c));
+        if with.is_none() { c.change(&Change::Free { page: "p1".into(), on: true }, &[], None, 1_780_000_000).unwrap(); all.extend(of(&c)); }
+    }
+    let now = serde_json::json!(all);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cells.json");
+    if std::env::var_os("WRITE_CELLS").is_some() { std::fs::write(path, serde_json::to_string(&now).unwrap() + "\n").unwrap(); }
+    let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for (k, n) in kept.as_array().unwrap().iter().zip(now.as_array().unwrap()) {
+        for (a, b) in k["cells"].as_array().unwrap().iter().zip(of(&Collage { title: String::new(), size: Size::px((k["aspect"].as_f64().unwrap() * 1000.0) as f32, 1000.0), pages: vec![serde_json::from_value(k["page"].clone()).unwrap()], made: 0, changed: 0, other: Default::default() })[0]["cells"].as_array().unwrap()) {
+            for i in 1..7 { assert!((a[i].as_f64().unwrap() - b[i].as_f64().unwrap()).abs() < 1e-3, "{a} {b}"); }
+        }
+        assert_eq!(k["cells"].as_array().unwrap().len(), n["cells"].as_array().unwrap().len());
     }
 }

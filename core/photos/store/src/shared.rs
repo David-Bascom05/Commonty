@@ -6,7 +6,7 @@
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
 use crate::letting::{Freed, Originals};
-use crate::library::{Note, RawPicture, Ready};
+use crate::library::{collages, Note, RawPicture, Ready};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
@@ -108,22 +108,29 @@ impl Shared {
         self.made_of(b, MADE_TRIES, |_, b| Photos::months_read(b, &months), |p, b| p.commit(b, ready, now))
     }
 
+    /// `Photos::show_collage` the same way.
+    pub fn show_collage(&self, b: &dyn Blobs, picture: collages::Picture, now: i64) -> Result<[u8; 32], String> {
+        b.sources_done()?;
+        let (month, id) = (picture.month(&self.read()), picture.id.clone());
+        self.made_of(b, MADE_TRIES, |p, b| Ok([Photos::months_read(b, &[month])?, p.collage_packs(&id)].concat()), |p, b| p.show_collage(b, picture, now))
+    }
+
     /// `Photos::purge`, then `tidy` with the packs read before the library is
     /// held. Deleted is deleted: pictures left now go with a later pass.
     pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        let gone = self.purged(b, now, all, open)?;
+        let (gone, failed) = self.purged(b, now, all, open)?;
         if gone > 0 { if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); } }
-        Ok(gone)
+        failed.map_or(Ok(gone), Err)
     }
     // every part is asked with the library let go; what changed meanwhile is
     // judged again as each goes (Facts::delete)
-    fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
-        let (mut due, lib, parts) = { let p = self.read(); (p.leaving(now, all, open)?, p.library().clone(), p.parts()) };
-        let stays = crate::parts::stays(&parts, b, &lib, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
-        due.retain(|l| !stays.contains(&l.id));
-        let gone = self.write().purged(due, now)?;
-        for p in &parts { p.gone(b, &gone); }
-        Ok(gone.len())
+    fn purged(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<(usize, Option<String>), String> {
+        let (due, was, parts) = { let p = self.read(); (p.leaving(now, all, open)?, p.library().clone(), p.parts()) };
+        let stays = crate::parts::stays(&parts, b, &was, &due.iter().map(|l| l.id).collect::<Vec<_>>())?;
+        let gone = self.write().purged(due.into_iter().filter(|l| !stays.photos.contains(&l.id)).collect(), now)?;
+        let is = self.read();
+        for p in &parts { p.gone(b, &was, is.library(), &gone); }
+        Ok((gone.len(), stays.failed))
     }
     fn tidy(&self, b: &dyn Blobs) -> Result<(), String> { self.made_of(b, PASS_TRIES, |p, _| p.tidy_reads(), |p, read| p.tidy(read)) }
 
@@ -132,7 +139,8 @@ impl Shared {
     pub fn daily(&self, b: &dyn Originals, now: i64) -> Result<Option<Freed>, String> {
         if !self.read().pass_due(now) { return Ok(None); }
         self.refresh(b)?;
-        let left_trash = self.purged(b, now, false, true)?;
+        let (left_trash, failed) = self.purged(b, now, false, true)?;
+        if let Some(e) = failed { eprintln!("photos: {e}"); }
         if let Err(e) = self.tidy(b) { eprintln!("photos: pictures of deleted photos left for later: {e}"); }
         let p = self.read();
         let freed = p.letting().run(b, now)?;

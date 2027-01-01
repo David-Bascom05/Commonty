@@ -30,6 +30,7 @@ pub fn manifest() -> Manifest {
                 vec![item("album", "album")],
                 "photos",
             ),
+            view("photos.collages", "Collages", "Your collages, to open one or make a new one", &["collages", "photo collages"], "photos/collages"),
             view("photos.archived", "Archive", "The photos you took out of the timeline and kept", &["archived photos", "archive"], "photos/archive"),
             view("photos.map", "Map", "Your photos on a map, by where they were taken", &["photo map", "where was this taken"], "photos/map"),
             view("photos.hidden", "Hidden", "Photos you hid, opened only after this device's own check", &["hidden photos", "private photos"], "photos/hidden"),
@@ -46,8 +47,13 @@ pub fn manifest() -> Manifest {
         actions: vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
+            action("photos.best-of", "The best of some days", "The best photos from one day to another, at most twenty", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Read, "photos.memories", None, "photos"),
+            action("photos.make-video", "Make a video", "Make a short video of the best photos from one day to another; it is added to Photos", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Change, "photos.video", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
+            // the member sees the photos it will have first (photos.md, Collages): they are
+            // the ones of photos.list, named here one by one
+            action("photos.collage-make", "Make a collage", "Make a collage of photos the member has been shown, arranged on a page", vec![ids()], Effect::Change, "photos.collage", None, "photos"),
             // agent.md: asks every time; its undo is for what Monty itself moved there
             action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", Some("photos.restore"), "photos"),
             action("photos.restore", "Restore from Trash", "Take photos just moved to the Trash out of it again", vec![ids()], Effect::Change, "photos.restore", None, "photos"),
@@ -243,6 +249,10 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.album", "open the holiday album"), p("photos.album", "go to the Lisbon 2026 album"), p("photos.album", "show me the wedding album"),
         p("photos.album", "that album of the kids"), p("photos.album", "album summer trip"),
         p("photos.archived", "open the photo archive"), p("photos.archived", "show my archived photos"), p("photos.archived", "the photos I archived"), p("photos.archived", "where did my archived photos go"), p("photos.archived", "go to archive in photos"),
+        p("photos.collages", "show my collages"), p("photos.collages", "open collages"), p("photos.collages", "where are my collages"),
+        p("photos.collages", "collages"), p("photos.collages", "photo collages"),
+        p("photos.collage-make", "make a collage of grandma's birthday"), p("photos.collage-make", "make a collage of these photos"),
+        p("photos.collage-make", "put these pictures on one page"), p("photos.collage-make", "a collage of our holiday"), p("photos.collage-make", "turn the selected photos into a collage"),
         p("photos.map", "show my photos on a map"), p("photos.map", "where were my photos taken"), p("photos.map", "open the map"),
         p("photos.map", "photo map"), p("photos.map", "map of my pictures"),
         p("photos.hidden", "open hidden photos"), p("photos.hidden", "show my private photos"), p("photos.hidden", "hidden"),
@@ -262,6 +272,10 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.list", "list my photos from last summer"), p("photos.list", "what photos do I have of the beach"), p("photos.list", "list my videos"),
         p("photos.list", "photos from 2025"), p("photos.list", "find pictures of the dog"),
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
+        p("photos.make-video", "make a video of our summer"), p("photos.make-video", "turn June 2025 into a video"), p("photos.make-video", "a film of our trip to Lisbon"),
+        p("photos.make-video", "make a short video of last Christmas"), p("photos.make-video", "video of our holiday in May"),
+        p("photos.best-of", "the best photos of our summer"), p("photos.best-of", "pick the best pictures from August"), p("photos.best-of", "what are my best photos of last year"),
+        p("photos.best-of", "best of June 2025"), p("photos.best-of", "the nicest shots of our trip in May"),
         p("photos.albums-list", "list albums"), p("photos.albums-list", "how many photos are in each album"),
         p("photos.album-add", "add these to the holiday album"), p("photos.album-add", "put the selected photos in Lisbon"), p("photos.album-add", "add this photo to the kids album"),
         p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "file these under the Kids album"),

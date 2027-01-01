@@ -25,8 +25,8 @@ class Node_ {
 }
 globalThis.stand = {
   el: (tag, props = {}, ...children) => new Node_(tag, props, children), went: [], did: [], row: [], failed: [],
-  go: (...a) => stand.went.push(a), fail: (e) => stand.failed.push(e), toast: () => {},
-  invoke: async (_, { action }) => { stand.did.push(action); return action.do === "memories" ? structuredClone(stand.row) : { key: "k" }; },
+  go: (...a) => stand.went.push(a), fail: (e) => stand.failed.push(e), toast: (words) => { stand.toasts.push(words); }, toasts: [], answer: null,
+  invoke: async (_, { action }) => { stand.did.push(action); const own = stand.answer?.(action); if (own) return own; return action.do === "memories" ? structuredClone(stand.row) : { key: "k" }; },
   menus: [],
 };
 globalThis.requestAnimationFrame = (f) => f();
@@ -52,6 +52,8 @@ const pass = async (ms) => { mock.timers.tick(ms); await settle(); };
 async function opened(kind, ids) {
   Object.assign(stand, { row: [memory(kind, ids)], went: [], did: [], menus: [] });
   const page = photoMemory.render({ key: kind });
+  // the menu's part is read as the page opens
+  while (!stand.menus.length) await settle();
   await settle();
   return page;
 }
@@ -91,15 +93,48 @@ test("a photo hidden or deleted meanwhile leaves it at once, and the memory when
 test("never again is one press, and then and now offers its place alone", async () => {
   await opened("trips", ["a"]);
   const names = () => stand.menus[0]().map((i) => i.label).filter(Boolean);
-  assert.deepEqual(names(), ["Make an album", "9 to 16 August 2025", "Rome"]);
+  assert.deepEqual(names(), ["Make an album", "Make a collage", "9 to 16 August 2025", "Rome"]);
   stand.menus[0]().find((i) => i.label === "Rome").onpick();
   await settle();
   assert.deepEqual(stand.did.at(-1), { do: "memoryAway", place: { lat: 1, lon: 2, km: 3, name: "Rome" } });
   assert.equal(stand.went.length, 1);
   photoMemory.leave();
   await opened("thenAndNow", ["a"]);
-  assert.deepEqual(names(), ["Make an album", "Rome"]);
+  assert.deepEqual(names(), ["Make an album", "Make a collage", "Rome"]);
   photoMemory.leave();
+});
+
+test("a collage begins with the memory's photos and its name, and goes back to it", async () => {
+  await opened("trips", ["a", "b"]);
+  stand.menus[0]().find((i) => i.label === "Make a collage").onpick();
+  const [name, params] = stand.went.at(-1);
+  assert.deepEqual([name, params.ids, params.title, params.back.name], ["photoCollage", ["a", "b"], "Rome", "photoMemory"]);
+  assert.ok(params.back.params.key);
+  photoMemory.leave();
+});
+
+test("a video is offered where one can be made, and told when it is there", async () => {
+  const plain = stand.invoke;
+  const answers = { memoryVideo: () => ({ started: true }), memoryVideoState: () => states.shift() };
+  let states = [{ can: true }];
+  stand.answer = (action) => answers[action.do]?.();
+  await opened("trips", ["a", "b"]);
+  const item = (label) => stand.menus[0]().find((i) => i.label === label);
+  assert.ok(item("Make a video with music"));
+  stand.toasts.length = 0;
+  states = [{ running: true }, { running: false, made: "ff" }];
+  item("Make a video").onpick();
+  await settle();
+  assert.deepEqual(stand.did.at(-1), { do: "memoryVideo", ids: ["a", "b"], title: "Rome", music: false });
+  await pass(1000);
+  await pass(1000);
+  assert.deepEqual(stand.toasts, ["Making the video…", "The video is in Photos"]);
+  photoMemory.leave();
+  stand.answer = null;
+  await opened("trips", ["a"]);
+  assert.equal(item("Make a video"), undefined, "not where none can be made");
+  photoMemory.leave();
+  assert.equal(plain, stand.invoke);
 });
 
 test("the row is there only when there is one, and takes its room when it comes", async () => {

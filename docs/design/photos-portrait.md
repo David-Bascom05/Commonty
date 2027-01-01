@@ -162,5 +162,56 @@ copied from a photo.
 
 ## Built and not yet
 
-Finding faces, their parts, hair, skin and bodies is built
-(`core/photos/portrait`, internal/photos-portrait-models.md). No tool uses it yet.
+- **Finding** faces, their parts, hair, skin and bodies (`core/photos/portrait`,
+  internal/photos-portrait-models.md).
+- **Settings**: every slider is a line in one table, `SLIDERS`
+  (`core/photos/core/src/portrait.rs`). What was found of a person is kept inside
+  their own settings in the edit, so it is sealed with it and goes with it.
+- **Drawn** (`core/photos/render/src/portrait`): the sliders in that table for skin,
+  lines by place, fuller places, eyes and teeth, a tap on a spot, the concealer
+  brush, the brush that holds a place, and what Auto sets.
+
+Not yet: the tab, `photos.faces`, `photos.edit` and the command line; brows, lips,
+hair, makeup; shape; video. Hairs on arms and legs, and mended makeup, come with
+hair and makeup.
+
+## How it is drawn
+
+- A face is worked out on a grid of its own, 128 cells between the eyes whatever
+  the photo's size, and only the change is brought back onto the photo. So the
+  screen shows what is exported, and pores are never touched.
+- Skin is the light it takes away: shading, melanin and blood apart (the idea:
+  Tsumura and others, 2003). The same step looks alike on every tone.
+- Shine is white light over the skin's own colour (the idea: Shafer, 1985): how
+  much there is of it is worked out and taken off.
+- A mole takes red light and a red spot hardly does: that tells them apart on any
+  skin. Auto and smoothing leave moles as they are.
+- A blemish is healed from the skin round it, its texture from beside it.
+
+## Measured, per skin tone
+
+On made-up faces in Monk's ten tones. Each flaw has a twin, the same face without
+it; the number is how much of the way to its twin the tool brings a face, in
+per cent (`core/photos/render/tests/portrait.rs`).
+
+| Tool | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Blemishes, 100 | 84 | 84 | 84 | 84 | 85 | 85 | 86 | 85 | 85 | 86 |
+| Spots found, of 9 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 7 | 7 |
+| Moles taken for a spot, of 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Smooth 80, even 60 | 31 | 31 | 32 | 32 | 34 | 38 | 42 | 43 | 41 | 42 |
+| Lines, 100 | 45 | 46 | 45 | 46 | 47 | 50 | 52 | 53 | 55 | 58 |
+| Shine, 100 | 52 | 53 | 48 | 67 | 72 | 77 | 79 | 79 | 73 | 66 |
+| Under the eyes, 100 | 46 | 46 | 46 | 46 | 46 | 47 | 48 | 50 | 52 | 54 |
+| Red eyes, 100 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 |
+| Veins in the eyes, 60 | 32 | 32 | 33 | 33 | 32 | 31 | 31 | 30 | 30 | 30 |
+| Teeth, 50 | 47 | 47 | 48 | 48 | 48 | 49 | 48 | 47 | 47 | 46 |
+
+- **Shine is weakest on the lightest tones**: there it is partly past the photo's
+  own white, and what lay under it was never recorded.
+- Pores after Smooth at 100: 1.02 to 1.11 times as strong as before.
+- **One photo of a real person** so far: an older woman in Laos (Basile Morin,
+  CC BY-SA 4.0), looked at and not measured. Real faces of every tone and age, and
+  the comparison with Meitu by people who don't know which is which, are not done.
+- Speed, on a slow computer of four cores: 0.2 seconds with one slider on a face
+  252 pixels between the eyes, 0.4 with five tools.

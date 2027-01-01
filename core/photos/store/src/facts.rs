@@ -4,7 +4,6 @@
 //! the records and by nothing here.
 use commonty_photos_core::dates::{self, Before, Date, Dates};
 use commonty_photos_core::facts;
-use commonty_photos_core::index::Count;
 use commonty_photos_core::library::{Album, Details, Item, Library, Place, View};
 use commonty_photos_core::recipe::Recipe;
 use commonty_records::codec::{Reader, Writer};
@@ -34,7 +33,7 @@ const WHERE: Latest = Latest::new("where");
 // what is known of a photo beyond the first form (`Item::other`), each a field
 // of its own, so that two devices that change different ones both win. A name
 // that is not here is not written, and said: one more fact is one more line
-const FACTS: [Latest; 8] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series")];
+const FACTS: [Latest; 9] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series"), Latest::new("collage")];
 const ARCHIVED: &str = "archived";
 const WITH: &str = "with";
 // what a person said of when and where it was taken (`Item::dates`): a date said
@@ -139,6 +138,12 @@ impl Holds {
             _ => State::Library,
         }
     }
+}
+
+fn goes(e: &mut Edit, r: RecordId, now: i64, me: &str) {
+    e.remove(r, IN, LIBRARY);
+    e.remove(r, IN, KEPT);
+    e.put(r, GONE, format!("{now} {me}"));
 }
 
 fn state_in(e: &Edit, r: RecordId) -> State {
@@ -341,12 +346,23 @@ fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
     Some(Entry::There(Box::new(i)))
 }
 
+/// A heading and a day under it (`dates::stands`), and how many stand there
+pub type Stand = ((u32, u8), u32);
+
+// in the grid's order, the newest first
+pub(crate) fn stands(of: impl Iterator<Item = (u32, u8)>) -> Vec<Stand> {
+    let mut all: BTreeMap<(u32, u8, u32), u32> = BTreeMap::new();
+    for (month, day) in of { *all.entry((dates::rank(month), day, month)).or_default() += 1; }
+    all.into_iter().rev().map(|((_, day, month), n)| ((month, day), n)).collect()
+}
+pub(crate) fn stands_at(i: &Item) -> (u32, u8) { dates::stands(&dates::date(i)) }
+
 /// The months of a view and its newest month's photos, in the grid's order, as
 /// `library` has them: a pass over what tells a photo's month and whether it is
 /// in the view, and then the photos of that month alone
-fn first(db: &Db, view: View, open: bool) -> (Vec<Count>, Vec<Item>) {
+fn first(db: &Db, view: View, open: bool) -> (Vec<Stand>, Vec<Item>) {
     if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Default::default(); }
-    struct Mini { month: Option<u32>, part_of: Option<RecordId> }
+    struct Mini { stands: Option<(u32, u8)>, part_of: Option<RecordId> }
     let of = [TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name(), OWN.name(), DATE.name(), ARCHIVED, WITH, FILE.name(), REMADE.name()];
     let all = db.rows(&ENTRIES, &of, |_, v| {
         let state = Holds::of(&mut members(v[4])).state(!v[3].is_empty());
@@ -356,16 +372,15 @@ fn first(db: &Db, view: View, open: bool) -> (Vec<Count>, Vec<Item>) {
         let (favourite, hidden, archived) = (!given(v[1]).is_empty(), !given(v[2]).is_empty(), to_fact(given(v[7])) == Some(Value::Bool(true)));
         let shown = (open || !hidden) && view.holds(hidden, favourite, state == State::Trash, archived);
         let part_of = Some(given(v[8])).filter(|w| !w.is_empty()).and_then(to_fact).and_then(|w| facts::part_of(&w)).map(|id| record(&id));
-        Some(Mini { month: shown.then(|| dates::heading(&to_date(v[0], v[5], v[6]))), part_of })
+        Some(Mini { stands: shown.then(|| dates::stands(&to_date(v[0], v[5], v[6]))), part_of })
     });
     // one shown as part of another is in no view
     let at = |r: &RecordId| all.binary_search_by(|(x, _)| x.cmp(r)).ok().map(|n| &all[n].1);
     let part = |r: &RecordId, m: &Mini| m.part_of.is_some_and(|l| l != *r && at(&l).is_some_and(|l| l.part_of.is_none()));
-    let shown: Vec<(RecordId, u32)> = all.iter().filter(|(r, m)| !part(r, m)).filter_map(|(r, m)| Some((*r, m.month?))).collect();
-    let mut months: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-    for (_, m) in &shown { *months.entry((dates::rank(*m), *m)).or_default() += 1; }
-    let Some((_, newest)) = months.keys().next_back().copied() else { return Default::default() };
-    let of: Vec<RecordId> = shown.iter().filter(|(_, m)| *m == newest).map(|(r, _)| *r).collect();
+    let shown: Vec<(RecordId, (u32, u8))> = all.iter().filter(|(r, m)| !part(r, m)).filter_map(|(r, m)| Some((*r, m.stands?))).collect();
+    let stand = stands(shown.iter().map(|(_, s)| *s));
+    let Some(((newest, _), _)) = stand.first().copied() else { return Default::default() };
+    let of: Vec<RecordId> = shown.iter().filter(|(_, s)| s.0 == newest).map(|(r, _)| *r).collect();
     let made = |r: &RecordId, v: &[&[u8]]| match entry(r, v) { Some(Entry::There(i)) => Some(*i), _ => None };
     // a month of a few is read one by one, and not through all the others
     let mut items: Vec<Item> = if of.len() > all.len() / 16 {
@@ -374,7 +389,7 @@ fn first(db: &Db, view: View, open: bool) -> (Vec<Count>, Vec<Item>) {
         of.iter().filter_map(|r| { let v = db.row(&ENTRIES, *r, &fields()); made(r, &v.iter().map(|b| &b[..]).collect::<Vec<_>>()) }).collect()
     };
     items.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
-    (months.into_iter().rev().map(|((_, month), count)| Count { month, count }).collect(), items)
+    (stand, items)
 }
 
 pub(crate) fn library(db: &Db) -> Read {
@@ -437,7 +452,7 @@ const GONE_FOR_GOOD: &str = "no such photo";
 
 impl Facts {
     pub(crate) fn library(&self) -> Result<Read, String> { self.read(library) }
-    pub(crate) fn first(&self, view: View, open: bool) -> Result<(Vec<Count>, Vec<Item>), String> { self.read(|db| first(db, view, open)) }
+    pub(crate) fn first(&self, view: View, open: bool) -> Result<(Vec<Stand>, Vec<Item>), String> { self.read(|db| first(db, view, open)) }
     pub(crate) fn turn(&self) -> Result<u64, String> { self.read(Db::turn) }
 
     /// New entries, all of them or none. One that is there already, by an id
@@ -522,23 +537,30 @@ impl Facts {
     }
 
     /// Those of them that are in Trash as they were judged, since the same
-    /// time and hidden only where that may go (`hidden`), deleted for good: which went
+    /// time, as hidden and with the same edits, deleted for good: which went
     pub(crate) fn delete(&self, due: &[Leaves], now: i64) -> Result<Vec<Id>, String> {
         let me = self.read(|db| hex::encode(&db.device()[..8]))?;
         self.edit(&ENTRIES, |e| {
             let mut gone = Vec::new();
-            for Leaves { id, since, hidden } in due {
+            for Leaves { id, since, hidden, edits } in due {
                 let r = record(id);
                 if state_in(e, r) != State::Trash { continue; }
                 let at = e.bytes(r, TRASHED).and_then(|b| to_number(&b)).unwrap_or(0);
-                if at != *since || (e.bytes(r, HIDDEN).is_some_and(|b| !given(&b).is_empty()) && !hidden) { continue; }
-                e.remove(r, IN, LIBRARY);
-                e.remove(r, IN, KEPT);
-                e.put(r, GONE, format!("{now} {me}"));
+                // a collage kept its picture as it was then
+                let edited = e.bytes(r, EDITS).map(|x| edit_number(&x));
+                if at != *since || e.bytes(r, HIDDEN).is_some_and(|b| !given(&b).is_empty()) != *hidden || edited != *edits { continue; }
+                goes(e, r, now, &me);
                 gone.push(*id);
             }
             gone
         })
+    }
+
+    /// These deleted for good, in Trash or not: a picture another took the
+    /// place of
+    pub(crate) fn replaced(&self, ids: &[Id], now: i64) -> Result<(), String> {
+        let me = self.read(|db| hex::encode(&db.device()[..8]))?;
+        self.edit(&ENTRIES, |e| for id in ids { goes(e, record(id), now, &me); })
     }
 
     pub(crate) fn set_trash_days(&self, days: u32) -> Result<(), String> { self.edit(&SETTINGS, |e| e.put(SETTING, TRASH_DAYS, days.to_string())) }
@@ -549,9 +571,11 @@ impl Facts {
 pub(crate) struct Leaves {
     pub id: Id,
     pub since: i64,
-    /// goes though it is hidden
     pub hidden: bool,
+    /// the number of its edits
+    pub edits: Option<i64>,
 }
+impl Leaves { pub(crate) fn of(i: &Item) -> Option<Leaves> { Some(Leaves { id: i.id, since: i.trashed?, hidden: i.hidden, edits: i.edits.as_ref().map(|_| i.changed) }) } }
 
 /// A photo's edits as the editor and the export take them.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]

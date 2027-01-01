@@ -9,11 +9,13 @@ crate: pub mod joined
 crate: pub mod letting
 crate: pub mod library
 crate: pub mod looked
+crate: pub mod looks
 crate: pub mod memories
 crate: pub mod news
 crate: pub mod parts
 crate: pub mod pmtiles
 crate: pub mod shared
+crate: pub mod stickers
 crate: pub mod switches
 crate: pub mod talk
 crate: pub mod tv
@@ -43,6 +45,7 @@ crate::album: impl Video :: pub fn range(&self, reader: &RefReader, start: u64, 
 crate::album: pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String>
 crate::album: pub fn entries(space: &dyn Space) -> Vec<Shared>
 crate::album: pub fn files(item: &Item) -> [String; 3]
+crate::album: pub fn kept_range(e: &Shared, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String>
 crate::album: pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32])
 crate::album: pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String>
 crate::album: pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String>
@@ -110,10 +113,12 @@ crate::facts: impl Facts :: pub fn alone(dir: &std::path::Path) -> Result<Facts,
 crate::facts: impl Facts :: pub fn new(of: impl Fn() -> Result<App, String> + Send + Sync + 'static) -> Facts
 crate::facts: impl File<'_>
 crate::facts: impl Holds
+crate::facts: impl Leaves
 crate::facts: impl std::ops::Deref for Read
 crate::facts: impl std::ops::DerefMut for Read
 crate::facts: pub const APP: &str
 crate::facts: pub fn indexes(indexes: Indexes) -> Indexes
+crate::facts: pub type Stand = ((u32, u8), u32)
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub album: String
 crate::giving: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Choice :: pub albums: Vec<String>
@@ -217,7 +222,7 @@ crate::library: impl Photos :: pub fn edit(&mut self, _b: &dyn Blobs, id: &[u8; 
 crate::library: impl Photos :: pub fn edit_over(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
 crate::library: impl Photos :: pub fn edits(&self, id: &[u8; 32]) -> Result<Edits, String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
-crate::library: impl Photos :: pub fn first(&self, view: View, open: bool) -> Result<(Vec<index::Count>, Vec<Item>), String>
+crate::library: impl Photos :: pub fn first(&self, view: View, open: bool) -> Result<(Vec<facts::Stand>, Vec<Item>), String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
 crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
 crate::library: impl Photos :: pub fn frame_source(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<(Vec<u8>, u64), String>
@@ -307,6 +312,7 @@ crate::library: pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upl
 crate::library: pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String>
 crate::library: pub fn screen_name(id: &[u8; 32]) -> String
 crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
+crate::library: pub mod collages
 crate::library: pub struct Locals
 crate::library: pub struct Look
 crate::library: pub struct Made<'a>
@@ -330,6 +336,28 @@ crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::Blobs
 crate::library: pub use here::Kept
+crate::library::collages: impl Photos
+crate::library::collages: impl Photos :: pub fn collage_entry(&self, id: &str) -> Option<&Item>
+crate::library::collages: impl Photos :: pub fn collage_hidden(&self, b: &dyn Blobs, c: &Collage) -> Result<bool, String>
+crate::library::collages: impl Photos :: pub fn hide_collages(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
+crate::library::collages: impl Photos :: pub fn show_collage(&mut self, b: &dyn Blobs, p: Picture, now: i64) -> Result<[u8; 32], String>
+crate::library::collages: impl Picture
+crate::library::collages: pub const DOCS: &str
+crate::library::collages: pub fn all(b: &dyn Blobs) -> Result<Vec<(String, String)>, String>
+crate::library::collages: pub fn new_id() -> Result<String, String>
+crate::library::collages: pub fn of(i: &Item) -> Option<&str>
+crate::library::collages: pub fn picture(b: &dyn Blobs, kept: &str) -> Result<Vec<u8>, String>
+crate::library::collages: pub fn read(b: &dyn Blobs, id: &str) -> Result<Collage, String>
+crate::library::collages: pub fn remove(b: &dyn Blobs, id: &str) -> Result<(), String>
+crate::library::collages: pub fn save(b: &dyn Blobs, id: &str, was: Option<&Collage>, mine: &Collage) -> Result<Collage, String>
+crate::library::collages: pub struct Picture
+crate::library::collages: pub struct Picture :: pub hidden: bool
+crate::library::collages: pub struct Picture :: pub id: String
+crate::library::collages: pub struct Picture :: pub made: i64
+crate::library::collages: pub struct Picture :: pub ready: Ready
+crate::library::collages: pub use leaving::Collages
+crate::library::collages::leaving: impl Part for Collages
+crate::library::collages::leaving: pub struct Collages
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Photo([u8; 32])
@@ -340,6 +368,25 @@ crate::library::here: impl Photos
 crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
 crate::looked: pub fn add(b: &dyn Blobs, album: &str, new: &BTreeSet<String>, there: &BTreeSet<String>) -> Result<(), String>
 crate::looked: pub fn read(b: &dyn Blobs, album: &str) -> Result<Option<BTreeSet<String>>, String>
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks :: pub saved: Vec<Saved>
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub id: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub name: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub tools: Tools
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn find(&self, look: &str) -> Result<Look, String>
+crate::looks: impl Looks :: pub fn own(&self, look: &str) -> Result<&Saved, String>
+crate::looks: impl Looks :: pub fn taken(&self, name: &str) -> bool
+crate::looks: impl Saved
+crate::looks: impl Saved :: pub fn look(&self) -> Look
+crate::looks: pub const MOST: usize
+crate::looks: pub enum Change<'a>
+crate::looks: pub enum Change<'a> :: Delete { look: &'a str }
+crate::looks: pub enum Change<'a> :: Make { name: &'a str, tools: &'a Tools }
+crate::looks: pub enum Change<'a> :: Rename { look: &'a str, name: &'a str }
+crate::looks: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Looks, String>
+crate::looks: pub fn read(b: &dyn Blobs) -> Looks
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub at: i64
 crate::memories: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Put :: pub away: Away
@@ -383,11 +430,14 @@ crate::packs: impl Packs :: pub fn stands(&self, listed: &[(String, String)]) ->
 crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Needs
 crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Needs :: pub contents: BTreeSet<String>
 crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Needs :: pub photos: BTreeSet<Id>
+crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Stays
+crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Stays :: pub failed: Option<String>
+crate::parts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Stays :: pub photos: BTreeSet<Id>
 crate::parts: impl Part for Approved
 crate::parts: pub trait Part: Send + Sync
-crate::parts: pub trait Part: Send + Sync :: fn gone(&self, b: &dyn Blobs, ids: &[Id])
+crate::parts: pub trait Part: Send + Sync :: fn gone(&self, b: &dyn Blobs, was: &Library, is: &Library, ids: &[Id])
 crate::parts: pub trait Part: Send + Sync :: fn needs(&self, b: &dyn Blobs) -> Result<Needs, String>
-crate::parts: pub trait Part: Send + Sync :: fn stays(&self, b: &dyn Blobs, lib: &Library, leaving: &[Id]) -> Result<BTreeSet<Id>, String>
+crate::parts: pub trait Part: Send + Sync :: fn stays(&self, b: &dyn Blobs, lib: &Library, leaving: &[Id]) -> Result<Stays, String>
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None
@@ -441,9 +491,26 @@ crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
 crate::shared: impl Shared :: pub fn purge(&self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String>
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
 crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
+crate::shared: impl Shared :: pub fn show_collage(&self, b: &dyn Blobs, picture: collages::Picture, now: i64) -> Result<[u8; 32], String>
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub stickers: Vec<Own>
+crate::stickers: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Kept :: pub styles: Vec<Style>
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub id: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Own :: pub tall: f32
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub id: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub name: String
+crate::stickers: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Style :: pub words: Words
+crate::stickers: pub const MOST: usize
+crate::stickers: pub fn forget(b: &dyn Blobs, id: &str) -> Result<Kept, String>
+crate::stickers: pub fn keep(b: &dyn Blobs, picture: &[u8]) -> Result<Own, String>
+crate::stickers: pub fn keep_style(b: &dyn Blobs, name: &str, words: &Words) -> Result<Kept, String>
+crate::stickers: pub fn picture(b: &dyn Blobs, of: &str) -> Option<Vec<u8>>
+crate::stickers: pub fn read(b: &dyn Blobs) -> Kept
 crate::switches: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Switches(BTreeMap<String, Set>)
 crate::switches: impl Switches
 crate::switches: impl Switches :: pub fn on(&self, key: &str) -> bool

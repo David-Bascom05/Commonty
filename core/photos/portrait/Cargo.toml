@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-ai-engine = { path = "../../ai/engine" }
 commonty-photos-core = { path = "../core" }
 sha2 = "0.10"
 

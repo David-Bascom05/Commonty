@@ -8,7 +8,6 @@
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
-import { menu } from "../../kit/menu.js";
 import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, lookUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
@@ -76,6 +75,8 @@ export const photoEdit = {
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
+      // the strip under it has another height: the photo is fitted to what is left
+      room: () => fit(),
       // its colours changed: the photo stays where it is looked at
       set(to) { recipe = { ...recipe, ...to }; draw(); },
       marking: () => part === "Markup" && !space && Boolean(src),
@@ -116,8 +117,6 @@ export const photoEdit = {
       // the device's answer: this edit, a step of its own
       take(r) { recipe = { ...plain(), ...r }; paint(); controls(); ed.done(); },
       tools: () => controls(),
-      // the strip is of another height: the photo makes room for it
-      room: () => fit(),
       // and the frame brought to fill the room, smoothly
       settle() {
         const a = ed.hold(), l = left(src, recipe);
@@ -292,7 +291,7 @@ export const photoEdit = {
         cut.show();
         persp.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
-      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
+      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
       else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
       else strip.replaceChildren(marks.tools);
       fit();
@@ -306,7 +305,11 @@ export const photoEdit = {
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
     const another = act("Save as another", "copy", () => done(true));
     // (edits on their way to be saved are as good as saved)
-    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved));
+    // a copy in no album is changed itself; one in an album stays there as it
+    // is, and what is made of it is one more
+    const itself = () => copied && !albums.length;
+    // (a copy of nothing is none: with its edits gone there is nothing to save)
+    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved)) && (itself() || !copied || marks.typed() || sendable(recipe) !== null);
     function buttons() {
       undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
@@ -367,10 +370,10 @@ export const photoEdit = {
       if (persp.rest()) { await persp.rest(); if (over) return false; }
       const sent = recipe;
       // the photo that was opened stays as it was: what was made of it is a
-      // copy, and a copy is changed itself. (A photo whose edits are its own is
+      // copy, and a copy that is in no album is changed itself. (A photo whose edits are its own is
       // as it was taken again once they are gone)
       const was = at;
-      fresh = (!copied || more) && sendable(sent) !== null;
+      fresh = (!itself() || more) && sendable(sent) !== null;
       // kept first: the save may take long, or not be made. And no draft may
       // come after the save it went into
       draft();
@@ -424,6 +427,7 @@ export const photoEdit = {
         await drafts;
         if (inDraft && unsaved()) drafts = invoke("photos", { action: { do: "draft", id: was, recipe: null } }).catch(fail);
         [at, copied, into, inDraft, fresh] = [answer.id, true, answer.unfiled ? [] : to, null, false];
+        albums = albums.filter((a) => into.includes(a.id));
         met.length = 0;
         if (answer.unfiled) fail(answer.unfiled);
       }
@@ -445,17 +449,17 @@ export const photoEdit = {
     // still at it, so the editor stays
     const done = async (more = false) => {
       stepped();
-      const to = more || !copied ? await where(more ? another : save) : [];
+      const to = more || !itself() ? await where(more ? another : save) : [];
       if (to && await newest(to, more) && !over && !saving && !unsaved()) back();
     };
     // the albums a new copy goes into, asked where the photo is in one; none
     // when the question is closed
-    const where = (button) => new Promise((answered) => {
+    const where = (button) => new Promise((answered, failed) => {
       if (!albums.length || !sendable(recipe)) { answered([]); return; }
       const to = (label, list) => ({ label, onpick: () => answered(list.map((a) => a.id)) });
-      menu(button, [{ heading: "Save the copy" },
+      import("../../kit/menu.js").then(({ menu }) => menu(button, [{ heading: "Save the copy" },
         ...(albums.length > 1 ? [to("In all its albums", albums)] : []), ...albums.map((a) => to(`In ${a.name}`, [a])),
-        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) });
+        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) })).catch(failed);
     });
     // asked once at a time; closing the question is Keep editing
     let asking = null;
@@ -494,7 +498,7 @@ export const photoEdit = {
     } });
 
     const keys = (e) => {
-      if (asking) return;
+      if (asking || document.querySelector(".c-veil")) return;
       if (e.key === " " && !e.target.closest?.("button, input, textarea")) { space = e.type === "keydown"; stage.classList.toggle("moving", space); e.preventDefault(); return; }
       if (e.type === "keyup" || e.target.closest?.("textarea, input:not([type=range])")) return;
       const k = e.key.toLowerCase();

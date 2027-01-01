@@ -150,9 +150,10 @@ pub struct Tile {
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
-    /// the photo is gone from the library: this collage keeps its picture of it
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub gone: bool,
+    /// the photo is gone from the library: the picture kept of it, by its
+    /// hash. It was drawn with the edit it had, and `edit` is what was done since
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -257,7 +258,7 @@ impl Tile {
     pub fn aspect(&self) -> f32 { self.w as f32 / self.h as f32 }
     fn check(&self) -> Result<(), String> {
         let bad = |w: &str| Err(format!("a photo with a bad {w}"));
-        if !an_id(&self.id) || !a_photo(&self.photo) { return bad("name"); }
+        if !an_id(&self.id) || !a_photo(&self.photo) || self.kept.as_ref().is_some_and(|k| !a_photo(k)) { return bad("name"); }
         if self.w == 0 || self.h == 0 || self.w > 200_000 || self.h > 200_000 { return bad("size"); }
         let unit = |v: f32| (-0.001..=1.001).contains(&v);
         if !unit(self.focus.0) || !unit(self.focus.1) || self.faces.len() > 200 || !self.faces.iter().all(|f| [f.x, f.y, f.w, f.h, f.x + f.w, f.y + f.h].into_iter().all(unit)) { return bad("place to look at"); }
@@ -312,6 +313,8 @@ impl Collage {
         for p in &self.pages { p.check()?; if !ids.insert(p.id.as_str()) { return Err("two pages of one name".into()); } }
         Ok(())
     }
+    /// The pictures it keeps of photos that are gone.
+    pub fn kept(&self) -> BTreeSet<String> { self.pages.iter().flat_map(|p| &p.tiles).filter_map(|t| t.kept.clone()).collect() }
     /// Every photo in it, each once.
     pub fn photos(&self) -> BTreeSet<&str> { self.pages.iter().flat_map(|p| &p.tiles).map(|t| t.photo.as_str()).collect() }
 }

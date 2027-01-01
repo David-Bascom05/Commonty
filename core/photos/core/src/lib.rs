@@ -1,5 +1,6 @@
 //! Commonty Photos' rules, with no I/O and no image codec (docs/design/photos.md).
 //! A device makes everything here; boxes only ever hold it sealed.
+pub mod adjust;
 pub mod alike;
 pub mod approval;
 pub mod auto;
@@ -16,10 +17,13 @@ pub mod index;
 pub mod items;
 pub mod kept;
 pub mod library;
+pub mod looks;
 pub mod memories;
 pub mod mp4;
 pub mod over;
 pub mod pack;
+pub mod portrait;
+pub mod preset;
 pub mod raw;
 pub mod recipe;
 pub mod similar;

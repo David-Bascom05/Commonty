@@ -452,7 +452,7 @@ impl PhotosImportExt for Device {
             // the next few files, while their bytes stay small
             let mut batch: Vec<(usize, Bring)> = Vec::new();
             let mut held = 0u64;
-            let mut hid = false;
+            let mut hid = Vec::new();
             // (and no more than some that are here already, so that a lock or a stop is heard)
             let most = at + 200;
             while at < list.len() && at < most && batch.len() < BATCH && held < BIG && !boxes_away {
@@ -496,10 +496,9 @@ impl PhotosImportExt for Device {
                 let (Ok(still), Ok(original)) = (id_in(&f.found.still), id_in(&f.found.original)) else { boxes_away = true; continue };
                 let links: Links = (still.map(|of| With { of, part: As::Motion }), original);
                 if let Some(id) = there {
-                    if f.found.once { match self.bring_known(&f.found, &id, links) {
-                        Ok(Known::Hid) => hid = true,
+                    if f.found.once { match self.bring_known(&f.found, &id, links, &mut hid) {
                         Ok(Known::Shown) => outcome.locked_shown += usize::from(!is_part(&id)),
-                        Ok(Known::Same) => {}
+                        Ok(Known::Hid | Known::Same) => {}
                         Err(e) => { eprintln!("photos: {e}"); boxes_away = true; continue; }
                     } }
                     if !is_part(&id) { for album in &f.found.albums { albums.entry(album.clone()).or_default().push((i, id)); outcome.albums.insert(album.clone()); } }
@@ -527,7 +526,7 @@ impl PhotosImportExt for Device {
                     Err(e) => no(i, &f, &e, &mut done, &mut refused, &mut outcome),
                 }
             }
-            if hid { crate::photos::hidden_now(self); }
+            crate::photos_after::after(self, crate::photos_after::Now::Hidden, &hid);
             if !batch.is_empty() {
                 let (which, files): (Vec<usize>, Vec<Bring>) = batch.into_iter().unzip();
                 let before = self.refused_for_room();
@@ -622,8 +621,8 @@ impl PhotosImportExt for Device {
         for (id, trashed) in like {
             if p.read().made_from(&b, &id, &hash) != Ok(true) { continue; }
             if trashed {
-                let out = p.write().change(&b, &id, commonty_app_device::device::now() as i64, |l| l.restore(&id));
-                if let Err(e) = out { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
+                let did = crate::photos_many::each(self, &p, crate::photos_many::What::Restore, &[id], commonty_app_device::device::now() as i64);
+                if let Some(e) = did.error { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
             }
             return Some(id);
         }
@@ -637,7 +636,7 @@ trait Steps {
     fn outcome_begun(&self, o: Outcome, again: bool) -> Result<(), String>;
     fn outcome(&self) -> Option<Outcome>;
     fn outcome_keep(&self, o: &Outcome, done: &HashSet<[u8; 16]>);
-    fn bring_known(&self, f: &Found, id: &[u8; 32], links: Links) -> Result<Known, String>;
+    fn bring_known(&self, f: &Found, id: &[u8; 32], links: Links, hid: &mut Vec<[u8; 32]>) -> Result<Known, String>;
 }
 
 impl Steps for Device {
@@ -701,7 +700,7 @@ impl Steps for Device {
     // the person changed since stays. One in Trash comes out of it: they
     // want the photo they import. One that Google had locked is hidden, before
     // anything else, if this export brought it in and nobody has changed it
-    fn bring_known(&self, f: &Found, id: &[u8; 32], (with, copy_of): Links) -> Result<Known, String> {
+    fn bring_known(&self, f: &Found, id: &[u8; 32], (with, copy_of): Links, hid: &mut Vec<[u8; 32]>) -> Result<Known, String> {
         let p = crate::photos::library_of(self)?;
         let (b, now) = (crate::photos::Store(self), commonty_app_device::device::now() as i64);
         let Some(mut was) = p.read().library().get(id).cloned() else { return Ok(Known::Same) };
@@ -713,12 +712,13 @@ impl Steps for Device {
             if !(ours && was.untouched()) { return Ok(Known::Shown); }
             let mut lib = p.write();
             let parts = lib.library().parts(id);
-            for i in parts.iter().chain([id]) { lib.change_own(&b, i, now, |l| l.hide(i, true))?; }
+            // told of together by who calls this, also where the rest fails
+            for i in parts.iter().chain([id]) { lib.change_own(&b, i, now, |l| l.hide(i, true))?; hid.push(*i); }
             drop(lib);
             known = Known::Hid;
             was = p.read().library().get(id).cloned().ok_or("no such photo")?;
         }
-        if was.trashed.is_some() && !f.trashed { p.write().change_all(&b, id, now, |l, i| l.restore(i))?; }
+        if was.trashed.is_some() && !f.trashed { if let Some(e) = crate::photos_many::each(self, &p, crate::photos_many::What::Restore, &[*id], now).error { return Err(e); } }
         let mut facts = was.facts();
         // its picture or its original was in a part that had not come
         let linked = Facts { with: facts.with.or(with.filter(|_| was.may_move() && was.untouched())), copy_of: facts.copy_of.or(copy_of.filter(|of| of != id && (facts.import.is_none() || was.untouched()))), ..facts.clone() };

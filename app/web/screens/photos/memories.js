@@ -69,13 +69,30 @@ const never = (m, done) => {
   ];
 };
 
+// A video of these photos, made behind whatever the person goes on with, and
+// told when it is there
+async function makeVideo(ids, title, music) {
+  try {
+    if (!(await ask({ do: "memoryVideo", ids, title, music })).started) return;
+    toast("Making the video…", { undo: () => ask({ do: "memoryVideoStop" }).catch(fail), undoLabel: "Stop" });
+    for (;;) {
+      await new Promise((done) => setTimeout(done, 1000));
+      const s = await ask({ do: "memoryVideoState" });
+      if (s.running) continue;
+      if (s.failed) fail(s.failed);
+      if (s.made) toast("The video is in Photos");
+      return;
+    }
+  } catch (e) { fail(e); }
+}
+
 // One memory. It goes on by itself until it is touched; then it is the
 // person's to go through
 export const photoMemory = {
   frame: "app",
   service: "Photos",
   render(p) {
-    let list = [], at = 0, timer = 0, left = false, playing = false, memory = null;
+    let list = [], at = 0, timer = 0, left = false, films = false, playing = false, memory = null;
     const stage = el("div", { className: "ph-memory-stage" });
     const title = el("h1"), under = el("span");
     const back = () => go("photos", {});
@@ -84,7 +101,11 @@ export const photoMemory = {
     const more = iconButton("More", "more");
     import("../../kit/menu.js").then(({ menuButton }) => menuButton(more, () => [
       { label: "Make an album", icon: "folder", onpick: () => addTo(null, list.map((e) => e.id), memory.title).catch(fail) },
+      { label: "Make a collage", icon: "grid", onpick: () => go("photoCollage", { ids: list.map((e) => e.id), title: memory.title, back: { name: "photoMemory", params: p } }) },
+      ...(films ? [{ label: "Make a video", icon: "film", onpick: () => film(false) }, { label: "Make a video with music", icon: "music", onpick: () => film(true) }] : []),
       "-", ...never(memory, back)]), fail);
+    const film = (music) => { stop(); makeVideo(list.map((e) => e.id), memory.title, music); };
+    ask({ do: "memoryVideoState" }).then((s) => { films = s.can; }, (e) => console.info("photos: videos", e));
     const page = el("div", { className: "ph-memory-page", tabIndex: -1 }, stage,
       el("div", { className: "ph-memory-head" }, iconButton("Back", "back", back, { key: "Esc" }), el("div", { className: "ph-memory-title" }, title, under), play, more), bars,
       iconButton("Previous", "back", () => step(-1), { className: "ph-step" }), iconButton("Next", "back", () => step(1), { className: "ph-step ph-next" }));

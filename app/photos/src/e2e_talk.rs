@@ -39,6 +39,8 @@ fn members_like_and_comment_offline_too_and_who_is_taken_out_writes_nothing_more
     w.away.store(true, SeqCst);
     does(&ann, &id, json!({ "act": "say", "text": "from the train" })).unwrap();
     ann.photos_talk_send();
+    // (here the program goes on, and what it does behind the window with it)
+    ann.lock(commonty_app_core::lock::Why::Asked);
     drop(ann);
     let ann = w.device("ann");
     ann.unlock(Some(PIN)).unwrap();

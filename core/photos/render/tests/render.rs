@@ -102,3 +102,18 @@ fn a_photos_own_colour_profile_is_kept_to() {
         assert!(c.iter().zip([216, 69, 50]).all(|(a, b)| a.abs_diff(b) <= 4), "{what}: {c:?}");
     }
 }
+
+#[test]
+fn a_tiff_and_a_jpeg_xl_are_drawn_upright() {
+    for (name, file, size) in [
+        ("a TIFF turned by its tag", &include_bytes!("../../types/tests/files/lzw.tif")[..], (32, 48)),
+        ("a large-file TIFF", include_bytes!("../../types/tests/files/big.tif"), (48, 32)),
+        ("JPEG XL", include_bytes!("../../types/tests/files/lossless.jxl"), (48, 32)),
+    ] {
+        let r = make(file).unwrap();
+        assert_eq!((r.width, r.height), size, "{name}");
+    }
+    // the white patch, top left in the file, is top right once turned, and the blue one top left
+    let r = make(include_bytes!("../../types/tests/files/lzw.tif")).unwrap();
+    assert!(at(&r.screen, 24, 8).1.iter().all(|v| *v > 245) && at(&r.screen, 8, 8).1[0] < 90);
+}

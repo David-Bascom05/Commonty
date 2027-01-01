@@ -37,6 +37,11 @@ pub fn minutes_from_utc(time: i64) -> i16 {
     i16::try_from(minutes).unwrap_or(0)
 }
 
+/// The day it is where this computer is, as "2026-12-26"
+pub fn today() -> Option<String> {
+    i64::try_from(crate::device::now()).ok().and_then(local).map(|tm| format!("{:04}-{:02}-{:02}", i64::from(tm.tm_year) + 1900, tm.tm_mon + 1, tm.tm_mday))
+}
+
 /// `time` where this computer is: "26 Dec 16.20"
 fn when(time: u64) -> String {
     match i64::try_from(time).ok().and_then(local) {

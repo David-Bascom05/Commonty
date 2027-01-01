@@ -11,10 +11,12 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
-import { month, hiddenView, again, ARCHIVED } from "./photos.js";
+import { month, hiddenView, again } from "./photos.js";
+import { stays } from "./archive.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
+import { SURE } from "./said.js";
 import { actsFor, fits, said } from "./acts.js";
 import "./partacts.js";
 
@@ -26,14 +28,21 @@ adopt("photos-select", `
 .ph-many-acts { display: flex; align-items: center; gap: 4px; }
 /* the ring of a tile the mouse is on (a phone's finger is on none: select.js) */
 .ph-mouse .ph-tile:not(.none, .picked):hover::after, .ph-tile:not(.picked):focus-visible::after { content: ""; position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; background: rgba(15, 31, 51, .3); box-sizing: border-box; }
+.ph-day-ring { position: absolute; z-index: 1; left: 0; top: 50%; translate: 0 -50%; width: 20px; height: 20px; margin: 0; padding: 0; border: 2px solid var(--ink-4); border-radius: 50%; background: none; color: #fff; font-weight: 700; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0; }
+/* the heading moves over for its ring */
+.ph-date > span { transition: translate .12s; }
+.ph-day-ring:focus-visible, .ph-selecting .ph-day-ring, .ph-mouse .ph-date:hover .ph-day-ring { opacity: 1; }
+/* (no sibling or universal selectors here: each slowed every tile's styling) */
+.ph-date:focus-within > span, .ph-selecting .ph-date > span, .ph-mouse .ph-date:hover > span { translate: 28px 0; }
+.ph-day-ring[aria-pressed=true] { border-color: var(--green); background: var(--green); } .ph-day-ring[aria-pressed=true]::after { content: "✓"; }
+@media (prefers-reduced-motion: reduce) { .ph-date > span { transition: none; } }
 /* picked: the photo a little smaller in its place */
 .ph-selecting .ph-tile.picked { background: var(--picked); }
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
-  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-many-acts c-iconbutton { flex: 0 1 44px; min-width: 0; }
-  .ph-page:has(.ph-many:not([hidden])) .ph-scroll { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
+  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 `);
 
@@ -56,15 +65,14 @@ export function selecting({ scroller, head, view, months, save, leave }) {
 
   const ids = () => [...chosen.keys()];
   // done to all of them, and the selecting ends with it
-  const does = async (what, more = {}) => {
-    if (busy || !chosen.size) return;
+  const does = async (what, more = {}) => { if (!busy && chosen.size) await put(what, more); };
+  const put = async (what, more) => {
     const these = ids(), v = view();
     busy = true;
     draw();
     // those that are not in this view any more are gone with the press
-    const stays = what === "favourite" ? v !== "favourites" || more.on : what === "archive" && v !== "timeline" && v !== "archive";
     let gone;
-    if (!stays) {
+    if (!stays(what, v, more.on)) {
       try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
       start(false);
     }
@@ -76,26 +84,25 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     if (did.length || gone) again();
   };
   const loved = () => chosen.size > 0 && [...chosen.values()].every((e) => e.flags & 1);
-  const kept = () => view() === "archive" || (chosen.size > 0 && [...chosen.values()].every((e) => e.flags & ARCHIVED));
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
-  const box = () => { const b = act("Archive", "archive", () => does("archive", { on: !kept() })); b.archives = true; return b; };
   // what the other parts of Photos add (acts.js): buttons of their own, and More
   async function added(a) {
     if (busy || !fits(a, chosen.size)) return;
     busy = true;
     draw();
     let done = false;
-    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop, done: () => start(false) }) !== false; } catch (e) { fail(e); }
+    try { done = await a.does({ ids: ids(), entries: [...chosen.values()], view: view(), at: scroller.scrollTop, move: async (what, more = {}) => { await put(what, more); return false; }, done: () => start(false) }) !== false; } catch (e) { fail(e); }
     busy = false;
     if (done) start(false); else draw();
   }
-  function others() {
+  // `less`: our own that are under More too
+  function others(less = []) {
     const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
-    if (!rest.length) return buttons;
+    if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) })), { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -106,10 +113,40 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
+    const narrow = innerWidth <= 720; // no room for them all
     return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
-      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, box(), act("Hide", "lock", () => does("hide")), ...others(), trash];
+      act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
+  // a day's ring: pressed once all of the day is taken
+  // (the ring is made as the mouse comes to a day, or as selecting starts: a
+  // grid that only scrolls carries none)
+  const dayOf = (e) => { if (e.sure > SURE.month) return ""; const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000); return `${d.getUTCFullYear() * 100 + d.getUTCMonth() + 1}/${e.sure === SURE.month ? 0 : d.getUTCDate()}`; };
+  function markDays() {
+    const taken = new Map();
+    for (const e of chosen.values()) { const d = dayOf(e); taken.set(d, (taken.get(d) ?? 0) + 1); }
+    for (const e of scroller.querySelectorAll(".ph-date")) {
+      if (on) ring(e);
+      const b = e.querySelector(".ph-day-ring");
+      if (b) b.ariaPressed = String(on && (taken.get(`${e.day.month}/${e.day.day}`) ?? 0) >= e.day.n);
+    }
+  }
+  function ring(e) {
+    if (e.querySelector(".ph-day-ring")) return;
+    e.prepend(el("button", { type: "button", className: "ph-day-ring", ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) })); // a tile's ring, for a day: the kit has none
+  }
+  // all of a day taken, or let go when it was
+  async function day({ month: m, count: n, start: from, n: size }) {
+    if (busy) return;
+    try {
+      const of = (await month(view(), m, n)).slice(from, from + size);
+      const whole = of.every((e) => chosen.has(e.id));
+      if (!on) start(true);
+      for (const e of of) if (whole) chosen.delete(e.id); else chosen.set(e.id, e);
+      if (of.length) last = { entry: of.at(-1), month: m };
+      draw();
+    } catch (e) { fail(e); }
+  }
   const mark = (t) => {
     const picked = chosen.has(t.dataset.id);
     t.classList.toggle("picked", picked);
@@ -117,14 +154,13 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   };
   function draw() {
     for (const t of tiles()) mark(t);
+    markDays();
     if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
     for (const b of acts.children) {
       b.disabled = busy || (b.act ? !fits(b.act, chosen.size) : !chosen.size);
       if (b.act) { b.label = said(b.act.title, [...chosen.values()]); b.icon = said(b.act.icon, [...chosen.values()]); }
     }
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
-    const archive = [...acts.children].find((b) => b.archives);
-    if (archive) archive.label = kept() ? "Put back in the timeline" : "Archive";
     if (heart) heart.icon = loved() ? "heart-full" : "heart";
   }
   function start(want) {
@@ -187,7 +223,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   });
   const onRing = (t, e) => { const r = t.getBoundingClientRect(); return e.clientX - r.left < RING && e.clientY - r.top < RING; };
   // the mouse over the grid: its tiles have rings
-  scroller.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse") scroller.classList.add("ph-mouse"); });
+  scroller.addEventListener("pointerover", (e) => { if (e.pointerType !== "mouse") return; scroller.classList.add("ph-mouse"); const d = e.target.closest(".ph-date"); if (d) ring(d); });
   // a drag paints; held near an edge it goes on by itself
   let edge = 0;
   const paints = (take) => {
@@ -261,6 +297,8 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     button: toggle,
     // a tile as it comes into the page
     tile(t, m, entry) { t.dataset.month = String(m); t.entry = entry; mark(t); },
+    // a day's heading as it comes into the page; `d`: its day, where it starts in the month, how many
+    date(e, m, count, d, label) { e.day = { month: m, count, label, ...d }; if (on) queueMicrotask(markDays); },
     // true when the click was for selecting, not for opening the photo
     click(t, e) {
       if (swallow) { swallow = false; return true; }

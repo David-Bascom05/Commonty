@@ -156,6 +156,19 @@ pub struct PhotosEdit {
     pub tools: serde_json::Map<String, serde_json::Value>,
 }
 
+/// What `photos.looks` may change: the person's own looks alone. `look` is an
+/// id or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum LookChange {
+    /// the light and colours of this photo's edit, under a name
+    Make { name: String, photo: String },
+    /// one of Lightroom's presets, the file's text
+    Import { #[serde(default)] name: Option<String>, preset: String },
+    Rename { look: String, name: String },
+    Delete { look: String },
+}
+
 impl PhotosEdit {
     /// The album it is saved into, none for the library alone
     pub fn album(&self) -> Option<&str> { self.to.as_deref().and_then(|t| t.strip_prefix("album:")) }
@@ -173,8 +186,35 @@ pub struct PhotosSelect {
     /// new, add or take
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<String>,
+    /// the selection by itself, a PNG with the rest clear, and nothing asked
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cutout: bool,
     #[serde(flatten)]
     pub ask: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `photos.collage`: one made of `ids`, or the one named by `of` changed. Each
+/// part left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotosCollage {
+    /// the collage to change; none makes a new one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// the photos for it, or more for its first page
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+    /// a template's id, or `grid`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// a size's id, or `<width>x<height>`, with `mm` for a print
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// all of it, as photos.collages gives one, with what is to be changed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<serde_json::Value>,
 }
 
 /// Every request there is. Nothing else parses
@@ -461,12 +501,67 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
+    /// zips of the whole library, one album or one year, which the app
+    /// writes into `to` (a folder there is): begun here, asked every time
+    #[serde(rename = "photos.export.zips")]
+    PhotosExportZips {
+        to: String,
+        #[serde(default)]
+        album: Option<String>,
+        #[serde(default)]
+        year: Option<i32>,
+        /// how large one may be, in bytes; 0: all in one
+        #[serde(default)]
+        size: u64,
+    },
+    /// how far the export is
+    #[serde(rename = "photos.export.state")]
+    PhotosExportState,
     #[serde(rename = "photos.albums")]
     PhotosAlbums,
     /// the fonts text can be set in (app.md, Fonts). Text is set in Photos, so
     /// a program allowed there may ask
     #[serde(rename = "fonts.list")]
     FontsList,
+    /// the memories of a day ("2026-08-09"; today unless it says), or the
+    /// best photos from one day to another
+    #[serde(rename = "photos.memories")]
+    PhotosMemories {
+        #[serde(default)]
+        day: Option<String>,
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    /// a video of the best photos of these days, put into the library;
+    /// `size` bytes of music follow, none for none
+    #[serde(rename = "photos.video")]
+    PhotosVideo {
+        from: String,
+        to: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        size: u64,
+    },
+    /// the collages, with the templates and sizes there are; `of`, one of them
+    /// whole; with `as`, that one as a file (jpeg, png, pdf), a picture being
+    /// its `page`, from 1
+    #[serde(rename = "photos.collages")]
+    PhotosCollages {
+        #[serde(default)]
+        of: Option<String>,
+        #[serde(default, rename = "as")]
+        kind: Option<String>,
+        #[serde(default)]
+        page: Option<u64>,
+    },
+    #[serde(rename = "photos.collage")]
+    PhotosCollage(PhotosCollage),
+    /// the stickers and text styles for collages and Markup
+    #[serde(rename = "photos.stickers")]
+    PhotosStickers,
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -492,6 +587,12 @@ pub enum Request {
     /// something in one photo selected, for photos.edit to work on
     #[serde(rename = "photos.select")]
     PhotosSelect(PhotosSelect),
+    /// the looks there are, the person's own among them, and a change to those
+    #[serde(rename = "photos.looks")]
+    PhotosLooks {
+        #[serde(default)]
+        change: Option<LookChange>,
+    },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -741,6 +842,8 @@ pub enum Risk {
     HidePhotos { count: u64 },
     /// every photo the grant reaches
     ExportAllPhotos,
+    /// zips of photos written into this folder
+    ExportPhotosTo { to: String, whole: bool },
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
     /// this many photos edited in one sitting, past the first thousand
@@ -860,6 +963,7 @@ impl Risk {
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::EditPhotos { count } => format!("edit {count} more photos"),
+            Risk::ExportPhotosTo { to, whole } => format!("export {} as zips into {to}", if *whole { "every photo you have, originals and all," } else { "photos, originals and all," }),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
@@ -973,6 +1077,8 @@ fn photo_ids(ids: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn collage_named(of: Option<&str>) -> Result<(), String> { if of.is_some_and(|c| !hex(c, 32)) { Err("a collage is named by its id".into()) } else { Ok(()) } }
+
 // an album (32 hex digits), dates in seconds in order, and words of one line
 fn photo_choice(album: Option<&str>, from: Option<i64>, to: Option<i64>, words: Option<&str>) -> Result<(), String> {
     if album.is_some_and(|a| !hex(a, 32)) {
@@ -1062,9 +1168,9 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums | FontsList
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1082,14 +1188,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosAlbums | FontsList | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_)
+            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosCollage(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1147,8 +1253,15 @@ impl Request {
             PhotosGet { .. } => "photos.get",
             PhotosImport { .. } => "photos.import",
             PhotosExport { .. } => "photos.export",
+            PhotosExportZips { .. } => "photos.export.zips",
+            PhotosExportState => "photos.export.state",
             PhotosAlbums => "photos.albums",
+            PhotosCollages { .. } => "photos.collages",
+            PhotosCollage(_) => "photos.collage",
+            PhotosStickers => "photos.stickers",
             FontsList => "fonts.list",
+            PhotosMemories { .. } => "photos.memories",
+            PhotosVideo { .. } => "photos.video",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
@@ -1158,6 +1271,7 @@ impl Request {
             PhotosArchive { .. } => "photos.archive",
             PhotosHide { .. } => "photos.hide",
             PhotosSelect(_) => "photos.select",
+            PhotosLooks { .. } => "photos.looks",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1194,6 +1308,7 @@ impl Request {
             | Request::GitPackagePublish { size, .. } | Request::PhotosImport { size, .. } => {
                 Some(*size)
             }
+            Request::PhotosVideo { size, .. } => Some(*size).filter(|n| *n > 0),
             _ => None,
         }
     }
@@ -1225,6 +1340,7 @@ impl Request {
             Request::PhotosHide { ids } => Some(Risk::HidePhotos { count: ids.len() as u64 }),
             Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
             Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
+            Request::PhotosExportZips { to, album, year, .. } => Some(Risk::ExportPhotosTo { to: to.clone(), whole: album.is_none() && year.is_none() }),
             // an alias's member, as the program said it: the app sends only
             // if that is whom the alias reaches
             Request::MailSend { to, subject, confirm, .. } => {
@@ -1519,7 +1635,44 @@ impl Request {
                 Ok(())
             }
             PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
-            PhotosAlbums | FontsList => Ok(()),
+            PhotosExportZips { to, album, year, size } => {
+                photo_choice(album.as_deref(), None, None, None)?;
+                if !plain(to, 4096) || !std::path::Path::new(to).is_absolute() { return Err("a whole path to a folder".into()); }
+                if album.is_some() && year.is_some() { return Err("an album or a year, not both".into()); }
+                if year.is_some_and(|y| !(0..=9999).contains(&y)) { return Err("a year like 2026".into()); }
+                // (smaller ones would be more zips than photos)
+                if *size != 0 && *size < 100_000_000 { return Err("zips of at least 100 MB".into()); }
+                Ok(())
+            }
+            PhotosAlbums | PhotosExportState | FontsList | PhotosStickers => Ok(()),
+            PhotosCollages { of, kind, page } => {
+                collage_named(of.as_deref())?;
+                if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf")) { return Err("a collage is saved as jpeg, png or pdf".into()); }
+                if (kind.is_some() && of.is_none()) || (page.is_some() && !matches!(kind.as_deref(), Some("jpeg" | "png"))) { return Err("say which collage, and as what".into()); }
+                Ok(())
+            }
+            PhotosCollage(c) => {
+                collage_named(c.of.as_deref())?;
+                if c.of.is_none() || !c.ids.is_empty() { photo_ids(&c.ids)?; }
+                if c.of.is_none() && c.set.is_some() { return Err("say which collage to set".into()); }
+                if c.of.is_some() && *c == (self::PhotosCollage { of: c.of.clone(), ..Default::default() }) { return Err("say what to change".into()); }
+                let long = |s: &Option<String>, most: usize| s.as_ref().is_some_and(|s| s.chars().count() > most || s.chars().any(char::is_control));
+                if long(&c.template, 64) || long(&c.size, 64) || long(&c.title, 300) { return Err("a name of one line, at most 300 letters".into()); }
+                Ok(())
+            }
+            PhotosVideo { from, to, title, size } => {
+                PhotosMemories { day: None, from: Some(from.clone()), to: Some(to.clone()) }.check()?;
+                if title.as_deref().is_some_and(|t| !plain(t, 80)) { return Err("a title of one line, at most 80 bytes".into()); }
+                if *size > 200 << 20 { return Err("music of at most 200 MB".into()); }
+                Ok(())
+            }
+            PhotosMemories { day, from, to } => {
+                let a_day = |d: &str| d.len() == 10 && d.bytes().enumerate().all(|(n, c)| if matches!(n, 4 | 7) { c == b'-' } else { c.is_ascii_digit() });
+                if [day, from, to].into_iter().flatten().any(|d| !a_day(d)) { return Err("a day is YYYY-MM-DD".into()); }
+                // days so written stand in their own order
+                if from.is_some() != to.is_some() || (day.is_some() && from.is_some()) || from > to { return Err("one day, or from a day to a later one".into()); }
+                Ok(())
+            }
             PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
@@ -1537,10 +1690,24 @@ impl Request {
             }
             PhotosSelect(s) => {
                 photo_ids(std::slice::from_ref(&s.id))?;
-                if s.ask.len() != 1 { return Err("say one thing to select".into()); }
+                if s.cutout && (s.selection.is_none() || !s.ask.is_empty()) { return Err("a cutout is of a selection, and by itself".into()); }
+                if !s.cutout && s.ask.len() != 1 { return Err("say one thing to select".into()); }
                 if s.selection.as_ref().is_some_and(|n| n.len() != 32 || !n.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("not a selection's id".into()); }
                 if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
                 Ok(())
+            }
+            PhotosLooks { change } => {
+                let word = |s: &str| if s.trim().is_empty() || s.len() > 400 || s.chars().any(char::is_control) { Err("a look has a name".to_string()) } else { Ok(()) };
+                match change {
+                    None => Ok(()),
+                    Some(LookChange::Make { name, photo }) => { word(name)?; photo_ids(std::slice::from_ref(photo)) }
+                    Some(LookChange::Import { name, preset }) => {
+                        name.as_deref().map_or(Ok(()), word)?;
+                        if preset.is_empty() || preset.len() > MOST_BODY { Err("a preset's text, at most 200 KB".into()) } else { Ok(()) }
+                    }
+                    Some(LookChange::Rename { look, name }) => { word(look)?; word(name) }
+                    Some(LookChange::Delete { look }) => word(look),
+                }
             }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
@@ -1884,7 +2051,33 @@ mod tests {
         for what in ["photos.restore", "photos.hide", "photos.favourite", "photos.archive"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
+        // zips, written by the app where the program says: asked with the folder's name, whatever is in them
+        for more in [json!({}), json!({ "album": album }), json!({ "year": 2026 })] {
+            let mut r = json!({ "do": "photos.export.zips", "to": "/home/a/out" });
+            r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            assert!(p(r).unwrap().risk().unwrap().words().contains("/home/a/out"));
+        }
+        for bad in [json!({ "to": "out" }), json!({ "to": "/a\nb" }), json!({ "to": "/a", "size": 5 }), json!({ "to": "/a", "album": "x" })] {
+            let mut r = json!({ "do": "photos.export.zips" });
+            r.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(p(r).is_err());
+        }
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
+        for good in [json!({}), json!({ "day": "2026-08-09" }), json!({ "from": "2026-06-01", "to": "2026-08-31" })] {
+            let mut v = good; v["do"] = json!("photos.memories");
+            let r = p(v).unwrap();
+            assert!(r.service() == Service::Photos && !r.writes() && r.risk().is_none());
+        }
+        let film = p(json!({ "do": "photos.video", "from": "2026-06-01", "to": "2026-08-31", "size": 7 })).unwrap();
+        assert!(film.writes() && film.risk().is_none() && film.input() == Some(7));
+        for bad in [json!({}), json!({ "from": "2026-08-31", "to": "2026-06-01" }), json!({ "from": "2026-06-01", "to": "2026-08-31", "size": 1u64 << 40 }), json!({ "from": "2026-06-01", "to": "2026-08-31", "title": "a\nb" })] {
+            let mut v = bad; v["do"] = json!("photos.video");
+            assert!(p(v.clone()).is_err(), "{v}");
+        }
+        for bad in [json!({ "day": "today" }), json!({ "day": "2026-8-9" }), json!({ "from": "2026-06-01" }), json!({ "from": "2026-08-31", "to": "2026-06-01" }), json!({ "day": "2026-08-09", "from": "2026-06-01", "to": "2026-08-31" })] {
+            let mut v = bad; v["do"] = json!("photos.memories");
+            assert!(p(v.clone()).is_err(), "{v}");
+        }
         let fonts = p(json!({ "do": "fonts.list" })).unwrap();
         assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
         assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
@@ -1905,6 +2098,17 @@ mod tests {
     }
 
     // a tool by its name beside the photo's id; a permission of its own
+    #[test]
+    fn looks_are_listed_and_the_persons_own_changed() {
+        let id = "ab".repeat(32);
+        assert!(!p(json!({ "do": "photos.looks" })).unwrap().writes());
+        for good in [json!({ "make": { "name": "Sun", "photo": id } }), json!({ "import": { "preset": "<x/>" } }), json!({ "rename": { "look": "Sun", "name": "Sea" } }), json!({ "delete": { "look": "Sun" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": good })).unwrap().writes(), "{good}");
+        }
+        for bad in [json!({ "make": { "name": "Sun", "photo": "x" } }), json!({ "make": { "name": " ", "photo": id } }), json!({ "delete": {} }), json!({ "other": {} }), json!("make"), json!({ "delete": { "look": "a\nb" } }), json!({ "import": { "preset": "" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": bad })).is_err(), "{bad}");
+        }
+    }
     #[test]
     fn a_photos_edit_names_its_tools() {
         let id = "ab".repeat(32);

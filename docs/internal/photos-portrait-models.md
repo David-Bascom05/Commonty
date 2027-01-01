@@ -3,11 +3,10 @@
 What Portrait needs to know of a photo (design/photos.md, Portrait: the spec):
 where each face is and its parts, what is hair, skin and clothes, and where a
 body's joints are. Four files of Google's MediaPipe do it. They run on the
-device, in our own small reader of that kind of file
-(`core/photos/portrait/src/net.rs`), on Android too. That reader is for now: the
-people's models bring one place that runs small models, `core/ai/engine`, and
-these four move onto it, with the same tests. Nothing tells one person
-from another, and nothing found is kept but with an edit.
+device, Android included, in the app's one runner for small networks
+(`core/ai/engine`, design/photos-people.md). `tflite.rs` there reads their kind
+of file. Nothing tells one person from another, and nothing found is kept but
+with an edit.
 
 The files are fetched by address and SHA-256 (`core/photos/portrait/src/models.rs`;
 `core/photos/models.nix` for the tests). None is in the repository.
@@ -32,8 +31,9 @@ pictures come from: that is the weak point of this choice.
 
 ## What we measured
 
-Our reader beside Google's own (LiteRT 2.5.1), each model on the same input:
-the same to 0.003 on values up to 212; a pose mask to 0.14 of 1,268.
+The runner beside Google's own (LiteRT 2.5.1), each of the six networks in the
+four files on the same input: the same within 0.002 and 0.05 % of the value
+(`tests/models.rs`).
 
 **Made-up faces** (`core/photos/testing`), where the truth is known. The error is
 in parts of the eyes' distance:
@@ -68,9 +68,16 @@ Four faces are too few to speak for tone 8, and photos of tones 9 and 10 are
 missing: **on real dark skin this is not yet proven.** A face from the side,
 looking up, was not found at all.
 
-Speed, on a slow computer of four cores at 2.1 GHz: a photo with one face 1.0
-to 1.6 seconds, with seven about 4. One run each: faces 27 ms, points 32 ms,
-parts 249 ms, joints 106 ms.
+**FaceDetector-medium beside BlazeFace**, on the same 120 photos (found at 640
+pixels, sure 0.5): it finds all 366 faces BlazeFace does, in every tone shown, and
+72 more. Of those, 55 are small ones in three photos of crowds, not looked at one by
+one. Of the other 17, 15 are faces (people lying sideways, from the side, small or
+blurred) and two are not (a hand, a hose). So it is the better of the two, and
+Portrait takes it with the shared finding of faces (`core/ai/faces`).
+
+Speed of one run, the middle of nine, on a slow computer of four cores
+(`examples/speed.rs`): faces 10 ms, a face from near 3 ms, points 10 ms, parts
+115 ms, bodies 22 ms, joints 28 ms. A phone is not measured.
 
 ## Not used
 

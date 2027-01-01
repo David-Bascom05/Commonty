@@ -31,7 +31,9 @@ impl Full {
     pub fn of(d: &Device) -> Full {
         use std::os::fd::IntoRawFd;
         let under = d.storage_dir().join("records").canonicalize().unwrap();
-        let journal = std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|f| f.ok()).find(|f| std::fs::read_link(f.path()).is_ok_and(|to| to.starts_with(&under) && to.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal"))));
+        // the one written to: it is open to be read, too
+        let written = |f: &std::fs::DirEntry| std::fs::symlink_metadata(f.path()).is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o200 != 0);
+        let journal = std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|f| f.ok()).filter(written).find(|f| std::fs::read_link(f.path()).is_ok_and(|to| to.starts_with(&under) && to.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal"))));
         let journal = journal.expect("the journal is open").file_name().to_str().unwrap().parse().unwrap();
         let full = std::fs::File::options().write(true).open("/dev/full").unwrap().into_raw_fd();
         // SAFETY: both are open, and nobody else closes the one kept
