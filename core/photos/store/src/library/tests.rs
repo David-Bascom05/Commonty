@@ -300,7 +300,7 @@ fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
 // said anything of it
 #[test]
 fn a_photo_a_person_corrected_or_archived_is_no_longer_as_its_import_left_it() {
-    use commonty_photos_core::facts::{Facts, Import};
+    use commonty_photos_core::facts::Facts;
     type By = fn(&mut Library, &[u8; 32]) -> Result<(), String>;
     let changes: [(&str, By); 4] = [
         ("date", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { taken: was.taken - 86_400, offset_minutes: 120, ..was }) }),
@@ -314,7 +314,7 @@ fn a_photo_a_person_corrected_or_archived_is_no_longer_as_its_import_left_it() {
             let b = Mem::default();
             let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let (mut one, mut two) = (device(d1.path()), device(d2.path()));
-            let given = Given { facts: Facts { import: Some(Import { export: "one".into(), at: 0 }), archived: what.starts_with("out"), ..Facts::default() }, ..Given::default() };
+            let given = Given { facts: Facts { import: Some("one".into()), archived: what.starts_with("out"), ..Facts::default() }, ..Given::default() };
             let x = ids(&one.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }], T).unwrap())[0];
             one.change_own(&b, &x, T + 1, |l| l.caption(&x, Some("from its details".into()))).unwrap();
             assert!(one.library().get(&x).unwrap().untouched(), "an import's own");

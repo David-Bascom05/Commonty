@@ -1068,8 +1068,7 @@ impl Photos {
         let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let mut item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
-            item.still_untouched();
+            let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
             if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
                 out.push(Some(Added::Failed(format!("{name}: {e}"))));
                 continue;
@@ -1594,7 +1593,7 @@ impl Photos {
     pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, f) }
 
     /// The same where it is no person's doing (an import, a file read again):
-    /// what nobody had changed is still so (`Item::untouched`).
+    /// it does not count as a person's change (`Item::untouched`).
     pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, f) }
 
     fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1605,7 +1604,7 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
-        if own && before.untouched() { mine.still_untouched(); }
+        if !own { mine.touch(); }
         let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),
