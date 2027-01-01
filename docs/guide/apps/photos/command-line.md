@@ -16,6 +16,7 @@ commonty photos collage <id> <id> <id> --size a4 --template birthday --save birt
 commonty photos collages
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
+commonty photos edit <id> --exposure 0.5
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -29,5 +30,6 @@ commonty photos hide <id>
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `favourite --off` takes photos out of Favourites.
+- `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 
 `list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

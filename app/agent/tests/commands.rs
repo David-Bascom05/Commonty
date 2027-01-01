@@ -105,6 +105,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "export") => json!({ "do": "photos.export", "album": album }),
         ("photos", "album-add") => json!({ "do": "photos.albumAdd", "album": album, "ids": [photo] }),
         ("photos", "album-remove") => json!({ "do": "photos.albumRemove", "album": album, "ids": [photo] }),
+        ("photos", "edit") => json!({ "do": "photos.edit", "id": photo, "adjust": { "exposure": 1 } }),
         ("photos", "trash") => json!({ "do": "photos.trash", "ids": [photo] }),
         ("photos", "restore" | "hide") => json!({ "do": format!("photos.{verb}"), "ids": [photo] }),
         ("photos", "favourite") => json!({ "do": "photos.favourite", "ids": [photo], "on": true }),
