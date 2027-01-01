@@ -521,6 +521,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "emoji" => true,
+        "fonts" => what != "get",
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
         // its chats and settings are records on the device; an answer is not
@@ -643,6 +644,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
+        // the list as it is, with none of the large ones here
+        "fonts" => Ok(json!({ "fonts": commonty_app_device::fonts::listed(|f| matches!(f.at, commonty_fonts::Where::Here(_))) })),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),

@@ -150,7 +150,7 @@ Decided 2026-12-08 (David): most people will not want every app.
 
 ## Fonts
 
-Decided with David 2027-01-01, not built. One set of fonts for every app, as there
+Decided with David 2027-01-01. One set of fonts for every app, as there
 is one of emoji: Photos' text and collages, Pages, the PDF editor.
 
 - **The app's own look stays as it is**: Public Sans and IBM Plex Mono. The set is
@@ -177,6 +177,34 @@ is one of emoji: Photos' text and collages, Pages, the PDF editor.
 - One picker (`app/web/shared/fonts`): each name in its own letters, search, recent
   ones, and the ones that hold what is typed first.
 - For agents: `fonts.list`, and a font's name wherever text is set.
+
+As built (`core/fonts`, its README.md lists each font with its source, version, licence
+and hash; the device's part is `app/device/src/fonts.rs`):
+
+- A font is named by its id (`playfair-display`), a person's own by its hash
+  (`own-<hash>`). The bytes are in the Rust alone: the window asks for a file when something is
+  written in it, and draws it in the same way as the rest.
+- A letter the font lacks is looked for in Inter, Heebo, Cairo, then Noto Sans SC, JP and
+  KR, in that order on every device; with Japanese letters in the words, JP stands before SC. What
+  nobody here has is left out and said, with the large font that would draw it.
+- A font not on this device is drawn in the first of its kind that came with the
+  app, and that is said; what names it is not changed.
+- Words are laid out and painted by one function for every app: lines, weight, sides,
+  room between letters and lines, a curve, an outline, a shadow, a ground.
+- A person's own font is one file of their storage, `.commonty/fonts/<hash>.<weights>.<name>`:
+  there is no list beside it, so nothing is joined and nothing can disagree.
+- `fonts.list` is answered to a program allowed Photos, where text is set today; the CLI has it
+  as `commonty photos fonts`.
+- Not yet: the large fonts are listed with their hashes, and asking for one says that it is
+  not to be had until their release (`fonts-1`) is put up. Pages and the PDF editor have no
+  picker yet.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A font file made to harm | read by safe Rust first: at most 30 MB, every letter's outline bounded; only then kept or given to the window | `a_hostile_font_is_refused_or_read_and_never_brings_it_down` |
+| Whoever serves the large fonts gives another file | size and hash are in the app; a file that is not it is never written | `a_large_font_is_kept_only_when_it_is_the_lists_own` |
+| The export draws other letters than were seen | the same file, and both held to the same drawing | `what_each_font_draws_is_what_the_window_was_held_to`, `tests/window/fonts.mjs` |
+| The next person at this device has one's own fonts | read from sealed storage, held for the sitting alone; the window lets its faces go | `a_persons_own_font_is_kept_sealed_found_after_a_restart_and_taken_away` |
 
 ## Emoji
 

@@ -148,7 +148,7 @@ export const photo = {
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", favourite),
-        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
+        act("Edit", "pen", () => list[at].collage ? go("photoCollage", { id: list[at].collage, hidden: hiddenView(view), back: { name: "photos", params: { view } } }) : go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
         ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
         act("Download", "download", (e) => save(e.currentTarget)),
         act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
