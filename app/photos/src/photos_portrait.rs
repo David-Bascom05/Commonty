@@ -160,14 +160,17 @@ pub(crate) mod tests {
     use commonty_ai_runtime::fetch::FromFn;
 
     /// `f` in the place of the models, for this sitting
+    #[cfg(unix)]
     pub fn finds(device: &Device, f: Arc<dyn Finder>) { device.this_sitting().unwrap().memory(|m: &mut Looked| m.finder = Some(f)).unwrap(); }
     /// The real models, from a folder that has them, in place of what `finds` put there
+    #[cfg(unix)]
     pub fn real(device: &Device, folder: &std::path::Path) {
         device.this_sitting().unwrap().memory(|m: &mut Looked| { m.finder = None; m.photos.clear(); }).unwrap();
         let (st, from) = (models(device).unwrap(), folder.to_path_buf());
         for f in &ALL { st.fetch(&file(f), &FromFn(|_: &str| std::fs::read(from.join(f.name))), &mut |_| {}).unwrap(); }
     }
     /// Whether anything found is still in memory
+    #[cfg(unix)]
     pub fn held(device: &Device) -> usize { device.this_sitting().map_or(0, |s| s.memory(|m: &mut Looked| m.photos.len()).unwrap_or(0)) }
 
     // a server that answers with other bytes: nothing is kept, so nothing is opened
