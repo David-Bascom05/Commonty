@@ -113,7 +113,7 @@ fn chosen<'a>(lib: &'a Photos, ask: &Ask) -> Result<Vec<&'a Item>, String> {
     out.sort_by_key(|i| (i.taken, i.id));
     Ok(out)
 }
-fn year(taken: i64, offset: i16) -> i64 { i64::from(index::civil(taken.saturating_add(i64::from(offset) * 60).div_euclid(86_400)).0) }
+fn year(taken: i64, offset: i16) -> i64 { index::civil(taken.saturating_add(i64::from(offset) * 60).div_euclid(86_400)).0 }
 
 /// What an export would hold: how many photos, and their size.
 pub fn look(device: &Device, ask: &Ask) -> Result<Value, String> {
@@ -292,7 +292,8 @@ fn run(device: &Device, s: &Sitting) {
 }
 
 // the zip being written: its photos so far, by their place in the plan
-struct Open { zip: Zip<File>, photos: Vec<(usize, Photo)>, side: u64 }
+type Written = Vec<(usize, Photo)>;
+struct Open { zip: Zip<File>, photos: Written, side: u64 }
 
 // whether it came to its end, or the person stopped it
 fn write(device: &Device, s: &Sitting, plan: &mut Plan) -> Result<bool, Later> {
@@ -366,7 +367,7 @@ fn resume(device: &Device, plan: &Plan, albums: &Albums) -> Result<Open, Later> 
 
 // what is in a zip of this export: each photo with all that lies beside it.
 // From the first that is not as it would be written now, it is left out
-fn there(device: &Device, plan: &Plan, albums: &Albums, f: File, cut: bool) -> Result<(Zip<File>, Vec<(usize, Photo)>), Later> {
+fn there(device: &Device, plan: &Plan, albums: &Albums, f: File, cut: bool) -> Result<(Zip<File>, Written), Later> {
     let mut sums: Vec<(String, Sha256)> = Vec::new();
     let mut zip = Zip::go_on(f, &mut |f, at| if cut { f.set_len(at) } else { Ok(()) }, &mut |e, b| {
         if sums.last().is_none_or(|l| l.0 != e.name) { sums.push((e.name.clone(), Sha256::new())); }

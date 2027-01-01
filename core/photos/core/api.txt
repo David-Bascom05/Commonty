@@ -93,6 +93,7 @@ crate::export: pub fn side_files(l: &Library, file_of: &dyn Fn(&str) -> Option<S
 crate::export: pub fn when(seconds: i64, offset: i16) -> String
 crate::export: pub mod csv
 crate::export: pub mod names
+crate::export: pub mod original
 crate::export: pub mod xmp
 crate::export: pub mod zip
 crate::export::csv: pub fn albums(l: &Library, file_of: &dyn Fn(&str) -> Option<String>) -> Vec<u8>
@@ -105,8 +106,15 @@ crate::export::names: impl Names :: pub fn take(&mut self, name: &str) -> String
 crate::export::names: pub fn bundle(told: &mut Names, folder: &str, name: &str, raw: bool) -> (String, String, String)
 crate::export::names: pub fn cut(s: &str, most: usize) -> &str
 crate::export::names: pub fn ending(name: &str) -> (&str, &str)
+crate::export::names: pub fn folder(name: &str, else_: &str) -> String
 crate::export::names: pub fn month(month: u32) -> String
 crate::export::names: pub fn safe(name: &str, else_: &str) -> String
+crate::export::original: impl Read for Original<'_>
+crate::export::original: pub fn open(range: Range<'_>) -> Result<Option<Original<'_>>, String>
+crate::export::original: pub struct Original<'a>
+crate::export::original: pub struct Original<'a> :: pub hash: [u8; 32]
+crate::export::original: pub struct Original<'a> :: pub len: u64
+crate::export::original: pub type Range<'a> = &'a dyn Fn(u64, u64) -> Result<Vec<u8>, String>
 crate::export::xmp: pub fn of(p: &Photo) -> Vec<u8>
 crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
 crate::export::zip: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub at: u64

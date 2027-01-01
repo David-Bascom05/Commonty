@@ -1,4 +1,5 @@
 # commonty-app-photos: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(not(target_os = "android"))] pub mod photos_export
 crate: impl Service for Map
 crate: impl Service for Photos
 crate: pub fn register()
@@ -146,6 +147,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_card(&self, v: &Val
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_family(&self, record: &str) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_kept(&self, album: &str, id: &str) -> Result<Ranges, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
@@ -154,6 +156,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s:
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep_named(&self, name: &str, bytes: &[u8])
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>
+crate::photos_albums: pub type Ranges = Box<dyn Fn(u64, u64) -> Result<Vec<u8>, String>>
 crate::photos_backup: impl OfSitting for Running
 crate::photos_backup: impl PhotosBackupExt for Device
 crate::photos_backup: impl Take for Backup<'_>
@@ -173,6 +176,28 @@ crate::photos_draft: pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8
 crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
 crate::photos_draft: pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String>
 crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub album: Option<String>
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub folders: bool
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub hidden: bool
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub ids: Vec<String>
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub people: bool
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub size: u64
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub to: PathBuf
+crate::photos_export: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Ask :: pub year: Option<i32>
+crate::photos_export: impl Albums
+crate::photos_export: impl From<String> for Later
+crate::photos_export: impl OfSitting for Now
+crate::photos_export: impl One
+crate::photos_export: impl Read for Source<'_>
+crate::photos_export: pub fn a_folder(to: &Path) -> Result<(), String>
+crate::photos_export: pub fn again(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn forget(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn go_on(device: &Device)
+crate::photos_export: pub fn look(device: &Device, ask: &Ask) -> Result<Value, String>
+crate::photos_export: pub fn start(device: &Device, ask: Ask, pin: &Option<zeroize::Zeroizing<String>>) -> Result<usize, String>
+crate::photos_export: pub fn state(device: &Device) -> Result<Value, String>
+crate::photos_export: pub fn stop(device: &Device) -> Result<Value, String>
 crate::photos_filing: impl Drop for Turn<'_>
 crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device
