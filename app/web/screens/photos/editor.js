@@ -12,9 +12,10 @@ import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
-import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
+import { left, toSource, css, carried, keptMarks, placeIn, turnedPerspective, mirroredPerspective } from "./frame.js";
 import { whole, turnedCrop, mirrored, kept } from "./crop.js";
 import { cropper } from "./cropper.js";
+import { corrector } from "./perspective.js";
 import { filters, lookOf } from "./filters.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
@@ -100,6 +101,11 @@ export const photoEdit = {
         held = box;
         draw();
       },
+      // another edit in hand, its marks moved with the photo from `from`'s
+      moved(to, from) { recipe = { ...to, markup: carried(from.markup, src, from, to) }; paint(); },
+      // the device's answer: this edit, a step of its own
+      take(r) { recipe = { ...plain(), ...r }; paint(); controls(); ed.done(); },
+      tools: () => controls(),
       // and the frame brought to fill the room, smoothly
       settle() {
         const a = ed.hold(), l = left(src, recipe);
@@ -117,6 +123,7 @@ export const photoEdit = {
         going = requestAnimationFrame(step);
       },
     });
+    const persp = corrector(ed, invoke); // first: it hears the hand before the crop's frame does
     const cut = cropper(ed);
     frame.append(cut.cut);
     const marks = markup(ed);
@@ -156,6 +163,7 @@ export const photoEdit = {
       const filter = lookOf(recipe);
       picture.style.filter = filter;
       marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
+      persp.draw();
       picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
       closer(b, k);
       const [w, h] = [stage.clientWidth, stage.clientHeight];
@@ -200,15 +208,15 @@ export const photoEdit = {
     };
     // turned by the dial and not a step yet: it is one now
     let turning = null;
-    const stepped = () => { turning?.(); cut.let(); };
-    const quarter = (way) => { stepped(); cut.forget(); turnTo({ turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
+    const stepped = () => { turning?.(); cut.let(); persp.let(); };
+    const quarter = (way) => { stepped(); cut.forget(); turnTo({ ...turnedPerspective(recipe, way), turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
       const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.1, value: String(recipe.straighten), label: "Straighten, in degrees",
         onchange: () => { stepped(); const straighten = Math.min(45, Math.max(-45, Math.round((Number(number.value) || 0) * 10) / 10)); turnTo({ straighten, crop: kept(src, recipe, { ...recipe, straighten }) }); ed.done(); } });
       const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Straighten", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
-      const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
+      const show = () => { const said = String(Math.round(recipe.straighten * 10) / 10); dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = said; dial.ariaValueText = `${said}°`; number.value = said; };
       const set = (v, from) => {
         const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 10) / 10)) };
         to.crop = kept(src, from, to);
@@ -256,9 +264,11 @@ export const photoEdit = {
       if (part === "Crop") {
         // the dial stays where it is while it is in hand
         if (stage.classList.contains("turning")) return;
+        if (persp.open) { if (strip.firstChild !== persp.tools) strip.replaceChildren(persp.tools); persp.show(); fit(); return; }
         strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
-          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), el("i", { className: "ph-ed-line" }), cut.tools);
+          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ ...mirroredPerspective(recipe), flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), act("Straighten by itself", "level", () => persp.auto("straighten")), persp.button, el("i", { className: "ph-ed-line" }), cut.tools);
         cut.show();
+        persp.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
       else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
       else strip.replaceChildren(marks.tools);
@@ -320,6 +330,8 @@ export const photoEdit = {
       stepped();
       marks.let();
       save.disabled = true;
+      // (and lines on their way to the device)
+      if (persp.rest()) { await persp.rest(); if (over) return false; }
       const sent = recipe;
       // kept first: the save may take long, or not be made. And no draft may
       // come after the save it went into
@@ -413,6 +425,7 @@ export const photoEdit = {
     };
     const parts = el("c-tabs", { className: "ph-ed-parts", tabs: PARTS.map(([name, ic]) => ({ key: name, label: name, icon: ic })), active: part, onchange: (e) => {
       stepped();
+      persp.close();
       part = e.detail;
       marks.let();
       // the whole frame in sight

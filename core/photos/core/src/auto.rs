@@ -15,6 +15,8 @@ const LEAN: f64 = 25.0;
 const AGREES: f64 = 0.8;
 // how many of the longest lines are tried in pairs
 const TRIED: usize = 40;
+// and how many by twos together with the uprights, which takes longer
+const TWOS: usize = 12;
 // a photo held further off than this was meant to be
 const MOST_ANGLE: f64 = 20.0;
 
@@ -120,14 +122,27 @@ pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: O
     let Some((found, up)) = up else {
         return agreed(&levels, lens).filter(|(f, with)| clear(with, &levels) && drawn(f)).map(|(f, _)| f);
     };
-    // with the uprights held, each long level line says how far to the side
-    let both = |with: &[Line]| solve(&[&up[..], with].concat(), [true, true, true, false, false], lens);
-    let agree = |f: &Found| agreeing(&levels, &correction(&f.perspective, f.straighten), AGREES);
-    let best = levels.iter().take(TRIED / 2).map(|l| agree(&both(&[*l]))).fold(Vec::new(), |best, v| if weight(&v) > weight(&best) + 1e-9 { v } else { best });
-    if !clear(&best, &levels) { return Some(found); }
-    let whole = both(&best);
-    let (again, standing) = (agree(&whole), agreeing(&up, &correction(&whole.perspective, whole.straighten), AGREES));
-    if clear(&again, &levels) && standing.len() == up.len() && drawn(&whole) { Some(both(&again)) } else { Some(found) }
+    // with the uprights held, each long level line says how far to the side,
+    // by the lens as it is taken to be; else each two of them, by the lens
+    // all those lines tell
+    let side = |few: &[Line], tried: Vec<Vec<Line>>, free: [bool; 5]| {
+        let agree = |f: &Found| agreeing(&levels, &correction(&f.perspective, f.straighten), AGREES);
+        let with = |up: &[Line], more: &[Line]| solve(&[up, more].concat(), free, lens);
+        let best = tried.iter().map(|l| agree(&with(few, l))).fold(Vec::new(), |best, v| if weight(&v) > weight(&best) + 1e-9 { v } else { best });
+        if !clear(&best, &levels) { return None; }
+        let whole = with(&up, &best);
+        let (again, standing) = (agree(&whole), agreeing(&up, &correction(&whole.perspective, whole.straighten), AGREES));
+        if !clear(&again, &levels) || standing.len() != up.len() || !drawn(&whole) { return None; }
+        Some(with(&up, &again)).filter(drawn)
+    };
+    let ones = levels.iter().take(TRIED / 2).map(|l| vec![*l]).collect();
+    side(&up, ones, [true, true, true, false, false])
+        .or_else(|| {
+            let n = levels.len().min(TWOS);
+            let twos = (0..n).flat_map(|i| (i + 1..n).map(move |k| (i, k))).map(|(i, k)| vec![levels[i], levels[k]]).collect();
+            side(&up[..up.len().min(TWOS / 2)], twos, [true; 5])
+        })
+        .or(Some(found))
 }
 
 #[cfg(test)]
@@ -157,6 +172,11 @@ mod tests {
             assert!((f.perspective.vertical - vertical).abs() < 0.1 && (f.perspective.horizontal - horizontal).abs() < 0.1 && (f.straighten - straighten).abs() < 0.05, "{g:?}: {f:?}");
             assert_eq!(f, corrected(&wall(&g, 6, 6), SIZE, false, 0, None).unwrap());
         }
+        // a lens that is not the one it is taken for: its lines tell it
+        let g = Geometry { perspective: Perspective { vertical: 40.0, horizontal: -25.0, lens: 3.0, ..Default::default() }, straighten: 2.0, ..Default::default() };
+        let (lines, f) = (wall(&g, 6, 6), corrected(&wall(&g, 6, 6), SIZE, false, 0, None).unwrap());
+        let m = correction(&f.perspective, f.straighten);
+        for kind in [Kind::Upright, Kind::Level] { assert!(f.perspective.horizontal < 0.0 && sorted(&lines, SIZE, false, 0, kind).iter().all(|l| off(l, &m).to_degrees().abs() < 0.1), "{f:?}"); }
         // uprights alone; levels alone
         let g = Geometry { perspective: Perspective { vertical: 30.0, ..Default::default() }, straighten: 2.0, ..Default::default() };
         let f = corrected(&wall(&g, 5, 0), SIZE, false, 0, None).unwrap();

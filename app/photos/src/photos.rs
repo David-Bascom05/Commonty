@@ -970,6 +970,14 @@ impl PhotosExt for Device {
             };
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
+        if what == "crop" {
+            // the editor's: an edit not saved yet, corrected by lines
+            let i = id(action)?;
+            let lib = p.read();
+            let item = lib.get(&i, shown).cloned().ok_or("no such photo")?;
+            let seen = commonty_photos_render::Looked::new((item.width, item.height), || lib.image(&b, Size::Screen, &i, shown));
+            return crate::photos_crop::crop(action, &seen);
+        }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {

@@ -96,6 +96,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let bright = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3, "look": { "brightness": 0.5 } })).unwrap();
     assert!(bright["w"] == 64 && bright["rgb"] != px["rgb"]);
     assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": 0, "y": 0, "look": { "brightness": 9 } })).is_err());
+    // Crop's lines: the edit comes back changed, and nothing is saved
+    let crop = |id: &str, crop: serde_json::Value| ask(serde_json::json!({ "do": "crop", "id": id, "recipe": { "turns": 0 }, "crop": crop }));
+    let done = crop(&id, serde_json::json!({ "guides": [{ "from": [0.5, 0.1], "to": [0.55, 0.9] }] })).unwrap();
+    assert!(done["recipe"]["straighten"].as_f64().unwrap() > 1.0 && done["did"]["guides"][0]["kind"] == "upright" && done["did"]["width"] == 320, "{done}");
+    assert_eq!(crop(&id, serde_json::json!({ "auto": "perspective" })).unwrap()["did"]["clear"]["perspective"], false);
+    assert_eq!(crop(&id, serde_json::json!({ "guides": [{ "from": [0.5, 0.5], "to": [0.5, 0.5] }] })).unwrap()["refused"], "That line is too short.");
+    assert!(crop(&secret, serde_json::json!({ "auto": "straighten" })).is_err(), "a hidden photo's");
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"].is_null());
     // the editor's colours, kept in the account
     ask(serde_json::json!({ "do": "colourSave", "color": "#1d5c42ff", "name": "Sea" })).unwrap();
     let kept = ask(serde_json::json!({ "do": "colourUsed", "color": "#FF0000FF" })).unwrap();

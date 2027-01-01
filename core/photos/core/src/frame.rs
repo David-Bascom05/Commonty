@@ -292,8 +292,9 @@ fn inverse(m: &M) -> M {
 /// at least what it covered.
 pub fn carried(marks: &[Mark], (w, h): (f64, f64), from: &Geometry, to: &Geometry) -> Vec<Mark> {
     let (a, b) = (Frame::new(w, h, from), Frame::new(w, h, to));
-    // the same angle and perspective: shapes stay shapes
-    let plain = from.perspective == to.perspective && from.straighten == to.straighten && from.flip == to.flip && from.turns == to.turns;
+    // moved by quarters or a crop alone: shapes stay shapes
+    let even = |g: &Geometry| g.straighten == 0.0 && g.perspective.is_none();
+    let plain = (even(from) && even(to)) || (from.perspective == to.perspective && from.straighten == to.straighten && from.flip == to.flip && from.turns == to.turns);
     let across = (from.turns + to.turns) % 2 == 1;
     let place = |x: f64, y: f64| -> (f64, f64) {
         let (x, y) = near(&a.out, x, y);
@@ -547,5 +548,46 @@ mod tests {
         for bad in [r#"{"v":1,"vertical":101}"#, r#"{"v":1,"vertical":"a"}"#, r#"{"v":1,"more":1}"#, r#"{"v":1,"guides":[{"kind":"level","from":[0,0],"to":[1,2]}]}"#] {
             assert!(serde_json::from_str::<Recipe>(&format!(r#"{{"tools":{{"perspective":{bad}}}}}"#)).unwrap().check().is_err(), "{bad}");
         }
+    }
+
+    // The page does the same sums under the hand (app/web, frame.js): these
+    // are what both are held to (tests/web/photos_frame.test.mjs).
+    // Made anew with COMMONTY_WRITE=1
+    #[test]
+    fn the_page_is_held_to_these_sums() {
+        let crop = Some(Rect { x: 0.25, y: 0.125, w: 0.5, h: 0.75 });
+        let all = [(0.0, 0.0, 0.0, 0.0, LENS), (40.0, 0.0, 0.0, 0.0, LENS), (0.0, -65.0, 0.0, 0.0, 2.5), (-30.0, 20.0, 7.5, 0.0, LENS), (100.0, 100.0, -45.0, 0.0, LENS), (12.0, -8.0, 1.25, 0.125, 0.75)];
+        let marks = [Mark::Pen { points: vec![Point { x: 0.25, y: 0.5 }, Point { x: 0.75, y: 0.625 }], color: "#ff0000".into(), width: 0.0625, highlighter: false, opacity: None },
+            Mark::Arrow { from: Point { x: 0.125, y: 0.25 }, to: Point { x: 0.5, y: 0.5 }, color: "#ff0000".into(), width: 0.0625, opacity: None },
+            Mark::Text { at: Point { x: 0.5, y: 0.75 }, text: "a".into(), color: "#ff0000".into(), size: 0.125, opacity: None },
+            Mark::Rect { rect: Rect { x: 0.25, y: 0.25, w: 0.25, h: 0.5 }, color: "#ff0000".into(), width: 0.0625, opacity: None },
+            Mark::Blur { rect: Rect { x: 0.25, y: 0.25, w: 0.25, h: 0.5 }, size: 0.0625 }, Mark::Blur { rect: Rect { x: -0.25, y: 0.5, w: 0.5, h: 1.0 }, size: 0.0625 }];
+        let mut cases = Vec::new();
+        let mut was = Recipe { markup: marks.to_vec(), ..Default::default() };
+        for (i, (vertical, horizontal, straighten, skew, lens)) in all.into_iter().enumerate() {
+            for (k, size) in [(0, (1600.0, 1000.0)), (1, (900.0, 1200.0))] {
+                let mut r = Recipe { turns: ((i + k) % 4) as u8, flip: i % 2 == 1, straighten, crop: if k == 1 { crop } else { None }, ..Default::default() };
+                set_perspective(&mut r, Perspective { vertical, horizontal, skew, lens }, &[]);
+                let f = Frame::new(size.0, size.1, &Geometry::of(&r));
+                let places: Vec<_> = [(0.0, 0.0), (1.0, 0.25), (0.375, 0.875)].map(|(x, y)| { let (s, k) = (f.to_source(x, y), f.scale(x, y)); [x, y, s.0, s.1, k.1] }).to_vec();
+                let after = carried(&marks, size, &Geometry::of(&was), &Geometry::of(&r));
+                let bare = Recipe { markup: Vec::new(), ..was.clone() };
+                cases.push(serde_json::json!({ "size": { "w": size.0, "h": size.1 }, "from": bare, "to": r, "places": places, "marks": after }));
+                was = r;
+            }
+        }
+        let now = serde_json::json!({ "marks": marks, "cases": cases });
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/frame.json");
+        if std::env::var_os("COMMONTY_WRITE").is_some() { std::fs::write(path, serde_json::to_string(&now).unwrap() + "\n").unwrap(); }
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        fn alike(a: &Value, b: &Value) -> bool {
+            match (a, b) {
+                (Value::Number(a), Value::Number(b)) => { let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap()); (a - b).abs() <= 1e-6 * (1.0 + a.abs()) }
+                (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| alike(a, b)),
+                (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| alike(v, w))),
+                (a, b) => a == b,
+            }
+        }
+        assert!(alike(&now, &kept), "the sums changed: the page's have to as well");
     }
 }

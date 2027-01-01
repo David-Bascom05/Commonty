@@ -26,6 +26,7 @@ crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
 crate: pub use edit::
+crate: pub use looked::Looked
 crate: pub use stages::Photo
 crate: pub use text::
 crate::ask: pub const ASKS: &[Ask]
@@ -66,6 +67,10 @@ crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize,
 crate::lines: pub fn corrected(img: &RgbImage, flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
 crate::lines: pub fn lines(img: &RgbImage) -> Vec<Seen>
 crate::lines: pub fn straightened(img: &RgbImage, flip: bool, turns: u8) -> Option<f64>
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F>
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Looked<F> :: pub fn new(size: (u32, u32), screen: F) -> Self
+crate::looked: impl<F: Fn() -> Result<Vec<u8>, String>> Seen for Looked<F>
+crate::looked: pub struct Looked<F: Fn() -> Result<Vec<u8>, String>>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>

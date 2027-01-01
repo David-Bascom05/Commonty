@@ -6375,6 +6375,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
+        "crop" => commonty_app_photos::photos_crop::crop(action, &commonty_photos_render::Looked::new((6048, 4024), || photo(&format!("s/{}", action["id"].as_str().unwrap_or(""))).map(|p| p.0))),
         // the account's colours, as photos-store answers them: the saved ones
         // are kept, so they are there in an editor opened again
         c if c.starts_with("colour") => {
