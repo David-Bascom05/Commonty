@@ -776,6 +776,29 @@ app/photos/src/photos_news.rs.
 | A locked screen shows a comment's words | the preview has none; a notice is quiet where the computer's lock is not watched (notifications.md) | core/feed's `notify` tests, `a_computer_that_does_not_lock_the_app_is_shown_no_words` |
 | An album turned off is still said, on a locked phone too | asked of the settings at each notice; the phone's store marks it quiet | `what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off`, `the_store_keeps_preview_keys_only_for_services_turned_on` |
 
+### A shared photo
+
+A photo of a shared album or the family library opens in the viewer the
+library has: zoomed to its original's pixels, its likes and comments and its
+details under it, arrows through the whole album. The code is
+screens/photos/sharedphoto.js and app/photos/src/photos_shared_view.rs.
+
+- Who added it is in the bar. The details are its date, size, camera, lens and
+  exposure, read from the original once they are looked at.
+- Where it was taken is not shown to members. The original they download or
+  save still says so if its adder's file did: it is given byte for byte.
+- Save to my Photos makes a copy in the person's own library, which stays when
+  the photo leaves the album. Its id is made with the library's own key from
+  the album's and the photo's: saved twice, or on two devices, it is one
+  photo, and a box cannot tell that it came from the album. One in
+  Trash stays there, and the person is told.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A member is shown where a photo was taken | the device's answer has no place in it | `a_shared_photo_is_zoomed_and_saved_once_as_it_was_taken_and_says_nothing_of_where` |
+| A box links a saved copy to the album | its id is made with a key no box has | the same test |
+| Saved twice, two photos | the same id each time | the same test |
+
 ### A person's own albums
 
 An album has a name and its photos (`photos/a/<id>`), and beside them, in a

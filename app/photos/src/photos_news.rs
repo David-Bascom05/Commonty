@@ -153,7 +153,7 @@ pub(crate) fn asked(d: &Device, action: &Value) -> Result<Value, String> {
             crate::photos_looked::looked(d, &ns, &action["marks"])?;
             Ok(Value::Null)
         }
-        "sharedNew" => crate::photos_looked::new(d, &ns),
+        "sharedFresh" => crate::photos_looked::new(d, &ns),
         "sharedNews" => Ok(json!({ "on": on(d, &ns) })),
         "sharedNewsSet" => {
             let yes = action["on"].as_bool().ok_or("on or off")?;

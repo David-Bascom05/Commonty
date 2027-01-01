@@ -298,7 +298,7 @@ impl PhotosAlbumsExt for Device {
                 self.thing_share(&ns, &text("person"), (action["do"] == "sharedInvite").then_some(rung.as_str()), pin)
             }
             w if w.starts_with("sharedTalk") => self.photos_talk(action),
-            "sharedLooked" | "sharedNew" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
+            "sharedLooked" | "sharedFresh" | "sharedNews" | "sharedNewsSet" => crate::photos_news::asked(self, action),
             "sharedDetails" | "sharedDeep" | "sharedDeepDone" | "sharedSave" => crate::photos_shared_view::asked(self, action),
             _ => Err("not a Photos request".into()),
         }

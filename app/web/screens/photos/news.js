@@ -39,7 +39,7 @@ export function visit(album, draw) {
   async function look() {
     // behind another window nobody sees it
     if (over || document.hidden) return;
-    const n = await ask("sharedNew", album);
+    const n = await ask("sharedFresh", album);
     if (over || document.hidden || !n.marks.length) return;
     now.first ||= n.first;
     for (const id of n.photos) now.photos.add(id);
