@@ -2,7 +2,6 @@
 //! core is commonty_photos_store::news): what others added or wrote, gathered
 //! and said through the app's own notices (app/device/src/notes.rs).
 use crate::photos_talk::load;
-use crate::prelude::*;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::{now, Device};

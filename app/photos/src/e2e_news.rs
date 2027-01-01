@@ -33,8 +33,8 @@ fn what_others_did_is_one_notice_unless_it_was_looked_at_or_turned_off() {
     let none = || shown.recv_timeout(Duration::from_millis(300)).is_err();
     let does = |d: &Device, v: serde_json::Value| { let mut a = v; a["album"] = json!(w.album); d.photos(&a).unwrap() };
     let adds = |from: u8, n: u8| {
-        let files = (from..from + n).map(|i| (format!("{i}.jpg"), jpeg(i), 1_700_000_000 + u64::from(i))).collect();
-        let ids: Vec<String> = ravi.photos_add(files).unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+        let files = (from..from + n).map(|i| (format!("{i}.jpg"), jpeg(i), 1_700_000_000 + i64::from(i))).collect();
+        let ids: Vec<String> = ravi.photos_add(files).unwrap().as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
         does(&ravi, json!({ "do": "sharedAdd", "ids": ids }));
     };
     w.sync(&ann);
