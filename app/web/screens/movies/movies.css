@@ -328,6 +328,9 @@ p.mv-spec { margin: 0; text-align: left; }
 /* the time under the pointer, over the bar */
 .mv-hover { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 3px 8px; border-radius: var(--r-sm); background: var(--glass); font: 600 var(--t-sm) var(--sans); font-variant-numeric: tabular-nums; pointer-events: none; display: none; opacity: 0; }
 .mv-hover.on { display: block; opacity: 1; }
+.mv-hover img { display: block; width: 160px; height: auto; margin: 3px -2px 4px; border-radius: var(--r-sm); }
+.mv-hover img[hidden] { display: none; }
+.mv-hover img:not([hidden]) + span { display: block; text-align: center; }
 /* a skip, shown by the side it goes to: it stands and goes, drawn once, as the jump is under way meanwhile */
 .mv-mark { position: absolute; top: 50%; width: 96px; height: 96px; margin-top: -48px; display: grid; place-items: center; border-radius: 50%; background: var(--glass-2); pointer-events: none; }
 .mv-mark .icon { width: 48px; height: 48px; }

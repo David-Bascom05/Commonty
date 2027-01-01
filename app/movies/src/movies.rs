@@ -685,6 +685,7 @@ impl MoviesExt for Device {
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let o = by_token(self, parts.next().unwrap_or_default())?;
         if parts.next() != Some("mv") { return Err("no such video".into()); }
+        crate::movies_bar::plays();
         let v = parts.next().unwrap_or_default();
         let (bytes, total) = range(&o, self.movies_reader(&o.space).as_ref(), v, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
@@ -1072,7 +1073,7 @@ impl MoviesExt for Device {
 }
 
 // Movies' share of "Keep recently viewed" (one budget with Photos and the map)
-fn recent_cap(device: &Device) -> u64 {
+pub(crate) fn recent_cap(device: &Device) -> u64 {
     device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(commonty_app_device::hooks::held_except(device, &["movies"]))
 }
 
@@ -1175,7 +1176,7 @@ pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
 }
 
 // the opening a `photo:` path's token names, of this device
-fn by_token(device: &Device, token: &str) -> Result<Opened, String> {
+pub(crate) fn by_token(device: &Device, token: &str) -> Result<Opened, String> {
     mem(device, |m| m.open.values().find(|o| o.token == token).cloned()).flatten().ok_or_else(|| "no such picture".into())
 }
 

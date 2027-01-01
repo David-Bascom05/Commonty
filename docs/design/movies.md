@@ -408,6 +408,44 @@ The Import screen (M4):
   graphics chip draws (2026-12-26).
 - A finger: a tap shows or hides the controls, two on a side jump ten seconds.
 
+## Pictures on the bar
+
+The pointer resting on the bar, or a finger on it, shows the scene there above
+its time. Where there is no picture yet, only the time shows.
+
+- What: one JPEG for each 10 s, past 1080p for each 30 s, 160 pixels wide: the
+  last key picture at or before that second. All of a film's are one sealed file in the recent cache
+  (`movies/b/<video>`), least recently used out first as the rest of it. They
+  are never synced and never in the library: made again where they are wanted.
+- What it costs, for a film of two hours (720 pictures, or 240), one ffmpeg thread
+  (measured 2026-12-29; the first three on Netflix's open films, whole, then
+  reckoned up to two hours):
+
+  | Film | Time of one core | Read | Kept |
+  |---|---|---|---|
+  | 2K H.264, 7.7 Mbit/s (Cosmos Laundromat, 13 min) | 52 s | 6.9 GB | 1.0 MB |
+  | 1080p AV1, 6.7 Mbit/s (Chimera, 6 min) | 59 s | 6.1 GB | 2.4 MB |
+  | 4K H.264, 60 pictures a second, 9.5 Mbit/s (Meridian, 12 min) | 68 s | 3.3 GB | 0.3 MB |
+  | made up: 1080p H.264, 5 Mbit/s, a key picture each 5 s | 28 s | 4.6 GB | 0.9 MB |
+  | made up: 4K HEVC 10 bit, 20 Mbit/s | 2 min | 1 GB | 0.3 MB |
+  | the worst there is: noise | | | 5.9 MB |
+
+  Only key pictures are decoded, up to 1080p all of them in one pass: jumping to
+  each picture took 46 to 77 s and saves little of the reading, as storage hands
+  out parts of 4 MB. A 4K film's pass took 7.5 min with a key picture each 2 s and
+  more with more of them, so there each picture is jumped to (0.5 s), and there
+  are fewer. Past 10 MB no more are kept.
+- Which films: those wholly on this device, for reading a film from a box twice
+  would double what the box sends. Of them the 40 a person is most likely to
+  play: those part-way through, the next episodes, the newest.
+- When: while Movies is open and nothing has played for 30 s, the machine's load
+  is under half its cores, and it is not on its battery. It ends as soon as a
+  film's bytes are asked for, and goes on later from where it stopped. ffmpeg
+  runs contained as a conversion does, one film at a time, behind everything
+  else (nice 10).
+- Not yet: a film streamed from a box (its box can make them while it converts),
+  a shared library's films, and devices without ffmpeg (phones, Windows, Mac).
+
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,

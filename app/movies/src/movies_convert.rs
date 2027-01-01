@@ -204,6 +204,7 @@ impl MoviesConvertExt for Device {
     /// what the window's MediaSource takes.
     fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.unlocked_here()?;
+        crate::movies_bar::plays();
         let s = self.this_sitting().ok_or("locked")?;
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
@@ -339,6 +340,7 @@ impl MoviesConvertExt for Device {
         let mut parts = path.trim_start_matches('/').split('/');
         let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
         if kind != Some("mc") || token != Some(self.movies_token()?.as_str()) { return Err("no such piece".into()); }
+        crate::movies_bar::plays();
         let s = self.this_sitting().ok_or("locked")?;
         let pieces = s.memory(|all: &mut Sessions| all.pieces(session)).ok_or("locked")??;
         piece_of(&pieces, n)

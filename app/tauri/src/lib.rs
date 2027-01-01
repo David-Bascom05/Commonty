@@ -515,6 +515,7 @@ pub fn run() {
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    else if kind == "mb" { device.movie_bar_picture(&path).map(|b| (b, "image/jpeg", true)) }
                     // Music's covers, the library's and the catalogues' (commonty-app-music)
                     // fetched here when it is not kept: not handed over once locked meanwhile
                     else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }

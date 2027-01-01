@@ -2,6 +2,7 @@
 crate: impl Service for Movies
 crate: pub fn register()
 crate: pub mod movies
+crate: pub mod movies_bar
 crate: pub mod movies_cast
 crate: pub mod movies_cast_film
 crate: pub mod movies_convert
@@ -63,6 +64,14 @@ crate::movies: pub trait MoviesExt :: fn movies_warm(&self, action: &Value)
 crate::movies: pub trait MoviesExt :: fn movies_words(&self, space: &str)
 crate::movies: pub trait MoviesExt :: fn tmdb_token(&self) -> Option<String>
 crate::movies: pub trait MoviesExt :: fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>
+crate::movies_bar: impl Drop for Making
+crate::movies_bar: impl MoviesBarExt for Device
+crate::movies_bar: impl OfSitting for Seen
+crate::movies_bar: pub trait MoviesBarExt
+crate::movies_bar: pub trait MoviesBarExt :: fn movie_bar(&self, action: &Value) -> Result<Value, String>
+crate::movies_bar: pub trait MoviesBarExt :: fn movie_bar_make(&self, video: &str, read: serve::Ranges, go_on: &dyn Fn() -> bool) -> Result<End, String>
+crate::movies_bar: pub trait MoviesBarExt :: fn movie_bar_picture(&self, path: &str) -> Result<Vec<u8>, String>
+crate::movies_bar: pub trait MoviesBarExt :: fn movies_bars(&self, read: &dyn Fn(&str) -> serve::Ranges)
 crate::movies_cast: impl Drop for Casting
 crate::movies_cast: impl MoviesCastExt for Device
 crate::movies_cast: impl commonty_app_device::sitting::OfSitting for Found
@@ -163,5 +172,6 @@ crate::movies_on_tv: impl TvApp for TvMovies
 crate::movies_on_tv: impl TvMovies
 crate::movies_tv: impl Blobs for Read
 crate::prelude: pub use crate::movies::MoviesExt
+crate::prelude: pub use crate::movies_bar::MoviesBarExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt
 crate::prelude: pub use crate::movies_convert::MoviesConvertExt

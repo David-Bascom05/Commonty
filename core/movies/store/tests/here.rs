@@ -119,3 +119,38 @@ fn old_downloads_become_what_they_were_of() {
     assert!(m.taken_over().is_empty());
     assert_eq!(m.downloads()[&f].at, 5, "still here: its parts go only once all of it is kept");
 }
+
+#[test]
+fn the_bars_pictures_are_kept_here_alone_for_what_is_likely_played_next() {
+    let (dir, b) = (tempfile::tempdir().unwrap(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let e1 = add(&mut m, &b, "Dark S01E01.mp4").1;
+    let e2 = add(&mut m, &b, "Dark S01E02.mp4").1;
+    let (film, f) = add(&mut m, &b, "Alien (1979).mp4");
+    watch(&mut m, &b, &e1);
+    m.set_place(&Mine(&b), &f, Place::new(600, Some(6000), 400, "phone"), false).unwrap();
+    // part-way through, the next episode, then the rest
+    assert_eq!(m.bars_wanted(), [f.clone(), e2.clone(), e1.clone()]);
+    let names = b.list("").unwrap();
+    let bar = commonty_movies_store::Bar { done: false, every: 10, pictures: vec![vec![1, 2], vec![3]] };
+    m.keep_bar(&f, &bar);
+    assert_eq!((m.bar_state(&f), m.bar_picture(&f, 1), m.bar_picture(&f, 2)), ((false, 10, 2), Some(vec![3]), None));
+    assert_eq!(m.bars_wanted()[0], f, "not all of them yet");
+    m.keep_bar(&f, &commonty_movies_store::Bar { done: true, ..bar.clone() });
+    assert_eq!(m.bars_wanted(), [e2.clone(), e1.clone()]);
+    // never stored, there again after a restart, none for what is not in the library
+    assert_eq!(b.list("").unwrap(), names);
+    m.keep_bar("nothing", &bar);
+    assert_eq!(m.bar_state("nothing"), (false, 0, 0));
+    drop(m);
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    assert_eq!(m.bar(&f).pictures, bar.pictures);
+    m.trash(&b, &film, 500).unwrap();
+    assert_eq!(m.bars_wanted(), [e2, e1], "none for what is in Trash");
+    // with nothing recent kept, none
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Movies::open_with(dir.path(), [1; 32], [2; 32], "me", 0).unwrap();
+    let f = add(&mut m, &Mem::default(), "Heat (1995).mp4").1;
+    m.keep_bar(&f, &bar);
+    assert_eq!(m.bar_state(&f), (false, 0, 0));
+}

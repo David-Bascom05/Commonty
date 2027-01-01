@@ -1327,6 +1327,16 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     let answer = match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
+        // the pictures over the player's bar, while nothing else needs the machine
+        Some("bar") => device.movie_bar(&action),
+        Some("barMake") => {
+            device.unlocked_here()?;
+            device.behind("movies", move |s| s.device().movies_bars(&|v| {
+                let (h, v) = (app.clone(), v.to_string());
+                std::sync::Arc::new(move |at, len| h.state::<Device>().movie_range(&v, at, len))
+            }));
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
         // keeping videos on this device for watching offline

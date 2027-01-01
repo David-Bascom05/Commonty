@@ -503,7 +503,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "serverWarm", "subsonic",
         ]),
         ("movies", &[
-            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "goneSaid", "convert", "convertStop",
+            "open", "refresh", "warm", "bar", "barMake", "lookup", "download", "importPick", "importDropped", "importRun", "importSaid", "goneSaid", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "words", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
             "list", "trash", "trashed", "restore", "rename", "together", "still", "named",
         ]),
