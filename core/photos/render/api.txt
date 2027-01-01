@@ -21,6 +21,7 @@ crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
 crate: pub use edit::edited
+crate: pub use seen::seen
 crate: pub use text::
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
@@ -34,6 +35,7 @@ crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::seen: pub fn seen(tile: &[u8]) -> Option<Seen>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>
