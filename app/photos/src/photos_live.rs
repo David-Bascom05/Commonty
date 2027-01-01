@@ -104,7 +104,7 @@ mod tests {
         let id = |n: usize| added[n]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string();
         let shown = d.photos(&json!({ "do": "open", "view": "timeline" })).unwrap();
         assert_eq!(shown["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>(), 2, "two photos, not three: {shown}");
-        assert!(shown["first"]["entries"].as_array().unwrap().iter().all(|e| e["film"] == true), "{shown}");
+        assert!(shown["first"]["entries"].as_array().unwrap().iter().all(|e| e["film"].is_object()), "{shown}");
         let get = |n: usize, what: &str| d.photos_download(&json!({ "do": "download", "id": id(n), "what": what }));
         assert_eq!(get(0, "film").unwrap(), ("IMG_1.MOV".to_string(), mov.clone()));
         assert_eq!(get(2, "film").unwrap(), ("MVIMG_2.mp4".to_string(), mov.clone()));
