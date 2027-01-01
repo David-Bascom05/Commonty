@@ -18,6 +18,7 @@ const APP = `(() => {
     open: () => ({ token: "t", summary: answers.summary(), first: { month: 202406, entries: all }, suggest: [] }), month: () => all,
     switches: () => [{ key: "live", name: "Live Photos play by themselves", of: null, on: dev.live }],
     details: (a) => ({ ...all.find((x) => x.id === a.id), offset_minutes: 120, name: "IMG_1.HEIC", bytes: 8300000, width: 4000, height: 3000 }),
+    download: (a) => { dev.saved = a.what; return { saved: true }; },
     places: () => [], albums: () => [], sharedList: () => [], mapStatus: () => ({ planet: false }), datesDoubted: () => ({ count: 0 }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
@@ -101,6 +102,11 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await press("Play");
   await settles("document.querySelector('.ph-moment') && !document.querySelector('.ph-moment').muted", "then with sound");
   await settles(NONE, "the picture once more");
+
+  // a part of it saved
+  await press("Save as");
+  await press("Film without sound");
+  await settles("window.__dev.saved === 'quiet'", "its film alone is saved");
 
   // held: it plays for as long, without sound
   const [x, y] = await middle("document.querySelector('.ph-stage')");

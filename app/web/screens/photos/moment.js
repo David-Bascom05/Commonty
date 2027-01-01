@@ -5,7 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke } from "../../app.js";
+import { fail, invoke, toast } from "../../app.js";
 import { play, release } from "../../shared/video/video.js";
 import { addViewAct, drawAgain, onShown } from "./one.js";
 import { videoUrl } from "./photos.js";
@@ -104,3 +104,10 @@ addViewAct({ title: "Play", icon: "play", views, bar: true, fits: (one) => Boole
   does: ({ one }) => { const s = stageOf(); if (now?.id === one.id && !now.quiet) now.stop(); else if (s && over(s)) film(s, one.id, { over: over(s), quiet: false }); } });
 addViewAct({ title: "Sound", icon: () => (sound ? "sound" : "mute"), views, bar: true, fits: (one) => Boolean(one.entry.film), on: () => sound,
   does: ({ one }) => { sound = !sound; if (now && !now.quiet) now.v.muted = !sound; drawAgain(one.id); } });
+
+// a part of it saved: what is left out is not in the file (photos_live.rs)
+const save = (id, what) => invoke("photos", { action: { do: "download", id, what } }).then((r) => { if (r?.saved) toast("Saved"); }, fail);
+addViewAct({ title: "Save as", icon: "download", views, fits: (one) => Boolean(one.entry.film), does: async ({ one: { id } }) => {
+  const { menu } = await import("../../kit/menu.js"), from = document.querySelector(".ph-viewer [aria-label='More']");
+  if (from) menu(from, [["Picture", "still"], ["Film", "film"], ["Film without sound", "quiet"]].map(([label, what]) => ({ label, onpick: () => save(id, what) })), { label: "Save as" });
+} });

@@ -36,6 +36,7 @@ pub mod photos_dates;
 pub mod towns;
 pub mod photos_draft;
 pub mod photos_filing;
+pub mod photos_live;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;

@@ -15,6 +15,7 @@ crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
+crate: pub mod photos_live
 crate: pub mod photos_locked
 crate: pub mod photos_many
 crate: pub mod photos_mend
@@ -234,6 +235,16 @@ crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&s
 crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
 crate::photos_import: pub type Albums = BTreeMap<String, Vec<(usize, [u8; 32])>>
+crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out
+crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Film
+crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Quiet
+crate::photos_live: #[derive(Clone, Copy, PartialEq)] pub enum Out :: Still
+crate::photos_live: pub fn made(s: &Source, file: Vec<u8>) -> Result<Vec<u8>, String>
+crate::photos_live: pub fn of(what: &str) -> Option<Out>
+crate::photos_live: pub fn source(lib: &Photos, i: &Item, out: Out, open: bool) -> Result<Option<Source>, String>
+crate::photos_live: pub struct Source
+crate::photos_live: pub struct Source :: pub at: String
+crate::photos_live: pub struct Source :: pub name: String
 crate::photos_locked: impl Its
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
