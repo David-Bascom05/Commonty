@@ -62,9 +62,6 @@
 .monty-note > textarea, .monty-note::after { grid-area: 1 / 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: var(--t)/1.45 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 .monty-note > textarea { width: 100%; height: 100%; margin: 0; resize: none; overflow: hidden; background: var(--paper); color: var(--ink); outline-color: var(--amber); }
 
-/* API keys: what a key reaches is read whole where the page has the room */
-@media (min-width: 1500px) { .key-list:is(c-settings .roomy *) c-row:not(:has(.rename)) > .body { flex-basis: 640px; } }
-
 /* Apps: a switch a row; turning one off asks under it */
 .app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }
 .app-ask p { margin: 0; max-width: 640px; }
@@ -85,7 +82,7 @@
 .network-tab c-row .meta { white-space: pre-line; }
 @media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 12px; } .network-tab c-row .body { flex-basis: 120px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }
 .net-kind { color: var(--ink-3); font-size: var(--t-sm); }
-.net-name, .net-name:is(c-settings .roomy *) { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
+.net-name { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
 .net-name:is(c-sections > .half > *) { min-height: 38px; }
 .forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
 .forward-form c-notice { grid-column: 1 / -1; }
