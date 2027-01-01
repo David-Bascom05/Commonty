@@ -85,7 +85,7 @@ mod tests {
         assert!(again.goes(true).is_empty());
         // what was kept of the looks does not read: counted anew
         assert!(look(&BTreeMap::new(), &of(T), T + 400 * DAY).goes(true).is_empty());
-        assert!(KEPT >= 30 * DAY);
+        const { assert!(KEPT >= 30 * DAY) };
     }
 
     #[test]
