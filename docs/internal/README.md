@@ -156,6 +156,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `contacts-window`  | Recovery contacts in Chromium at two sizes: nothing of it while off, choosing, "No" from Home, the contact's side, and a printed page without a recovery key |
 | `widths-window`    | Every app's settings in Chromium at five widths: they reach across the window, sections side by side where two fit |
 | `tv-window`        | The app on a TV in Chromium: let in, gone through and played by a remote's keys alone; nothing left once it is removed |
 | `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |

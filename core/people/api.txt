@@ -33,6 +33,7 @@ crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: No
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: ToAnother
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ask(Pass)
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Contact([u8; 32])
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ended
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Face([u8; 32])
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Join([u8; 32])
@@ -133,6 +134,7 @@ crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct 
 crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub theirs: Option<[u8; 32]>
 crate::list: impl Default for Record
 crate::list: impl Pair
+crate::list: impl Pair :: pub fn between(&self, item: &Item) -> bool
 crate::list: impl Record
 crate::list: impl Record :: pub fn accept(&self, pair: Pair, now: u64) -> Result<Change, String>
 crate::list: impl Record :: pub fn ask(&self, pair: Pair, now: u64) -> Result<Change, String>

@@ -64,6 +64,7 @@ members = [
     "core/accounts/limited",
     "core/buckets",
     "core/buckets/files",
+    "core/accounts/contacts",
     "core/accounts/guests",
     "core/accounts/order",
     "core/accounts/worker",
@@ -134,6 +135,7 @@ members = [
     "app/music",
     "app/pages",
     "app/people",
+    "app/recovery",
     "app/mail",
     "app/projects",
     "app/ai",
@@ -216,6 +218,8 @@ opt-level = 0
 [profile.test.package.commonty-app-photos]
 opt-level = 0
 [profile.test.package.commonty-app-projects]
+opt-level = 0
+[profile.test.package.commonty-app-recovery]
 opt-level = 0
 [profile.test.package.commonty-app-translate]
 opt-level = 0

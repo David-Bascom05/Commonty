@@ -581,7 +581,8 @@ The 0.12 app, for one release:
 
 ## Recovery contacts: the spec
 
-Decided with David 2027-01-01, not built. It changes the rule of 2026-12-14 that nobody else can
+Decided with David 2027-01-01, not built. How it is built, what it costs and where it
+differs: recovery-contacts.md. It changes the rule of 2026-12-14 that nobody else can
 ever open an account's files: now nobody can **unless the person chose them**.
 
 **What the person sees**

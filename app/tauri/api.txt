@@ -151,6 +151,7 @@ crate::commands: pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, ac
 crate::commands: pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn recovery(device: State<'_, Device>, action: commonty_app_recovery::Ask) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
 crate::commands: pub fn scan_code() -> Result<String, String>
@@ -318,6 +319,7 @@ crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_people::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
+crate::services::prelude: pub use commonty_app_recovery::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn began()
 crate::smoke: pub fn seen_status()
@@ -410,6 +412,9 @@ crate::walk_projects: impl Access for Family
 crate::walk_projects: impl Two
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
+crate::walk_recovery: pub fn recovery(action: &Value) -> Result<Value, String>
+crate::walk_recovery: pub fn set(value: &Value)
+crate::walk_recovery: pub fn view() -> Value
 crate::walk_save: pub fn next(action: &Value) -> Result<Value, String>
 crate::walk_save: pub fn pick(name: &str, bytes: &[u8], picture: &'static str) -> Result<Vec<(String, PathBuf)>, String>
 crate::walk_save: pub fn save(name: &str, bytes: &[u8], picture: &'static str) -> Result<Value, String>

@@ -1,0 +1,67 @@
+# commonty-app-recovery: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: App { app: String, on: bool }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: AskThem { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: End
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: List
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Look { person: String, app: String, from: usize, count: usize }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Name { person: String, days: u16, pin: Option<Zeroizing<String>>}
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: No
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Open { pin: Option<Zeroizing<String>>}
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Save { person: String, app: String, things: Vec<String> }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Shows
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Switch { on: bool }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Thing { person: String, app: String, thing: String }
+crate: impl Known
+crate: impl OfSitting for Known
+crate: impl RecoveryExt for Device
+crate: impl Service for Recovery
+crate: pub const APP: &str
+crate: pub fn register()
+crate: pub mod prelude
+crate: pub trait RecoveryExt
+crate: pub trait RecoveryExt :: fn recovery(&self, ask: &Ask) -> Result<Value, String>
+crate: pub trait RecoveryExt :: fn recovery_agent(&self, req: commonty_agent::proto::Request) -> Result<Value, String>
+crate: pub trait RecoveryExt :: fn recovery_turn(&self) -> Result<(), String>
+crate::choices: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Said
+crate::choices: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub at: u64
+crate::choices: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub on: bool
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices :: pub account: Option<Said>
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices :: pub apps: BTreeMap<String, Said>
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices :: pub devices: BTreeMap<String, u64>
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices :: pub invites: BTreeMap<String, Invite>
+crate::choices: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choices :: pub stop: Option<Stop>
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Stop
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Stop :: pub end: bool
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Stop :: pub seq: u64
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Stop :: pub step: String
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invite
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invite :: pub at: u64
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invite :: pub salt: String
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invite :: pub secret: String
+crate::choices: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invite :: pub to: String
+crate::choices: impl Choices
+crate::choices: impl Choices :: pub fn app(&self, app: &str) -> Option<bool>
+crate::choices: impl Choices :: pub fn app_at(&self, app: &str) -> u64
+crate::choices: impl Choices :: pub fn named(&self, key: &Key) -> Option<(Key, &Invite)>
+crate::choices: impl Choices :: pub fn named_lately(&self, now: u64) -> bool
+crate::choices: impl Choices :: pub fn on(&self) -> bool
+crate::choices: impl Choices :: pub fn switches(&self) -> Switches
+crate::choices: impl Mergeable for Choices
+crate::choices: pub fn change(s: &Sitting, change: impl FnOnce(&mut Choices)) -> Result<(), String>
+crate::choices: pub fn read(s: &Sitting) -> Result<Arc<Choices>, String>
+crate::mine: impl App for Off<'_>
+crate::mine: impl Files for Storage<'_>
+crate::mine: impl Own for Storage<'_>
+crate::mine: impl Signs for Online<'_>
+crate::mine: impl Storage<'_>
+crate::mine: impl Worker for Online<'_>
+crate::prelude: pub use crate::RecoveryExt
+crate::theirs: impl Held
+crate::theirs: impl Opened
+crate::theirs: impl Opened :: pub fn file<'a>(e: &'a Entry, role: &str) -> Option<&'a SharedFile>
+crate::theirs: impl Opened :: pub fn find(&self, thing: &str) -> Result<&Entry, String>
+crate::theirs: impl Opened :: pub fn read(&self, f: &SharedFile, most: u64) -> Result<Vec<u8>, String>
+crate::theirs: impl Opened :: pub fn shown(e: &Entry) -> Option<&SharedFile>
+crate::theirs: impl std::io::Read for Reads<'_>

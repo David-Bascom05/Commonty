@@ -360,6 +360,17 @@ impl Service {
                     "username": e.username.clone().unwrap_or_default(),
                     "until": e.at.saturating_add(crate::closing::REMIND_BEFORE),
                 }),
+                // a recovery contact: named, asking or open (recovery_contacts.rs)
+                ("contact-named" | "contact-asked" | "contact-open", _) => {
+                    let Some(until) = self.contact_notice(&e) else { continue };
+                    json!({
+                        "op": e.event,
+                        "email": e.to,
+                        "username": e.username.clone().unwrap_or_default(),
+                        "contact": e.by.clone().unwrap_or_default(),
+                        "until": until,
+                    })
+                }
                 // the address is forgotten only if nobody uses it now
                 ("account-erased", _) => json!({
                     "op": "account-erased",

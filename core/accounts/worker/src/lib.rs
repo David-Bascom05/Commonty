@@ -39,3 +39,5 @@ pub use ssh_key;
 
 pub mod blobs;
 pub mod closing;
+pub mod contact_parts;
+pub mod recovery_contacts;

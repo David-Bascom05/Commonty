@@ -40,6 +40,7 @@ WALKED = {
     "commonty-app-dictation": ["dictation"],
     "commonty-app-projects": ["projects"],
     "commonty-app-people": ["shell"],
+    "commonty-app-recovery": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
@@ -112,6 +113,7 @@ WALK_FILES = {
     "app/tauri/src/walk_org.rs": ["org"],
     "app/tauri/src/walk_backups.rs": ["backups"],
     "app/tauri/src/walk_people.rs": ["shell"],
+    "app/tauri/src/walk_recovery.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",

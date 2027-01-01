@@ -101,7 +101,7 @@ pub const DEFAULT_PASSWORDS_MINUTES: u32 = 60;
 
 /// The services a program may use, each with its switch, in the order
 /// Developer settings shows them
-pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers", "passwords"];
+pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers", "passwords", "recovery"];
 /// What a device with Developer settings on before the switches served
 const AGENT_SERVICES_BEFORE: &[&str] = &["git", "files", "mail", "photos", "computers"];
 
