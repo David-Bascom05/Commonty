@@ -296,6 +296,68 @@ fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
     assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
 }
 
+// Otherwise: a photo deleted or put in Trash elsewhere is back, as an import or
+// a pass that had not heard of it wrote it once more
+#[test]
+fn a_change_that_is_no_persons_brings_nothing_back() {
+    for purged in [true, false] {
+        let b = Mem::default();
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+        let x = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+        two.refresh(&b).unwrap();
+        one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
+        if purged { one.purge(&b, T + 2, true, false).unwrap(); }
+        // two has not read that, and writes later
+        let wrote = two.change_own(&b, &x, T + 9, |l| l.caption(&x, Some("from its details".into())));
+        assert_eq!(wrote.is_err(), purged, "{wrote:?}");
+        let d3 = tempfile::tempdir().unwrap();
+        let mut new = device(d3.path());
+        for d in [&mut one, &mut two, &mut new] {
+            d.refresh(&b).unwrap();
+            assert_eq!(d.library().get(&x).map(|i| i.trashed), (!purged).then_some(Some(T + 1)), "deleted for good: {purged}");
+        }
+    }
+}
+
+// Otherwise: a photo its person shows is hidden by an import, as if nobody had
+// said anything of it
+#[test]
+fn a_photo_a_person_corrected_or_archived_is_no_longer_as_its_import_left_it() {
+    use commonty_photos_core::facts::Facts;
+    type By = fn(&mut Library, &[u8; 32]) -> Result<(), String>;
+    let changes: [(&str, By); 4] = [
+        ("date", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { taken: was.taken - 86_400, offset_minutes: 120, ..was }) }),
+        ("place", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { place: Some(commonty_photos_core::library::Place { lat: 1.0, lon: 2.0 }), ..was }) }),
+        ("archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: true, ..f }) }),
+        ("out of the archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: false, ..f }) }),
+    ];
+    // what an import fills in later, nobody's word
+    for (what, by) in changes {
+        for first in ["the person", "the import", "one device"] {
+            let b = Mem::default();
+            let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+            let given = Given { facts: Facts { import: Some("one".into()), archived: what.starts_with("out"), ..Facts::default() }, ..Given::default() };
+            let x = ids(&one.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }], T).unwrap())[0];
+            one.change_own(&b, &x, T + 1, |l| l.caption(&x, Some("from its details".into()))).unwrap();
+            assert!(one.library().get(&x).unwrap().untouched(), "an import's own");
+            two.refresh(&b).unwrap();
+            assert!(two.library().get(&x).unwrap().untouched());
+            match first {
+                "one device" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); one.change_own(&b, &x, T + 3, |l| l.caption(&x, None)).unwrap(); }
+                // at the same time, neither having seen the other's
+                "the person" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); two.change_own(&b, &x, T + 9, |l| l.caption(&x, None)).unwrap(); }
+                _ => { two.change_own(&b, &x, T + 2, |l| l.caption(&x, None)).unwrap(); one.change(&b, &x, T + 9, |l| by(l, &x)).unwrap(); }
+            }
+            for d in [&mut one, &mut two] {
+                d.refresh(&b).unwrap();
+                assert!(!d.library().get(&x).unwrap().untouched(), "{what}, {first} first");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();

@@ -298,7 +298,11 @@
 .ph-person { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ph-person > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-person .act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow: visible; white-space: normal; }
-.ph-invite .ph-line { flex-wrap: wrap; }
+.ph-invite .ph-line, .ph-cards.import .ph-line { flex-wrap: wrap; }
+/* what is picked is read beside its buttons, or they go below it */
+.ph-cards.import .ph-picked { flex-basis: 8em; }
+.ph-cards.import .ph-btn { height: auto; min-height: 38px; padding-block: 6px; }
+.ph-cards.import .ph-failures { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .ph-person { grid-template-columns: minmax(0, 1fr) auto; }
   .ph-person .what, .ph-person .how { grid-column: 1; }

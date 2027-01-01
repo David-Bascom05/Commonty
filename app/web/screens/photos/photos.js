@@ -1416,8 +1416,9 @@ export const photoImport = {
     const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
     const status = el("p", { className: "ph-status" });
     const failures = el("ul", { className: "ph-failures" });
-    const trash = el("c-toggle", { label: "Photos in Google's trash", checked: false });
-    const partner = el("c-toggle", { label: "Photos a partner shared", checked: true });
+    const TRASH = "Photos in Google's trash", PARTNER = "Photos a partner shared";
+    const trash = el("c-toggle", { label: TRASH, checked: false });
+    const partner = el("c-toggle", { label: PARTNER, checked: true });
     const stop = el("button", { type: "button", className: "ph-btn", text: "Stop", onclick: () => ask({ do: "importStop" }).then(show, fail) });
     const runBox = el("section", { className: "ph-card ph-run wide", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures, el("div", { className: "ph-tools" }, stop));
     const last = el("section", { className: "ph-card ph-outcome wide", hidden: true });
@@ -1485,7 +1486,7 @@ export const photoImport = {
       el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
       el("div", { className: "ph-cards import" }, card("Google Photos",
         row("Takeout export", takeout, btn("Choose files", () => pick("takeout")), btn("Choose folder", () => pick("takeoutFolder"))),
-        el("div", { className: "ph-line" }, trash), el("div", { className: "ph-line" }, partner),
+        row(TRASH, trash), row(PARTNER, partner),
         el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
       card("Ente",
         row("Originals", folders, btn("Choose folders", () => pick("folders"))),
