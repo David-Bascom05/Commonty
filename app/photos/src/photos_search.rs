@@ -84,12 +84,13 @@ impl Query {
 
     /// `town`: the one it was taken near; `albums`: those it is in
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
-        // the day, of a date known to the day; a date in words holds by its
-        // days, or as the words it is made of
-        let sure = commonty_photos_core::dates::date(i).sure;
+        // a date in words holds when all the days the photo's may mean are of
+        // its own, or as the words it is made of
+        let date = commonty_photos_core::dates::date(i);
+        let (sure, span) = (date.sure, commonty_photos_core::dates::span(&date));
         let day = (i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400);
         let (y, m, d) = civil(day);
-        let dated = |n: usize| sure <= Sure::Day && self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.holds(day));
+        let dated = |n: usize| self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.hold(span));
         // "1974" is no January, "June 1974" not its first day, and "1990s" no 1990
         let (y, m, d) = (if sure <= Sure::About { y } else { 0 }, if sure <= Sure::Month { m } else { 0 }, if sure <= Sure::Day { d } else { 0 });
         !self.words.is_empty() && self.words.iter().enumerate().all(|(n, w)| {
@@ -199,10 +200,13 @@ mod tests {
         let finds = |t: &str, q: &str, now: i64| { let mut i = item(1, T, serde_json::json!({})); commonty_photos_core::dates::make(&mut i, &commonty_photos_core::dates::Change::At(commonty_photos_core::dates::read(t).unwrap()), T).unwrap(); Query::of(q, Now { day: now, south: false }).finds(&i, None, &[]) };
         let (feb, july) = (1_500, 1_650);
         assert!(finds("10 January 1974", "last month", feb) && finds("10 January 1974", "winter 1973", feb) && finds("10 June 1974", "last month", july));
-        for q in ["last month", "winter 1973", "january 1974", "june 1974", "summer 1974", "winter 1974", "tuesday", "1 january"] { assert!(!finds("about 1974", q, feb), "{q}"); }
-        for q in ["winter 1974", "january 1974", "saturday", "1 june 1974"] { assert!(!finds("June 1974", q, july), "{q}"); }
+        for q in ["last month", "winter 1973", "january 1974", "june 1974", "summer 1974", "winter 1974", "tuesday", "1 january", "summer", "winter"] { assert!(!finds("about 1974", q, feb), "{q}"); }
+        for q in ["last month", "summer 1974", "summer", "this year"] { assert!(finds("June 1974", q, july), "{q}"); }
+        for q in ["winter 1974", "january 1974", "saturday", "1 june 1974", "yesterday"] { assert!(!finds("June 1974", q, july), "{q}"); }
         assert!(finds("about 1974", "1974", feb) && finds("June 1974", "1974", july) && finds("June 1974", "june 1974", july));
+        assert!(finds("about 1974", "this year", feb) && finds("summer 1974", "summer 1974", feb) && !finds("summer 1974", "june 1974", feb) && !finds("summer 1974", "last month", july));
         // a decade is no one year
+        assert!(finds("the 70s", "1970s", feb) && finds("about 1974", "the 70s", feb));
         assert!(!finds("the 70s", "1970", feb) && !finds("the 70s", "1974", feb));
     }
 

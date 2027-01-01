@@ -347,5 +347,6 @@ crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: From(i64, i
 crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: Season(i64)
 crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: Weekday(i64)
 crate::when: impl Days
+crate::when: impl Days :: pub fn hold(&self, (first, last): (i64, i64)) -> bool
 crate::when: impl Days :: pub fn holds(&self, day: i64) -> bool
 crate::when: pub fn when(words: &[String], at: usize, now: Now) -> Option<(usize, Days)>
