@@ -78,6 +78,7 @@ THREADS = {
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
+    "app/tauri/src/cover.rs": (2, "no: they tell the page of a lock until the lock screen is drawn, and start the app again"),
     "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock and sleep"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
@@ -116,6 +117,7 @@ KEEPS = {
     "app/photos/src/map.rs": (["W"], "no: the world map built into the app"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
+    "app/tauri/src/cover.rs": (["LOCKS"], "no: the last lock's number, and whether its screen is drawn"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
     "app/git/src/git.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/clipboard.rs": (["HELD", "HELD", "HELD"], "yes: on Linux the one copied password, which the app itself hands to whoever pastes, for 90 seconds; elsewhere a count"),

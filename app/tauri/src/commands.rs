@@ -151,6 +151,12 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
     let _ = (app, go);
 }
 
+/// What the page shows was drawn after this lock: it may be seen again (cover.rs)
+#[tauri::command(async)]
+pub fn lock_drawn(app: tauri::AppHandle, lock: u64) {
+    crate::cover::lift(&app, lock)
+}
+
 /// The person did something in the window (app.js: a key, a press, the wheel).
 /// This and a film playing (`movies`) are what counts as use
 #[tauri::command(async)]

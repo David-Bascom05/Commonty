@@ -12,6 +12,7 @@
     "allow-unlock",
     "allow-lock",
     "allow-leave",
+    "allow-lock-drawn",
     "allow-activity",
     "allow-sign-in",
     "allow-manage",

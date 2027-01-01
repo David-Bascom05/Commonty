@@ -10,6 +10,7 @@ pub mod clipboard;
 mod commands;
 #[cfg(desktop)]
 mod copying;
+mod cover;
 mod page_export;
 mod doortest;
 mod explain;
@@ -98,6 +99,7 @@ fn handler() -> Handler {
         commands::unlock,
         commands::lock,
         commands::leave,
+        commands::lock_drawn,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -523,7 +525,8 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 background::tray(app)?;
-                let started_hidden = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                // started again for a page that hung: the window as it was
+                let started_hidden = cover::again::was_open(&dir, device::now()).map_or_else(|| std::env::args().any(|a| a == background::BACKGROUND_ARG), |open| !open);
                 if started_hidden && settings.background {
                     if let Some(w) = app.get_webview_window("main") {
                         w.hide()?;
@@ -531,6 +534,7 @@ pub fn run() {
                 }
             }
 
+            cover::start(app.handle());
             let handle = app.handle().clone();
             oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());

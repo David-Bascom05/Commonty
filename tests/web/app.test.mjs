@@ -20,7 +20,7 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
 const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "window", "clear", "forgetErrors",
-  "opened", `${settleCode}; settle(); return opened;`);
+  "opened", "clearOver", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
 const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers"];
 // what the page said of what went wrong goes too, once for each time the app was open
@@ -104,7 +104,7 @@ test("no state leaves what the app holds on a locked screen", () => {
     const status = { ...has, holding: has.holding ? { name: "ann" } : null, account: { closed: has.closed } };
     for (const [name, frame] of [[null, null], ...Object.entries(FRAMES)]) {
       for (const again of [false, true]) {
-        const forgot = [];
+        const forgot = [], over = [];
         told.length = 0;
         let now = name && { name, screen: { frame }, params: { again } };
         const current = new Proxy({}, { get: (_, k) => now?.[k] });
@@ -113,7 +113,7 @@ test("no state leaves what the app holds on a locked screen", () => {
           now = { name: to, screen: { frame: FRAMES[to] }, params };
         };
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
-        settle(status, name ? current : undefined, go, ...APPS.map(session), page, ...SAID.map((x) => () => forgot.push(x)), true);
+        settle(status, name ? current : undefined, go, ...APPS.map(session), page, ...SAID.map((x) => () => forgot.push(x)), true, () => over.push(now?.name));
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
         if (has.needsLock) {
           assert.equal(now.name, "screenLock", what);
@@ -127,6 +127,8 @@ test("no state leaves what the app holds on a locked screen", () => {
         }
         else if (!has.unlocked) {
           assert.notEqual(now.screen.frame, "app", what);
+          // the lock screen, come to now: no dialog from before is over it
+          if (now.name === "locked" && name !== "locked") assert.deepEqual(over, ["locked"], what);
           // signing in once more, and approving a join, are left where they are
           if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
             assert.deepEqual(forgot.sort(), [...APPS, ...SAID].sort(), what);
@@ -142,7 +144,7 @@ test("no state leaves what the app holds on a locked screen", () => {
 test("what the lock screen says itself stands through the next status", () => {
   const said = [];
   const run = (status, opened) => settle(status, { name: "locked", screen: { frame: "locked" } }, () => 0, ...APPS.map(() => ({ forgetSession: () => 0 })), page,
-    () => said.push("toasts"), () => said.push("errors"), opened);
+    () => said.push("toasts"), () => said.push("errors"), opened, () => 0);
   const lock = { setUp: true, unlocked: false };
   assert.equal(run(lock, true), false);
   assert.deepEqual(said, SAID);
@@ -224,6 +226,53 @@ test("another device's change redraws the screen that shows it, where it was, an
   // a screen with its own `changed` decides for itself
   assert.deepEqual(hear({ service: "Passwords", own: true }, ["passwords"]), { drawn: 0, own: ["passwords"], bell: 0, at: 40 });
   assert.equal(hear(null, ["files"]).drawn, 0);
+});
+
+// the app covers the window at a lock until the page says its lock screen is drawn
+const coveredCode = cut("let locked = 0, drawn = 0;", "// the account read otherwise than before");
+function coveredPage(read) {
+  let heard;
+  const did = [], page = { shows: "home", late: false };
+  const window = { addEventListener: (_, f) => { heard = f; } };
+  const open = new Function("window", "invoke", "page", "read", "did", `let status = { unlocked: true, setUp: true }, current = { name: "home" }, writeGen = 0;
+    const isOpen = () => status.unlocked && status.setUp, passwordsScreens = { drop: () => did.push("drop") }, syncMonty = () => {}, location = { reload: () => did.push("reload") };
+    const go = (name) => { current = { name }; page.shows = name; page.late = false; };
+    const clearOver = () => { page.over = false; };
+    const settle = () => { if (!isOpen()) { if (current.name !== "locked") go("locked"); } else if (current.name === "locked") go("home"); };
+    const refresh = async () => { status = await read(); settle(); };
+    ${coveredCode}; return isOpen;`)(window, (_, { lock }) => did.push(`drawn ${lock}: ${page.shows}${page.late || page.over ? " and more" : ""}`), page, read, did);
+  return { tell: (lock) => heard({ detail: lock }), did, page, open };
+}
+
+test("at a lock the page is closed before it waits, and shows the lock screen alone", async () => {
+  let answer;
+  const p = coveredPage(() => new Promise((ok) => { answer = ok; }));
+  const told = p.tell(1);
+  assert.equal(p.open(), false);
+  assert.equal(p.page.shows, "locked");
+  // told again meanwhile, and something comes late
+  p.tell(1);
+  p.page.late = p.page.over = true;
+  assert.deepEqual(p.did, ["drop"]);
+  answer({ unlocked: false, setUp: true });
+  await told;
+  assert.deepEqual(p.did, ["drop", "drawn 1: locked"]);
+});
+
+test("an unlock while the page waits at a lock wins, and a second lock starts again", async () => {
+  const answers = [];
+  const p = coveredPage(() => new Promise((ok) => answers.push(ok)));
+  const first = p.tell(1);
+  answers.shift()({ unlocked: true, setUp: true });
+  await first;
+  assert.deepEqual(p.did, ["drop", "drawn 1: home"]);
+  const second = p.tell(2), third = p.tell(3);
+  answers.shift()({ unlocked: true, setUp: true });
+  await second;
+  assert.equal(p.did.filter((d) => d.startsWith("drawn 2")).length, 0);
+  answers.shift()({ unlocked: false, setUp: true });
+  await third;
+  assert.equal(p.did.at(-1), "drawn 3: locked");
 });
 
 // Android's own back: the topmost popup's, then the screen's, else the phone's

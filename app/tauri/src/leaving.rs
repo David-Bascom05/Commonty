@@ -71,11 +71,16 @@ fn ending(app: &tauri::AppHandle, covered: bool) -> Option<(tauri::WebviewWindow
 pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why) {
     let device = app.state::<Device>();
     let sitting = device.sitting();
+    // by the app itself, at once: a page that hangs cannot cover itself
+    let hidden = sitting.and_then(|_| crate::cover::hide(app)).map(|(_, lock)| lock);
     match (sitting, ending(app, true)) {
         (Some(s), Some((_, handed))) => device.lock_after(s, why, handed),
         // another call is at it: this one waits for the keys to be gone too
         (Some(s), None) => device.lock_after(s, why, || true),
         (None, _) => device.lock(why),
+    }
+    if let Some(lock) = hidden {
+        crate::cover::locked(app, lock);
     }
 }
 

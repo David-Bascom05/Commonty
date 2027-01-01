@@ -17,7 +17,7 @@ use commonty_storage::keys::{seal_to, Ring};
 use commonty_storage::{inbox, Error, VersionId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -299,6 +299,8 @@ pub struct Folder {
     heads: Mutex<Option<HashMap<String, Kept>>>,
     // the app ends: no save waits for its pace
     ending: AtomicBool,
+    // how many wait for all to be written (`written`): no pace meanwhile
+    hurried: AtomicUsize,
     // the newest stamp given out: a name let go leaves nothing on the disk to
     // say its own, and the clock can be set back
     last: Mutex<u64>,
@@ -309,7 +311,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() }))
+        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default(), hurried: Default::default(), last: Default::default() }))
         .clone()
 }
 
@@ -502,7 +504,7 @@ impl Folder {
             let left = t.at.map_or(Duration::ZERO, |at| PACE.saturating_sub(at.elapsed()));
             if t.writing {
                 t = slot.wrote.wait(t).unwrap_or_else(|e| e.into_inner());
-            } else if !left.is_zero() && !now && !self.ending.load(Ordering::SeqCst) {
+            } else if !left.is_zero() && !now && !self.ending.load(Ordering::SeqCst) && self.hurried.load(Ordering::SeqCst) == 0 {
                 t = slot.wrote.wait_timeout(t, left).unwrap_or_else(|e| e.into_inner()).0;
             } else if let Some((text, on)) = t.next.take() {
                 let upto = t.asked;
@@ -545,6 +547,18 @@ impl Folder {
     /// Back once all are on the disk, or after `most`; whether they are
     pub fn settle(&self, most: Duration) -> bool {
         self.ending.store(true, Ordering::SeqCst);
+        self.written(most)
+    }
+
+    /// The same for an app that may go on: later saves wait their turn again
+    pub fn written(&self, most: Duration) -> bool {
+        self.hurried.fetch_add(1, Ordering::SeqCst);
+        let all = self.all_written(most);
+        self.hurried.fetch_sub(1, Ordering::SeqCst);
+        all
+    }
+
+    fn all_written(&self, most: Duration) -> bool {
         let slots: Vec<Arc<Slot>> = guard(&self.slots).values().cloned().collect();
         let mut patience = crate::hooks::Patience::new(most);
         let mut all = true;
@@ -937,6 +951,28 @@ mod tests {
         at(c).give(c, true);
     }
 
+    // the disk takes longer than the app waits: what waits is still written
+    #[test]
+    fn a_text_not_written_in_time_is_not_said_to_be_and_is_still_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _) = two_devices(tmp.path());
+        let slot = at(&a).slot(&file_of(N));
+        let slow = guard(&slot.file);
+        std::thread::scope(|s| {
+            let saving = s.spawn(|| save(&a, "Dear Ann", None));
+            while guard(&slot.turn).asked == 0 {
+                std::thread::yield_now();
+            }
+            assert!(!at(&a).settle(Duration::from_millis(50)), "it is not on the disk");
+            drop(slow);
+            assert!(at(&a).settle(Duration::from_secs(30)));
+            // read as the next start does, from the disk alone
+            let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), hurried: Default::default(), last: Default::default() };
+            assert_eq!(again.read(&a, "mail", N).unwrap().unwrap().bytes, b"Dear Ann");
+            saving.join().unwrap().unwrap();
+        });
+    }
+
     // kept on this device alone: read back, nothing of it waits or is given
     #[test]
     fn what_is_kept_here_never_goes_to_the_boxes() {
@@ -1089,7 +1125,7 @@ mod tests {
         at(&a).remove("mail", N, sa).unwrap();
         assert_eq!(read(&a), None);
         // the app quits before storage hears of it: the file says it
-        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() };
+        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), hurried: Default::default(), last: Default::default() };
         assert_eq!(again.read(&a, "mail", N).unwrap(), None);
         // the phone, which had not heard, typed on
         save(&b, "sent soon, and more", Some(sb)).unwrap();

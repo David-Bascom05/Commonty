@@ -158,6 +158,8 @@ export function go(name, params = {}, sure = false) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  // over the lock screen what comes late opens nothing: an unlock is read first
+  if (screen.frame === "app" && current?.screen.frame === "locked" && !isOpen()) return;
   // a screen with something not saved asks first; a lock waits for nothing
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
@@ -257,13 +259,21 @@ function settle() {
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
     forget();
-    if (current?.name !== "locked") go("locked");
+    if (current?.name !== "locked") { go("locked"); clearOver(); }
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
     if (current?.name !== "closedAccount") go("closedAccount");
   } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
+}
+
+// a dialog or a player over the screens goes with them: only the page's own
+// elements (index.html) stay, and the frame every call to the app goes through,
+// which the window adds by itself
+const own = new Set([...document.body.children]);
+function clearOver() {
+  for (const n of [...document.body.children]) if (!own.has(n) && n.tagName !== "IFRAME") n.remove();
 }
 
 // Settings writes (Apps, Home's order, the space, an organisation's apps):
@@ -311,6 +321,33 @@ export async function refresh() {
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
+
+// The app locked, by itself or asked, and covers the page until this says that
+// what it shows was drawn after that lock (cover.rs), by the lock's number. It
+// counts as locked before anything is waited for, then a status read since then
+// says what is so: an unlock meanwhile wins. Told again until it has the
+// answer; a screen that cannot be left is dropped with the page
+let locked = 0, drawn = 0;
+window.addEventListener("commonty-covered", async ({ detail: lock }) => {
+  if (lock !== locked) {
+    locked = lock;
+    writeGen++;
+    try {
+      status = { ...status, unlocked: false };
+      passwordsScreens.drop();
+      syncMonty();
+      settle();
+      clearOver();
+      await refresh();
+      if (lock !== locked) return;
+      // what came during the wait is drawn over, with no other wait before the
+      // window is seen
+      if (!isOpen()) { go(current.name, current.params); clearOver(); }
+    } catch { if (lock === locked) location.reload(); return; }
+    drawn = lock;
+  }
+  if (lock === drawn) invoke("lock_drawn", { lock });
+});
 
 // the account read otherwise than before (learnt behind an unlock, or changed
 // on another device): Home draws it, and Settings when its tabs come with it,
@@ -657,7 +694,7 @@ window.addEventListener("keydown", (e) => {
   done?.catch(() => {});
 });
 
-// the app locks by itself when idle or the computer locks: notice it
+// what changed without the window being told: a new version, the services
 setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();

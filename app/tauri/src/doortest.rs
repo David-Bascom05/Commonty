@@ -208,6 +208,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
+        ("lock_drawn", json!({ "lock": 0 })),
         ("activity", json!({})),
         ("set_setting", json!({ "name": "idleMinutes", "value": 30 })),
         ("my_boxes", json!({})),
