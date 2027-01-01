@@ -99,6 +99,8 @@ pub fn family(record: &str) -> Result<Namespace, String> {
 }
 pub(crate) fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
 pub(crate) fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
+/// Parts of a file: from where, and how long
+pub type Ranges = Box<dyn Fn(u64, u64) -> Result<Vec<u8>, String>>;
 fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
 // What this device keeps of an album to show it at once: its name, its
@@ -213,6 +215,7 @@ pub trait PhotosAlbumsExt {
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
     fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>;
+    fn shared_kept(&self, album: &str, id: &str) -> Result<Ranges, String>;
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]);
 }
 
@@ -655,6 +658,16 @@ impl PhotosAlbumsExt for Device {
         let (e, boxes) = self.shared_entry(&ns, &id)?;
         let bytes = album::read(&e, Which::Original, &reader_of(&boxes, &ns, &e.storage))?;
         Ok((format!("{}.{}", hex::encode(&id[..6]), extension(&bytes)), bytes))
+    }
+
+    /// The same in its kept form, read in parts (photos_export.rs).
+    fn shared_kept(&self, album: &str, id: &str) -> Result<Ranges, String> {
+        self.photos_unlocked()?;
+        let ns = parse(album)?;
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
+        let (e, boxes) = self.shared_entry(&ns, &id)?;
+        let reader = reader_of(&boxes, &ns, &e.storage);
+        Ok(Box::new(move |from, len| album::kept_range(&e, &reader, from, len)))
     }
 
     // kept in Photos' recent cache, within the person's cap

@@ -22,6 +22,9 @@ pub fn safe(name: &str, else_: &str) -> String {
     s
 }
 
+/// An album's name as one folder's: a "/" in it is no folder of its own.
+pub fn folder(name: &str, else_: &str) -> String { safe(&name.replace(['/', '\\'], "_"), else_) }
+
 /// At most so many bytes of it, no letter cut in two.
 pub fn cut(s: &str, most: usize) -> &str {
     let mut n = most.min(s.len());

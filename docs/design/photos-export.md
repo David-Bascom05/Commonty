@@ -30,6 +30,27 @@ built of it, and how.
 - A list may be made by hand: a name that leads out of the folder, through a link too, is not followed
   (`a_list_that_names_a_file_outside_its_export_is_not_followed`).
 
+## Made on the device
+
+`app/photos/src/photos_export.rs`, not on Android.
+
+- What is asked is set down once, sealed on this device alone: the photos in their order, the zips that
+  are finished, and what could not be read. After a stop or a lock it goes on from there
+  (`photos_an_export_goes_on_where_it_stopped`).
+- A zip is written under a name that ends in `.part`, put on the disk, read back from it and each
+  photo compared with its SHA-256. Only then it has its name
+  (`photos_an_export_is_read_back_before_it_has_its_name`).
+- What cannot be read is tried once more at the end, then named in the app and in the zip
+  (`photos_an_export_names_what_it_could_not_read`). Twenty in a row that no box gives are taken as no
+  connection, and it waits.
+- Hidden photos are in it only when ticked and after the device's own check; Trash never
+  (`photos_an_export_holds_no_trash_and_no_hidden_ones_unasked`).
+- Another's photo in a shared album has beside it only what the album shows
+  (`photos_anothers_photo_has_neither_its_place_nor_its_edits_beside_it`).
+- Who is on a photo is beside it only when that was ticked.
+
 ## Open
 
+- A shared album has no setting yet by which its photos may not be downloaded: each member can save an
+  original today, so each is in the export. When there is one, `photos_export.rs` asks it.
 - The files opened in Lightroom, digiKam, darktable and Immich, and unpacked on Windows and macOS.
