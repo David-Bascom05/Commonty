@@ -125,7 +125,8 @@ await step("somebody added and taken off where the people cannot be read again: 
 await step("a change its folder refused: said once, and what was typed is there", FAMILY, async (p, { section, until }) => {
   await p.run(`window.__drafts = [{ name: "refused-1", item: { type: 1, name: "Gate", login: { username: "ana", password: "typed here", uris: [] }, _shared: { folder: "f-ours" }, _why: "this folder is full" } }]; window.__said = ["this folder is full"]; window.dispatchEvent(new Event("commonty-passwords-shared"))`);
   await until(`[...document.querySelectorAll(".pw c-listitem")].some((x) => x.textContent.includes("Gate") && x.textContent.includes("Unfinished"))`, "the unfinished entry");
-  assert.equal(await p.run(`document.body.textContent.includes("this folder is full")`), true);
+  // kit/toast.js comes with the first thing said, so it may be there after the row
+  await until(`[...document.querySelectorAll(".c-toast")].filter((x) => x.textContent.includes("this folder is full")).length === 1`, "why, said once");
   await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Gate")).click()`);
   await until(`document.querySelector(".pw-note")?.textContent === "Not saved: this folder is full"`, "why, in the form");
   assert.equal(await p.run(`document.querySelector(".pw-name-input").value`), "Gate");
