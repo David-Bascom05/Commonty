@@ -9,6 +9,7 @@ import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure } from "./facts.js";
+import { brief } from "./said.js";
 import { playIn } from "./viewer.js";
 import { talk } from "./talk.js";
 import { ready, decoded, readyVideos, sharedUrl, sharedViews } from "./photos.js";
@@ -18,16 +19,17 @@ import { ready, decoded, readyVideos, sharedUrl, sharedViews } from "./photos.js
 export const sharedPhoto = {
   frame: "app",
   service: "Photos",
+  whole: true,
   render({ album, id, from, visit = null, tapped = performance.now() }) {
     const ask = (what, e, more) => invoke("photos", { action: { do: what, album, id: e.id, ...more } });
     let list = sharedViews.get(album)?.entries ?? [];
     let at = list.findIndex((e) => e.id === id);
     let stopVideo = null, looked = null, talking = null;
-    let on = false; // back in the album: the visit is not over
-    const close = () => { on = true; go(from[0], { ...from[1], at: list[at]?.id ?? id, visit }); };
+    let back = false; // back in the album: the visit is not over
+    const close = () => { back = true; go(from[0], { ...from[1], at: list[at]?.id ?? id, visit }); };
     sharedPhoto.back = () => { close(); return true; };
 
-    const said = el("span", { className: "ph-by" });
+    const on = el("b"), by = el("small", { className: "ph-by" });
     const heart = act("Like", "heart", () => talking.press(), { key: "l" });
     const drawLikes = (now) => {
       heart.hidden = !now.say;
@@ -46,8 +48,10 @@ export const sharedPhoto = {
     const picture = (id) => decoded(sharedUrl(album, "s", id));
     const eye = viewer({
       close,
-      actions: [act("Back", "back", close, { key: "Esc" }), said, el("span", { className: "grow" }), heart, "details", keep, save],
+      title: el("div", { className: "ph-when" }, on, by),
+      actions: [heart, "details", keep, save],
       step: (way) => { if (list[at + way]) show(at + way); },
+      beside: (way) => { const e = list[at + way]; return e && e.media !== 1 ? { p: picture(e.id), size: { w: e.width, h: e.height } } : null; },
       // its screen picture, whatever the window's size
       again: async () => null,
       original: (id) => ask("sharedDeep", { id }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => sharedUrl(album, "d", `${level}/${c}-${r}/${id}`) })),
@@ -63,8 +67,9 @@ export const sharedPhoto = {
       at = i;
       eye.ends(list[at - 1], list[at + 1]);
       if (!other) return;
-      said.textContent = `${e.by} · ${when(e.taken, false)}`;
-      said.title = `Added by ${e.by}`;
+      on.textContent = brief(e);
+      by.textContent = e.by;
+      by.title = `Added by ${e.by}`;
       keep.hidden = e.by === "You";
       stopVideo?.();
       stopVideo = null;
@@ -128,7 +133,7 @@ export const sharedPhoto = {
       talking.press();
     };
     document.addEventListener("keydown", keys);
-    sharedPhoto.leave = () => { sharedPhoto.changed = null; document.removeEventListener("keydown", keys); looked?.disconnect(); stopVideo?.(); eye.leave(); if (!on) visit?.leave(); };
+    sharedPhoto.leave = () => { sharedPhoto.changed = null; document.removeEventListener("keydown", keys); looked?.disconnect(); stopVideo?.(); eye.leave(); if (!back) visit?.leave(); };
     ready().then(async () => {
       if (at < 0) { list = (await invoke("photos", { action: { do: "sharedOpen", album } }))?.entries ?? []; at = list.findIndex((e) => e.id === id); }
       if (!root.isConnected) return;

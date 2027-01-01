@@ -10,7 +10,7 @@ import "../../kit/tabs.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
-import { look, deep, fitted, called, onPixel, swiped, whole, within } from "../../shared/photo/look.js";
+import { look, deep, fitted, called, onPixel, whole, within } from "../../shared/photo/look.js";
 import { ready, picture, fitAhead, deepUrl, editOf, noted, forgetMonths, squarePicture, ownThumbs, tileUrl } from "./photos.js";
 import { approval, choosing, differences, placeOf, spared, viewAt } from "./choices.js";
 import { groupList } from "./grouplist.js";
@@ -20,6 +20,11 @@ import { groupsOf } from "./leaves.js";
 addAct({ title: "Compare", icon: "compare", bar: true, least: 2, views: ["timeline", "favourites", "search"],
   does: ({ entries, view, at }) => { go("photoCompare", { groups: groupsOf(entries), back: ["photos", { view, at }] }); } });
 
+// a finger's way across a picture that is not zoomed: -1, 1, or 0 for none
+function swiped(dx, dy, ms) {
+  if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy) || ms > 800) return 0;
+  return dx < 0 ? 1 : -1;
+}
 const ask = (what, more = {}) => invoke("photos", { action: { do: what, ...more } });
 // a press this long without moving shows the other one in the same place
 const HOLD = 220;

@@ -64,7 +64,7 @@ test("the arrows go through the whole album, photos and videos, each with its ow
 
 test("who added it is shown, and what its camera says once the details are looked at", async () => {
   const page = await open("1", { sharedDetails: { camera: "Z 6", bytes: 9, shot: { aperture: 2 } } });
-  assert.ok(page.eye.actions[1].textContent.startsWith("Ann"));
+  assert.ok(page.eye.title.all().some((e) => e.textContent === "Ann"));
   assert.ok(page.words().includes("Ann"));
   assert.ok(!page.asked.some((a) => a.do === "sharedDetails"), "the original is not read before");
   page.look();
@@ -83,7 +83,7 @@ test("another's photo can be saved to one's own, and one in Trash is said to be 
 
 test("back in the album the visit goes on, and it ends when the person goes elsewhere", async () => {
   const page = await open("2");
-  page.does("Back").onclick();
+  page.eye.close();
   sharedPhoto.leave();
   assert.deepEqual([page.went, page.left], [[["photoShared", { album: "a", at: "2", visit: page.visit }]], 0]);
   const other = await open("2");
