@@ -1,0 +1,55 @@
+# commonty-looks: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod index
+crate: pub mod model
+crate: pub mod picture
+crate: pub mod pieces
+crate: pub mod vectors
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model :: pub id: [u8; 8]
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Model :: pub wide: u16
+crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row
+crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub id: Id
+crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub looks: Vec<Small>
+crate::index: #[derive(Clone, Debug, PartialEq)] pub struct Row :: pub state: u64
+crate::index: impl Index
+crate::index: impl Index :: pub fn has(&self, id: &Id, state: u64) -> bool
+crate::index: impl Index :: pub fn is_empty(&self) -> bool
+crate::index: impl Index :: pub fn len(&self) -> usize
+crate::index: impl Index :: pub fn near(&self, v: &Small, least: f32, threads: usize) -> Vec<(Id, f32)>
+crate::index: impl Index :: pub fn new(prefix: &str, model: Model) -> Index
+crate::index: impl Index :: pub fn refresh(&mut self, b: &dyn Blobs) -> Result<bool, String>
+crate::index: impl Index :: pub fn sweep(&mut self, b: &dyn Blobs, keep: &dyn Fn(&Id, u64) -> bool) -> Result<usize, String>
+crate::index: impl Index :: pub fn tidy(&mut self, b: &dyn Blobs) -> Result<(), String>
+crate::index: impl Index :: pub fn write(&mut self, b: &dyn Blobs, rows: &[Row]) -> Result<(), String>
+crate::index: pub const FULL: usize
+crate::index: pub fn clear(b: &dyn Blobs, prefix: &str) -> Result<usize, String>
+crate::index: pub fn only(b: &dyn Blobs, prefix: &str, model: &Model) -> Result<usize, String>
+crate::index: pub struct Index
+crate::index: pub type Id = [u8; 32]
+crate::model: impl Pictures
+crate::model: impl Pictures :: pub fn open(file: &Path, gpu: bool, threads: usize) -> Result<Pictures, String>
+crate::model: impl Pictures :: pub fn vector(&mut self, file: &[u8]) -> Result<Small, String>
+crate::model: impl Words
+crate::model: impl Words :: pub fn open(file: &Path, threads: usize) -> Result<Words, String>
+crate::model: impl Words :: pub fn pieces(&self, line: &str) -> Vec<i32>
+crate::model: impl Words :: pub fn vector(&mut self, line: &str) -> Result<Small, String>
+crate::model: pub struct Pictures
+crate::model: pub struct Words
+crate::picture: pub fn decode(bytes: &[u8]) -> Result<RgbImage, String>
+crate::picture: pub fn patches(img: &RgbImage, side: usize, patch: usize) -> Result<Vec<f32>, String>
+crate::pieces: impl Pieces
+crate::pieces: impl Pieces :: pub fn line(&self, text: &str, long: usize) -> Vec<i32>
+crate::pieces: impl Pieces :: pub fn read(mut b: &[u8]) -> Option<Pieces>
+crate::pieces: pub struct Pieces
+crate::vectors: #[derive(Clone, Debug, Default)] pub struct Many
+crate::vectors: #[derive(Clone, Debug, PartialEq)] pub struct Small
+crate::vectors: #[derive(Clone, Debug, PartialEq)] pub struct Small :: pub by: f32
+crate::vectors: #[derive(Clone, Debug, PartialEq)] pub struct Small :: pub of: Vec<i8>
+crate::vectors: impl Many
+crate::vectors: impl Many :: pub fn is_empty(&self) -> bool
+crate::vectors: impl Many :: pub fn keep(&mut self, keep: impl Fn(usize) -> bool)
+crate::vectors: impl Many :: pub fn len(&self) -> usize
+crate::vectors: impl Many :: pub fn near(&self, v: &Small, threads: usize) -> Vec<f32>
+crate::vectors: impl Many :: pub fn new(wide: usize) -> Many
+crate::vectors: impl Many :: pub fn push(&mut self, v: &Small) -> bool
+crate::vectors: pub fn small(v: &[f32]) -> Option<Small>

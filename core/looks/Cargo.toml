@@ -1,0 +1,21 @@
+[package]
+name = "commonty-looks"
+description = "What a picture shows, for a search on the device (docs/design/photos.md, Search by what is in a photo): a picture and a line of words each become a vector, the nearest win. One model for every app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-ai-engine = { path = "../ai/engine" }
+commonty-storage-media = { path = "../storage/media" }
+blake3 = "1"
+hex = "0.4"
+# both already in the tree (photos-render)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+fast_image_resize = "6"
+
+[dev-dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
