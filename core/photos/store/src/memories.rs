@@ -5,7 +5,6 @@
 use crate::Blobs;
 use commonty_photos_core::memories::{Away, Memory};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 const AWAY: &str = "photos/memories-away";
@@ -18,19 +17,16 @@ pub struct Put {
     pub away: Away,
     /// when the person put it away
     pub at: i64,
-    // what a later version keeps here
-    #[serde(flatten)]
-    other: Map<String, Value>,
 }
 
-/// What was put away, by its key. An error where it cannot be read, or where a
-/// later version put away something this one does not know: no memory is shown
-/// then, as it might be of that.
-pub fn away(b: &dyn Blobs) -> Result<BTreeMap<String, Put>, String> {
-    b.update(AWAY, join_away, &mut |_| Ok(None))?.map_or(Ok(BTreeMap::new()), |x| {
-        serde_json::from_slice(&x).map_err(|_| "what was put away from memories does not read, or is a later version's".into())
-    })
+type All = BTreeMap<String, Put>;
+
+/// What was put away, by its key. An error where it cannot be read: no memory
+/// is shown then, as it might be of that.
+pub fn away(b: &dyn Blobs) -> Result<All, String> {
+    b.update(AWAY, join_away, &mut |_| Ok(None))?.map_or(Ok(All::new()), |x| of(&x))
 }
+fn of(x: &[u8]) -> Result<All, String> { serde_json::from_slice(x).map_err(|_| "what was put away from memories does not read, so it is left as it is".into()) }
 
 /// The same thing put away twice, on two devices too, is one.
 pub fn key(a: &Away) -> String {
@@ -46,21 +42,16 @@ pub fn put_away(b: &dyn Blobs, what: &Away, now: i64) -> Result<(), String> {
         Away::Place { lat, lon, km } => lat.abs() <= 90.0 && lon.abs() <= 180.0 && (0.0..=100.0).contains(km),
     };
     if !ok { return Err("no such day or place".into()); }
-    change(b, &|all| {
-        let put = serde_json::to_value(Put { away: what.clone(), at: now, other: Map::new() }).map_err(|e| e.to_string())?;
-        Ok(all.insert(key(what), put).is_none())
-    })
+    change(b, &|all| all.insert(key(what), Put { away: what.clone(), at: now }).is_none())
 }
 
 /// Taken back: it may be in memories again.
-pub fn take_back(b: &dyn Blobs, key: &str) -> Result<(), String> { change(b, &|all| Ok(all.remove(key).is_some())) }
+pub fn take_back(b: &dyn Blobs, key: &str) -> Result<(), String> { change(b, &|all| all.remove(key).is_some()) }
 
-type All = BTreeMap<String, Value>;
-// what this version does not know of is kept as it is
-fn change(b: &dyn Blobs, f: &dyn Fn(&mut All) -> Result<bool, String>) -> Result<(), String> {
+fn change(b: &dyn Blobs, f: &dyn Fn(&mut All) -> bool) -> Result<(), String> {
     b.update(AWAY, join_away, &mut |was| {
-        let mut all: All = was.map_or(Ok(All::new()), serde_json::from_slice).map_err(|_| "what was put away from memories does not read, so it is left as it is")?;
-        if !f(&mut all)? { return Ok(None); }
+        let mut all = was.map_or(Ok(All::new()), of)?;
+        if !f(&mut all) { return Ok(None); }
         serde_json::to_vec(&all).map(Some).map_err(|e| e.to_string())
     }).map(drop)
 }
@@ -68,14 +59,14 @@ fn change(b: &dyn Blobs, f: &dyn Fn(&mut All) -> Result<bool, String>) -> Result
 // put away on either device, it is away; taken back on one, it is back only
 // where the other did nothing with it since. The same whichever way round
 fn join_away(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
-    let read = |x: &[u8]| serde_json::from_slice::<All>(x).ok();
+    let read = |x: &[u8]| of(x).ok();
     let (mut a, mut b) = (read(a)?, read(b)?);
     let was = base.and_then(read).unwrap_or_default();
     a.retain(|k, v| b.contains_key(k) || was.get(k) != Some(v));
     b.retain(|k, v| a.contains_key(k) || was.get(k) != Some(v));
     for (k, v) in b {
-        let text = |v: &Value| v.to_string();
-        if a.get(&k).is_none_or(|mine| text(&v) > text(mine)) { a.insert(k, v); }
+        let weight = |p: &Put| (p.at, format!("{:?}", p.away));
+        if a.get(&k).is_none_or(|mine| weight(&v) > weight(mine)) { a.insert(k, v); }
     }
     serde_json::to_vec(&a).ok()
 }
@@ -170,15 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn what_a_later_version_put_away_is_kept_and_no_memory_is_shown_meanwhile() {
+    fn a_record_that_does_not_read_shows_no_memory_and_is_left_as_it_is() {
         let b = Mem::default();
-        b.put(AWAY, br#"{"person:7":{"away":{"kind":"person","who":"7"},"at":3}}"#).unwrap();
-        assert!(away(&b).is_err());
-        put_away(&b, &DAY, 5).unwrap();
-        let all: All = serde_json::from_slice(&with(&b)).unwrap();
-        assert!(all.len() == 2 && all["person:7"]["away"]["who"] == "7");
-        b.put(AWAY, b"[]").unwrap();
-        assert!(away(&b).is_err() && put_away(&b, &DAY, 5).is_err() && with(&b) == b"[]");
+        for bad in [&b"[]"[..], br#"{"days:1:1":{"away":{"kind":"days"},"at":3}}"#] {
+            b.put(AWAY, bad).unwrap();
+            assert!(away(&b).is_err() && put_away(&b, &DAY, 5).is_err() && take_back(&b, "days:1:1").is_err());
+            assert_eq!(with(&b), bad);
+        }
     }
 
     #[test]
