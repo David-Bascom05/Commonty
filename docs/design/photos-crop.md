@@ -24,7 +24,8 @@ degrees, Auto to within 0.5, and a photo without clear lines is left alone.
 **Open**
 
 - The lens is not read from the file: a photo is taken to be from a 26 mm one until
-  its lines say otherwise.
+  its lines say otherwise. The file is read whole for it today, maybe from the boxes, so
+  it waits until what is kept of a photo has its lens (`Seen::focal35` is the place).
 - On real photos only seven of scikit-image's sample pictures were tried. Turned by 3 and
   5 degrees, the three with clear lines come back by just that; a brick wall, two towers
   and a page come out straight; the other four are left alone. More are wanted.
