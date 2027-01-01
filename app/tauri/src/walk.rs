@@ -4489,7 +4489,12 @@ fn photos(action: &Value) -> Result<Value, String> {
         }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
-        "download" => { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); Ok(json!({ "saved": true })) }
+        // in the system's own dialog, as save.rs asks
+        "download" => {
+            let r = crate::walk_save::save("lake.jpg", b"a photo", "PhotosSaveDialog")?;
+            if r["saved"] == true { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); }
+            Ok(r)
+        }
         // what each Download asked for, since it was last looked at
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
