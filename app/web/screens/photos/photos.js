@@ -23,6 +23,8 @@ import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
 import { addShared } from "./pick.js";
 import { selecting } from "./select.js";
 import { without } from "./archive.js";
+import { lines, dayName, today } from "./days.js";
+import { rail } from "./rail.js";
 import { saver } from "./many.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
@@ -365,7 +367,7 @@ export function month(view, m, count) {
   return kept.p;
 }
 // a view's months, newest first: as it was last opened, else asked for
-export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view, today: today() } }).then((o) => o.summary ?? o);
 // the screen now shown reads its photos again, as for another device's change
 export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
@@ -511,18 +513,20 @@ export const photos = {
     photos.leave = leftHidden;
     if (hiddenView(view) && !hiddenOpen) return hiddenAsk(side("hidden"));
     inHidden = hiddenView(view);
-    const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
+    const scroller = el("div", { className: "ph-scroll", tabIndex: 0, ariaLabel: "Photos", role: "region" });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "Photos", archive: "Archive", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
+    // the timeline is called by the month at the top of the grid
+    const titleOf = () => { const typed = typedIn(view); return typed === null ? { timeline: "", archive: "Archive", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view] : `“${typed}”`; };
     const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
       onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
+    let counted = ""; // how many the view holds, in words
     const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
-        text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
+        text: `Everything in Trash will be deleted for good${counted ? `: ${counted}` : ""}. This cannot be undone.`,
         onyes: async () => {
           try { await invoke("photos", { action: { do: "emptyTrash" } }); } catch (e) { fail(e); throw e; }
           forgetMonths();
@@ -539,9 +543,10 @@ export const photos = {
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
+    const years = rail({ scroller, name: monthName });
+    const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, el("div", { className: "ph-box" }, scroller, years.bar)));
 
-    let layout = []; // { top, height, kind: "head"|"row", month, start, label }
+    let layout = []; // { top, height, kind: "head"|"days"|"row", month, label, days, start, n }
     const saving = saver();
     // photos on their way out of this view are gone from the grid at once.
     // What another device or this one says meanwhile waits for `done`
@@ -558,8 +563,10 @@ export const photos = {
     page.append(saving.box);
     queueMicrotask(saving.follow); // one begun before this page was opened
     let tile = 0, cols = 1;
-    const GAP = 4, HEAD = 44;
+    const GAP = 4, HEAD = 44, DAYS = 30;
     let summary = [];
+    let starts = []; // { month, top }
+    let towns = null; // "202612/24" -> the town most of the day's photos are from
     const rows = new Map(); // index -> element
     let left = false; // another screen is shown
     let goTo = p.at ?? 0;
@@ -610,26 +617,37 @@ export const photos = {
       layout = [];
       let y = memories?.high() ?? 0;
       if (y) sizer.prepend(memories.el); else memories?.el.remove();
+      starts = [];
       for (const m of summary) {
-        layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
-        y += HEAD;
-        for (let i = 0; i < m.count; i += cols) {
-          layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, count: m.count, start: i });
-          y += tile + GAP;
+        starts.push({ month: m.month, top: starts.length ? y : 0 }); // memories stand above the first
+        // the first is in the head already
+        if (starts.length > 1 || view !== "timeline") {
+          layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
+          y += HEAD;
+        }
+        for (const line of lines(m.days ?? [[0, m.count]], cols)) {
+          // a year, a season or a month of which no day is known has its own heading alone
+          if (m.days?.some(([d]) => d)) { layout.push({ top: y, height: DAYS, kind: "days", month: m.month, count: m.count, days: line.days }); y += DAYS; }
+          for (const r of line.rows) {
+            layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, count: m.count, start: r.start, n: r.n });
+            y += tile + GAP;
+          }
         }
       }
+      named = "";
       sizer.style.height = `${y}px`;
       // back where it was left, or where the photo last looked at is when that
       // is off the screen
       if (p.see && scroller.clientHeight) {
-        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + cols);
+        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + x.n);
         if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
         p.see = null;
       }
       // once the grid is on the page: before that a place given to it is forgotten
       if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
-      window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
+      window.__photos.months = starts.map((m) => m.top);
+      years.set(starts);
       for (const r of rows.values()) r.remove();
       rows.clear();
       aheadRows = "";
@@ -645,10 +663,48 @@ export const photos = {
     }) : null;
     const phoneish = () => scroller.clientWidth < 600;
 
+    // how many photos the layout has on the screen now, drawn or not (the walk)
+    window.__photos.due = () => layout.reduce((n, r) => n + (r.kind === "row" && r.top + tile > scroller.scrollTop && r.top < scroller.scrollTop + scroller.clientHeight ? r.n : 0), 0);
+
     function find(y) {
       let lo = 0, hi = layout.length - 1;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (layout[mid].top <= y) lo = mid; else hi = mid - 1; }
       return lo;
+    }
+
+    // The days over a row, each where its first photo is
+    function dates(r) {
+      return r.days.map((d, i) => {
+        const label = d.day ? dayName(r.month, d.day) : monthName(r.month); // its day is not known
+        const e = el("div", { className: "ph-date", role: "heading", ariaLevel: "3" }, el("span", { text: label }));
+        const town = towns?.get(`${r.month}/${d.day}`);
+        if (town) e.firstChild.append(el("small", { text: town }));
+        e.style.left = `${d.at * (tile + GAP)}px`;
+        e.style.width = `${(i === r.days.length - 1 ? cols - d.at : d.n) * (tile + GAP) - GAP}px`;
+        sel.date(e, r.month, r.count, d, label);
+        return e;
+      });
+    }
+    // the days' towns, once the first screen has drawn: it waits for none
+    const readTowns = () => {
+      const of = view;
+      invoke("photos", { action: { do: "dayTowns", view } }).then((all) => {
+        if (left || of !== view) return;
+        towns = new Map(all.map(([m, d, town]) => [`${m}/${d}`, town]));
+        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i]));
+      }, (e) => console.info("photos: towns", e));
+    };
+    // the month at the top of the grid, in the head; the other views keep
+    // their name and say it in place of how many there are
+    let named = "", namedOf = 0;
+    function monthSaid() {
+      const m = layout[find(at.top + 1)]?.month;
+      const of = view === "timeline" || at.top > HEAD ? m : -1;
+      if (named && of === namedOf) return; // (a name made anew is a tenth of a frame)
+      namedOf = of;
+      const say = of === -1 ? counted : monthName(m);
+      named = say;
+      (view === "timeline" ? heading : count).textContent = say;
     }
 
     // a tile, before it is known whose
@@ -663,7 +719,7 @@ export const photos = {
       // in this frame, before its month is read: the tiles in their colours
       const early = [];
       if (quick) {
-        const seen = Array.from({ length: Math.min(cols, r.count - r.start) }, (_, c) => coloursOf(glancesOf(view), r.month, r.count, r.start + c));
+        const seen = Array.from({ length: r.n }, (_, c) => coloursOf(glancesOf(view), r.month, r.count, r.start + c));
         if (seen.some(Boolean)) for (const g of seen) {
           const b = place();
           if (g) b.append(glanceOf(g));
@@ -678,7 +734,7 @@ export const photos = {
       // from the tile on screen
       const gone = () => left || rowEl.parentNode !== sizer;
       if (gone()) return;
-      const part = entries.slice(r.start, r.start + cols);
+      const part = entries.slice(r.start, r.start + r.n);
       rowEl.tiles = part.map((e) => tileUrl(e.id));
       const own = [];
       rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
@@ -709,7 +765,7 @@ export const photos = {
           // the drawn picture itself, never a copy that would decode again
           b.prepend(pic.isConnected && pic.tagName === "IMG" ? pic.cloneNode() : pic);
           // drawn: now the rest of what is near, and the screen's pictures and videos ahead
-          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); setTimeout(() => readGlances(0), 200); }
+          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); setTimeout(() => readGlances(0), 200); setTimeout(readTowns, 200); }
           // a video's opening read ahead only while the grid moves slowly
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
@@ -779,6 +835,8 @@ export const photos = {
       const top = at.top, h = at.h;
       const now = performance.now();
       const moved = top - lastTop;
+      monthSaid();
+      years.at(top, h, moved !== 0);
       speed = Math.abs(moved) / Math.max(1, now - lastT); // px per ms
       lastTop = top; lastT = now;
       // what is drawn: the screen and a screen either side, the screen alone
@@ -800,10 +858,11 @@ export const photos = {
       for (let i = from; i <= to; i++) {
         if (rows.has(i)) continue;
         const r = layout[i];
-        const rowEl = el("div", { className: r.kind === "head" ? "ph-month" : "ph-row" });
+        const rowEl = el("div", { className: { head: "ph-month", days: "ph-dates", row: "ph-row" }[r.kind] });
         rowEl.style.top = `${r.top}px`;
         rowEl.style.height = `${r.height}px`;
-        if (r.kind === "head") rowEl.textContent = r.label;
+        if (r.kind === "head") { rowEl.textContent = r.label; rowEl.role = "heading"; rowEl.ariaLevel = "2"; }
+        else if (r.kind === "days") rowEl.append(...dates(r));
         else rowEl.filled = fill(rowEl, r, rough);
         sizer.append(rowEl);
         rows.set(i, rowEl);
@@ -832,7 +891,7 @@ export const photos = {
       const want = order.map((i) => layout[i]).filter((r) => r.kind === "row");
       Promise.all(want.map((r) => month(view, r.month, r.count).catch(() => []))).then((all) => {
         if (aheadRows !== key) return;
-        readAhead(want.flatMap((r, k) => all[k].slice(r.start, r.start + cols).filter((e) => e.tile !== false).map((e) => tileUrl(e.id))), tilePx(tile));
+        readAhead(want.flatMap((r, k) => all[k].slice(r.start, r.start + r.n).filter((e) => e.tile !== false).map((e) => tileUrl(e.id))), tilePx(tile));
       });
     }
 
@@ -846,7 +905,7 @@ export const photos = {
       const rowsNear = layout.slice(from, to + 1).filter((r) => r.kind === "row");
       Promise.all(rowsNear.map((r) => month(view, r.month, r.count))).then((all) => {
         const list = [];
-        rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + cols).forEach((e, c) => {
+        rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + r.n).forEach((e, c) => {
           const y = r.top + tile / 2, x = c * (tile + GAP) + tile / 2;
           const seen = y + tile / 2 > top && y - tile / 2 < top + h;
           list.push({ id: e.id, video: seen && e.media === 1, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - at.w / 2) });
@@ -902,14 +961,16 @@ export const photos = {
       if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
-      count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      counted = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      window.__photos.count = total;
+      if (!total) { years.none(); heading.textContent = titleOf() || "Photos"; count.textContent = ""; }
       sel.button.hidden = !total;
       if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
       build();
-      if (!first) readGlances(0);
+      if (!first) { readGlances(0); readTowns(); }
     };
     const kept = opens.get(view);
     if (kept) show(kept);
@@ -924,7 +985,7 @@ export const photos = {
       const of = wants;
       const n = ++asking;
       const slow = setTimeout(() => { if (n === asking) note.textContent = "Waiting for this device"; }, SLOW_OPEN);
-      invoke("photos", { action: { do: "open", view: of, dpr: devicePixelRatio } }).then((o) => {
+      invoke("photos", { action: { do: "open", view: of, today: today(), dpr: devicePixelRatio } }).then((o) => {
         clearTimeout(slow);
         if (n !== asking || left) return;
         if (of !== view) turn(of);
@@ -944,6 +1005,8 @@ export const photos = {
       if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
       sel.stop();
       view = p.view = to;
+      towns = null;
+      count.textContent = "";
       p.query = typedIn(to) ?? "";
       heading.textContent = titleOf();
       add.hidden = view !== "timeline";
@@ -979,7 +1042,7 @@ export const photos = {
       memories?.read();
       const top = scroller.scrollTop;
       again = setTimeout(() => {
-        invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+        invoke("photos", { action: { do: "open", view, today: today(), dpr: devicePixelRatio } }).then((o) => {
           if (left) return;
           opens.set(view, o);
           shown = "";

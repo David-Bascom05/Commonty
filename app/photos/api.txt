@@ -11,6 +11,7 @@ crate: pub mod photos_backup
 crate: pub mod photos_compare
 crate: pub mod photos_crop
 crate: pub mod photos_dates
+crate: pub mod photos_days
 crate: pub mod photos_draft
 crate: pub mod photos_filing
 crate: pub mod photos_fit
@@ -31,9 +32,11 @@ crate: pub mod photos_select
 crate: pub mod photos_similar
 crate: pub mod photos_switches
 crate: pub mod photos_talk
+crate: pub mod photos_towns
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod towns
+crate: pub mod when
 crate::map: impl OfSitting for Opened
 crate::map: impl Opened
 crate::map: impl Source for Src
@@ -200,6 +203,16 @@ crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], a
 crate::photos_dates: pub fn shown(d: &Date) -> Value
 crate::photos_dates: pub fn towns(device: &Device, typed: &str) -> Value
 crate::photos_dates: pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String>
+crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days
+crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub count: u32
+crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub days: Vec<(u8, u32)>
+crate::photos_days: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Days :: pub month: u32
+crate::photos_days: pub fn month(lib: &Photos, view: View, month: u32, open: bool) -> Vec<Entry>
+crate::photos_days: pub fn months(stand: impl Iterator<Item = Stands>) -> Vec<Days>
+crate::photos_days: pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entry>, Vec<Days>)
+crate::photos_days: pub fn order(a: &Entry, b: &Entry) -> Ordering
+crate::photos_days: pub fn stands(e: &Entry) -> Stands
+crate::photos_days: pub type Stands = (u32, u8)
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
@@ -359,9 +372,9 @@ crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Fou
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
 crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
-crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
+crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
-crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
+crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
@@ -401,6 +414,8 @@ crate::photos_talk: impl Place for In<'_, '_>
 crate::photos_talk: pub trait PhotosTalkExt
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Value) -> Result<Value, String>
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(crate::photos_days::Stands, Id)>>
+crate::photos_towns: pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)>
 crate::photos_undo: impl OfSitting for Lately
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
@@ -433,3 +448,14 @@ crate::towns: impl Towns :: pub fn find(&self, typed: &str, most: usize) -> Vec<
 crate::towns: impl Towns :: pub fn nearest(&self, lat: f64, lon: f64) -> Option<&Town>
 crate::towns: pub fn fold(s: &str) -> String
 crate::towns: pub fn towns(device: &Device) -> Arc<Towns>
+crate::when: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Now
+crate::when: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Now :: pub day: i64
+crate::when: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Now :: pub south: bool
+crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days
+crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: From(i64, i64)
+crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: Season(i64)
+crate::when: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Days :: Weekday(i64)
+crate::when: impl Days
+crate::when: impl Days :: pub fn hold(&self, (first, last): (i64, i64)) -> bool
+crate::when: impl Days :: pub fn holds(&self, day: i64) -> bool
+crate::when: pub fn when(words: &[String], at: usize, now: Now) -> Option<(usize, Days)>

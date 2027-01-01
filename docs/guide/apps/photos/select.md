@@ -6,6 +6,7 @@ description: Select photos and delete, hide, download or add them to an album to
 ## Select
 
 - With a mouse, click the ring at a photo's corner. Click more photos to add them.
+- Click the ring beside a day to take the whole day.
 - On a phone, hold a photo.
 - Drag over photos to take those you pass.
 - Shift-click takes all up to there.

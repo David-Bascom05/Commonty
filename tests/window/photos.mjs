@@ -41,7 +41,10 @@ const APP = `(() => {
 
 // the photos that lie on the glass: in the window and hidden by nothing
 const SEEN = `(() => {
-  const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => [t, t.getBoundingClientRect()])
+  // each by the part of it the grid's own box shows: the last row is cut by it
+  const box = document.querySelector(".ph-scroll").getBoundingClientRect();
+  const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => { const r = t.getBoundingClientRect(), y = Math.max(r.y, box.y), bottom = Math.min(r.bottom, box.bottom); return [t, { x: r.x, y, width: r.width, height: bottom - y, bottom }]; })
+    .filter(([, r]) => r.height > 0)
     .filter(([t, r]) => { const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && t.contains(at); });
   const menu = [...document.querySelectorAll(".ph-nav button")], one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
   return { top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
@@ -147,7 +150,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   for (const view of ["timeline", "favourites", "trash"]) {
     const where = `${view} at ${width}x${height}`;
     await go(p, "photos", { view });
-    await p.until("document.querySelector('.ph-count')?.textContent.replace(/[^0-9]/g, '') === '3600'", `${where}: the count`);
+    await p.until("window.__photos?.count === 3600", `${where}: the count`);
     const seen = await seenOnce(p, (s) => s.n > 2 && s.end > height * 0.8);
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);

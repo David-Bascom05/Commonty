@@ -233,6 +233,12 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, 
         None => None,
     };
     let words = text.map(|t| t.to_lowercase());
+    // as Photos' own search finds them too, by the day, the town and the names
+    // of the albums this program was given, and of no other
+    let given: Vec<_> = albums.iter().filter(|(k, ..)| grant.albums.as_ref().is_none_or(|l| l.contains(k))).cloned().collect();
+    let of = crate::photos_search::albums_of(&given);
+    let query = text.map(|t| crate::photos_search::Query::of(t, crate::photos::search_now(lib, None)));
+    let found = |i: &Item| query.as_ref().is_some_and(|q| q.finds(i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice)));
     let mut out: Vec<Item> = lib.library().items.values()
         .filter(|i| !i.hidden && i.trashed.is_none() && lib.library().lead(i).is_none())
         .filter(|i| reach.as_ref().is_none_or(|r| r.contains(&i.id)))
@@ -241,7 +247,7 @@ fn pick(lib: &commonty_photos_store::Photos, grant: &Grant, view: Option<&str>, 
         .filter(|i| from.is_none_or(|f| i.taken >= f) && to.is_none_or(|t| i.taken <= t))
         .filter(|i| match kind { Some("video") => i.media == 1, Some("photo") => i.media != 1, _ => true })
         .filter(|i| words.as_ref().is_none_or(|w| {
-            [Some(&i.name), i.caption.as_ref(), i.camera.as_ref(), i.from.as_ref()].into_iter().flatten().any(|s| s.to_lowercase().contains(w.as_str()))
+            [Some(&i.name), i.caption.as_ref(), i.camera.as_ref(), i.from.as_ref()].into_iter().flatten().any(|s| s.to_lowercase().contains(w.as_str())) || found(i)
         }))
         .cloned().collect();
     out.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
@@ -529,6 +535,23 @@ mod tests {
         d.lock(commonty_app_core::lock::Why::Asked);
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
         assert!(ask("a", &all, Request::PhotosRestore { ids: hex[1..2].to_vec() }).is_err(), "a lock ends it");
+    }
+
+    // a program searches as the person does, but an album it was not given is
+    // not told by its name
+    #[test]
+    fn a_program_finds_by_date_and_by_its_own_albums_names_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, ids) = crate::photos_undo::tests::device(tmp.path(), 2);
+        for (k, name) in [("a", "Trip"), ("b", "Surprise")] { d.photos(&json!({ "do": "albumNew", "album": k.repeat(32), "name": name })).unwrap(); d.photos(&json!({ "do": "albumAdd", "album": k.repeat(32), "ids": [ids[0]] })).unwrap(); }
+        let find = |grant: &Grant, text: &str| {
+            let req = serde_json::from_value::<Request>(json!({ "do": "photos.list", "text": text })).unwrap();
+            match d.photos_agent(req, "a", grant, None, &mut |_| Ok(true)).unwrap() { Reply::Json(v) => v["photos"].as_array().unwrap().len(), _ => panic!() }
+        };
+        let (all, some) = (Grant::all(), Grant { write: false, albums: Some(vec!["a".repeat(32)]) });
+        // taken 2026-12-24
+        for (text, n) in [("december 2026", 2), ("winter 2026", 2), ("summer", 0), ("surprise", 1), ("trip december", 1), ("1.jp", 1)] { assert_eq!(find(&all, text), n, "{text}"); }
+        for (text, n) in [("december 2026", 1), ("trip", 1), ("surprise", 0)] { assert_eq!(find(&some, text), n, "{text}"); }
     }
 
     // Many requests at once past the limit: one question, all waiting on it;
