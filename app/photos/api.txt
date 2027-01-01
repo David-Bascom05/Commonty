@@ -14,6 +14,7 @@ crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
+crate: pub mod photos_import_own
 crate: pub mod photos_locked
 crate: pub mod photos_mend
 crate: pub mod photos_named
@@ -63,6 +64,7 @@ crate::photos: pub enum Bring :: Parts(Parts, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
+crate::photos: pub fn hidden_now(device: &Device)
 crate::photos: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
 crate::photos: pub fn library_of(device: &Device) -> Result<Arc<Shared>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
@@ -194,25 +196,31 @@ crate::photos_here: pub fn kept_files(device: &Device, id: &str) -> Result<Optio
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending
-crate::photos_import: impl Pending :: pub fn added(path: &std::path::Path) -> Option<Pending>
+crate::photos_import: impl Pending :: pub fn added(path: &Path) -> Option<Pending>
 crate::photos_import: impl PhotosImportExt for Device
+crate::photos_import: impl Sizes
+crate::photos_import: impl Steps for Device
 crate::photos_import: pub trait PhotosImportExt
 crate::photos_import: pub trait PhotosImportExt :: #[cfg(not(target_os = "android"))] fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value
 crate::photos_import: pub trait PhotosImportExt :: fn already_in(&self, f: &Pending) -> Option<[u8; 32]>
 crate::photos_import: pub trait PhotosImportExt :: fn join_albums(&self, albums: &mut Albums) -> Vec<String>
 crate::photos_import: pub trait PhotosImportExt :: fn pending_read(&self) -> Result<Vec<Pending>, String>
 crate::photos_import: pub trait PhotosImportExt :: fn pending_write(&self, list: &[Pending])
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_again(&self) -> Result<Vec<Found>, String>
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_choose(&self, trash: bool, partner: bool)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_clear(&self) -> Value
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_failed(&self, why: &str)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_pending(&self, list: Vec<Pending>, stage: &str)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_plan(&self, source: &str, key: Option<Zeroizing<String>>) -> Result<Vec<Found>, String>
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_run(&self, found: Vec<Found>)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_state(&self) -> Value
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_stop(&self) -> Result<Value, String>
 crate::photos_import: pub trait PhotosImportExt :: fn photos_pending(&self) -> usize
 crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&self, failed: Option<String>)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
 crate::photos_import: pub type Albums = BTreeMap<String, Vec<(usize, [u8; 32])>>
+crate::photos_import_own: pub fn start(device: &Device)
 crate::photos_locked: impl Its
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device

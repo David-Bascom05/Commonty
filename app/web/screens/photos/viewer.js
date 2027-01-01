@@ -203,7 +203,7 @@ export const photo = {
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
       const taken = row("Taken", when(d.taken)), camera = row("Camera", d.camera), file = row("File", d.name);
-      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), file].filter(Boolean));
+      const facts = el("div", { className: "ph-facts" }, ...[p.readOnly ? row("Caption", d.caption) : null, taken, camera, row("Size", measure(d, bytes)), row("Place", place(d)), d.people?.length ? row("People", d.people.join(", ")) : null, file].filter(Boolean));
       // read from the original, so only once the details are looked at
       looked?.disconnect();
       looked = null;

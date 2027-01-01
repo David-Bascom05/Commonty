@@ -126,7 +126,7 @@ dependency, (t) target-specific.
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
-| zip | games-runner | mod archives | **Keep**: untrusted archive parser |
+| zip | games-runner, photos-import, photos-core (d) | mod archives; a photo library's own export, read back | **Keep**: untrusted archive parser |
 | zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 

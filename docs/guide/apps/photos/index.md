@@ -27,6 +27,6 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Hide photos](hidden.md)
 - [Delete and get back](trash.md)
 - [Back up a folder](backup.md)
-- [Import from Ente or Google Photos](import.md)
+- [Import from Google Photos, Ente or Commonty](import.md)
 - [Use photos from a terminal](command-line.md)
 - [Keys](shortcuts.md)
