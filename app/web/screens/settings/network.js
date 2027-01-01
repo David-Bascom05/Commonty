@@ -12,7 +12,7 @@ const ask = (action) => invoke("network", { action });
 
 const kind = { org: "Organisation", game: "Game server" };
 
-// a section with its heading: badges beside the name, a button at the end
+// a section with its heading: what it is and how it stands beside the name, a button at the end
 function section(title, badges, body, button) {
   const name = el("h2", { text: title }), said = badges.filter(Boolean);
   const head = said.length ? el("div", { className: "sect-head net-name" }, name, ...said) : name;
@@ -42,7 +42,7 @@ function network(n) {
   const me = `${n.me}.internal`;
   return section(n.kind === "member" ? "Your network" : n.label,
     // connected is as it should be, and not said
-    [kind[n.kind] && el("c-badge", { text: kind[n.kind], tone: "grey" }), n.joined ? null : el("c-badge", { text: "Connecting", tone: "amber" })],
+    [kind[n.kind] && el("span", { className: "net-kind", text: kind[n.kind] }), n.joined ? null : el("c-badge", { text: "Connecting", tone: "amber" })],
     el("div", { className: "card rows" },
       computer({ name: me, v6: n.v6, v4: n.v4 }, { badge: "This device", meta: n.joined?.system ? `${me}\nJoined through the system, ${n.joined.system}` : me }),
       // a link is made when something is sent: without one a computer is not down

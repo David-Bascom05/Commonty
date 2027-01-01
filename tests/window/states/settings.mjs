@@ -14,7 +14,7 @@ const APP = `(() => {
   const org = { id: "o", title: "The bakery on the corner of the long street", kind: "work", role: "owner", mine: [], owners: ["ann"], settings: { storage: "owners", leaving: "stay" }, can: { add: true, teams: true, configure: true, leave: true, roles: ["guest", "member", "admin"] },
     people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [], grants: [], roles }, { key: "2", username: "a-baker-with-a-long-username", role: "member", teams: ["Design"], canChange: true, canRemove: true, roles, grants: [{ service: "git", label: "Git", rung: "write", rungLabel: "Write", canTake: true, at: { service: "git" } }] }],
     teams: [{ id: "t", name: "Design", people: [{ key: "2", username: "a-baker-with-a-long-username" }], grants: [], canChange: true, canDrop: true }], rungs: { everything: 5 }, things: [] };
-  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, protects: true, developer: true, signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
+  const status = () => ({ setUp: true, unlocked: true, username: "ann", version: "0.14.0", mailDomain: "example.com", needsPin: true, keyStore: "the TPM", organisations: true, protects: true, developer: true, lockPreviews: !full(), signIn: ["securityKey", "nativePasskey"], apps: ["mail", "files", "git"],
     settings: { cacheMb: 200, idleMinutes: 15, autostart: true, background: true, developer: true }, uploads: { waiting: 0 }, notOnBoxes: full() ? ["Pictures/lake.jpg"] : [], homesShort: full() ? 1 : 0,
     account: { username: "ann", admin: true, vouched: true, ways: full() ? ways : ways.slice(0, 1), removals: full() ? removals : [] } });
   const box = (key, more) => ({ key, lifecycle: "active", seen: now, owner: "ann", ...more });
@@ -63,11 +63,12 @@ await look({
     tab("monty", { full: [["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
     ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything?", true], ["Cancel", true]] }],
     ...FORMS.map((f) => form(f)),
-    tab("device", { full: [["Device key", true], ["the TPM", false]] }),
+    // with nothing in it, a phone: it starts and keeps its apps itself
+    tab("device", { full: [["Device key", true], ["the TPM", false], ["Start with the computer", true], ["Lock screen", false]], empty: [["Start with the computer", false], ["Keep running", false], ["Mail previews", true], ["Lock after", true]] }),
     form("whatsNew", { full: [["What's new", true]] }),
     form("licences", { full: [["Notices", true]] }),
     form("bugReport", { full: [["Commonty 0.14.0", true]] }),
-    tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]], refused: [["the disk does not answer", true], ["Try again", true], ["New family", false]], waiting: [["Loading", true], ["New family", false]] }),
+    tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["No families or organisations yet", true], ["New family", true], ["New organisation", true]], refused: [["the disk does not answer", true], ["Try again", true], ["New family", false]], waiting: [["Loading", true], ["New family", false]] }),
     ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["Everyone in", true], ["When someone leaves", false], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
     ["person", "settings", { tab: "orgs", org: "o", person: "2" }, "", { full: [["a-baker-with-a-long-username", true], ["Role", true]], refused: [["the disk does not answer", true]] }],
     tab("developer", { full: [["This computer", true], ["kitty", true], ["Stop", true], ["Claim ticket", false]], empty: [["No program has used Commonty yet", true]], refused: [["the disk does not answer", true]] }),

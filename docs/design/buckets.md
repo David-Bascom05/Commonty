@@ -26,7 +26,7 @@ the rest is the design.
   than you can.
 - **In the app:** nothing new on Home. In Files, a folder's menu makes it a
   bucket; a bucket has a small mark and one panel: public or private,
-  address, keys, size. Settings has one list of programs and keys.
+  address, keys, size. Settings, API keys lists every key.
 
 **What you may want to change** (built as written unless you say):
 

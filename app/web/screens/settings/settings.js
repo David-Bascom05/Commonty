@@ -487,7 +487,7 @@ function storageTab() {
     icon: "file", title: "Shared storage protection",
     badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
     badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
-    meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
+    meta: sharedOverdue ? "Checked once your boxes answer." :
       `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
   }) : null;
   const lost = status.notOnBoxes ?? [];
@@ -529,6 +529,8 @@ function toggle(label, on, name) {
   return t;
 }
 
+const onPhone = () => Boolean(status?.lockPreviews);
+
 function device() {
   const s = status.settings;
   const minutes = [5, 15, 30, 60, 240, 1440];
@@ -537,7 +539,8 @@ function device() {
   const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
     options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
   return el("c-sections", { className: "tab" },
-    section("Running", rows(
+    // a phone starts and keeps its apps itself: neither does anything there
+    onPhone() ? null : section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
@@ -567,7 +570,7 @@ function crashReports(s, toggle) {
 // A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
 // locked, each service says who and what, or only that something is new
 function lockScreen(s) {
-  if (!status.lockPreviews) return null;
+  if (!onPhone()) return null;
   const row = (service, icon, title) => {
     const t = el("c-toggle", { label: title, checked: s.previews?.[service] !== false });
     t.addEventListener("change", (e) => setting("previews", { [service]: e.detail }));
@@ -684,7 +687,7 @@ const FIND = {
   storage: () => [["Keep recently viewed", "cache space"], ["Uploads", "waiting"]],
   hardware: () => ["Your boxes", ["Boxes you added to the fleet", "code pause retire"], ...(status?.developer ? [["Claim ticket for an install stick", "box"]] : [])],
   monty: () => [["Memory", "assistant"], "Remember things between conversations", "What Monty remembers"],
-  device: () => [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"], ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []), ["Lock screen", "previews notifications"],
+  device: () => [...(onPhone() ? [["Lock screen", "previews notifications"]] : [["Start with the computer", "boot login"], ["Keep running in the background", "close tray"]]), ["Lock after", "minutes idle"], ...(needsPin() ? ["Device PIN"] : []),
     ["Send crash reports", "errors"], ["Device key", "tpm"], ["What's new", "changes version"], ["Licences", "open source"], ["Report a bug", "feedback"]],
   network: () => [["Forwards", "port localhost"], ["Join through the system", "vpn"]],
   keys: () => [["New key", "programs s3 buckets git repositories access token secret deploy"]],

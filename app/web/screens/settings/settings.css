@@ -84,7 +84,8 @@
 .network-tab .address code { font: var(--t-sm)/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .network-tab c-row .meta { white-space: pre-line; }
 @media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 12px; } .network-tab c-row .body { flex-basis: 120px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }
-.net-name { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
+.net-kind { color: var(--ink-3); font-size: var(--t-sm); }
+.net-name, .net-name:is(c-settings .roomy *) { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
 .net-name:is(c-sections > .half > *) { min-height: 38px; }
 .forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
 .forward-form c-notice { grid-column: 1 / -1; }

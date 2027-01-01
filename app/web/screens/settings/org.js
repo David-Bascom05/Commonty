@@ -369,6 +369,11 @@ export function orgsTab(p) {
       box.replaceChildren(unread ? el("c-empty", { failure: unread, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => loadOrgs() }) }) : rows(empty("Loading…")));
       return;
     }
+    if (!list.length) {
+      box.replaceChildren(el("section", { className: "sect wide" }, el("c-empty", { icon: "team", title: "No families or organisations yet",
+        action: el("div", { className: "org-new" }, button("New family", () => go("orgFound", { kind: "family" })), button("New organisation", () => go("orgFound", { kind: "work" }))) })));
+      return;
+    }
     const asked = list.filter((o) => o.asked);
     const families = list.filter((o) => o.kind === "family");
     const work = list.filter((o) => o.kind !== "family");
