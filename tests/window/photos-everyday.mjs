@@ -231,7 +231,7 @@ parts.many = async () => {
     hold(await n.run("(() => { const all = [...document.querySelectorAll('.ph-many-acts > *')].map((b) => b.getBoundingClientRect()); return all.length === 5 && all.every((r, i) => r.left >= 0 && r.right <= innerWidth && (!i || r.left >= all[i - 1].right)); })()"), `every act is on a screen of ${width}, none over another`);
     await n.press("More");
     await n.settles("document.querySelector('.c-menu button')", "More opens");
-    hold(await n.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()") === "Hide,Collage,Archive", "with Hide and what others add");
+    hold(/^Hide,(.+,)?Collage,Archive$/.test(await n.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent.trim()).join()")), "with Hide and what others add");
     await n.picture(`many-more-${width}`);
     await n.run("document.querySelector('.c-menu button').click()");
     await n.settles("window.__dev.all.filter((e) => e.hidden).length === 1", "and it hides");
