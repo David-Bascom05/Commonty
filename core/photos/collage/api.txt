@@ -3,7 +3,9 @@ crate: pub use arrange::
 crate: pub use cells::
 crate: pub use change::
 crate: pub use draw::
-crate: pub use jpeg::jpeg
+crate: pub use image::RgbImage
+crate: pub use join::
+crate: pub use jpeg::
 crate: pub use model::
 crate: pub use pdf::pdf
 crate: pub use see::
@@ -58,7 +60,13 @@ crate::draw: pub fn draw_ground(page: &Page, w: u32, h: u32, side: f32, from: &d
 crate::draw: pub fn drawn_size(c: &Collage, width: u32) -> (u32, u32, u32)
 crate::draw: pub trait Sources: Kept + Sync
 crate::draw: pub trait Sources: Kept + Sync :: fn photo(&self, tile: &Tile, long: u32) -> Result<RgbImage, String>
+crate::join: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::join: pub fn merged(was: Option<&Value>, last: &Value, other: &Value) -> Value
 crate::jpeg: pub fn jpeg(img: &RgbImage, quality: u8, dpi: u16) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn png(img: &RgbImage) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn png_over(w: u32, h: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn read(jpeg: &[u8], long: u32) -> Result<RgbImage, String>
+crate::jpeg: pub fn smaller(img: RgbImage, long: u32) -> RgbImage
 crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View
 crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View :: pub x: f32
 crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View :: pub y: f32
@@ -122,9 +130,9 @@ crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub str
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub faces: Vec<Rect>
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub focus: (f32, f32)
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub frame: Option<Frame>
-crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub gone: bool
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub h: u32
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub id: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub kept: Option<String>
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub locked: bool
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub other: Map<String, Value>
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub photo: String
@@ -135,6 +143,7 @@ crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub str
 crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub z: f32
 crate::model: impl Collage
 crate::model: impl Collage :: pub fn check(&self) -> Result<(), String>
+crate::model: impl Collage :: pub fn kept(&self) -> BTreeSet<String>
 crate::model: impl Collage :: pub fn photos(&self) -> BTreeSet<&str>
 crate::model: impl Default for Ground
 crate::model: impl Frame

@@ -15,8 +15,10 @@
 //!   photos/giving/<library>, photos/given/<library>/<n>  what goes into a family library by itself (giving.rs)
 //!   photos/looks           the person's own looks (looks.rs)
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
+//!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
+//!   photos/stickers        the person's own stickers and text styles (stickers.rs)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
 //!
 //! A shared album is a namespace of its own (album.rs).
@@ -35,6 +37,7 @@ pub mod memories;
 pub mod news;
 pub mod pmtiles;
 pub mod shared;
+pub mod stickers;
 pub mod switches;
 pub mod talk;
 mod turns;

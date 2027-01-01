@@ -151,6 +151,9 @@ KEEPS = {
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
+    "core/photos/collage/src/size.rs": (["ALL"], "no: public data built into the app, the sizes a page can have"),
+    "core/photos/collage/src/template.rs": (["ALL"], "no: public data built into the app, the templates"),
+    "core/photos/pieces/src/set.rs": (["ALL"], "no: public data built into the app, the drawn stickers"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),

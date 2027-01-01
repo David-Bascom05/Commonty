@@ -26,3 +26,29 @@ collages and Markup alike.
 Its threats, each with a test: a template is read with an exact list of fields, so a link
 or code in one is refused; a picture taken as a sticker is checked for its size before it
 is read; a collage with numbers out of range is refused and not drawn.
+
+## Kept, and seen in the library
+
+`core/photos/store/src/library/collages.rs` is the one place that reads and writes them.
+
+- **The collage** is a record of its own. Two devices' or people's changes to one are
+  joined photo by photo and piece by piece, so neither is lost.
+- **Its picture** is a photo like any other, whose entry says which collage it is of. The
+  timeline, albums and sharing have that picture and nothing else. A new picture takes the
+  place of the last one: its albums, caption, heart and place as a cover go with it.
+- **A photo that leaves Trash for good** leaves its picture in the collages that have it
+  (`collages/leaving.rs`). The record says so before the photo goes.
+
+What could go wrong, and the test for it (`core/photos/store/tests/collages.rs`):
+
+- A collage shows a Hidden photo: one with a Hidden photo is Hidden, also when the photo is
+  hidden later or has left Trash. It cannot be shown again while the photo is Hidden.
+- Who is given a collage is given its photos: the picture and its entry name none of them.
+- A photo goes and a collage loses it: it stays in Trash while any collage cannot be read,
+  or its picture cannot be kept.
+- A photo covered in Markup comes back bare: the picture kept is drawn with the photo's
+  edit, also where the collage has an older one.
+- A Hidden photo leaves a picture where it can be seen: it waits until the collage is
+  Hidden, and its picture is kept apart.
+- A photo is hidden, covered or put in Trash on another device while Trash is emptied: one
+  whose entry is not the one its picture was kept of waits for the next pass.

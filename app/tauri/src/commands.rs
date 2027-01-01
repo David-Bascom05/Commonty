@@ -913,6 +913,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
             Ok(serde_json::json!({ "saved": true, "count": count }))
         }
+        // every page of a collage as a picture of its own (photos_collage.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["collage"].is_string() && action["pages"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the pages").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = commonty_app_photos::photos_collage::pages_to(&device, &action, &to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
         #[cfg(not(target_os = "android"))]
         Some("downloadState") => device.photos_download_state(),
         #[cfg(not(target_os = "android"))]

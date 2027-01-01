@@ -17,6 +17,8 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
+mod e2e_collage;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -49,6 +51,7 @@ mod photos_parts;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_collage;
 pub mod photos_phone;
 pub mod photos_compare;
 pub mod photos_crop;
@@ -159,6 +162,7 @@ impl Service for Photos {
             photos::read_again(device);
             // one turned off on another device
             photos_switches::tidy(device);
+            photos_collage::hide(device);
         }
     }
     fn after_sync(&self, device: &Device) {

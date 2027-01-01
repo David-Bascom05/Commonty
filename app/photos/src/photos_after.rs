@@ -21,6 +21,8 @@ type Line = (&'static str, fn(&After) -> Result<(), String>);
 /// The parts, each with its line. One that takes long goes on behind the
 /// window (`Device::behind`): the person's change waits for what is here.
 const PARTS: &[Line] = &[
+    // first: what it hides, the others hear of
+    ("the collages", crate::photos_collage::after),
     ("the glances", crate::photos_glance::after),
     ("the drafts", crate::photos_draft::after),
     ("what memories saw", crate::photos_memories::after),
