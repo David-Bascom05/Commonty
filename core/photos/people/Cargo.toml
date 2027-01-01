@@ -1,0 +1,11 @@
+[package]
+name = "commonty-photos-people"
+description = "Photos' People (docs/design/photos-people.md): faces put into groups of one person each, and what the person said of them, which no change of model can lose"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1103,6 +1103,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-people" = rec {
+      packageId = "commonty-photos-people";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-people";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-render" = rec {
       packageId = "commonty-photos-render";
       build = internal.buildRustCrateWithFeatures {
@@ -12450,6 +12460,25 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-photos-people" = rec {
+        crateName = "commonty-photos-people";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/people; };
+        libName = "commonty_photos_people";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
           {
             name = "serde_json";
             packageId = "serde_json";

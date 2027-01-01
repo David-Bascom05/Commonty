@@ -108,3 +108,34 @@ needs an account and an agreement, so it was not used.
 
 **Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
 four pictures at a time.
+
+## Groups, and what the person says
+
+`core/photos/people` has no I/O and knows no model: it is given numbers, places and times.
+
+- **`group`**, in two passes. First each face, the clearest first, joins the group it is surely of, or begins one; then
+  the likest two groups become one, by the mean likeness of all faces of one to all of the other, until none are like
+  enough. So no chain of neighbours makes two people one. Where neighbouring years alone are more alike, they count: a
+  child of four is like itself at five. Over five years and more only a sure mean joins two; less is a question.
+- Two faces in one photo are two people. Unclear faces begin no group and teach none anything.
+- Within one event a face that is turned away is known by its clothes, where nobody else there wears the like.
+- **`said`** is one record for each person: name, hidden, cover, which faces are theirs or are not, who is somebody else,
+  and whom they were joined into. Each word is about a photo and a place in it, and has its time; two devices' records are
+  joined word by word. Joined people stay two records, so that it can be taken back.
+- A group has no id and is stored nowhere. It is worked out from the numbers and from what was said, so a change of model
+  has nothing to carry over.
+- A person of whom the user said that unlike faces are theirs has several looks, never the mean of them.
+
+Measured on the pictures of the test above, with every other face in them as strangers (2,536 faces):
+
+| Names taken from | People with 3 photos or more | In one group, AuraFace | SFace | In another's group |
+| --- | --- | --- | --- | --- |
+| the 601 pictures the test kept | 104 | 0.94 | 0.93 | 0 |
+| all 804 titles, as they stand | 119 | 0.82 | 0.81 | 13 of 682 |
+
+The truth lies between. The first leaves out pictures that were like none of their person's others, so it flatters. In the
+second eight of the 13 have a title of an event or of several people (a funeral, a wreath laid for somebody), so the name
+is wrong there and not the group; the other five may be real mistakes. **So nine of ten in one group, and fewer than one
+in 200 wrong, is not proven yet**: that takes a set of photos whose people were named by hand.
+
+20,000 made-up faces take 2.2 s on one thread.

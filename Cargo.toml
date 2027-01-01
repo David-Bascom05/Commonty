@@ -76,6 +76,7 @@ members = [
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",
+    "core/photos/people",
     "core/photos/render",
     "core/photos/store",
     "core/photos/import",
