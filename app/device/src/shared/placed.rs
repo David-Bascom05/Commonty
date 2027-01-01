@@ -32,6 +32,9 @@ pub(super) struct Beside {
     /// the kept file this one was saved over: it goes first
     after: Option<String>,
     pub(super) lost: Option<Lost>,
+    /// an app's own file (items.rs)
+    #[serde(default)]
+    pub(super) own: Option<super::items::Own>,
 }
 
 /// Its file is not there any more; `now`: the name it has since
@@ -184,11 +187,11 @@ impl Device {
         Ok((match self.space_one(record, name)? { Some((t, Some(mark))) => Some(at(t, Some(mark))?), _ => None }, None))
     }
 
-    pub(super) fn keep_after(&self, kept: &str, after: Option<String>) -> Result<(), String> {
-        match after {
-            Some(a) => self.keep_beside(kept, Beside { after: Some(a), ..Default::default() }),
-            None => Ok(()),
+    pub(super) fn keep_after(&self, kept: &str, after: Option<String>, own: Option<super::items::Own>) -> Result<(), String> {
+        if after.is_none() && own.is_none() {
+            return Ok(());
         }
+        self.keep_beside(kept, Beside { after, own, ..Default::default() })
     }
 
     /// Held from here on: Files shows it, and it is tried no more

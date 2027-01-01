@@ -290,6 +290,24 @@ latest, and only as the version the space's list has:
 - A person who was taken out can so read, until their device is online again
   and for 30 days at the most, what they had opened before.
 
+An app that puts a file of its own into a space (a shared chat) uses the same
+queue (`shared/items.rs`), as an item of its own:
+
+- `space_item_new` keeps it here and gives back the item's id. A name that is
+  there already stays another's; the new file gets a number.
+- `space_item_again` goes over what the app put there last, known by the sum of
+  its bytes, so another device of the person's can do it too. What somebody
+  made of it meanwhile stays, and the new words go beside it, unasked: also
+  what the person made of it in Files that waits here or was refused, for only
+  what the app itself put into the queue is followed or replaced. A file that
+  was renamed is known by the same sum, and keeps its new name.
+- `space_people` says who can read what is put there as last known here, and
+  asks again behind. It is dropped when the users service says the person is
+  not in the space any more.
+- `space_item` says whether it waits, what it is called there, or that the
+  space refused it. A refused one stays here until the person lets it go in
+  Files, or the app writes it again.
+
 "Keep on this device" works on a space's file or folder too (`here.rs`). Its
 files come without being opened, new ones in a folder follow, and none of them
 goes to make room; every other line above holds for them as well. It is known

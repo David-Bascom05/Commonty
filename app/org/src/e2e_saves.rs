@@ -18,7 +18,7 @@ use commonty_app_keystore::FileStore;
 use commonty_app_device::testing::{box_gate, place_id, runtime};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -30,11 +30,12 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
     a_shared_save_and_again(kind, |ann, id, _, _| then(&ann, id));
 }
 
-// the way to the users service, as it is with the network gone
-struct Cut(Http, Arc<AtomicBool>);
+// the way to the users service, as it is with the network gone, or slow: ms a call
+struct Cut(Http, Arc<AtomicBool>, Arc<AtomicU64>);
 impl Transport for Cut {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
-        if self.1.load(SeqCst) { Err("no network".into()) } else { self.0.call(method, path, body) }
+        std::thread::sleep(std::time::Duration::from_millis(self.2.load(SeqCst)));
+        if self.1.load(SeqCst) { Err(commonty_accounts::away::no_answer("no network")) } else { self.0.call(method, path, body) }
     }
 }
 
@@ -48,6 +49,10 @@ fn david_too(ann: &Device, id: &str) {
 
 // `then` gets the device, how to start it anew on its folder, and the cut
 fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn() -> Device, &AtomicBool)) {
+    a_shared_save_slowly(kind, |ann, id, start, cut, _| then(ann, id, start, cut));
+}
+
+fn a_shared_save_slowly(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn() -> Device, &AtomicBool, &AtomicU64)) {
     let rt = runtime();
     let tmp = commonty_app_device::testing::in_memory();
     let owner_key = [5; 32];
@@ -66,13 +71,13 @@ fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn()
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
 
     let dir = tmp.path().join("ann");
-    let cut = Arc::new(AtomicBool::new(false));
+    let (cut, slow) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
     let start = || {
         let d = Device::with_parts(
             &dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
-                transport: Arc::new(Cut(Http::new(&url), cut.clone())),
+                transport: Arc::new(Cut(Http::new(&url), cut.clone(), slow.clone())),
                 owner: Some(owner_key),
                 admins: vec![admin_public.clone()],
                 boxes: vec![],
@@ -133,7 +138,7 @@ fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn()
         let said: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
         assert!(said["roots"].as_array().is_some_and(|r| !r.is_empty()), "an empty list kept: {}", list.display());
     }
-    then(ann, &id, &start, &cut);
+    then(ann, &id, &start, &cut, &slow);
 }
 
 // Files still waiting to be sent (saved offline, or refused at the time) go
@@ -1064,5 +1069,237 @@ fn a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other() {
         assert_eq!(settled("given up")["items"], json!([]));
         assert_eq!(std::fs::read_dir(ann.dir.join("shared/outbox")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".stream")).count(), 0);
         assert_eq!(ann.with_client(|c| c.get("a.txt").map_err(|e| e.to_string())).unwrap(), b"a", "the person's own stays");
+    });
+}
+
+// An app's own file in a space (shared/items.rs): on this device's disk when
+// the call returns, in the space's list at once, and gone out by itself
+
+use commonty_app_device::testing::sum;
+fn listed(d: &Device, id: &str, name: &str) -> Option<bool> {
+    d.space_things(id).unwrap().into_iter().find(|t| t.name == name).map(|t| t.unsent)
+}
+fn opened_again(d: &Device) {
+    d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+}
+// what stands on the disk of it says nothing
+fn sealed(d: &Device, word: &str) {
+    for p in files_under(d.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared")) {
+        // a file on its way has its own name by now
+        let Ok(bytes) = std::fs::read(&p) else { assert!(!p.exists(), "{}", p.display()); continue };
+        assert!(!bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word} in {}", p.display());
+    }
+}
+
+#[test]
+fn an_apps_file_kept_with_no_connection_goes_by_itself_and_over_its_own_alone() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("the list is read", || listed(&ann, id, "plan.txt") == Some(false));
+        assert_eq!(ann.space_people("ai", id, None).unwrap(), [("ann".to_string(), true)]);
+
+        cut.store(true, SeqCst);
+        // a name that is there already, and one written again before it could go
+        let (thing, at) = ann.space_item_new("ai", id, "plan.txt", b"a chat's first words").unwrap();
+        let later = ann.space_item_again("ai", id, &thing, "plan.txt", sum(b"a chat's first words"), b"a chat's second words").unwrap();
+        assert!(later > at);
+        assert_eq!(ann.space_people("ai", id, Some(&thing)).unwrap(), [("ann".to_string(), true)], "as last known");
+        let all: Vec<_> = ann.space_things(id).unwrap().into_iter().filter(|t| t.name == "plan.txt").map(|t| (t.namespace == Some(thing.clone()), t.unsent)).collect();
+        assert_eq!((all.len(), all.contains(&(true, true)), all.contains(&(false, false))), (2, true, true), "both are shown: {all:?}");
+        assert!(ann.space_item(id, &thing).unwrap().waits);
+        sealed(&ann, "chat's");
+
+        // the app is closed, and opened with no connection still
+        drop(ann);
+        let ann = start();
+        opened_again(&ann);
+        assert!(ann.space_item(id, &thing).unwrap().waits);
+        assert_eq!(ann.space_people("ai", id, None).unwrap(), [("ann".to_string(), true)]);
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("it went by itself", || { let _ = ann.shared_maintenance(); !ann.space_item(id, &thing).unwrap().waits });
+        let item = ann.space_item(id, &thing).unwrap();
+        assert_eq!((item.files.len(), item.files[0].0.as_str(), item.files[0].2, &item.refused), (1, "plan (2).txt", later, &None), "{item:?}");
+        assert_eq!((reads(&ann, id, "plan.txt").as_deref(), reads(&ann, id, "plan (2).txt").as_deref()), (Some("the plan"), Some("a chat's second words")));
+
+        // it is still what was put there: replaced
+        ann.space_item_again("ai", id, &thing, "plan (2).txt", sum(b"a chat's second words"), b"third").unwrap();
+        within("the new words are there", || reads(&ann, id, "plan (2).txt").as_deref() == Some("third"));
+        assert_eq!(there(&ann, id), ["plan (2).txt", "plan.txt"]);
+        // somebody wrote in it: theirs stays, and the new words are beside it
+        let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+        ann.with_shared(of.clone(), true, |c| { c.put("plan (2).txt", b"ben's words", 5)?; c.commit().map(drop) }).unwrap();
+        let at = ann.space_item_again("ai", id, &thing, "plan (2).txt", sum(b"third"), b"fourth").unwrap();
+        within("both are there", || there(&ann, id).len() == 3 && !ann.space_item(id, &thing).unwrap().waits);
+        assert_eq!(reads(&ann, id, "plan (2).txt").as_deref(), Some("ben's words"));
+        let mine = ann.space_item(id, &thing).unwrap().files.into_iter().find(|f| f.2 == at).unwrap().0;
+        assert_ne!(mine, "plan (2).txt");
+        assert_eq!(reads(&ann, id, &mine).as_deref(), Some("fourth"));
+        // deleted there: put there again, nothing asked
+        ann.with_shared(of, true, |c| { c.remove(&mine)?; c.commit().map(drop) }).unwrap();
+        ann.space_item_again("ai", id, &thing, &mine, sum(b"fourth"), b"fifth").unwrap();
+        within("there again", || reads(&ann, id, &mine).as_deref() == Some("fifth"));
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]));
+    });
+}
+
+// the person's own hand in an app's file: it is theirs, whatever the app does after
+#[test]
+fn what_the_person_wrote_in_an_apps_file_stays_beside_what_the_app_saves_after() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("the list is read", || listed(&ann, id, "plan.txt") == Some(false));
+        let sent = |thing: &str| { commonty_app_device::testing::send_kept(&ann); !ann.space_item(id, thing).unwrap().waits && ann.space_things(id).unwrap().iter().all(|t| !t.unsent) };
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"first").unwrap();
+        within("it is there", || sent(&thing));
+
+        // changed in Files with no connection, and saved by the app twice after
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "chat.md", b"the person's words").unwrap();
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"first"), b"second").unwrap();
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"second"), b"third").unwrap();
+        assert_eq!((listed(&ann, id, "chat.md"), listed(&ann, id, "chat (2).md")), (Some(true), Some(true)), "both are shown");
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("both went", || sent(&thing));
+        assert_eq!((reads(&ann, id, "chat.md").as_deref(), reads(&ann, id, "chat (2).md").as_deref()), (Some("the person's words"), Some("third")));
+
+        // the app's own waits, the person writes over that, and the app again
+        cut.store(true, SeqCst);
+        let (thing, _) = ann.space_item_new("ai", id, "talk.md", b"first").unwrap();
+        ann.shared_save_file(id, "talk.md", b"the person's talk").unwrap();
+        ann.space_item_again("ai", id, &thing, "talk.md", sum(b"first"), b"second").unwrap();
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("both went", || sent(&thing));
+        assert_eq!((reads(&ann, id, "talk.md").as_deref(), reads(&ann, id, "talk (2).md").as_deref()), (Some("the person's talk"), Some("second")));
+
+        // a file the app never made: nothing goes over it, sent or not
+        ann.shared_save_file(id, "mine.md", b"mine alone").unwrap();
+        within("it is there", || ann.space_things(id).unwrap().iter().any(|t| t.name == "mine.md" && !t.unsent));
+        let own = ann.space_things(id).unwrap().into_iter().find(|t| t.name == "mine.md").unwrap().namespace.unwrap();
+        ann.space_item_again("ai", id, &own, "mine.md", sum(b"something else"), b"the app's").unwrap();
+        within("beside it", || sent(&own));
+        let all: Vec<_> = there(&ann, id).into_iter().filter(|n| n.starts_with("mine")).map(|n| reads(&ann, id, &n).unwrap()).collect();
+        assert_eq!((all.len(), reads(&ann, id, "mine.md").as_deref()), (2, Some("mine alone")), "{all:?}");
+        assert!(all.contains(&"the app's".to_string()));
+    });
+}
+
+#[test]
+fn a_renamed_file_of_an_app_is_written_under_its_new_name() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, _| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"first").unwrap();
+        within("it is there", || !ann.space_item(id, &thing).unwrap().waits);
+        let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+        ann.with_shared(of.clone(), true, |c| { c.rename("chat.md", "holiday.md")?; c.commit().map(drop) }).unwrap();
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"first"), b"second").unwrap();
+        within("the new words are there", || reads(&ann, id, "holiday.md").as_deref() == Some("second"));
+        assert_eq!(there(&ann, id), ["holiday.md", "plan.txt"]);
+        // renamed, and another put under the old name: that one stays
+        ann.with_shared(of, true, |c| { c.rename("holiday.md", "trip.md")?; c.put("holiday.md", b"ben's", 5)?; c.commit().map(drop) }).unwrap();
+        ann.space_item_again("ai", id, &thing, "holiday.md", sum(b"second"), b"third").unwrap();
+        within("the new words are there", || reads(&ann, id, "trip.md").as_deref() == Some("third"));
+        assert_eq!((there(&ann, id), reads(&ann, id, "holiday.md").as_deref()), (vec!["holiday.md".to_string(), "plan.txt".into(), "trip.md".into()], Some("ben's")));
+    });
+}
+
+// the space says no to both: the person's words stay kept here, whatever the app saves
+#[test]
+fn what_the_person_wrote_and_the_space_refused_is_not_dropped_by_the_app() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.space_people("ai", id, None).unwrap();
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"first").unwrap();
+        within("it is there", || !ann.space_item(id, &thing).unwrap().waits);
+        within("and in the list", || listed(&ann, id, "chat.md") == Some(false));
+        david_too(&ann, id);
+        let (david, me) = (ann.fresh_state().unwrap().account_named("david").unwrap(), ann.account_key().unwrap());
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "chat.md", b"the person's words").unwrap();
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"first"), b"second").unwrap();
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        cut.store(false, SeqCst);
+        let (users, record, way) = (ann.users().unwrap(), hex32(id).unwrap(), SigningKey::from_bytes(&[6; 32]));
+        let (_, next) = users.access_state(&record, &david, &way).unwrap();
+        users.access_change(&record, next, &david, &way, &json!({ "do": "remove", "key": hex::encode(me) })).unwrap();
+        opened_again(&ann);
+        reached(&ann);
+        within("it is said", || { let _ = ann.shared_maintenance(); ann.space_item(id, &thing).unwrap().refused.is_some() && ann.uploads().unwrap()["items"].as_array().is_some_and(|l| l.len() == 2) });
+        // the app's own is replaced, the person's is not
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"second"), b"third").unwrap();
+        let kept: Vec<_> = std::fs::read_dir(ann.dir.join("shared/outbox")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".stream")).collect();
+        assert_eq!(kept.len(), 2, "the person's and the app's last");
+        let t = ann.space_things(id).unwrap().into_iter().find(|t| t.name == "chat.md").unwrap();
+        assert_eq!(ann.space_view(&t.name, t.namespace.as_deref()).map(|v| v.text).ok().flatten().as_deref(), Some("the person's words"));
+    });
+}
+
+#[test]
+fn an_apps_file_waits_for_no_slow_service_and_no_sync() {
+    a_shared_save_slowly(Kind::Plain, |ann, id, _, _, slow| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        within("the list is read", || listed(&ann, id, "plan.txt") == Some(false));
+        ann.space_people("ai", id, None).unwrap();
+        slow.store(3000, SeqCst);
+        let sync = commonty_app_device::testing::hold_client(&ann);
+        let began = std::time::Instant::now();
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"words").unwrap();
+        ann.space_item_again("ai", id, &thing, "chat.md", sum(b"words"), b"more words").unwrap();
+        ann.space_people("ai", id, None).unwrap();
+        assert!(ann.space_item(id, &thing).unwrap().waits);
+        assert_eq!(listed(&ann, id, "chat.md"), Some(true));
+        assert!(began.elapsed() < std::time::Duration::from_millis(2500), "{:?}", began.elapsed());
+        slow.store(0, SeqCst);
+        drop(sync);
+        within("it went by itself", || !ann.space_item(id, &thing).unwrap().waits);
+        assert_eq!(reads(&ann, id, "chat.md").as_deref(), Some("more words"));
+    });
+}
+
+#[test]
+fn an_apps_file_kept_before_a_lock_goes_after_it() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        cut.store(true, SeqCst);
+        // never read here, and nobody to ask: it passes by itself
+        assert!(ann.space_people("ai", &"ab".repeat(32), None).is_err_and(|e| commonty_app_device::away::for_now(&e)));
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"words").unwrap();
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        assert!(ann.space_item(id, &thing).is_err() && ann.space_people("ai", id, None).is_err(), "nothing of it while locked");
+        assert!(ann.space_item_new("ai", id, "other.md", b"words").is_err());
+        cut.store(false, SeqCst);
+        opened_again(&ann);
+        reached(&ann);
+        within("it went by itself", || { let _ = ann.shared_maintenance(); !ann.space_item(id, &thing).unwrap().waits });
+        assert_eq!(reads(&ann, id, "chat.md").as_deref(), Some("words"));
+    });
+}
+
+#[test]
+fn an_apps_file_for_a_space_the_person_was_taken_off_says_so_and_is_tried_no_more() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.space_people("ai", id, None).unwrap();
+        david_too(&ann, id);
+        let (david, me) = (ann.fresh_state().unwrap().account_named("david").unwrap(), ann.account_key().unwrap());
+        cut.store(true, SeqCst);
+        let (thing, _) = ann.space_item_new("ai", id, "chat.md", b"words").unwrap();
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        cut.store(false, SeqCst);
+        let (users, record, way) = (ann.users().unwrap(), hex32(id).unwrap(), SigningKey::from_bytes(&[6; 32]));
+        let (_, next) = users.access_state(&record, &david, &way).unwrap();
+        users.access_change(&record, next, &david, &way, &json!({ "do": "remove", "key": hex::encode(me) })).unwrap();
+        opened_again(&ann);
+        reached(&ann);
+        within("it is said", || { let _ = ann.shared_maintenance(); ann.space_item(id, &thing).unwrap().refused.is_some() });
+        let item = ann.space_item(id, &thing).unwrap();
+        assert_eq!((item.waits, item.refused.as_deref()), (false, Some("You cannot add files there")));
+        // the words are kept still, and who is in the space is not said any more
+        let t = ann.space_things(id).unwrap_or_default().into_iter().find(|t| t.name == "chat.md").unwrap();
+        assert_eq!(ann.space_view(&t.name, t.namespace.as_deref()).map(|v| v.text).ok().flatten().as_deref(), Some("words"));
+        within("its people are not shown", || ann.space_people("ai", id, None).is_err_and(|e| e == "You cannot add files there"));
     });
 }
