@@ -3,6 +3,7 @@
 //! Made from the library's own records; what is stored is neither renamed nor
 //! moved. Hidden photos and those in Trash are not in it.
 use commonty_app_core::names;
+use commonty_photos_core::dates::{self, Sure};
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 
@@ -34,7 +35,13 @@ pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)> {
         // where it was taken, as the timeline's months are
         let local = i.taken + i64::from(i.offset_minutes) * 60;
         let day = civil(local.div_euclid(86_400));
-        format!("Photos/{:04}/{:02} {}/{}", day.0, day.1, MONTHS[(day.1 - 1) as usize], own(i, day, local.rem_euclid(86_400)))
+        let own = own(i, day, local.rem_euclid(86_400));
+        // a date known by less than a month has no month's folder
+        match dates::date(i).sure {
+            Sure::Decade => format!("Photos/{:04}s/{own}", day.0),
+            Sure::Season | Sure::Year | Sure::About => format!("Photos/{:04}/{own}", day.0),
+            _ => format!("Photos/{:04}/{:02} {}/{own}", day.0, day.1, MONTHS[(day.1 - 1) as usize]),
+        }
     }).collect();
     names::told_apart(plain).into_iter().zip(items).collect()
 }
@@ -51,6 +58,15 @@ mod tests {
             "taken": taken, "bytes": 10, "width": 4, "height": 3, "media": 0, "name": name, "kind": "image/jpeg" })).unwrap()
     }
     fn names(items: &[Item]) -> Vec<String> { named(items.iter().collect()).into_iter().map(|(n, _)| n).collect() }
+
+    #[test]
+    fn a_date_known_by_its_year_has_no_months_folder() {
+        let mut i = item(1, "a.jpg", T);
+        for (said, folder) in [("about 1974", "Photos/1974/a.jpg"), ("the 90s", "Photos/1990s/a.jpg"), ("June 1974", "Photos/1974/06 June/a.jpg")] {
+            dates::make(&mut i, &dates::Change::At(dates::read(said).unwrap()), T).unwrap();
+            assert!(names(&[i.clone()])[0] == folder, "{said}: {:?}", names(&[i.clone()]));
+        }
+    }
 
     #[test]
     fn a_photo_is_called_as_its_file_was_in_its_year_and_month() {

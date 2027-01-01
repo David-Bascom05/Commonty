@@ -8,6 +8,7 @@
 //! were compared and found identical; anything unsure stores a new copy.
 //! Stored bytes are freed only when no entry refers to them, counted again
 //! from the entries just before freeing.
+use crate::dates::{self, Dates};
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, Entry, Media};
 use crate::recipe::Recipe;
@@ -181,7 +182,10 @@ impl Library {
     }
 
     /// Put in an entry as stored, replacing this device's copy of it.
-    pub fn take(&mut self, item: Item) { self.items.insert(key(&item.id), item); }
+    pub fn take(&mut self, mut item: Item) {
+        dates::settle(&mut item);
+        self.items.insert(key(&item.id), item);
+    }
     /// Drop this device's copy of an entry (it left storage).
     pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item> { self.items.remove(&key(id)) }
 
@@ -229,11 +233,20 @@ impl Library {
         self.with(id, |i| {
             i.dated = true;
             if let Some((taken, offset)) = own {
-                if i.taken > taken.saturating_add(86_400) {
+                let mut d = i.dates();
+                d.file_only = false;
+                // what the person said stays over it
+                if let Some(file) = &mut d.own {
+                    if file.taken > taken.saturating_add(86_400) { (file.taken, file.offset) = (taken, offset.unwrap_or(file.offset)); }
+                }
+                if d.own.is_none() && i.taken > taken.saturating_add(86_400) {
                     i.taken = taken;
                     if let Some(o) = offset { i.offset_minutes = o; }
                     moved = true;
                 }
+                let before = i.taken;
+                i.set_dates(&d);
+                moved |= i.taken != before;
             }
         })?;
         Ok(moved)
@@ -251,6 +264,19 @@ impl Library {
             if i.camera.is_none() { i.camera = camera; }
         })?;
         self.redate(id, own)
+    }
+
+    /// Correct its date or its place (dates.rs).
+    pub fn correct(&mut self, id: &[u8; 32], change: &dates::Change, now: i64) -> Result<(), String> {
+        let mut done = Ok(());
+        self.with(id, |i| done = dates::make(i, change, now))?;
+        done
+    }
+    /// A correction undone: whether anything was put back.
+    pub fn correct_undo(&mut self, id: &[u8; 32], was: &Dates, made: &Dates, now: i64) -> Result<bool, String> {
+        let mut back = false;
+        self.with(id, |i| back = dates::undo(i, was, made, now))?;
+        Ok(back)
     }
 
     pub fn set_trash_days(&mut self, days: u32) -> Result<(), String> {
@@ -318,7 +344,7 @@ impl Library {
     }
 
     fn shows(&self, i: &Item, view: View) -> bool {
-        match view {
+        self.lead(i).is_none() && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
@@ -342,7 +368,7 @@ pub fn entry(i: &Item) -> Entry {
     if i.place.is_some() { flags |= index::HAS_PLACE; }
     if i.edits.is_some() { flags |= index::EDITED; }
     let media = match i.media { 1 => Media::Video, 2 => Media::Raw, 3 => Media::Animated, 4 => Media::MotionPhoto, _ => Media::Photo };
-    Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, duration_ms: i.duration_ms }
+    Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, sure: dates::date(i).sure, duration_ms: i.duration_ms }
 }
 
 mod hex32 {

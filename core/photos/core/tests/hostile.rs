@@ -46,7 +46,7 @@ fn shapes() -> Vec<Vec<u8>> {
     let stco = bx(b"stco", &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 30]);
     let mp4 = [bx(b"ftyp", b"isom"), bx(b"mdat", &[5; 40]), bx(b"moov", &bx(b"trak", &bx(b"mdia", &bx(b"minf", &bx(b"stbl", &stco)))))].concat();
     let p = pack::build(&[([1; 32], b"abc"), ([2; 32], b"de")]);
-    let e = index::Entry { id: [3; 32], taken: 5, offset_minutes: 60, bytes: 9, width: 2, height: 2, media: index::Media::Video, flags: 1, duration_ms: 7 };
+    let e = index::Entry { id: [3; 32], taken: 5, offset_minutes: 60, bytes: 9, width: 2, height: 2, media: index::Media::Video, flags: 1, sure: Default::default(), duration_ms: 7 };
     // camera raw: a NEF-shaped file with a JPEG in a SubIFD, a CR3 with
     // its PRVW box and Canon's metadata box, a RAF's header
     let pic = [&[0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 16, 0, 16, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2][..], &[0x55; 80], &[0xff, 0xd9]].concat();
