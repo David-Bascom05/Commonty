@@ -41,6 +41,7 @@ The file is never changed. **Back to the file's date** shows its own date again.
 
 - **Use** takes the date found. **Change** lets you say another. **It is right** keeps the one there is, and you are not asked again.
 - The buttons beside a heading do the same for all under it. Nothing changes until you click.
+- To have no such list, switch **Check dates** off in Photos' **Settings**.
 
 ## Correct a place
 
@@ -73,7 +74,7 @@ What you keep opens without a connection, as it was added.
 2. Click **Keep on this device** at the top. The button turns green once all of it is here.
 3. To undo it, click the button again. The photo stays on your boxes.
 
-To keep all your photos or your favourites, open **Backup and Trash** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 
 ## If something goes wrong
 

@@ -95,8 +95,10 @@ const ROWS: usize = 60;
 
 /// Check dates: how many photos have a date that is not to be believed, and
 /// with `rows` the photos themselves by why, each with what is proposed.
-/// `from`: the first row shown of each.
-pub fn doubted(lib: &Photos, rows: bool, from: usize) -> Value {
+/// `from`: the first row shown of each. None while the person has it off: then
+/// nothing is looked for, and as nothing found is ever kept, nothing is left.
+pub fn doubted(device: &Device, lib: &Photos, rows: bool, from: usize) -> Value {
+    if !crate::photos_switches::on(device, "dates") { return if rows { json!({ "count": 0, "kinds": [] }) } else { json!({ "count": 0 }) }; }
     let all = doubts::doubts(&lib.timeline(), now());
     if !rows { return json!({ "count": all.len() }); }
     let kinds = [("future", Why::Future), ("firstDay", Why::FirstDay), ("scan", Why::Scan), ("file", Why::FileOnly)].into_iter().filter_map(|(name, why)| {
@@ -300,6 +302,12 @@ mod tests {
         ask(json!({ "do": "datesUndo", "undo": right["undo"] }));
         assert_eq!(ask(json!({ "do": "datesDoubted" }))["count"], 3);
         assert!(d.photos(&json!({ "do": "datesSet", "ids": ids[..3], "change": { "proposed": true, "right": true } })).is_err());
+        // off in Photos' settings there is nothing to check, and on again there is
+        assert!(ask(json!({ "do": "switches" })).as_array().unwrap().iter().any(|s| s["key"] == "dates" && s["on"] == true), "its line is in the settings");
+        ask(json!({ "do": "switch", "key": "dates", "on": false }));
+        assert_eq!(ask(json!({ "do": "datesDoubted", "rows": true })), json!({ "count": 0, "kinds": [] }));
+        ask(json!({ "do": "switch", "key": "dates", "on": true }));
+        assert_eq!(ask(json!({ "do": "datesDoubted" }))["count"], 3);
     }
 
     #[cfg(all(unix, not(target_os = "android")))]

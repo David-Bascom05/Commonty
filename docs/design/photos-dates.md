@@ -52,3 +52,4 @@ or the photos beside it say instead. It is worked out when asked, and nothing of
 - Of a scan only a date less sure than a day is taken from its name: the day there is
   mostly the day it was scanned.
 - It is in the menu only while there is something to check, asked for once a page stands.
+- It has a line in Photos' settings. Off, nothing is looked for and the menu is without it.

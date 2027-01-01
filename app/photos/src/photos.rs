@@ -979,6 +979,7 @@ impl PhotosExt for Device {
             };
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
+        if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {
@@ -1081,7 +1082,7 @@ impl PhotosExt for Device {
             let ids = checked(&p.read(), action, shown)?;
             return if what == "datesPlan" { photos_dates::plan(self, &p.read(), &ids, &action["change"], shown) } else { photos_dates::set(self, &p, &ids, &action["change"], shown) };
         }
-        if what == "datesDoubted" { return Ok(photos_dates::doubted(&p.read(), action["rows"].as_bool() == Some(true), action["from"].as_u64().unwrap_or(0) as usize)); }
+        if what == "datesDoubted" { return Ok(photos_dates::doubted(self, &p.read(), action["rows"].as_bool() == Some(true), action["from"].as_u64().unwrap_or(0) as usize)); }
         if what == "towns" { return Ok(photos_dates::towns(self, action["text"].as_str().unwrap_or_default())); }
         if what == "datesUndo" { return photos_dates::undo(self, &p, action["undo"].as_u64().ok_or("say what to undo")?); }
         if what == "emptyTrash" {
