@@ -115,9 +115,9 @@ pub fn lets(lib: &Library, c: &Choice) -> Vec<Id> {
     if !c.on { return Vec::new(); }
     let mut ids: Vec<(i64, Id)> = match c.since {
         Some(t) => lib.items.values().filter(|i| i.taken >= t).map(|i| (i.taken, i.id)).collect(),
-        None => c.albums.iter().filter_map(|a| lib.albums.get(a)).flat_map(|a| &a.items).filter_map(|id| lib.items.get(id)).map(|i| (i.taken, i.id)).collect(),
+        None => c.albums.iter().filter_map(|a| lib.albums.get(a)).flat_map(|a| &a.items).filter_map(|id| lib.get(id)).map(|i| (i.taken, i.id)).collect(),
     };
-    ids.retain(|(_, id)| lib.items.get(id).is_some_and(|i| !i.hidden && i.trashed.is_none()));
+    ids.retain(|(_, id)| lib.get(id).is_some_and(|i| !i.hidden && i.trashed.is_none()));
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids.dedup();
     ids.into_iter().map(|x| x.1).collect()
@@ -151,9 +151,9 @@ mod tests {
         let item = |n: u8, taken: i64| -> commonty_photos_core::library::Item {
             serde_json::from_value(serde_json::json!({ "id": hex::encode([n; 32]), "fp": hex::encode([n; 32]), "content": "c", "taken": taken, "bytes": 1, "width": 1, "height": 1, "media": 0, "name": "n", "kind": "jpg" })).unwrap()
         };
-        for (n, taken) in [(1, 4), (2, 5), (3, 9), (4, 9), (5, 9)] { lib.items.insert([n; 32], item(n, taken)); }
-        lib.items.get_mut(&[4; 32]).unwrap().hidden = true;
-        lib.items.get_mut(&[5; 32]).unwrap().trashed = Some(1);
+        for (n, taken) in [(1, 4), (2, 5), (3, 9), (4, 9), (5, 9)] { lib.items.insert(hex::encode([n; 32]), item(n, taken)); }
+        lib.items.get_mut(&hex::encode([4; 32])).unwrap().hidden = true;
+        lib.items.get_mut(&hex::encode([5; 32])).unwrap().trashed = Some(1);
         assert_eq!(lets(&lib, &choice(1, true)), [[3; 32], [2; 32]]);
         assert!(lets(&lib, &choice(1, false)).is_empty(), "turned off");
         lib.albums.insert("x".into(), serde_json::from_value(serde_json::json!({ "name": "Kids", "items": [hex::encode([1; 32]), hex::encode([4; 32])] })).unwrap());

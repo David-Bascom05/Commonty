@@ -50,7 +50,7 @@ fn hidden_out(d: &Device, album: &str) -> Result<(), String> {
     let hidden: Vec<Key> = {
         let lib = library_of(d)?;
         let l = lib.read();
-        mine(&kept(d, album)).into_iter().filter(|i| l.library().items.get(i).is_some_and(|i| i.hidden)).collect()
+        mine(&kept(d, album)).into_iter().filter(|i| l.library().get(i).is_some_and(|i| i.hidden)).collect()
     };
     if hidden.is_empty() { return Ok(()); }
     let ns = parse(album)?;
