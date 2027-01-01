@@ -12518,6 +12518,10 @@ rec {
             packageId = "ab_glyph";
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
@@ -12558,6 +12562,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "hex";
             packageId = "hex";

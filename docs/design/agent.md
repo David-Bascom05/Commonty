@@ -94,6 +94,7 @@ photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
 photos.select { id, selection?, how?, <what> }  something in a photo selected; + its picture
+photos.select { id, selection, cutout: true }   what is selected by itself, a PNG
 photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app

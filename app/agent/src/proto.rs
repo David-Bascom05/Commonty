@@ -161,6 +161,9 @@ pub struct PhotosSelect {
     /// new, add or take
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<String>,
+    /// the selection by itself, a PNG with the rest clear, and nothing asked
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cutout: bool,
     #[serde(flatten)]
     pub ask: serde_json::Map<String, serde_json::Value>,
 }
@@ -1495,7 +1498,8 @@ impl Request {
             }
             PhotosSelect(s) => {
                 photo_ids(std::slice::from_ref(&s.id))?;
-                if s.ask.len() != 1 { return Err("say one thing to select".into()); }
+                if s.cutout && (s.selection.is_none() || !s.ask.is_empty()) { return Err("a cutout is of a selection, and by itself".into()); }
+                if !s.cutout && s.ask.len() != 1 { return Err("say one thing to select".into()); }
                 if s.selection.as_ref().is_some_and(|n| n.len() != 32 || !n.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("not a selection's id".into()); }
                 if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
                 Ok(())

@@ -1,11 +1,13 @@
 // The Remove tab (docs/design/photos.md, Selecting and Remove): a spot goes at
 // a tap; anything else is selected first, shown on the photo, and goes with
 // the button. The device finds and fills (photos_select.rs); what is done is
-// one step of the edit.
+// one step of the edit. What is selected can also stay and the rest change:
+// Background has its own few things in the strip.
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke } from "../../app.js";
+import { invoke, toast } from "../../app.js";
+import { colourMenu, swatch } from "../../kit/colour.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
 
@@ -19,6 +21,7 @@ export function remove(ed) {
   let line = null; // what is being drawn, in places of the edited picture
   let last = null; // the newest thing taken out: { id, which, before, after }, for another result of it
   let busy = false, begun = false, over = false;
+  let behind = false, menu = null; // whether the strip is Background's, and the colours open over it
   const act = { do: "asked", id: ed.id };
   const ask = (action) => invoke("photos", { action: { id: ed.id, ...action } });
   const place = (p) => inPhoto(p, ed.src, ed.recipe);
@@ -61,6 +64,41 @@ export function remove(ed) {
     ed.done();
     return true;
   }
+  // what is behind the subject: who stays is said once, and then kept in the edit
+  const backed = (how) => work("Background", async () => {
+    const { recipe } = await ask({ ...act, recipe: ed.recipe, tools: { background: now && !ed.tool("background") ? { selection: now.id, ...how } : how } });
+    if (over) return;
+    const { v, ...set } = recipe.tools.background;
+    ed.use("background", set, v);
+    ed.done();
+  });
+  function background() {
+    behind = true;
+    last = null;
+    const was = ed.tool("background");
+    // another subject than the one there is a background of its own
+    if (now && was) ed.use("background", null);
+    if (now || !was) backed({ blur: was?.blur ?? 50 }); else again();
+  }
+  // moved by hand nothing is asked for: who stays is there already
+  const blurred = (n) => { const t = ed.tool("background"); if (!t) return; const { subject, hides, v } = t; ed.use("background", { subject, hides, blur: n }, v); };
+  const cut = () => work("Saving", async () => { const got = await ask({ do: "selectCut", selection: now?.id, recipe: ed.recipe }); if (got.id) toast("Saved as a new photo"); });
+  const shut = () => { if (!menu) return false; menu.remove(); menu = null; document.removeEventListener("pointerdown", away, true); return true; };
+  function away(e) { if (!menu.contains(e.target)) shut(); }
+  // the colours are the ones Markup keeps
+  async function colours() {
+    if (shut()) return;
+    const kept = await invoke("photos", { action: { do: "colours" } }).catch(() => ({})), keep = (how) => invoke("photos", { action: how }).catch(ed.wrong);
+    if (!shown() || !behind || menu) return;
+    const all = colourMenu({ color: ed.tool("background")?.colour ?? "#ffffff", recent: kept.recent, saved: kept.saved, onchange: (c) => backed({ colour: c.color }),
+      onsave: (s) => keep({ do: "colourSave", ...s }), onforget: (color) => keep({ do: "colourForget", color }) }).el;
+    const over = ed.stage.getBoundingClientRect().bottom - bar.parentNode.getBoundingClientRect().top + 8;
+    menu = el("div", { className: "ph-menu ph-behind" }, all);
+    menu.style.bottom = `${over}px`;
+    all.style.maxHeight = `${ed.stage.clientHeight - over - 8}px`;
+    ed.stage.append(menu);
+    document.addEventListener("pointerdown", away, true);
+  }
   const spot = (at) => work("Removing", async () => { last = null; await asked({ spot: at }, ed.recipe); });
   const take = () => now && work("Removing", async () => {
     const { id } = now, before = ed.recipe;
@@ -89,10 +127,21 @@ export function remove(ed) {
       : el("c-button", { label: `Select better (${size})`, size: "small", variant: "secondary", onclick: () => looked(true) })];
   }
   const clear = () => { now = last = null; taking = false; };
+  function behinds() {
+    const t = ed.tool("background"), rule = () => el("i", { className: "ph-ed-line" });
+    const plain = (color, label) => swatch(color, 1, { ariaLabel: label, title: label, ariaPressed: String(t?.colour === color), onclick: () => backed({ colour: color }) });
+    return [iconButton("Back", "back", () => { shut(); behind = false; now = null; again(); }), rule(),
+      el("c-slider", { className: "ph-brush", label: "Blur", min: 0, max: 100, value: Math.round(t?.blur ?? 0), oninput: (e) => { if (e.detail) blurred(e.detail); }, onchange: () => ed.done() }),
+      rule(), plain("#ffffff", "White"), plain("#000000", "Black"), iconButton("Colour", "dropper", colours), rule(),
+      iconButton("Save cut-out", "download", cut),
+      iconButton("Own background", "x", () => { shut(); ed.use("background", null); ed.done(); behind = false; now = null; again(); })];
+  }
 
   function parts() {
     const button = ([name, label, symbol]) => Object.assign(iconButton(label, symbol, () => { tool = name; if (name === "spot") clear(); again(); }), { ariaPressed: String(tool === name) });
     const rule = () => el("i", { className: "ph-ed-line" });
+    if (behind && (now || ed.tool("background"))) return behinds();
+    behind = false;
     const out = TOOLS.map(button);
     if (tool === "brush") out.push(rule(), el("c-slider", { className: "ph-brush", label: "Size", min: 1, max: 20, value: Math.round(size * 100), oninput: (e) => { size = e.detail / 100; } }));
     // only while the edit is what it left: an undo or another step ends it
@@ -100,11 +149,14 @@ export function remove(ed) {
     if (now) {
       if (now.shadow) out.push(rule(), Object.assign(iconButton("Shadow", "shadow", () => { shade = !shade; again(); }), { ariaPressed: String(shade) }));
       out.push(rule(), Object.assign(iconButton("Take away", "minus", () => { taking = !taking; again(); }), { ariaPressed: String(taking) }),
-        iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
+        iconButton("Background", "blur", background), iconButton("Clear", "x", () => { clear(); again(); }), el("c-button", { label: "Remove", size: "small", onclick: take }));
     } else if (last) {
       out.push(rule(), ...Array.from({ length: RESULTS }, (_, i) => el("button", { type: "button", className: "ph-act ph-result", text: String(i + 1), ariaLabel: `Result ${i + 1}`, title: `Result ${i + 1}`, ariaPressed: String(last.which === i), onclick: () => result(i) })));
     }
-    else out.push(...offer());
+    else {
+      if (ed.tool("background")) out.push(rule(), Object.assign(iconButton("Background", "blur", background), { ariaPressed: "true" }));
+      out.push(...offer());
+    }
     return out;
   }
   const bar = el("div", { className: "ph-remove" });
@@ -114,7 +166,7 @@ export function remove(ed) {
 
   const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1;
   function down(e) {
-    if (!shown() || e.button || !ed.src || busy || e.target.closest?.("button, input")) return;
+    if (!shown() || behind || e.button || !ed.src || busy || e.target.closest?.("button, input")) return;
     const p = ed.at(e);
     if (!inside(p)) return;
     line = { points: [p], box: ed.box };
@@ -158,14 +210,14 @@ export function remove(ed) {
       bar.replaceChildren(...parts());
       return [bar];
     },
-    let() { line = null; },
+    let() { line = null; shut(); },
     draw(g, b) {
       if (!ed.src) return;
       g.save();
       g.beginPath();
       g.rect(b.x, b.y, b.w, b.h);
       g.clip();
-      if (now) {
+      if (now && !behind) {
         g.save();
         g.transform(...onto(b, ed.src, ed.recipe));
         if (shade && now.shadow) g.drawImage(now.shadow, 0, 0, 1, 1);
@@ -185,12 +237,14 @@ export function remove(ed) {
       }
       g.restore();
     },
-    idle: () => false,
+    idle: () => behind,
     key(e) {
+      if (e.key === "Escape" && (shut() || behind)) { behind = false; now = null; again(); return true; }
+      if (behind) return false;
       if (e.key === "Escape" && (now || line)) { clear(); line = null; again(); return true; }
       if ((e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") && now) { take(); return true; }
       return false;
     },
-    leave() { over = true; for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
+    leave() { over = true; shut(); for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
   };
 }

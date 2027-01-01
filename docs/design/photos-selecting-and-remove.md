@@ -9,10 +9,14 @@ says what is built, what was measured and what is left.
   is what a model stands behind; `Plain` needs none and goes by colour.
 - `core/photos/look`: SAM 2.1 tiny as a `Finder`, run by `core/ai/engine`.
 - `core/photos/remove`: `spot` finds dust or a wire at a tap, `fill` makes up what
-  was behind a selection, `shadow` finds the shadow a thing throws, `Gone` is that as an edit keeps it.
+  was behind a selection, `shadow` finds the
+  shadow a thing throws, `Gone` is that as an edit keeps it, `behind` changes what
+  is behind a subject and `alone` gives the subject by itself.
 - `core/photos/render/src/remove.rs`: the tool `remove` of the edit, its stage and
   what `photos.edit` takes. What is taken out reaches a little past the
   selection's edge, so that no outline stays.
+- `core/photos/render/src/background.rs`: the tool `background` of the edit, and the
+  cut-out.
 - `app/photos/src/photos_select.rs`: the selections of this sitting, for the window
   and for programs, and the model's file.
 - `app/web/screens/photos/remove.js`, the Remove tab, and `picked.js`, a selection
@@ -30,6 +34,17 @@ says what is built, what was measured and what is left.
   the ground round it by the same in every colour. It is shown in its own colour
   and goes with the thing, unless the person presses *Shadow* or a program says
   `shadow: false`. It is no part of the selection itself, so masks are without it.
+- Background keeps in the edit who stays (a mask, 4 to 10 KB) and one way to change
+  the rest: a blur, a colour, or another photo. The blur grows from the subject's
+  feet to the horizon, as it does on level ground, whose height is guessed from
+  the subject; where the feet are not in the photo it is the same everywhere.
+  There is no depth model, so a thing that stands up beside the subject is
+  blurred by where in the photo it is, not by how far away it is.
+- The other photo is kept in the edit itself, in 110 KB at most, as an edit holds
+  256 KB: on a large export it is softer than the subject. A program can name
+  one; the tab cannot yet.
+- A cut-out is as large as the original, a new photo beside it. A hidden photo's
+  is refused, as it would stand outside Hidden.
 - The model is fetched once the person asks for it in the tab, and opened only
   when its bytes match the hash in the code. Without it, and on phones, things
   are told apart by colour, and words are refused and not guessed.
@@ -51,6 +66,8 @@ On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
 | Taking out a person | 0.3 s |
 | A spot | 10 to 19 ms |
 | Looking for a shadow | 3 to 40 ms |
+| The background blurred, 640 wide / 4000 wide | 0.1 to 0.4 s / 2.6 to 3.1 s |
+| A colour or another photo behind, 640 wide | 0.06 to 0.14 s |
 
 On 43 things outlined by people the shadow rule marked ground beside 9: in 7 a
 shadow or the shade under it, in 2 something else dark (a bench by a backpack,
@@ -62,7 +79,7 @@ measured by kind (people, hair, cars, wires, signs, pets).
 
 ## Left
 
-Reflections; the ready ones and words; people behind; text; the
-background; sharper; a model for large places, here and on the person's
+Reflections; the ready ones and words; people behind; text;
+sharper; another photo behind from the tab; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details; Monty. Large fills on grass are
 flatter than the grass round them.

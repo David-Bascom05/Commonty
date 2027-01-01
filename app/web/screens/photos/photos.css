@@ -88,6 +88,9 @@
 .ph-remove { display: contents; }
 .ph-ed-strip .ph-remove .ph-brush { width: 160px; }
 .ph-getting { padding: 0 8px; font-size: var(--t-sm); color: var(--ink-3); }
+.ph-behind { left: 50%; transform: translateX(-50%); }
+.ph-behind .c-col-rail.alpha { display: none; }
+.ph-remove .c-swatch { margin: 0 6px; }
 .ph-result { font: 600 15px var(--sans); }
 .ph-shapes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
 .ph-shapes .ph-act:has(span) { width: auto; min-width: 44px; padding: 0 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 600 var(--t-xs) var(--sans); }

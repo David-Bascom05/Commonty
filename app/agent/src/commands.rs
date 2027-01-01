@@ -370,7 +370,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id> [--exposure <stops>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--background-blur <amount> | --background <colour> | --background-photo <id> | --keep-background] [--subject <selection>] [--was <edit>] [--preview <file>] [--force]", note: "(Undo in the editor takes it back)", about: "Changes one photo's edit, as the editor's own sliders do. What you do not name stays as it is, and the original is never changed. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("remove", "<selection>", "Takes out what `select` selected in this photo, filled from the rest of it."),
@@ -378,6 +378,11 @@ pub const COMMANDS: &[Command] = &[
             flag("keep-shadow", "Leaves the shadow where it is, with `--remove`. It goes too, unless you say."),
             opt("spot", "<x,y>", "Takes out the dust, mark or wire there. Places go from 0,0 at the top left to 1,1."),
             flag("put-back", "Puts back the last thing that was taken out."),
+            opt("background-blur", "<amount>", "Blurs what is behind the subject, more further away, up to 100."),
+            opt("background", "<colour>", "A colour behind the subject, as `#rrggbb`."),
+            opt("background-photo", "<id>", "Another photo behind the subject."),
+            flag("keep-background", "The photo's own background again."),
+            opt("subject", "<selection>", "What stays in front, as `select` printed it. The one before, unless you say."),
             opt("was", "<edit>", "The edit this is made on, as `edit` printed it, 0 for none. Refused if another was saved since."),
             opt("preview", "<file>", "Saves the picture it would be there, or to standard output with `-`, and changes nothing."),
             flag("force", "Replace a preview file already there."),
@@ -385,7 +390,7 @@ pub const COMMANDS: &[Command] = &[
         does: Does::Changes, prints: "The photo's new edit: `edit`, its number and what was set, as JSON. With `--preview`, what would be set, on standard error.",
     },
     Command {
-        group: "photos", verb: "select", usage: "<id> --point <x,y> | --box <x,y,w,h> | --circle <x,y,x,y,...> | --outline <x,y,x,y,...> | --words <text> | --ready subject|sky|background|people | --invert | --grow <part> | --soften <part> | --undo [--selection <selection>] [--add | --take] [--preview <file>] [--force]", note: "", about: "Selects something in one photo, for `edit` to work on. Say one thing, by one of the options. Nothing of the photo changes. A selection lasts until the app locks.",
+        group: "photos", verb: "select", usage: "<id> --point <x,y> | --box <x,y,w,h> | --circle <x,y,x,y,...> | --outline <x,y,x,y,...> | --words <text> | --ready subject|sky|background|people | --invert | --grow <part> | --soften <part> | --undo [--selection <selection>] [--add | --take] [--preview <file>] [--cutout <file>] [--force]", note: "", about: "Selects something in one photo, for `edit` to work on. Say one thing, by one of the options. Nothing of the photo changes. A selection lasts until the app locks.",
         opts: &[
             opt("point", "<x,y>", "The thing there. Places go from 0,0 at the top left to 1,1, in the photo as it was taken."),
             opt("box", "<x,y,w,h>", "Each thing wholly in this box."),
@@ -401,7 +406,8 @@ pub const COMMANDS: &[Command] = &[
             flag("add", "Adds to it."),
             flag("take", "Takes away from it."),
             opt("preview", "<file>", "Saves the photo with what is selected shown on it, or to standard output with `-`."),
-            flag("force", "Replace a preview file already there."),
+            opt("cutout", "<file>", "Saves the selection you name by itself, a PNG with the rest clear, or to standard output with `-`."),
+            flag("force", "Replace a file already there."),
         ],
         does: Does::Reads, prints: "The selection: `selection`, its id, how many things were `found`, the `part` of the photo it is, its `box` and whether its `shadow` was found, as JSON. With `--preview -`, on standard error.",
     },
