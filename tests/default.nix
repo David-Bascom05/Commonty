@@ -1200,6 +1200,13 @@ in
     cat log
     mv log $out
   '';
+  # recovery contacts in a real Chromium, at a desktop's and a phone's size
+  # (tests/window/contacts.mjs)
+  contacts-window = inBrowser "contacts-window" [ ] ''
+    node ${./window}/contacts.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
   # and played by a remote's keys alone (tests/window/tv.mjs)
   tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''

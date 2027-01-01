@@ -1439,6 +1439,13 @@ pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Re
     device.people(&action)
 })}
 
+/// Recovery contacts (docs/design/recovery-contacts.md): this person's, and
+/// being somebody else's
+#[tauri::command(async)]
+pub fn recovery(device: State<'_, Device>, action: commonty_app_recovery::Ask) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.recovery(&action)
+})}
+
 /// The private networks (docs/design/compute.md, Networking): what this
 /// device is on, forwards from this computer, and joining through the
 /// system once the person approves it

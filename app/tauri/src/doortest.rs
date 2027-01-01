@@ -629,6 +629,16 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         .map(String::from),
     );
     all.extend(people.iter().map(|a| ("people", json!({ "action": parsed(a) }))));
+    let recovery = ["list", "shows", "end", "no", "open"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).chain([
+        format!(r#"{{"do":"name","person":"{key}","days":30}}"#),
+        r#"{"do":"switch","on":false}"#.into(),
+        r#"{"do":"app","app":"photos","on":false}"#.into(),
+        one("askThem"),
+        format!(r#"{{"do":"look","person":"{key}","app":"photos"}}"#),
+        format!(r#"{{"do":"thing","person":"{key}","app":"photos","thing":"x"}}"#),
+        format!(r#"{{"do":"save","person":"{key}","app":"photos","things":["x"]}}"#),
+    ]);
+    all.extend(recovery.map(|a| ("recovery", json!({ "action": parsed(&a) }))));
     all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
     all
 }
