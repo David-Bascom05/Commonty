@@ -67,7 +67,8 @@ pub enum Urgency {
     Urgent,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct State {
     minute: u64,
     in_minute: u32,
@@ -76,19 +77,42 @@ struct State {
     in_checks: u32,
     quiet_day: u32,
     quiet_until: u64,
+    // since this process started
+    #[serde(skip)]
     sent: u64,
+    #[serde(skip)]
     refused: u64,
 }
+
+/// The day's count in the box's state directory: a box that starts again goes
+/// on from it, as the Worker's own count of this box does
+pub const FILE: &str = "relay-day.json";
 
 pub struct RelayBudget {
     caps: Caps,
     st: Mutex<State>,
     backoff: Backoff,
+    kept: OnceLock<std::path::PathBuf>,
 }
 
 impl RelayBudget {
     pub fn new(caps: Caps) -> RelayBudget {
-        RelayBudget { caps, st: Mutex::new(State::default()), backoff: Backoff::new() }
+        RelayBudget { caps, st: Mutex::new(State::default()), backoff: Backoff::new(), kept: OnceLock::new() }
+    }
+
+    /// The count is kept in `dir` from here on, and goes on from the one there.
+    /// One of another day, or of a clock that was ahead, counts as nothing
+    pub fn keep_in(&self, dir: &std::path::Path, now: u64) {
+        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        if self.kept.set(dir.to_path_buf()).is_err() {
+            return;
+        }
+        if let Some(was) = crate::resource::read_kept::<State>(dir, FILE) {
+            if was.day == now / 86_400 && was.minute <= now / 60 {
+                let quiet_until = if was.quiet_until <= now.saturating_add(QUIET_MOST) { was.quiet_until } else { 0 };
+                *st = State { quiet_until, sent: st.sent, refused: st.refused, ..was };
+            }
+        }
     }
 
     pub fn caps(&self) -> Caps {
@@ -150,6 +174,10 @@ impl RelayBudget {
             st.in_checks += (work == Work::Check) as u32;
         }
         st.sent += 1;
+        // before the frame goes: a box cut off here has counted one too many
+        if let Some(dir) = self.kept.get() {
+            crate::resource::keep(dir, FILE, &*st);
+        }
         SENT.with(|n| n.set(n.get() + 1));
         Ok(())
     }
@@ -461,5 +489,33 @@ mod tests {
         assert!(b.refused(T, Some(600)) >= 600, "Retry-After honoured");
         b.answered();
         assert!(b.take(Urgency::Background, T).is_ok());
+    }
+
+    #[test]
+    fn a_box_started_again_goes_on_from_its_days_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = |t| {
+            let b = RelayBudget::new(BOX);
+            b.keep_in(dir.path(), t);
+            b
+        };
+        // started before every frame, a day has no more of them
+        let sent = (0..1_000).filter(|i| started(T + 60 * i).take(Urgency::Background, T + 60 * i).is_ok()).count();
+        assert_eq!(sent as u32, BOX.day - BOOK.day);
+        let t = T + 60_000;
+        assert_eq!(started(t).left(t), 0);
+        assert!(started(t).take(Urgency::Urgent, t).is_ok(), "the book has its own");
+        // another day's count is none, nor that of a clock that was ahead
+        assert_eq!(started(t + 86_400).left(t + 86_400), BOX.day - BOOK.day);
+        assert_eq!(started(t - 3_600).left(t - 3_600), BOX.day - BOOK.day);
+        // nor one that cannot be read, and the next frame writes it anew
+        std::fs::write(dir.path().join(FILE), b"{\"day\":").unwrap();
+        let b = started(t);
+        assert!(b.take(Urgency::Background, t).is_ok());
+        assert_eq!(started(t).left(t), BOX.day - BOOK.day - 1);
+        // the fleet's quiet word outlasts a start
+        b.heard(Some(&format!("quiet {}", t + 600)), t);
+        assert!(b.take(Urgency::Urgent, t + 60).is_ok());
+        assert!(started(t + 61).quiet(t + 61));
     }
 }

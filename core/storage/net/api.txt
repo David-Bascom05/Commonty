@@ -602,6 +602,7 @@ crate::relay_budget: impl RelayBudget :: pub fn answered(&self)
 crate::relay_budget: impl RelayBudget :: pub fn caps(&self) -> Caps
 crate::relay_budget: impl RelayBudget :: pub fn counts(&self) -> (u64, u64)
 crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str>, now: u64)
+crate::relay_budget: impl RelayBudget :: pub fn keep_in(&self, dir: &std::path::Path, now: u64)
 crate::relay_budget: impl RelayBudget :: pub fn left(&self, now: u64) -> u32
 crate::relay_budget: impl RelayBudget :: pub fn may_check(&self, now: u64) -> bool
 crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
@@ -613,6 +614,7 @@ crate::relay_budget: pub const BOX: Caps
 crate::relay_budget: pub const CHECKS: u32
 crate::relay_budget: pub const DEVICE: Caps
 crate::relay_budget: pub const DEVICE_FOR_NOW: Caps
+crate::relay_budget: pub const FILE: &str
 crate::relay_budget: pub const HEADER: &str
 crate::relay_budget: pub const QUIET: Caps
 crate::relay_budget: pub const SPENT_HEADER: &str
@@ -828,10 +830,10 @@ crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T>
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Is(T)
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: NotAsked
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Silent
-crate::resource: #[derive(Clone, Default)] pub struct Told
-crate::resource: #[derive(Clone, Default)] pub struct Told :: pub disks: Vec<DiskSaid>
-crate::resource: #[derive(Clone, Default)] pub struct Told :: pub free: u64
-crate::resource: #[derive(Clone, Default)] pub struct Told :: pub relay: bool
+crate::resource: #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Told
+crate::resource: #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Told :: pub disks: Vec<DiskSaid>
+crate::resource: #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Told :: pub free: u64
+crate::resource: #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Told :: pub relay: bool
 crate::resource: impl Budget
 crate::resource: impl Budget :: pub fn frame(&self) -> Option<OwnedSemaphorePermit>
 crate::resource: impl Budget :: pub fn frame_until(&self, deadline: std::time::Instant) -> Option<OwnedSemaphorePermit>
@@ -842,6 +844,7 @@ crate::resource: impl PeerCache
 crate::resource: impl PeerCache :: pub const HOLD: Duration
 crate::resource: impl PeerCache :: pub fn again(&self, key: &Key)
 crate::resource: impl PeerCache :: pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation
+crate::resource: impl PeerCache :: pub fn asks_kept_in(&self, dir: &std::path::Path)
 crate::resource: impl PeerCache :: pub fn forget(&self)
 crate::resource: impl PeerCache :: pub fn kept_in(dir: &std::path::Path) -> PeerCache
 crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
@@ -852,10 +855,13 @@ crate::resource: pub const BUSY_WAIT: Duration
 crate::resource: pub const CONNECTIONS: usize
 crate::resource: pub const FRAME_TIME: Duration
 crate::resource: pub const PER_CONNECTION: usize
+crate::resource: pub const TOLD: &str
 crate::resource: pub fn get(store: &dyn commonty_storage::boxes::PieceStore, name: &str) -> std::io::Result<Vec<u8>>
+crate::resource: pub fn keep<T: serde::Serialize>(dir: &std::path::Path, name: &str, what: &T)
 crate::resource: pub fn network() -> &'static Budget
 crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
+crate::resource: pub fn read_kept<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str) -> Option<T>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
 crate::resource: pub struct PeerCache
 crate::resource: pub struct PeerCache :: pub off: u64

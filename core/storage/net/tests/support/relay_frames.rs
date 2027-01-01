@@ -271,6 +271,18 @@ impl World {
         b.repair.arbiter = self.arbiter.clone();
     }
 
+    /// box `i` started again as its daemon does it: what it had asked over the
+    /// relay is in its state directory
+    pub fn restart_kept(&mut self, i: usize) {
+        self.restart(i);
+        self.keep(i);
+    }
+    pub fn keep(&self, i: usize) {
+        let state = self.again[i].0.state();
+        self.boxes[i].budget.keep_in(state, now());
+        self.boxes[i].repair.peers.asks_kept_in(state);
+    }
+
     /// `days` of rounds from a day's first second on, until `done`; the
     /// boxes' reports added up, and the rounds run
     pub fn days(&self, days: u64, done: impl Fn(&World) -> bool) -> (Vec<Report>, usize) {
