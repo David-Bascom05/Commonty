@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-photos-core = { path = "../core" }
+commonty-photos-select = { path = "../select" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 fast_image_resize = "6"
 jpeg-encoder = "0.7"
