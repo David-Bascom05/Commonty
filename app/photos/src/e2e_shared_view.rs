@@ -1,5 +1,5 @@
 //! A shared album's photo in the viewer, and saved to one's own Photos
-//! (photos.md, A shared photo), on the test family.
+//! (photos-shared-albums.md, A shared photo), on the test family.
 use crate::e2e_family::{jpeg, Family};
 use crate::prelude::*;
 use commonty_app_device::device::Device;

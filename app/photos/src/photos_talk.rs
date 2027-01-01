@@ -1,4 +1,4 @@
-//! Likes and comments in a shared album, on this device (photos.md, Likes and
+//! Likes and comments in a shared album, on this device (photos-shared-albums.md, Likes and
 //! comments; the core is commonty_photos_store::talk). What the album has is
 //! kept sealed beside the library and shown from there. What the person does
 //! is written down here first and is shown at once; it goes into the album
