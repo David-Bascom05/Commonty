@@ -59,6 +59,8 @@ const APP = `(() => {
   const of = (url) => parseInt(String(url).slice(-6).replace(/\\W/g, ""), 16) % 97;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) { src.set.call(this, String(url).includes("/photo/") ? drawn(...(String(url).includes("/v/") ? [800, 600] : [256, 192]), of(url)).toDataURL() : url); } });
+  // a message stays as under a pointer: on a busy machine its seconds are over before the page is looked at
+  new MutationObserver(() => { for (const t of document.querySelectorAll(".c-toast")) t.dispatchEvent(new PointerEvent("pointerenter")); }).observe(document, { childList: true, subtree: true });
   const real = window.fetch;
   // a map without land: what is pressed on it counts here
   window.fetch = async (url, o) => /\\/photo\\/.*\\/[wtf]\\//.test(String(url)) ? new Response(new ArrayBuffer(0)) : String(url).includes("/photo/") ? new Response(await new Promise((done) => drawn(256, 192, of(url)).toBlob(done))) : real(url, o);
