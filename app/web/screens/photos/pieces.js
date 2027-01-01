@@ -22,7 +22,7 @@ adopt("ph-pieces", `
 .pc-chip.none { background: linear-gradient(135deg, transparent 47%, var(--danger) 47% 53%, transparent 53%); }
 .pc-style { width: 272px; } .pc-style .pc-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font: 600 var(--t-sm) var(--sans); }
 .pc-style .pc-line > span:first-child { flex: 1; }
-@media (max-width: 720px) { .pc-style { max-height: 42vh; overflow-y: auto; } } /* the words are seen while they change */
+@media (max-width: 720px) { .pc-style { max-height: 42vh; overflow-y: auto; } .pc-style > *, .pc-style c-tabs { flex: none; } } /* the words are seen while they change */
 .pc-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 300px; }
 .pc-styles button, .pc-stickers button { position: relative; display: grid; place-items: center; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); cursor: pointer; overflow: hidden; }
 .pc-styles button { height: 64px; } .pc-styles img { max-width: 100%; max-height: 52px; }

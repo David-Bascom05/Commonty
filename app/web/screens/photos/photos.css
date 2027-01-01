@@ -336,7 +336,7 @@
 /* a phone: the photo keeps its room, and a long row is moved under the finger */
 @media (max-width: 720px) {
   .ph-mk c-slider { width: 0; flex: 1 1 90px; }
-  .ph-mk-more { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
+  .ph-mk-more { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; padding: 6px 1px 1px; }
   .ph-mk-more > * { flex: none; }
   .ph-mk-more .pc-text { width: 150px; }
   .ph-mk-more .pc-stickers { overflow: visible; max-width: none; }
