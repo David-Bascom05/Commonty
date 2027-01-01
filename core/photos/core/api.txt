@@ -106,6 +106,7 @@ crate::closed: impl Closed
 crate::closed: impl Closed :: pub fn bytes(&self) -> Vec<u8>
 crate::closed: impl Closed :: pub fn is_empty(&self) -> bool
 crate::closed: impl Closed :: pub fn of(&self, top: &Id) -> Option<&[Id]>
+crate::closed: impl Closed :: pub fn only(&self, may: impl Fn(&Id) -> bool) -> Closed
 crate::closed: impl Closed :: pub fn over(&self, id: &Id) -> Option<&Id>
 crate::closed: impl Closed :: pub fn read(mut b: &[u8]) -> Option<Closed>
 crate::closed: impl Closed :: pub fn tops(&self) -> impl Iterator<Item = &Id>

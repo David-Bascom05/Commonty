@@ -339,10 +339,9 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosGet { id: String, what: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosHide { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosImport { name: String, size: u64, taken: Option<i64>, place: Option<String>, caption: Option<String>, album: Option<String>}
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosList { view: Option<String>, album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, kind: Option<String>, limit: Option<u32>, after: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosList { view: Option<String>, album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, kind: Option<String>, person: Option<String>, limit: Option<u32>, after: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosLooks { change: Option<LookChange>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosMemories { day: Option<String>, from: Option<String>, to: Option<String>}
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosList { view: Option<String>, album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, kind: Option<String>, person: Option<String>, limit: Option<u32>, after: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosPeople
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosRestore { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosSelect(PhotosSelect)

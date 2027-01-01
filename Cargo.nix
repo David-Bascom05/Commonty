@@ -9266,6 +9266,10 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ai-faces";
+            packageId = "commonty-ai-faces";
+          }
+          {
             name = "commonty-ai-reading";
             packageId = "commonty-ai-reading";
           }
@@ -9277,10 +9281,6 @@ rec {
             name = "commonty-ai-runtime";
             packageId = "commonty-ai-runtime";
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
-          }
-          {
-            name = "commonty-ai-faces";
-            packageId = "commonty-ai-faces";
           }
           {
             name = "commonty-app-core";
@@ -9320,16 +9320,16 @@ rec {
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
           }
           {
+            name = "commonty-photos-people";
+            packageId = "commonty-photos-people";
+          }
+          {
             name = "commonty-photos-pieces";
             packageId = "commonty-photos-pieces";
           }
           {
             name = "commonty-photos-portrait";
             packageId = "commonty-photos-portrait";
-          }
-          {
-            name = "commonty-photos-people";
-            packageId = "commonty-photos-people";
           }
           {
             name = "commonty-photos-render";
@@ -13309,12 +13309,12 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
-            name = "commonty-photos-pieces";
-            packageId = "commonty-photos-pieces";
-          }
-          {
             name = "commonty-photos-people";
             packageId = "commonty-photos-people";
+          }
+          {
+            name = "commonty-photos-pieces";
+            packageId = "commonty-photos-pieces";
           }
           {
             name = "commonty-photos-render";
