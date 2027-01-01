@@ -43,6 +43,7 @@ crate::facts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct With :: pu
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub archived: bool
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub bare: bool
+crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub copy_of: Option<[u8; 32]>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub import: Option<Import>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub people: Vec<String>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Facts :: pub with: Option<With>
@@ -51,6 +52,7 @@ crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub at
 crate::facts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Import :: pub export: String
 crate::facts: impl Item
 crate::facts: impl Item :: pub fn facts(&self) -> Facts
+crate::facts: impl Item :: pub fn may_move(&self) -> bool
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
 crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
 crate::facts: impl Item :: pub fn still_untouched(&mut self)
@@ -334,6 +336,7 @@ crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub stru
 crate::takeout: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Part :: pub number: u32
 crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a>
 crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub edited: BTreeSet<&'a str>
+crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub original: BTreeMap<&'a str, &'a str>
 crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub sidecar: BTreeMap<&'a str, &'a str>
 crate::takeout: #[derive(Debug, Default, PartialEq)] pub struct Pairs<'a> :: pub still: BTreeMap<&'a str, &'a str>
 crate::takeout: pub fn is_archive(name: &str) -> bool

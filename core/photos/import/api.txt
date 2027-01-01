@@ -101,6 +101,7 @@ crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde:
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub name: String
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub offset: Option<i16>
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub once: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub original: Option<Box<Found>>
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub path: PathBuf
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub people: Vec<String>
 crate::plan: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Found :: pub place: Option<(f64, f64)>

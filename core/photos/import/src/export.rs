@@ -199,7 +199,7 @@ pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64
 
     // which belong together, an export at a time
     let mut found: Vec<Found> = Vec::new();
-    let (mut in_year, mut stills): (Vec<bool>, Vec<Option<usize>>) = Default::default();
+    let (mut in_year, mut stills, mut originals): (Vec<bool>, Vec<Option<usize>>, Vec<Option<usize>>) = Default::default();
     let mut by_details: HashMap<(usize, String, Option<i64>), Vec<usize>> = HashMap::new();
     let mut orphans: Vec<(usize, String)> = Vec::new();
     for n in all.iter().map(|o| o.export).chain(details.keys().map(|k| k.0)).collect::<BTreeSet<_>>() {
@@ -225,16 +225,18 @@ pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64
             if let (Some(t), false) = (&s.title, moving) { by_details.entry((n, t.clone(), s.taken)).or_default().push(found.len()); }
             at.insert(o.rel.as_str(), found.len());
             stills.push(None);
+            originals.push(None);
             in_year.push(folders.get(&dir).is_some_and(|f| f.year));
             found.push(Found {
                 export: named_export(n),
                 path: o.path.clone(), inside: o.inside.clone(), size: o.size, hash: o.hash, name: whole.unwrap_or(file), modified: o.modified, from: FROM.into(),
                 taken: s.taken, place: s.lat.zip(s.lon), caption: s.description, favourite: s.favourite, people: s.people, bare: sidecar.is_none(),
                 once: true, archived: s.archived || (sidecar.is_none() && special == Some(Special::Archive)), hidden: s.locked || special == Some(Special::Locked),
-                trashed: s.trashed, offset: s.taken.zip(o.details.as_ref()).and_then(|(t, d)| takeout::zone(t, d)), albums: album(&dir).into_iter().collect(), still: None,
+                trashed: s.trashed, offset: s.taken.zip(o.details.as_ref()).and_then(|(t, d)| takeout::zone(t, d)), albums: album(&dir).into_iter().collect(), still: None, original: None,
             });
         }
         for (v, s) in &pairs.still { if let (Some(v), Some(s)) = (at.get(v), at.get(s)) { stills[*v] = Some(*s); } }
+        for (c, o) in &pairs.original { if let (Some(c), Some(o)) = (at.get(c), at.get(o)) { originals[*c] = Some(*o); } }
     }
 
     // an album may hold only a photo's JSON, its file being in the year's folder
@@ -254,10 +256,10 @@ pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64
         }
     }
 
-    same_bytes(&mut found, &mut stills, &in_year, parts, &mut report, &going)?;
+    same_bytes(&mut found, [&mut stills, &mut originals], &in_year, parts, &mut report, &going)?;
     for f in &mut found {
-        // a moving half is as its picture is; what is hidden is named in no album
-        f.hidden |= f.still.as_ref().is_some_and(|s| s.hidden);
+        // a moving half, or an edited copy, is as its picture is; what is hidden is named in no album
+        f.hidden |= [&f.still, &f.original].into_iter().flatten().any(|s| s.hidden);
         if f.hidden { f.albums.clear(); }
     }
     zones(&mut found, here);
@@ -278,7 +280,7 @@ fn zones(found: &mut [Found], here: &dyn Fn(i64) -> i16) {
 
 // Copies of one photo, by their every byte, become the first of them: in all
 // their albums, with what any of them says
-fn same_bytes(found: &mut Vec<Found>, stills: &mut [Option<usize>], in_year: &[bool], parts: &Parts, report: &mut Report, going: &dyn Fn() -> bool) -> Result<(), String> {
+fn same_bytes(found: &mut Vec<Found>, mut links: [&mut Vec<Option<usize>>; 2], in_year: &[bool], parts: &Parts, report: &mut Report, going: &dyn Fn() -> bool) -> Result<(), String> {
     let mut alike: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (i, f) in found.iter().enumerate() { alike.entry(f.size).or_default().push(i); }
     let mut into: Vec<usize> = (0..found.len()).collect();
@@ -320,7 +322,7 @@ fn same_bytes(found: &mut Vec<Found>, stills: &mut [Option<usize>], in_year: &[b
                 to.hidden |= f.hidden;
                 to.trashed &= f.trashed;
                 report.copies += 1;
-                stills[first] = stills[first].or(stills[*i]);
+                for l in &mut links { l[first] = l[first].or(l[*i]); }
                 if f.bare { report.bare -= 1; }
             }
         }
@@ -332,8 +334,8 @@ fn same_bytes(found: &mut Vec<Found>, stills: &mut [Option<usize>], in_year: &[b
         key(*a).cmp(&key(*b))
     });
     let out = order.iter().map(|i| {
-        let still = stills[*i].map(|s| into[s]).filter(|s| s != i).map(|s| Box::new(found[s].clone()));
-        Found { still, ..found[*i].clone() }
+        let linked = |l: &[Option<usize>]| l[*i].map(|s| into[s]).filter(|s| s != i).map(|s| Box::new(found[s].clone()));
+        Found { still: linked(links[0]), original: linked(links[1]), ..found[*i].clone() }
     }).collect();
     *found = out;
     Ok(())
@@ -509,6 +511,24 @@ mod tests {
         pack(&a, &[(&g("IMG_1.HEIC"), b"one"), (&g("IMG_1.MOV"), b"moves")]);
         pack(&b, &[(&g("IMG_1.HEIC.json"), &side("IMG_1.HEIC", 3, r#","inLockedFolder":true"#))]);
         assert!(from(&[a, b], ALL).found.iter().all(|f| f.hidden));
+    }
+
+    #[test]
+    fn an_edited_copy_knows_its_original_and_is_hidden_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("export.zip");
+        let g = |p: &str| format!("{G}/{p}");
+        pack(&p, &[
+            (&g("Photos from 2023/a.jpg"), b"a"), (&g("Photos from 2023/a-edited.jpg"), b"a, brighter"), (&g("Photos from 2023/a.jpg.json"), &side("a.jpg", 1, "")),
+            (&g("Trip/a.jpg"), b"a"), (&g("Trip/a-edited.jpg"), b"a, brighter"), (&g("Trip/metadata.json"), &album("Trip")),
+            (&g("Photos from 2023/b.jpg"), b"b"), (&g("Photos from 2023/b-edited.jpg"), b"b, brighter"), (&g("Locked Folder/b2.jpg"), b"b"),
+        ]);
+        let e = from(&[p], ALL);
+        assert_eq!(e.found.len(), 4);
+        let of = |n: &str| one(&e, n).original.as_ref().map(|o| o.name.clone());
+        assert_eq!((of("a-edited.jpg").as_deref(), of("a.jpg"), of("b-edited.jpg").is_some()), (Some("a.jpg"), None, true));
+        assert_eq!(one(&e, "a-edited.jpg").albums, ["Trip"]);
+        assert_eq!((one(&e, "a-edited.jpg").hidden, one(&e, "b-edited.jpg").hidden), (false, true));
     }
 
     #[test]

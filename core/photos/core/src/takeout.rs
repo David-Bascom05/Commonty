@@ -135,6 +135,8 @@ pub struct Pairs<'a> {
     pub still: BTreeMap<&'a str, &'a str>,
     /// an edited copy, with the JSON of the one it was made from
     pub edited: BTreeSet<&'a str>,
+    /// an edited copy, with the photo it was made from
+    pub original: BTreeMap<&'a str, &'a str>,
 }
 
 // a name without its ending, and the number after it
@@ -189,6 +191,7 @@ pub fn pair(paths: &[String]) -> Pairs<'_> {
             if is(&STILL, e) { stills.entry(number(stem)).or_insert(p); stills.entry((stem, None)).or_insert(p); }
         }
         let mut later = Vec::new();
+        let mut copies: Vec<(&str, Stem, &str)> = Vec::new();
         for p in &f.media {
             let name = split(p).1;
             let (stem, e) = ext(name);
@@ -205,9 +208,19 @@ pub fn pair(paths: &[String]) -> Pairs<'_> {
             let known = EDITED.iter().any(|k| *k == r || (r.chars().count() >= 3 && k.starts_with(r.as_str())));
             if !known && endings.get(&r).copied().unwrap_or(0) < 2 { continue; }
             let (base, n) = number(stem);
+            // (one of a language known here, its details or not)
+            if known || f.stems.contains_key(&(&base[..base.len() - r_len(base)], n)) { copies.push((p, (&base[..base.len() - r_len(base)], n), e)); }
             let Some(of) = f.stems.get(&(&base[..base.len() - r_len(base)], n)) else { continue };
             let j = of.iter().find(|(x, _)| x.eq_ignore_ascii_case(e)).or(of.first()).map(|(_, j)| *j);
             if let Some(j) = j { out.sidecar.insert(p, j); out.edited.insert(p); }
+        }
+        let alone = |p: &str| !out.edited.contains(p) && !later.iter().any(|(v, _, _)| *v == p);
+        for (copy, of, e) in copies {
+            let mine = out.sidecar.get(copy);
+            // by the details they share, or by its name; one of its own kind first
+            let like: Vec<&str> = f.media.iter().copied().filter(|m| *m != copy && alone(m))
+                .filter(|m| (mine.is_some() && out.sidecar.get(m) == mine) || number(ext(split(m).1).0) == of).collect();
+            if let Some(o) = like.iter().find(|m| ext(split(m).1).1.eq_ignore_ascii_case(e)).or(like.first()) { out.original.insert(copy, o); }
         }
         for (video, still, bare) in later {
             if bare { if let Some(j) = out.sidecar.get(still).copied() { out.sidecar.insert(video, j); } }
@@ -354,6 +367,15 @@ mod tests {
         ] { assert!(!paired(media, json), "{media} without {json}"); }
         // another folder's is not this one's
         assert!(pair(&["a/1.jpg".into(), "b/1.jpg.json".into()]).sidecar.is_empty());
+    }
+
+    #[test]
+    fn an_edited_copy_has_the_photo_it_was_made_from() {
+        let paths: Vec<String> = ["IMG_1.HEIC", "IMG_1.HEIC.json", "IMG_1.MOV", "IMG_1-edited.jpg", "IMG_2.jpg", "IMG_2-bearbeitet.jpg", "IMG_3.jpg", "IMG_3.jpg.json", "IMG_3(1).jpg", "IMG_3.jpg(1).json",
+            "IMG_3-edited(1).jpg", "IMG_4-edited.jpg", "self-edited.jpg", "a-trip.jpg", "a.jpg"].iter().map(|n| format!("d/{n}")).collect();
+        let p = pair(&paths);
+        let of: Vec<(&str, &str)> = p.original.iter().map(|(c, o)| (&c[2..], &o[2..])).collect();
+        assert_eq!(of, [("IMG_1-edited.jpg", "IMG_1.HEIC"), ("IMG_2-bearbeitet.jpg", "IMG_2.jpg"), ("IMG_3-edited(1).jpg", "IMG_3(1).jpg")]);
     }
 
     #[test]

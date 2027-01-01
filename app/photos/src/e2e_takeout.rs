@@ -277,3 +277,42 @@ fn what_a_person_shows_or_had_already_stays_shown_and_is_counted() {
     let said = import(&d, vec![a, b]);
     assert_eq!((names(&d).len(), said["lockedShown"].as_u64()), (2, Some(1)), "{said}");
 }
+
+#[test]
+fn an_edited_copy_says_which_photo_it_was_made_from_in_either_order() {
+    for (one, two) in [("IMG_1.JPG", "IMG_1-edited.JPG"), ("IMG_1-edited.JPG", "IMG_1.JPG")] {
+        for elsewhere in [false, true] {
+            let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let d = device(tmp.path());
+            if elsewhere { d.photos_add(vec![("phone.jpg".into(), b"IMG_1.JPG".to_vec(), 1_688_501_000)]).unwrap(); }
+            let (a, b, g) = (part(src.path(), 1), part(src.path(), 2), |n: &str| format!("{G}/Photos from 2023/{n}"));
+            pack(&a, &[(g(one), one.into()), (g("IMG_1.JPG.json"), side("IMG_1.JPG", 1_688_501_800, ""))]);
+            pack(&b, &[(g(two), two.into())]);
+            // the other of the two comes later
+            import(&d, vec![a]);
+            for _ in 0..2 {
+                import(&d, vec![src.path().to_path_buf()]);
+                let lib = crate::photos::library_of(&d).unwrap();
+                let all: Vec<_> = lib.read().library().items.values().cloned().collect();
+                let (copies, rest): (Vec<_>, Vec<_>) = all.iter().partition(|i| i.name == "IMG_1-edited.JPG");
+                assert_eq!((copies.len(), rest.len()), (1, 1), "{one} first");
+                assert_eq!((copies[0].facts().copy_of, rest[0].facts().copy_of), (Some(rest[0].id), None), "{one} first, {elsewhere}");
+            }
+            // both are photos of their own: nothing is out of sight
+            assert_eq!(names(&d).len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_video_that_came_before_its_picture_goes_with_it_then() {
+    let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = device(tmp.path());
+    let (a, b, g) = (part(src.path(), 1), part(src.path(), 2), |n: &str| format!("{G}/Photos from 2023/{n}"));
+    pack(&a, &[(g("IMG_1.MOV"), video(3, 1))]);
+    pack(&b, &[(g("IMG_1.HEIC"), b"one".to_vec())]);
+    import(&d, vec![a]);
+    assert_eq!(names(&d), ["IMG_1.MOV"]);
+    import(&d, vec![src.path().to_path_buf()]);
+    assert_eq!(names(&d), ["IMG_1.HEIC"]);
+}

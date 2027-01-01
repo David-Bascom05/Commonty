@@ -210,6 +210,9 @@ the JSON with its date, place and words often in different ones
   linked to its picture (Facts): it shows, hides and goes to Trash with it.
 - Google's trash is left out unless asked for, and then goes to Trash; photos
   a partner shared come unless left out; the archive, favourites and names of people are kept as facts.
+- A copy Google edited comes in as a photo of its own and says which one it was
+  made from (Facts, copyOf), as a copy saved here does; also where either of the
+  two came first.
 - What Google had locked comes in hidden, and is named in no album: by its
   folder's name, whatever details that folder has, or by its own details,
   wherever it lies. Details found only later hide it then, if this export
