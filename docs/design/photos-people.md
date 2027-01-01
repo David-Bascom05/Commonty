@@ -40,3 +40,59 @@ the four makers' files).
 | A file brings code, or names another file | only the steps above; functions, graphs inside a step and numbers kept elsewhere are refused | `nothing_in_a_file_is_run_and_nothing_outside_it_is_read` |
 
 **Open**: no Android, as the engine is not built there.
+
+## The models, and one interface to them
+
+`core/ai/faces` knows pictures and numbers, never a name. Whoever asks knows only `Faces`: `look(picture)` gives each
+face's place, how sure it is, how clear, and its numbers; `likeness()` says from where on two are one person, and
+below where they are not; `id()` is the model's hash, without which its numbers are never kept.
+
+- **The default is AuraFace.** The list (`models.rs`) has SFace besides, which is smaller and about four times as fast.
+- **A file of the person's own**: an ONNX network that turns a face, 112 by 112, into 32 to 2,048 numbers. How it wants
+  its colours is told from how it begins; a maker may write it and the likeness into the file (`own.rs`). Where the
+  likeness is not said, `likeness()` is `None`: it is to be measured on the person's photos.
+- A face is found by FaceDetector, its eyes, nose and mouth by Face Mesh; turned upright by these, it goes to the
+  model that compares.
+
+**In a process of its own** (`core/ai/device`, `Turn::faces` and `Turn::look`). It reads its files and then shuts
+itself in (`shut.rs`, Linux): no file, no connection, no other program, 4 GB at most. Only then is a byte of a model
+taken apart. Another model is another process.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A person's own file is made to do harm | the process is shut in first | `what_was_open_is_read_and_nothing_else_opens`, `with_a_model_in_it_the_process_reaches_no_file_no_net_and_no_other_program` |
+| A broken one takes the app with it | it ends its process alone, and the next starts another | `a_broken_file_is_said_and_the_next_model_works` |
+| A lock leaves pictures in memory | the process is ended, and a picture never starts one | `faces_are_found_in_a_process_that_ends_when_it_is_told_to` |
+
+## The test that picked the default
+
+Openly licensed or public-domain pictures of 425 public figures: astronauts (NASA) and office holders (Wikimedia
+Commons). 804 pictures name the person in their title and have one main face; 203 were set aside (below), and 601 of
+179 people remained: 944 pairs of one person, 179,356 of two. Tone is measured from the cheek's pixels (ITA), age from the birth date and the picture's.
+
+Share of a person's pairs found, each person counted once, where one pair in 10,000 of two people is taken for one.
+In brackets, where 95 of 100 draws of other people would lie:
+
+| Tone | People | AuraFace | SFace |
+| --- | --- | --- | --- |
+| light | 52 | 0.90 (0.83-0.95) | 0.91 (0.85-0.96) |
+| medium | 46 | 0.87 (0.79-0.94) | 0.86 (0.77-0.93) |
+| tan | 35 | 0.81 (0.70-0.89) | 0.86 (0.78-0.93) |
+| brown | 36 | 0.81 (0.71-0.90) | 0.79 (0.69-0.88) |
+| dark | 8 | 0.79 (0.62-0.94) | 0.70 (0.51-0.89) |
+
+| Age | Pairs | AuraFace | SFace |
+| --- | --- | --- | --- |
+| 30 to 44 | 427 | 0.86 | 0.85 |
+| 45 to 59 | 309 | 0.83 | 0.84 |
+| 60 and over | 47 | 0.89 | 0.89 |
+
+On all pairs both find 0.83. AuraFace does better on dark skin (0.09 more, 0.02 to 0.19) and in no group surely worse.
+
+**What this does not show.** Only eight people have dark skin, none is a child and three are under 30. Names come from
+the pictures' titles; 203 pictures that both models found unlike the person's others were set aside, some of them
+surely hard pictures of the right person, so the shares are a little too good for both. Sony's FHIBE, made for this,
+needs an account and an agreement, so it was not used.
+
+**Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
+four pictures at a time.

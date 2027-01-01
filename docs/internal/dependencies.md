@@ -71,7 +71,7 @@ dependency, (t) target-specific.
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-types, photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
+| libc | agent, ai-device, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`; ai-device: seccomp) | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |

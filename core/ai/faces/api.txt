@@ -1,0 +1,63 @@
+# commonty-ai-faces: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Likeness
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Likeness :: pub maybe: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Likeness :: pub surely: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Place
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Place :: pub h: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Place :: pub w: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Place :: pub x: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Place :: pub y: f32
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub clear: f32
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub numbers: Vec<f32>
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub place: Place
+crate: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Face :: pub sure: f32
+crate: impl Place
+crate: impl Place :: pub fn shared(&self, o: &Place) -> f32
+crate: pub fn like(a: &[f32], b: &[f32]) -> Option<f32>
+crate: pub mod models
+crate: pub mod own
+crate: pub trait Faces: Send
+crate: pub trait Faces: Send :: fn id(&self) -> &str
+crate: pub trait Faces: Send :: fn likeness(&self) -> Option<Likeness>
+crate: pub trait Faces: Send :: fn look(&mut self, picture: &Picture) -> Result<Vec<Face>, String>
+crate: pub use find::Ready
+crate: pub use picture::Picture
+crate::find: impl Faces for Ready
+crate::find: impl Ready
+crate::find: impl Ready :: pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String>
+crate::find: pub const MOST: usize
+crate::find: pub struct Ready
+crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants
+crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants :: pub less: f32
+crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants :: pub over: f32
+crate::models: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Wants :: pub red_first: bool
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub file: ModelFile
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub id: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub licence: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub likeness: Likeness
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub name: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub wants: Wants
+crate::models: pub fn all() -> Vec<Model>
+crate::models: pub fn by_id(id: &str) -> Option<Model>
+crate::models: pub fn finder() -> ModelFile
+crate::models: pub fn points() -> ModelFile
+crate::own: pub const BLUE_FIRST: &str
+crate::own: pub const LESS: &str
+crate::own: pub const MAYBE: &str
+crate::own: pub const OVER: &str
+crate::own: pub const SURELY: &str
+crate::own: pub fn likeness(all: &BTreeMap<String, String>) -> Option<Likeness>
+crate::own: pub fn wants(file: &Graph) -> Wants
+crate::picture: #[derive(Clone, Copy)] pub struct Picture<'a>
+crate::picture: impl Halves
+crate::picture: impl Halves :: pub fn cut(&self, map: Map, w: usize, h: usize, mut f: impl FnMut(usize, usize, f32))
+crate::picture: impl Halves :: pub fn of(p: &Picture) -> Halves
+crate::picture: impl Map
+crate::picture: impl Map :: pub fn about(x: f32, y: f32, scale: f32, turn: f32, mid: f32) -> Map
+crate::picture: impl Map :: pub fn of(&self, (x, y): (f32, f32)) -> (f32, f32)
+crate::picture: impl<'a> Picture<'a>
+crate::picture: impl<'a> Picture<'a> :: pub fn new(w: usize, h: usize, rgb: &'a[u8]) -> Result<Picture<'a>, String>
+crate::picture: impl<'a> Picture<'a> :: pub fn size(&self) -> (usize, usize)
+crate::picture: pub const MOST_SIDE: usize
