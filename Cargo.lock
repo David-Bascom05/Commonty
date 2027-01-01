@@ -1839,6 +1839,7 @@ name = "commonty-app-files"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts-contacts",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-power",

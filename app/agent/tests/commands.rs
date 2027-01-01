@@ -92,6 +92,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("queue", "") => talk(json!({ "do": "queuePass" })),
         ("files", "list") => json!({ "do": "files.list" }),
         ("files", "get" | "delete") => json!({ "do": format!("files.{verb}"), "name": "a.txt" }),
+        ("files", "keep-back") => json!({ "do": "files.keepBack", "name": "Docs/" }),
         ("files", "put") => json!({ "do": "files.put", "name": "a.txt", "size": 1 }),
         ("mail", "list") => json!({ "do": "mail.list" }),
         ("mail", "read") => json!({ "do": "mail.read", "id": "7f3a91c2e5d84b06" }),
@@ -102,6 +103,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "export") => json!({ "do": "photos.export", "album": album }),
         ("photos", "album-add") => json!({ "do": "photos.albumAdd", "album": album, "ids": [photo] }),
         ("photos", "album-remove") => json!({ "do": "photos.albumRemove", "album": album, "ids": [photo] }),
+        ("photos", "album-keep-back") => json!({ "do": "photos.albumKeepBack", "album": album }),
         ("photos", "trash") => json!({ "do": "photos.trash", "ids": [photo] }),
         ("computer", "list") => json!({ "do": "computers.list" }),
         // the login ssh asks the app to sign
