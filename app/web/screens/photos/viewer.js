@@ -17,6 +17,7 @@ import { share, shares } from "./share.js";
 import { brief, day, full } from "./said.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
+import { closes, opens, tileAt } from "./grow.js";
 import { along } from "./along.js";
 import { many } from "./many.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
@@ -113,6 +114,7 @@ export const photo = {
   render(p) {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
+    const tile = tileAt(p.id); // the grid is on the page still
     window.__photoShown = -1;
     window.__videoStarted = -1;
     // where the time went, ms from the tap, for the walk's PhotoOpen note
@@ -132,6 +134,7 @@ export const photo = {
     const whole = p.among ? async () => p.among : from ? () => albumPhotos(from.album) : p.month === undefined ? async () => [] : null;
     const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), came: () => { ends(); } });
     let left = false; // another screen is shown
+    let gone = 0; // the way last gone: more is read ahead there
     // the stop of the video playing now, if one is
     let stopVideo = null;
     let below = null; // the rows of its details
@@ -162,7 +165,10 @@ export const photo = {
     const heart = act("Favourite", "heart", () => { drawHeart(heart.ariaPressed !== "true"); press(line.now, Boolean(line.now.flags & 1)); }, { key: "f" });
     const drawHeart = (on = Boolean(line.now?.flags & 1)) => { heart.ariaPressed = String(on); heart.replaceChildren(icon(on ? "heart-full" : "heart", 20)); };
     drawHeart();
-    const close = p.readOnly ? () => go("files", { ...p.from, sel: line.now.id }) : () => back({ view, at: photos.lastScroll, see: line.place() });
+    const close = () => {
+      const img = stage.classList.contains("zoomed") ? null : stage.querySelector(".ph-pic > img"), at = img?.getBoundingClientRect(), { id } = line.now;
+      if (p.readOnly) go("files", { ...p.from, sel: id }); else { back({ view, at: photos.lastScroll, see: line.place() }); closes(img, at, id); }
+    };
     this.back = p.readOnly ? () => { close(); return true; } : undefined;
     // with edits it is given as it shows; the original only when picked
     const save = (button) => {
@@ -226,7 +232,8 @@ export const photo = {
       ],
       // what is in Trash has nowhere further to go by a key
       keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
-      step: (way) => { if (line.step(way)) show(); },
+      step: (way) => { if (line.step(way)) { gone = way; show(); } },
+      beside: (way) => { const e = line.beside(way); return e && { p: picture(e.id), size: size(e) }; },
       again: picture,
       original: (id) => {
         const edit = editOf(id);
@@ -265,7 +272,7 @@ export const photo = {
         if (line.now !== e) return;
         if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
       });
-      const next = [1, -1, 2, -2].map(line.beside).filter(Boolean).map((x) => x.id);
+      const next = [1, -1, 2, -2].map((n) => (gone < 0 ? -n : n)).concat([3, 4, 5].map((n) => n * gone).filter(Boolean)).map(line.beside).filter(Boolean).map((x) => x.id);
       fitAhead(next);
       ahead(next);
       details(e);
@@ -284,7 +291,7 @@ export const photo = {
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); opens(stage.querySelector(".ph-pic"), tile); shownNow(); } });
     // those beside it, for swiping; one not in its month (moved, or just
     // added) stays what is shown, alone, never replaced by another; so does
     // one opened from another app, which knows no month

@@ -462,6 +462,88 @@ parts.whole = async () => {
   }
 };
 
+// A finger on the open photo: it follows, goes on or stays, closes into its
+// own tile, brings the details, and zooms where it taps twice. Each by a key too
+parts.hands = async () => {
+  const p = await photos(PHONE, { photos: 60, years: 1 }), [W, H] = [PHONE.width, PHONE.height];
+  const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
+  const at = (n, why) => p.settles(`${AT} === ${shown[n]} && !document.querySelector('.ph-near') && Boolean(document.querySelector('.ph-pic img'))`, why);
+  const where = "new DOMMatrix(getComputedStyle(document.querySelector('.ph-stage')).transform)";
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await p.run("document.querySelectorAll('.ph-tile')[3].click()");
+  await at(3, "the fourth photo");
+  // held half way: both are seen, then let go back
+  await p.finger([W * 0.8, 300], [W * 0.8 - 110, 306], { ms: 300, hold: true });
+  await wait(150);
+  const half = await p.run(`({ x: ${where}.e, near: document.querySelectorAll('.ph-near img').length, all: [...document.querySelectorAll('.ph-near')].some((n) => { const r = n.getBoundingClientRect(); return r.left < innerWidth && r.right > innerWidth; }) })`);
+  hold(Math.abs(half.x + 110) < 2 && half.near === 2 && half.all, `it follows the finger, the next beside it: ${JSON.stringify(half)}`);
+  await p.picture("hands-half");
+  await p.lift();
+  await wait(400);
+  hold(await p.run(`${where}.isIdentity`), "let go half way it is back");
+  await at(3, "and it is the one it was");
+  // far enough, and thrown
+  await p.finger([W * 0.8, 300], [W * 0.2, 310], { ms: 400 });
+  await at(4, "drawn across: the next");
+  await p.finger([W * 0.5, 300], [W * 0.5 + 60, 300], { ms: 60 });
+  await at(3, "thrown a little way: the one before");
+  // one after the other without waiting for them
+  for (let i = 0; i < 3; i++) await p.finger([W * 0.8, 300], [W * 0.3, 300], { ms: 50 });
+  await at(6, "three quickly after each other are three");
+  // in the middle where the last one's picture was, the same is drawn
+  hold(await p.run("(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1 && Math.abs(r.top + r.height / 2 - innerHeight / 2) < 1; })()"), "it stands in the middle");
+  // up: the details, and down: the photo again, not closed
+  await p.finger([W / 2, 500], [W / 2, 300], { ms: 200 });
+  await p.settles("document.querySelector('.ph-viewer').scrollTop > 100 && document.querySelector('.ph-fact').getBoundingClientRect().top < innerHeight", "up brings the details");
+  await wait(500);
+  await p.picture("hands-details");
+  await p.finger([W / 2, 200], [W / 2, 420], { ms: 200 });
+  await p.settles("document.querySelector('.ph-viewer')?.scrollTop === 0", "down brings the photo back");
+  await p.key("i");
+  await p.settles("document.querySelector('.ph-viewer').scrollTop > 100", "and a key does the same");
+  await p.key("i");
+  await p.settles("document.querySelector('.ph-viewer').scrollTop === 0", "both ways");
+  // twice at a place: that place stays under the finger
+  const spot = [W * 0.7, H * 0.45], under = `(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return [(${spot[0]} - r.left) / r.width, (${spot[1]} - r.top) / r.height]; })()`;
+  const before = await p.run(under);
+  await p.tap(...spot); await p.tap(...spot);
+  await p.settles("document.querySelector('.ph-stage.zoomed')", "two taps zoom");
+  const after = await p.run(under);
+  hold(Math.hypot(before[0] - after[0], before[1] - after[1]) < 0.02, `where the finger was: ${before} to ${after}`);
+  // zoomed, a finger moves the photo and nothing else
+  const from = await p.run("document.querySelector('.ph-pic').getBoundingClientRect().left");
+  await p.finger([W * 0.7, 300], [W * 0.5, 300], { ms: 150 });
+  hold(Math.abs(await p.run("document.querySelector('.ph-pic').getBoundingClientRect().left") - from + W * 0.2) < 3, "zoomed, it moves with the finger");
+  await at(6, "and is the same photo");
+  await wait(400);
+  await p.tap(...spot); await p.tap(...spot);
+  await p.settles("!document.querySelector('.ph-stage.zoomed')", "two taps again: whole");
+  // down, half way and back, then closed into its tile
+  await p.finger([W / 2, 300], [W / 2 + 10, 420], { ms: 300, hold: true });
+  await wait(150);
+  hold(await p.run(`${where}.a < 0.95 && ${where}.f > 80`), "down it follows, smaller");
+  await p.picture("hands-down");
+  await p.finger([W / 2 + 10, 420], [W / 2 + 10, 330], { ms: 200, on: true });
+  await wait(400);
+  hold(await p.run(`Boolean(document.querySelector('.ph-viewer')) && ${where}.isIdentity`), "let go it is back");
+  await p.run("window.__fly = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.className === 'ph-fly') window.__fly.push(n.getBoundingClientRect().width); }).observe(document.body, { childList: true }); 0");
+  await p.finger([W / 2, 300], [W / 2, 560], { ms: 200 });
+  await p.settles(`!document.querySelector('.ph-viewer') && !document.querySelector('.ph-fly') && window.__fly.length === 1 && [...document.querySelectorAll('.ph-tile')].some((t) => { const r = t.getBoundingClientRect(); return t.dataset.id === window.__dev.all[${shown[6]}].id && r.top >= 0 && r.bottom <= innerHeight; })`, "down closes, and its tile is there");
+  await p.close();
+  // less movement asked for: the same is done, and nothing slides
+  const q = await photos(PHONE, { photos: 60, years: 1 });
+  await q.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await q.run("document.querySelector('.ph-tile').click()");
+  await q.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "a photo is open");
+  await q.finger([W * 0.8, 300], [W * 0.3, 300], { ms: 200, hold: true });
+  hold(await q.run(`${where}.isIdentity && !document.querySelector('.ph-near')`), "less movement: it does not slide");
+  await q.lift();
+  await q.settles(`${AT} === ${shown[1]}`, "and goes on all the same");
+  await q.finger([W / 2, 300], [W / 2, 560], { ms: 200 });
+  await q.settles("!document.querySelector('.ph-viewer') && document.querySelector('.ph-tile') && !document.querySelector('.ph-fly')", "closed at once");
+  await q.close();
+};
+
 // sending photos to others: one list for the photo shown and for many, with
 // the ways other parts add
 parts.share = async () => {

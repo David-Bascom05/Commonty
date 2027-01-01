@@ -81,8 +81,22 @@ with 20,000 made-up photos.
 - Not seen, the buttons are still there for a screen reader.
 - Fingers have no arrows and no + and -.
 - A screen says `whole: true` to have the window without the header (app.js).
-- Not yet: the gestures a finger follows, the strip of small photos, more
-  decoded ahead in the direction of travel, and shared albums in this viewer.
+- A finger sideways draws the photo with it, the one beside it next to it; a
+  third of the way, or a throw, goes on, less goes back, and the last one is
+  held (`follow.js`). Down makes it smaller and closes; up brings the details,
+  and down from there the photo first. Two taps zoom to that place and back.
+  While zoomed a finger moves the photo. Over a video too, but not over its
+  controls at the foot.
+- Each has a key and a button: arrows, Escape and Back, `i` and Details; + - 0.
+  The buttons for zooming are a computer's: a phone has two taps and two
+  fingers.
+- It opens out of its tile and closes back into it, 150 ms, sharp from the
+  first frame (`grow.js`). Where its tile is not in sight it fades.
+- Less movement, when the system asks for it: the same is done and nothing
+  slides, grows or follows.
+- The ones beside it are decoded ahead on both sides, five in the way last
+  gone, within a limit in bytes that depends on the device's memory.
+- Not yet: the strip of small photos, and shared albums in this viewer.
 
 **Where one is in time**
 

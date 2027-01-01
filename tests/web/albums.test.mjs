@@ -25,6 +25,7 @@ const stands = {
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/grow.js": `export const tileAt = () => null, opens = () => {}, closes = () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
   "photos/show.js": `export const slideshow = () => {};`,
   "video/video.js": `export const play = () => {}; export const takeHeld = () => null;`,

@@ -30,6 +30,8 @@ A winter is called by the year it begins in. Summer is in December where most of
 4. Type in **Caption** to describe it. It is saved when you leave the box.
 5. Click **Back** or press Escape to return to where you were.
 
+On a phone, swipe sideways for the one beside it, down to close and up for the details. Tap twice to zoom in at that place, and twice again to see it whole.
+
 The buttons go when nothing moves. Move the mouse, or tap the photo on a phone, to bring them back.
 
 A video plays when you open it.
