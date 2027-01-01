@@ -75,6 +75,7 @@ pub const TOOLS: &[Spec] = &[
         let ok = t.set.len() == 1 && t.set.get("gone").and_then(Value::as_array).is_some_and(|g| (1..=MOST_GONE).contains(&g.len()));
         if ok { Ok(()) } else { Err(format!("1 to {MOST_GONE} things taken out")) }
     } },
+    Spec { name: "portrait", version: 1, check: crate::portrait::check },
 ];
 
 const MOST_GONE: usize = 300;

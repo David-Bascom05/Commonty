@@ -3323,6 +3323,7 @@ dependencies = [
  "commonty-photos-remove",
  "commonty-photos-select",
  "commonty-photos-types",
+ "commonty-photos-testing",
  "fast_image_resize",
  "hex",
  "image",

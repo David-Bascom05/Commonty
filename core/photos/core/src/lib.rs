@@ -21,6 +21,7 @@ pub mod memories;
 pub mod mp4;
 pub mod over;
 pub mod pack;
+pub mod portrait;
 pub mod preset;
 pub mod raw;
 pub mod recipe;
