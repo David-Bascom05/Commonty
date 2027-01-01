@@ -935,7 +935,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 view: ["favourites", "archived"].into_iter().find(|v| named.contains_key(*v)).map(|v| if v == "archived" { "archive" } else { v }.into()),
                 album: named.get("album").cloned(),
                 from: opt_date("from")?,
-                to: to_end(opt_date("to")?),
+                to: to_end(opt_date("until")?),
                 text: named.get("search").cloned(),
                 kind: if named.contains_key("videos") { Some("video".into()) } else if named.contains_key("photos") { Some("photo".into()) } else { None },
                 limit: named.get("limit").map(|l| l.parse().map_err(|_| "a limit is a number")).transpose()?,
@@ -1051,7 +1051,7 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "memories" => {
             let day = |k: &str| named.get(k).cloned();
-            let req = Request::PhotosMemories { day: day("day"), from: day("from"), to: day("to") };
+            let req = Request::PhotosMemories { day: day("day"), from: day("from"), to: day("until") };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             let ids = |v: &serde_json::Value, before: &str| {
@@ -1069,7 +1069,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             let day = |k: &str| named.get(k).cloned().ok_or(format!("--{k} which day?"));
             let mut music = match named.get("music") { Some(f) => Some(std::fs::File::open(f).map_err(|e| format!("{f}: {e}"))?), None => None };
             let size = music.as_ref().map(|f| f.metadata().map(|m| m.len())).transpose().map_err(|e| e.to_string())?.unwrap_or(0);
-            let req = Request::PhotosVideo { from: day("from")?, to: day("to")?, title: named.get("title").cloned(), size };
+            let req = Request::PhotosVideo { from: day("from")?, to: day("until")?, title: named.get("title").cloned(), size };
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = match &mut music { Some(f) if size > 0 => c.call_with(&req, f)?, _ => c.call(&req)? };
