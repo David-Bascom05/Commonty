@@ -12417,6 +12417,10 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-select";
+            packageId = "commonty-photos-select";
+          }
+          {
             name = "fast_image_resize";
             packageId = "fast_image_resize";
           }
