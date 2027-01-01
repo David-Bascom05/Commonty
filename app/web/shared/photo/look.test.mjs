@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, called, onPixel, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD, notched, TURN } from "./look.js";
+import { fitted, called, onPixel, whole, within, zoomed, again, pieces, PIECE, MOST, look, deep, HELD, notched, TURN } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -101,12 +101,10 @@ test("the wheel zooms, one turn does one thing, and two fingers move the photo",
   assert.equal(eye.view.s, s);
 });
 
-test("a swipe is a quick finger mostly sideways", () => {
-  assert.equal(swiped(-90, 10, 200), 1);
-  assert.equal(swiped(90, -10, 200), -1);
-  assert.equal(swiped(-30, 0, 200), 0);
-  assert.equal(swiped(-90, 80, 200), 0);
-  assert.equal(swiped(-90, 0, 2000), 0);
+test("two taps close together are a double tap", () => {
+  assert.equal(again({ x: 10, y: 10, t: 0 }, { x: 20, y: 18, t: 200 }), true);
+  assert.equal(again({ x: 10, y: 10, t: 0 }, { x: 20, y: 18, t: 500 }), false);
+  assert.equal(again({ x: 10, y: 10, t: 0 }, { x: 90, y: 18, t: 200 }), false);
 });
 
 test("a 50-megapixel photo: the pieces in sight cover the window, at its sharpness, and stay few", () => {

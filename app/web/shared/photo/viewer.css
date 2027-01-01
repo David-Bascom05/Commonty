@@ -26,11 +26,14 @@
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
 /* (the green of the dark ground: kit.css, .c-dark) */
 .ph-act.here { color: #7CCBA2; } /* green that reads on the viewer's navy, as the film player's */
-.ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 .ph-stage.zoomed { touch-action: none; cursor: grab; }
 .ph-stage.panning { cursor: grabbing; }
+/* followed by a finger: the ones beside it are drawn too */
+.ph-stage.sliding { overflow: visible; will-change: transform; }
+.ph-near { position: absolute; }
 .ph-pic { position: absolute; }
-.ph-pic > img { width: 100%; height: 100%; display: block; }
+:is(.ph-pic, .ph-near) > img { width: 100%; height: 100%; display: block; }
 /* its pieces are ordered among themselves (look.js) and never over anything
    else: without this they covered the bar and + and - once they had loaded */
 .ph-deep { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }

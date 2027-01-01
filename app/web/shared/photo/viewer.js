@@ -6,6 +6,7 @@
 
 import { el } from "../../kit/dom.js";
 import { iconButton, arrows } from "./parts.js";
+import { follow } from "./follow.js";
 import { look, deep, fitted, called, onPixel } from "./look.js";
 
 // how long the bar and the buttons stay once nothing moves
@@ -13,10 +14,11 @@ const REST = 2000;
 
 // `title`: what stands beside Back, `actions`: the bar's buttons ("details" in
 // the list is its own). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
-// for the stage's size now. `original(id)`: { w, h, url(level, column, row) }
+// for the stage's size now. `beside(way)`: { p, size }, the picture of the one
+// there and its original's size, for a finger to draw in. `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
 // `keys`: the app's own, by their names, each once a press.
-export function viewer({ title = null, actions, step, close, again, original, letGo, keys: own = {} }) {
+export function viewer({ title = null, actions, step, close, again, beside = () => null, original, letGo, keys: own = {} }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -25,7 +27,8 @@ export function viewer({ title = null, actions, step, close, again, original, le
   const waits = el("span", { className: "ph-waits", role: "status" });
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
   // the details are under the photo: scrolled to, or by the button and "i"
-  const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : Math.min(info.offsetHeight, left.offsetHeight), behavior: "smooth" });
+  const far = () => Math.min(info.offsetHeight, left.offsetHeight);
+  const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : far(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),
     el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom);
@@ -34,8 +37,9 @@ export function viewer({ title = null, actions, step, close, again, original, le
 
   // the picture there now: { id, box, img, layer, sharp }
   let shown = null;
+  const hand = follow({ stage, root, close, step, details: far, beside: (way) => { const o = beside(way); return o && { p: o.p, place: (img) => sizeOf(img, o.size) }; } });
   const eye = look(stage, {
-    swipe: (way) => step(way),
+    hand,
     // its bar and buttons are over the photo: a pinch on them is the photo's
     over: left,
     there: () => Boolean(shown),
@@ -190,7 +194,8 @@ export function viewer({ title = null, actions, step, close, again, original, le
       const layer = el("div", { className: "ph-deep" });
       const box = el("div", { className: "ph-pic" }, img, layer);
       img.draggable = false;
-      stage.replaceChildren(box);
+      // (a finger may be at the next already, with those beside it drawn)
+      stage.replaceChildren(box, ...stage.querySelectorAll(".ph-near"));
       shown = { id, size, box, img, layer, sharp: null, asked: false, coarse: false };
       shown.coarse = isCoarse(shown);
       zoom.hidden = false;
@@ -201,7 +206,7 @@ export function viewer({ title = null, actions, step, close, again, original, le
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
     empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
-    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); gone(); shown = null; },
+    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); hand.leave(); gone(); shown = null; },
   };
   return api;
 }
