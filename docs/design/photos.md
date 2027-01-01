@@ -657,14 +657,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 
 ### Saving an edit: the spec
 
-Decided with David 2027-01-01. It goes before what Editing says of an edit being
-kept on the photo itself. Built: the copy, its write-out, the picture to share, the save menu for
-the library and its own albums, `photos.edit` and the CLI. Not yet: shared albums in that menu,
-both as one in the timeline, many photos at once.
-
-Code: `core/photos/core/src/copies.rs` (which photo it is a copy of),
-`core/photos/store/src/copies.rs` (the copy, what is shared of it, the write-out),
-`app/photos/src/photos_saved.rs`.
+Decided with David 2027-01-01, not built. It goes before what Editing says of an edit being
+kept on the photo itself.
 
 - **An edit always saves a copy.** The photo that was opened stays as it was, in the
   library and wherever it is shared. Save makes a new photo beside it, with its date, place,
@@ -1459,12 +1453,10 @@ photos.albums                                                              the p
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash   { ids }                                                     asks every time
-photos.edit    { id, was?, preview?, to?, another?, <tool>: {...} }        its tools by name; saves a copy and gives its id; preview gives the picture and saves nothing
 photos.exportAll                                                           asks every time
 ```
 
-- Scope, chosen in the question: "Read" or "Read and add", with "Edit photos"
-  or without, over "Whole
+- Scope, chosen in the question: "Read" or "Read and add", over "Whole
   library" or "These albums" (picked in the question). A program given
   albums sees only those albums' photos, in list, get and export; one given
   Read never imports, adds or removes. Hidden is never reachable by a
