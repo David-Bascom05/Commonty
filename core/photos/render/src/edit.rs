@@ -24,7 +24,8 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
     let source: &[u8] = match kind {
         commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
         | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
-        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif => return crate::taken::opened(original),
+        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif
+        | commonty_photos_core::kept::Kind::Heic => return crate::taken::opened(original),
         k if commonty_photos_core::raw::is_raw(k) => commonty_photos_core::raw::preview(original).ok_or("a raw file without a preview")?,
         _ => return Err("not a picture this device draws".into()),
     };

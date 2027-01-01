@@ -28,7 +28,8 @@ pub(crate) enum Said<'a> {
     /// is from the whole's, each over a number
     Part([u32; 8]),
     /// How a decoder is set: `av1C`, `hvcC`
-    Decoder,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Decoder(&'a [u8]),
 }
 
 #[derive(Default)]
@@ -164,7 +165,7 @@ fn says<'a>(kind: &Four, mut b: Cut<'a>) -> Option<Said<'a>> {
         b"imir" => Said::Mirrored(b.u8()? & 1),
         b"auxC" => { b.full()?; Said::Aux(b.0.split(|c| *c == 0).next()?) }
         b"clap" => { let mut n = [0; 8]; for v in &mut n { *v = b.u32()?; } Said::Part(n) }
-        b"av1C" | b"hvcC" => Said::Decoder,
+        b"av1C" | b"hvcC" => Said::Decoder(b.0),
         _ => return None,
     })
 }

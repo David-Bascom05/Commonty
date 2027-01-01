@@ -76,14 +76,14 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 }
 
 /// The renditions of a photo, or an error for a file that is not one this
-/// device can draw (a video, HEIC): the caller keeps the original anyway.
+/// device can draw (a video): the caller keeps the original anyway.
 /// A raw file's are made from its largest preview (`raw::preview`).
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl | Kind::Avif => renditions(taken::opened(original)?),
+        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => renditions(taken::opened(original)?),
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))

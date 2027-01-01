@@ -102,13 +102,13 @@ fn numbers_in_lists_and_elements_are_read() {
     assert!(other("2", "<g:BaseRenditionIsHDR>True</g:BaseRenditionIsHDR>").is_none());
 }
 
-// Threat: a small file whose second picture says it is gigabytes
+// Threat: a small file whose second picture says it is hundreds of megabytes
 #[test]
 fn a_second_picture_too_large_is_not_decoded() {
     let second = GREY.windows(3).rposition(|w| w == [0xff, 0xd8, 0xff]).unwrap();
     let frame = second + GREY[second..].windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
     let mut f = GREY.to_vec();
-    f[frame + 5..frame + 9].copy_from_slice(&[0xff; 4]);
+    f[frame + 5..frame + 9].copy_from_slice(&[0x3f, 0, 0x3f, 0]);
     let began = std::time::Instant::now();
     assert!(gain(&f).is_none() && began.elapsed().as_millis() < 500);
 }

@@ -14,6 +14,7 @@ mod av1;
 mod avif;
 mod avif_write;
 mod gain;
+mod heic;
 mod heif;
 mod jxl;
 mod open;
@@ -22,6 +23,7 @@ mod profile;
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod raw;
+mod system;
 mod tiff;
 mod write;
 
