@@ -52,6 +52,8 @@ await look({
     tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
     tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]] }),
     tab("hardware", { full: [["Boxes you added to the fleet", true], ["cabin", true], ["Pause", true], ["Claim ticket for an install stick", true]], empty: [["No boxes yet", true], ["You have added no boxes to the fleet yet", true]], refused: [["the disk does not answer", true]] }),
+    tab("monty", { full: [["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
+    ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything?", true], ["Cancel", true]] }],
     ...FORMS.map((f) => form(f)),
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],

@@ -706,7 +706,7 @@ export const settings = {
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
-    if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "person" });
+    if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "comment" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
     if (status.account) tabs.push({ key: "keys", label: "API keys", icon: "key" });
