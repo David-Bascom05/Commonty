@@ -15,12 +15,14 @@ struct Part {
 }
 
 /// One piece to translate
-pub struct Next {
+pub(crate) struct Next {
     /// the text it is of: `Typed::made` drops what came too late
     pub of: u64,
     pub at: usize,
     pub text: String,
     pub to: &'static Tongue,
+    /// the language the person says it is in
+    pub from: Option<&'static Tongue>,
 }
 
 impl Drop for Next {
@@ -35,6 +37,7 @@ pub struct Typed {
     of: u64,
     text: String,
     to: Option<&'static Tongue>,
+    from: Option<&'static Tongue>,
     parts: Vec<Part>,
     /// the piece in work, as far as it is made
     draft: String,
@@ -56,11 +59,18 @@ impl Typed {
             Some(t) if *t == *<&Tongue>::from(yours) => other(yours).into(),
             Some(_) => yours.into(),
         };
-        if text == self.text && self.to == Some(to) && self.error.is_none() {
+        self.ask(text, to, None)
+    }
+
+    /// The text wanted in `to`, and nothing else for it. `from`: the person
+    /// says what language it is in, so none of it passes for one in `to`
+    /// already. Whether somebody has to begin translating
+    pub fn ask(&mut self, text: &str, to: &'static Tongue, from: Option<&'static Tongue>) -> bool {
+        if text == self.text && self.to == Some(to) && self.from == from && self.error.is_none() {
             return false;
         }
         let mut old = std::mem::take(&mut self.parts);
-        if self.to != Some(to) {
+        if self.to != Some(to) || self.from != from {
             old.iter_mut().for_each(wipe);
             old.clear();
             self.draft.zeroize();
@@ -83,13 +93,14 @@ impl Typed {
         self.text.zeroize();
         self.text = text.into();
         self.to = Some(to);
+        self.from = from;
         self.error = None;
         self.of += 1;
         !std::mem::replace(&mut self.working, true)
     }
 
     /// The next piece, or none: then nobody is working any more
-    pub fn next(&mut self) -> Option<Next> {
+    pub(crate) fn next(&mut self) -> Option<Next> {
         self.stop = false;
         let Some(to) = self.to else {
             self.working = false;
@@ -98,7 +109,8 @@ impl Typed {
         // what has no word stays as it is, and what is in that language already:
         // among Chinese going into English, so is a name in Latin letters
         let chinese = to.code == "en" && detect(&self.text) == Lang::Zh;
-        let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || to.has(&p.text) || (chinese && detect(&p.text) == Lang::En);
+        let told = self.from.is_some();
+        let stays = |p: &Part| !p.text.contains(char::is_alphabetic) || (!told && (to.has(&p.text) || (chinese && detect(&p.text) == Lang::En)));
         for p in self.parts.iter_mut().filter(|p| p.made.is_none() && stays(p)) {
             p.made = Some(p.text.clone());
         }
@@ -108,7 +120,7 @@ impl Typed {
             self.working = false;
             return None;
         };
-        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), to })
+        Some(Next { of: self.of, at, text: self.parts[at].text.clone(), to, from: self.from })
     }
 
     /// The piece in work so far; whether the rest of it is wanted
@@ -120,7 +132,7 @@ impl Typed {
         !self.stop
     }
 
-    pub fn made(&mut self, next: &Next, made: String) {
+    pub(crate) fn made(&mut self, next: &Next, made: String) {
         if next.of == self.of {
             self.draft.zeroize();
             self.parts[next.at].made = Some(made);
@@ -135,6 +147,16 @@ impl Typed {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The text it is now: what `failed` is told of
+    pub fn of(&self) -> u64 {
+        self.of
+    }
+
+    /// The language the person said it is in
+    pub fn from(&self) -> Option<&'static Tongue> {
+        self.from
     }
 
     /// The language it is translated into
@@ -158,6 +180,28 @@ impl Typed {
             }
         }
         (out, String::new())
+    }
+
+    /// The translation a line at a time, as many as the text has: empty where
+    /// there is none yet. What a model wrote in several lines is one
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![String::new()];
+        for p in &self.parts {
+            for _ in p.gap.matches('\n') {
+                out.push(String::new());
+            }
+            let Some(line) = out.last_mut() else { break };
+            if !line.is_empty() && self.to.is_some_and(|t| t.spaced) {
+                line.push(' ');
+            }
+            let made = p.made.as_deref().unwrap_or(&self.draft);
+            line.push_str(&made.split_whitespace().collect::<Vec<_>>().join(" "));
+            if p.made.is_none() {
+                break;
+            }
+        }
+        out.resize(self.text.matches('\n').count() + 1, String::new());
+        out
     }
 
     /// Every word wiped. Whoever is translating stops where they are
@@ -232,6 +276,31 @@ mod tests {
         t.clear();
         t.made(&late, "no".into());
         assert!(t.next().is_none() && !t.working && t.text().is_empty() && t.said().0.is_empty());
+    }
+
+    #[test]
+    fn as_many_lines_come_out_as_went_in() {
+        let mut t = Typed::default();
+        t.ask("Exit\n\nPlatform 2. Mind the gap.\n", Tongue::of("es").unwrap(), None);
+        assert_eq!(t.lines(), ["", "", "", ""]);
+        let n = t.next().unwrap();
+        assert!(t.drafted(n.of, "Sal"));
+        assert_eq!(t.lines(), ["Sal", "", "", ""]);
+        // a model that writes two lines for one moves none of those after it
+        t.made(&n, "Salida\nde aquí".into());
+        work(&mut t);
+        assert_eq!(t.lines(), ["Salida de aquí", "", "[Platform 2. Mind the gap.]", ""]);
+    }
+
+    #[test]
+    fn a_language_the_person_corrects_is_translated_even_from_what_looks_like_the_other() {
+        let mut t = Typed::default();
+        let en = Tongue::of("en").unwrap();
+        t.ask("Are you there", en, None);
+        assert!(work(&mut t).is_empty());
+        t.ask("Are you there", en, Tongue::of("nl"));
+        assert_eq!(t.next().unwrap().from, Tongue::of("nl"));
+        assert_eq!(work(&mut t), ["Are you there"]);
     }
 
     #[test]

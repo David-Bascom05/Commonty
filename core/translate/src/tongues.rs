@@ -69,8 +69,7 @@ impl Tongue {
     }
 
     /// What the model is asked, in its model card's words: before the text
-    #[cfg(any(target_os = "android", target_os = "linux", test))]
-    pub(crate) fn request(&self) -> String {
+    pub fn request(&self) -> String {
         match self.code {
             // as in a talk, whose translations were measured so
             "en" => ask(Lang::En).into(),
@@ -80,8 +79,14 @@ impl Tongue {
     }
 }
 
+impl Tongue {
+    /// `request`, where the person said that the text is in `from`
+    pub fn request_from(&self, from: &Tongue) -> String {
+        format!("Translate the following text from {} into {}. Note that you should only output the translated result without any additional explanation:\n\n", from.english, self.english)
+    }
+}
+
 /// The request of a talk's lines
-#[cfg(any(target_os = "android", target_os = "linux", test))]
 pub(crate) fn ask(to: Lang) -> &'static str {
     match to {
         Lang::En => "将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n",

@@ -1576,6 +1576,7 @@ dependencies = [
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-translate",
+ "commonty-app-translation",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -2201,9 +2202,25 @@ version = "0.1.0"
 dependencies = [
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-translation",
  "commonty-storage",
  "commonty-translate",
  "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translation"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "commonty-translate",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

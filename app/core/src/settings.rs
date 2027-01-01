@@ -79,6 +79,9 @@ pub struct Settings {
     /// Files' own switch: the apps' folders shown beside the person's files
     /// (docs/design/files.md, Names); off unless turned on
     pub files_apps: bool,
+    /// the language the person reads (core/translate, `Tongue::code`): what
+    /// every app's Translate translates into
+    pub reads: String,
 }
 
 /// What the New computer form starts with
@@ -135,6 +138,7 @@ impl Default for Settings {
             passwords_leaks: false,
             passwords_fingerprint: false,
             files_apps: false,
+            reads: "en".into(),
         }
     }
 }

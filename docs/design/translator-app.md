@@ -2,7 +2,8 @@
 
 The screen and the phone's side of the live translator, first version. The
 engine is `core/translate` (translator.md, translator-live.md); this is what
-`app/translate` puts around it. Android first.
+`app/translate` puts around it. Android first. Text, for every app, is
+`app/translation`: [below](#translating-in-every-app-what-is-built).
 
 ## The screen
 
@@ -217,7 +218,7 @@ closed the translator.
 
 ## Translating in every app: the spec
 
-Decided with David 2027-01-01, not built.
+Decided with David 2027-01-01. What of it is built: the next section.
 
 - **Translating text belongs to core and the kit, not to the Translate app.** The engine is already
   `core/translate`; its loading, its files and one request, `translate` (text in, language out, text
@@ -240,6 +241,59 @@ Decided with David 2027-01-01, not built.
 
 **Done when** one code path serves Translate, Mail, Pages, Files and Photos, a sentence starts to show
 within half a second on a middling laptop once loaded, and the quality test is no worse than before the move.
+
+## Translating in every app: what is built
+
+`app/translation` is a part of the device (layers.md): an app asks it, and it
+knows no app.
+
+| What an app calls | What it does |
+| --- | --- |
+| `commonty_app_translation::of(&device)?` | this sitting's `Translation`; "locked" otherwise |
+| `.can()`, `.ready()` | whether this device translates at all; whether the files are here |
+| `.translate(text, to, from, told)` | the text in the person's own language, or in `to`. `told` is given the translation so far, and answers whether the rest is wanted |
+| `.lines(&lines, to, from)` | one translation for each line, in its place: a picture's text |
+
+- **The pieces.** `core/translate` is core: the languages, `pieces`, `guess`
+  (which language a text is in, shown to be corrected and never decisive) and
+  `Engine`, which now also runs for text alone over any `Translator`
+  (`Engine::text`). `app/translation` has the files (`files`), a text in work
+  (`typed`) and the one engine (`one`). The Translate app uses all three, its
+  own text goes through the same loop (`work`), and its tests are as they were.
+- **One engine.** A talk needs the one that hears. It takes the place of one for
+  text alone, which is let go first, and texts then use it. It is given back
+  after 5 minutes without a text, and at a lock.
+- **On a computer** the model runs in the engine AI's own models run on
+  (`core/ai/engine`), in its process (`--ai-engine`): no second runtime. A
+  lock ends that process, whatever it is at, and it keeps no crash file. The
+  engine has one more job for it, `Job::Write`: our request, the person's words
+  and our end go in as three parts, and only in our two is a mark of the model's a
+  mark. What it read of the request is kept for the next piece, nothing of the
+  words. (The chat template in the model's file is not used: llama.cpp takes it
+  for another Hunyuan model's, and the smaller models then answer nonsense.) Linux so
+  far, as AI's own models; macOS and Windows wait for that engine's build there.
+- **The files for text** are `translate.gguf` alone, 1.0 GB, the same file in the
+  same place as the Translate app's, fetched by the same code. A program that
+  asks before they are here is told so: it begins no download.
+- **Which devices.** A computer with 6 GB of memory: the engine was measured at
+  1.9 GB while it works, half of it the file itself. A phone as for a talk, 11 GB.
+
+Measured on 4 cores of a rented Intel Xeon at 2.1 GHz, with no graphics card: the model is
+read in 0.9 s, with its file in the system's cache. The first words of a short sentence came after 0.4 to 1.9 s
+with other work on the machine, so the half second is not reached there yet.
+
+Threats of its own, beside those below:
+
+| Threat | Met by | Test (`app/translation/tests/contract.rs` where nothing else is said) |
+| --- | --- | --- |
+| A text that gives orders, or spells out the model's marks | It is a part of its own, in which a mark is only words | `computer::tests::the_persons_words_are_no_part_of_the_request`; `what_is_written_after_a_persons_words_takes_no_mark_in_them_and_keeps_none_of_them` (`core/ai/engine/tests/backend.rs`) |
+| Words of one app's text shown to another | The model keeps our request and nothing of the words | the same test in `core/ai/engine` |
+| Words on the disk or in a log | They are in memory alone, and no error names them | `nothing_is_written_to_the_disk` |
+| Words outlive a lock, or are taken after it | Wiped under the lock that takes new ones; the engine's process is ended | `a_lock_wipes_every_word_ends_the_engine_and_nothing_begins_after_it` |
+| A swapped or damaged model | HTTPS only; size and sha256 before the file takes its name | `a_file_that_is_not_the_right_one_is_never_run` |
+| Two engines at once fill the memory | One slot; the old one is let go before the next is read | `a_talks_engine_takes_the_place_of_the_texts_and_there_are_never_two`, `the_memory_is_given_back_when_nobody_asked_for_a_while` |
+| A picture's lines shown at each other's places | As many lines come back as went in, whatever the model writes | `a_list_of_lines_has_one_translation_for_each`, `typed::tests::as_many_lines_come_out_as_went_in` |
+| A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates` |
 
 ## On the phone
 

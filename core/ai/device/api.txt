@@ -27,6 +27,7 @@ crate::worker: impl Live
 crate::worker: impl Turn<'_>
 crate::worker: impl Turn<'_> :: pub fn hardware(&self) -> Result<Hardware, String>
 crate::worker: impl Turn<'_> :: pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String>
+crate::worker: impl Turn<'_> :: pub fn load_for(&self, sha256: &str, path: &Path, gpu: bool, context: u32) -> Result<bool, String>
 crate::worker: impl Turn<'_> :: pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate::worker: impl Worker
 crate::worker: impl Worker :: pub fn end(&self)
