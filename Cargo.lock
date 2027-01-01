@@ -1508,7 +1508,10 @@ name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
+ "commonty-ai-faces",
  "commonty-ai-runtime",
+ "image",
+ "libc",
  "rustix",
  "serde",
  "serde_json",
@@ -1524,6 +1527,18 @@ dependencies = [
  "commonty-ai-runtime",
  "sha2 0.10.9",
  "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-faces"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "image",
+ "serde",
+ "sha2 0.10.9",
  "ureq",
 ]
 
@@ -3143,6 +3158,14 @@ version = "0.1.0"
 dependencies = [
  "commonty-monty-api",
  "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-photos-people"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 
