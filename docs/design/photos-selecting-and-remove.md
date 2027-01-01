@@ -7,6 +7,11 @@ says what is built, what was measured and what is left.
 
 - `core/photos/select`: what a selection is and every way to make one. `Finder`
   is what a model stands behind; `Plain` needs none and goes by colour.
+  `letters` is for a line of text: of its four corners it makes a mask of the
+  letters alone, so that little has to be made up behind them. It is not joined
+  to a screen or command yet: where the lines are comes from Photos' reader of
+  text. OWLv2 was tried for that and finds blocks, not lines: with them a board's
+  frame and a bat went too.
 - `core/photos/look`: two models as one `Finder`, run by `core/ai/engine`. SAM 2.1
   tiny knows where a thing ends. OWLv2 base knows where what words name is, a box
   each, for words and the ready ones (`words.rs`).
@@ -14,9 +19,14 @@ says what is built, what was measured and what is left.
   was behind a selection, `shadow` finds the
   shadow a thing throws, `Gone` is that as an edit keeps it, `behind` changes what
   is behind a subject and `alone` gives the subject by itself.
+  `clear` makes a blurred photo clearer: it measures how wide edges are spread and
+  puts the light back (Richardson 1972, Lucy 1974), never lighter or darker than the
+  photo is right beside it, and not where there is only noise. So no face is made up.
 - `core/photos/render/src/remove.rs`: the tool `remove` of the edit, its stage and
   what `photos.edit` takes. What is taken out reaches a little past the
   selection's edge, so that no outline stays.
+- `core/photos/render/src/sharper.rs`: the tool `sharper`; how blurred the photo is is
+  measured once and kept in the edit.
 - `core/photos/render/src/background.rs`: the tool `background` of the edit, and the
   cut-out.
 - `app/photos/src/photos_select.rs`: the selections of this sitting, for the window
@@ -103,9 +113,21 @@ behind too.
 The spec's bar for selecting (nine of ten) is not met by this model. It was not
 measured by kind (people, hair, cars, wires, signs, pets).
 
+**Sharper** was measured on eight openly licensed photos, blurred by 1.5 to 4 pixels,
+with and without noise: how wide the blur is was found to within a fifth or so from
+2.5 pixels up, and what came out was 0.6 to 4 dB nearer to the photo as it was. Of the
+same photos unblurred seven were left alone; the eighth is a little soft by itself.
+At 1.5 pixels one of the eight was taken for clear. A photo of 12 megapixels takes
+1.1 to 1.9 s on four cores. Blur from a moving hand is not mended, and small photos
+are not made larger.
+
+No model that sharpens passed: the weights of Real-ESRGAN are BSD-3, but they were
+trained on DIV2K, which is for research only; SwinIR and Swin2SR name the same kind of
+sets. So nothing is made up, and a better tool can come as the tool's version 2.
+
 ## Left
 
-Reflections; text; words in other languages than English; a quicker box;
-sharper; another photo behind from the tab; a depth model; a model for large places, here and on the person's
+Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
+sharpening by a model; another photo behind from the tab; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details; Monty. Large fills on grass are
 flatter than the grass round them.

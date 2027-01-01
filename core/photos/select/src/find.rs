@@ -43,6 +43,8 @@ pub enum Ready {
     People,
     /// each person further off than those in front, and nobody in front
     Behind,
+    /// each line of text, its letters and not what they stand on
+    Text,
     /// everyone but those at these places
     Others(Vec<Point>),
 }

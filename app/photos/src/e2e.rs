@@ -1359,6 +1359,9 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     assert!(behind(json!({ "selection": name, "blur": 50 }), &reads).is_err());
     assert!(behind(json!({ "selection": name, "blur": 50 }), &edits).unwrap().0["background"]["subject"].as_f64().unwrap() > 0.05);
     assert!(behind(json!({ "selection": name, "photo": secret }), &edits).is_ok(), "not hidden yet");
+    // a tool that is a number and no object goes the same way
+    let sharper = send(json!({ "do": "photos.edit", "id": id, "preview": true, "sharper": 60 }), &edits).unwrap().0;
+    assert!(sharper["sharper"]["amount"].is_number(), "{sharper}");
     let cut = |name: &Value, more: Value| { let mut v = json!({ "do": "photos.select", "id": id, "selection": name, "cutout": true }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); send(v, &reads) };
     let (said, png) = cut(&name, json!({})).unwrap();
     assert!(png.starts_with(b"\x89PNG") && said["size"] == png.len(), "{said}");

@@ -1,7 +1,7 @@
 //! What taking something out promises (photos.md, Remove), on made-up photos
 //! whose true background is known.
 use commonty_photos_core::recipe::{Point, Rect};
-use commonty_photos_remove::{fill as made, spot, Gone};
+use commonty_photos_remove::{clear, fill as made, spot, Gone};
 use commonty_photos_select::{Mask, Picture, Why};
 
 // a wall with grain and shade, darker boards below a straight edge
@@ -233,4 +233,34 @@ fn what_is_behind_is_exchanged_and_its_colour_leaves_the_edge() {
     behind(&mut with, 300, &mask, &Behind::Photo(100, 100, &other)).unwrap();
     assert!(with[300 * 5 + 5][0] > 0.99 && with[300 * 5 + 295][2] > 0.99);
     assert!(behind(&mut with, 300, &mask, &Behind::Photo(100, 90, &other)).is_err() && behind(&mut with, 300, &mask, &Behind::Blur(2.0)).is_err());
+}
+
+// the promise of Sharper: nothing is made up
+#[test]
+fn what_is_made_clearer_holds_nothing_the_photo_did_not() {
+    // a soft pale face with two faint eyes, in noise as strong as they are; and an edge beside it
+    let (w, h) = (240usize, 160usize);
+    let mut r = 9u32;
+    let was: Vec<[f32; 3]> = (0..w * h).map(|i| {
+        r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+        let (x, y) = ((i % w) as f32, (i / w) as f32);
+        let dark = |cx: f32, cy: f32| (-((x - cx).powi(2) + (y - cy).powi(2)) / 50.0).exp();
+        let face = 0.5 - 0.01 * (dark(50.0, 70.0) + dark(80.0, 70.0)) + ((r % 1000) as f32 / 1000.0 - 0.5) * 0.02;
+        let edge = 1.0 / (1.0 + ((180.0 - x) / 2.0).exp());
+        [face * (1.0 - 0.8 * edge); 3]
+    }).collect();
+    let mut now = was.clone();
+    clear(&mut now, w as u32, 3.0 / w as f32, 1.0);
+    let at = |p: &[[f32; 3]], x: usize, y: usize| p[y * w + x][0];
+    for y in 30..130 { for x in 20..140 {
+        assert!((at(&now, x, y) - at(&was, x, y)).abs() < 0.004, "the face is as it was: {x} {y} {} {}", at(&was, x, y), at(&now, x, y));
+    } }
+    // the edge is steeper, and no light or dark line runs beside it
+    let step = |p: &[[f32; 3]]| (0..h).map(|y| at(p, 178, y) - at(p, 182, y)).sum::<f32>();
+    assert!(step(&now) > 1.3 * step(&was), "{} {}", step(&was), step(&now));
+    let (least, most) = was.iter().fold((9.0f32, 0.0f32), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+    assert!(now.iter().all(|p| p[0] >= least - 1e-3 && p[0] <= most + 1e-3));
+    // what is no blur, no picture or not asked changes nothing
+    for (blur, amount) in [(0.0, 1.0), (f32::NAN, 1.0), (0.01, 0.0)] { let mut p = was.clone(); clear(&mut p, w as u32, blur, amount); assert_eq!(p, was); }
+    clear(&mut [], 0, 0.01, 1.0);
 }

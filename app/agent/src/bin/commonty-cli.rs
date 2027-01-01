@@ -1229,6 +1229,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*name] = v.parse::<i64>().map_or(n.into(), Value::from);
             }
             for (name, v) in crop_asked(&named)? { tools.entry("crop").or_insert_with(|| json!({}))[name] = v; }
+            if let Some(n) = named.get("sharper") { tools.insert("sharper".into(), n.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or("--sharper takes a number")?.into()); }
             let removes: Vec<serde_json::Value> = [
                 named.get("remove").map(|s| {
                     let which = named.get("result").map_or(Ok(1), |r| r.parse::<u64>().ok().filter(|r| (1..=3).contains(r)).ok_or("--result is 1, 2 or 3"))?;

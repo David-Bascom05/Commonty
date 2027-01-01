@@ -71,6 +71,11 @@ pub const TOOLS: &[Spec] = &[
     Spec { name: crate::over::GRAIN, version: 1, check: crate::over::check_grain },
     // Crop's: where pixels go (frame.rs)
     Spec { name: crate::frame::TOOL, version: 1, check: crate::frame::check },
+    // a blurred photo made clearer: how much, and how widely its edges were spread, in parts of its longer side
+    Spec { name: "sharper", version: 1, check: |t| {
+        let in_it = |k: &str, most: f32| t.num(k).is_some_and(|v| v > 0.0 && v <= most);
+        if t.set.len() == 2 && in_it("amount", 100.0) && in_it("blur", 0.5) { Ok(()) } else { Err("an amount to 100, and how blurred it was".into()) }
+    } },
     // what was taken out of the photo, one after another: photos-remove's `Gone`
     Spec { name: "remove", version: 1, check: |t| {
         let ok = t.set.len() == 1 && t.set.get("gone").and_then(Value::as_array).is_some_and(|g| (1..=MOST_GONE).contains(&g.len()));
