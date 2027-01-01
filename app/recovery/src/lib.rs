@@ -310,6 +310,9 @@ impl RecoveryExt for Device {
             }
             Ask::Save { person: p, app: a, things } => {
                 let (p, a) = (person(p)?, app(a)?);
+                // by what is in now: the boxes alone would still give a small
+                // file that lies in one bundle with others that are in
+                forget(&s, &p, a);
                 let o = theirs::opened(&s, &p, a)?.ok_or("That is no longer there.")?;
                 let st = self.users()?.display_state().0;
                 let folder = format!("From {}", name_of(&st, &p).unwrap_or_else(|| "a friend".into()));
