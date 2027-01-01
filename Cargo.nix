@@ -9245,6 +9245,10 @@ rec {
             packageId = "commonty-photos-store";
           }
           {
+            name = "commonty-shared-notify";
+            packageId = "commonty-shared-notify";
+          }
+          {
             name = "commonty-shared-take";
             packageId = "commonty-shared-take";
           }

@@ -179,6 +179,9 @@ pub struct Note {
     /// photos: how many were added
     #[serde(default, skip_serializing_if = "is_zero")]
     pub count: u32,
+    /// photos: somebody commented
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub comment: bool,
     /// mail: the subject
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -192,7 +195,12 @@ fn is_zero(n: &u32) -> bool {
 
 impl Note {
     pub fn photos_added(count: u32) -> Note {
-        Note { v: 1, service: "photos".into(), who: String::new(), count, text: String::new(), at: crate::now() }
+        Note { v: 1, service: "photos".into(), who: String::new(), count, comment: false, text: String::new(), at: crate::now() }
+    }
+
+    /// Somebody commented in an album; never what they wrote
+    pub fn photos_commented() -> Note {
+        Note { comment: true, ..Note::photos_added(0) }
     }
 
     /// The words the phone shows, `author` the name it kept for the key that
@@ -200,6 +208,7 @@ impl Note {
     pub fn words(&self, author: Option<&str>, space: &str) -> (String, String) {
         match self.service.as_str() {
             "mail" => (format!("New mail from {}", self.who), self.text.clone()),
+            "photos" if self.comment => (format!("{} commented in {space}", author.unwrap_or("Someone")), String::new()),
             "photos" => {
                 let what = if self.count == 1 { "a photo".to_string() } else { format!("{} photos", self.count) };
                 (format!("{} added {what} to {space}", author.unwrap_or("Someone")), String::new())
@@ -299,6 +308,7 @@ mod tests {
         assert_eq!(by, super::public(&author).unwrap(), "the key that signed it");
         assert_eq!(note.words(Some("Ann"), "Family").0, "Ann added 3 photos to Family");
         assert_eq!(note.words(None, "Family").0, "Someone added 3 photos to Family");
+        assert_eq!(Note::photos_commented().words(Some("Ben"), "Family"), ("Ben commented in Family".to_string(), String::new()));
         let old = preview_secret(&[2; 32], "s/r/photos/a/");
         assert!(open_note(&[(key_id(&public), old)], &sealed).is_none(), "an old epoch's key opens nothing newer");
         // a reader who forges: the signature is over the note and the space's key id

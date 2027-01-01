@@ -66,6 +66,9 @@
 .ph-cannot { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
 .ph-cannot .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .ph-info-in { max-width: 960px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+/* who added it, in the bar, and whether the person likes it */
+.ph-bar .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy-deep); }
+.ph-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--head-ink); font-size: 14px; }
 .ph-facts { display: flex; flex-direction: column; gap: 14px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
@@ -244,19 +247,15 @@
 .ph-tools-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ph-shared-body { flex: 1; min-height: 0; padding-bottom: 20px; }
 /* a family's library holds thousands: months off the screen are not laid out */
-.ph-family-month { content-visibility: auto; contain-intrinsic-size: auto 600px; margin-bottom: 20px; }
+.ph-family-month { margin-bottom: 20px; }
 .ph-family-month h2 { margin: 0 0 8px; }
 .ph-sq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px; }
 .ph-sq { position: relative; aspect-ratio: 1; padding: 0; border: 0; background: var(--panel); cursor: pointer; overflow: hidden; }
 .ph-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph-sq.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .ph-sq.picked::after { content: ""; position: absolute; inset: 0; background: rgba(47, 133, 90, .18); }
-.ph-shared-view { position: relative; height: calc(100vh - var(--header) - 120px - var(--corner-h, 0px)); }
-.ph-shared-mid { height: 100%; min-width: 0; display: flex; flex-direction: column; }
-.ph-shared-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; min-width: 0; }
-.ph-shared-mid .ph-controls { color: inherit; padding: 8px 16px 0; }
-.ph-shared-mid .ph-controls .ph-act, .ph-shared-mid .ph-cannot .ph-btn { color: inherit; border-color: var(--line); }
-.ph-shared-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* the photo, and under it what is said of it: scrolled in its own place, so
+   the page stays as high as the window */
 .ph-people { display: flex; flex-direction: column; gap: 6px; }
 .ph-person { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ph-person > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -303,6 +302,27 @@
 /* albums (albums.js); colours and type from the kit */
 .ph-albums { padding-bottom: 20px; }
 .ph-cover { position: relative; }
+/* likes and comments (talk.js) */
+.ph-talk { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
+.ph-talk-likes { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink-3); }
+.ph-talk-list { display: flex; flex-direction: column; gap: 12px; }
+.ph-talk-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ph-talk-head span { color: var(--ink-4); font-size: 14px; }
+.ph-talk-head c-iconbutton { margin-left: auto; }
+.ph-talk-line p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ph-talk-write { display: flex; align-items: flex-end; gap: 8px; }
+.ph-talk-write[hidden] { display: none; }
+.ph-talk-write c-field { flex: 1; min-width: 0; }
+.ph-said { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--navy-deep); color: #fff; font: 600 13px var(--sans); }
+.ph-said span { display: flex; align-items: center; gap: 4px; }
+/* what goes into the family library by itself (giving.js) */
+.ph-giving { display: flex; flex-direction: column; gap: 16px; }
+.ph-giving [hidden] { display: none; }
+/* what is new since the person last looked (news.js) */
+.ph-said.new { background: var(--green); }
+.ph-new { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: var(--r); background: var(--green); color: #fff; font: 600 13px var(--sans); }
+.ph-new-dot { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--green); border: 2px solid #fff; }
+.ph-fresh:not(:empty) { color: var(--green); font-weight: 600; }
 .ph-shared-mark { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--navy-deep); color: var(--paper); }
 .ph-album-page { padding-bottom: 24px; }
 .ph-album-head { flex-shrink: 0; display: flex; gap: 20px; align-items: flex-end; }

@@ -162,6 +162,12 @@ impl Settings {
         on(app) && on(&format!("{app}:{kind}"))
     }
 
+    /// Whether this device says what is new in one shared space of an app's:
+    /// a kind of its own, named by the space's feed id (hex)
+    pub fn says_of(&self, app: &str, space: &str) -> bool {
+        space.get(..32).is_some_and(|s| self.says(app, s))
+    }
+
     /// Whether a locked phone says what `service`'s previews say
     pub fn preview_on(&self, service: &str) -> bool {
         PREVIEW_SERVICES.contains(&service) && self.previews.get(service).copied().unwrap_or(true)
@@ -417,6 +423,9 @@ mod tests {
         assert!(!s.says("projects", "assigned") && !s.says("projects", "due"));
         s.set("notes", &json!({ "projects": true })).unwrap();
         assert!(s.says("projects", "assigned") && s.notes.is_empty());
+        let (lake, trip) = ("ab".repeat(32), "cd".repeat(32));
+        s.set("notes", &json!({ format!("photos:{}", &lake[..32]): false })).unwrap();
+        assert!(!s.says_of("photos", &lake) && s.says_of("photos", &trip) && !s.says_of("photos", ""));
         for bad in [json!({}), json!({ "a": true, "b": true }), json!({ "projects": 1 }), json!({ "a:b:c": false }), json!({ "../x": false }), json!({ "": false })] {
             assert!(s.set("notes", &bad).is_err(), "{bad}");
         }

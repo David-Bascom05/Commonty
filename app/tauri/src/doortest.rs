@@ -466,6 +466,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
             "importClear", "importPick", "importStart", "importStop", "importAgain", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
+            "sharedTalk", "sharedTalkDo", "sharedTalkCounts", "sharedLooked", "sharedGiving", "sharedGivingWould", "sharedGivingSet", "sharedDetails", "sharedDeep", "sharedDeepDone", "sharedSave", "sharedFresh", "sharedNews", "sharedNewsSet",
         ]),
         ("music", &[
             "open", "named", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",

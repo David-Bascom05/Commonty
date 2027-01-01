@@ -7,7 +7,7 @@
 //! device, Lock screen turns each service's previews off: its keys leave the
 //! store, and the phone says the topic alone.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
-use commonty_app_core::settings::PREVIEW_SERVICES as SERVICES;
+use commonty_app_core::settings::{Settings, PREVIEW_SERVICES as SERVICES};
 use commonty_feed::notify;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -38,9 +38,9 @@ pub struct Names {
     pub authors: BTreeMap<String, String>,
 }
 
-pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value {
+pub fn store(device: &[u8; 32], secret: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value {
     let public = notify::public(secret).map(hex::encode).unwrap_or_default();
-    let services: Vec<&str> = SERVICES.iter().copied().filter(|s| on(s)).collect();
+    let services: Vec<&str> = SERVICES.iter().copied().filter(|s| settings.preview_on(s)).collect();
     let mut previews: Vec<Value> = Vec::new();
     let mut spaces = std::collections::BTreeSet::new();
     for (prefix, seed) in shared {
@@ -65,6 +65,11 @@ pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, sh
                 previews.push(p.clone());
             }
         }
+    }
+    // a space whose news the person turned off says nothing (Notify.kt)
+    for p in &mut previews {
+        let says = match (p["service"].as_str(), p["space"].as_str()) { (Some(s), Some(space)) => settings.says_of(s, space), _ => true };
+        p["quiet"] = json!(!says);
     }
     json!({ "device": hex::encode(device), "secret": hex::encode(secret), "public": public, "services": services, "previews": previews })
 }
@@ -96,11 +101,11 @@ mod phone {
     /// The store brought up to date for `device`: a notify key made when
     /// there is none for it, the preview keys of `shared` for the services
     /// turned on. The notify key's public half, hex, as the Workers take it
-    pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String> {
+    pub fn refresh(device: &[u8; 32], settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String> {
         let kept = crate::android::notify_read();
         let secret = kept_secret(device, &kept).unwrap_or_else(|| notify::generate().0);
         let names = NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let want = store(device, &secret, on, shared, &names, &kept);
+        let want = store(device, &secret, settings, shared, &names, &kept);
         if want != kept {
             if let Err(e) = crate::android::notify_keep(&want.to_string()) {
                 eprintln!("notify: not kept: {e}");
@@ -114,10 +119,10 @@ mod phone {
 
     /// The same for the device the store was last made for (a setting or
     /// the shared spaces changed); nothing before the first refresh
-    pub fn again(on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) {
+    pub fn again(settings: &Settings, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some((device, _)) = last {
-            refresh(&device, on, shared);
+            refresh(&device, settings, shared);
         }
     }
 
@@ -150,7 +155,7 @@ mod tests {
         let files = format!("s/{}/files/{}/", "ab".repeat(32), "ef".repeat(32));
         let shared: BTreeMap<_, _> = [(album.clone(), Zeroizing::new([7u8; 32])), (files, Zeroizing::new([8u8; 32]))].into();
         let names: BTreeMap<_, _> = [(album.clone(), Names { name: "Family".into(), authors: [("04ab".to_string(), "ann".to_string())].into() })].into();
-        let all = store(&device, &secret, &|_| true, &shared, &names, &Value::Null);
+        let all = store(&device, &secret, &Settings::default(), &shared, &names, &Value::Null);
         assert_eq!(all["public"], hex::encode(public));
         assert_eq!(all["services"], json!(["mail", "photos"]));
         let previews = all["previews"].as_array().unwrap();
@@ -161,23 +166,33 @@ mod tests {
         assert_eq!(previews[0]["id"], hex::encode(notify::key_id(&notify::public(&p).unwrap())));
         assert_eq!(kept_secret(&device, &all).as_deref(), Some(&*secret));
         assert!(kept_secret(&[2u8; 32], &all).is_none(), "a new device key, a new notify key");
+        let mut no_photos = Settings::default();
+        no_photos.set("previews", &json!({ "photos": false })).unwrap();
         // photos off: no photo keys; a space not followed this run is kept
-        let off = store(&device, &secret, &|s| s != "photos", &shared, &names, &all);
+        let off = store(&device, &secret, &no_photos, &shared, &names, &all);
         assert_eq!(off["services"], json!(["mail"]));
         assert!(off["previews"].as_array().unwrap().is_empty());
-        let kept = store(&device, &secret, &|_| true, &BTreeMap::new(), &BTreeMap::new(), &all);
+        let kept = store(&device, &secret, &Settings::default(), &BTreeMap::new(), &BTreeMap::new(), &all);
         assert_eq!(kept["previews"], all["previews"]);
         // a new epoch's key for the same space takes the old one's place
         let moved: BTreeMap<_, _> = [(album.clone(), Zeroizing::new([9u8; 32]))].into();
-        let next = store(&device, &secret, &|_| true, &moved, &BTreeMap::new(), &all);
+        let next = store(&device, &secret, &Settings::default(), &moved, &BTreeMap::new(), &all);
         let previews = next["previews"].as_array().unwrap();
         assert_eq!(previews.len(), 1);
         assert_eq!(previews[0]["secret"], hex::encode(*notify::preview_secret(&[9u8; 32], &album)));
         // the names stay with the space when nothing new was read of it
         assert_eq!(previews[0]["name"], "Family");
         assert_eq!(previews[0]["authors"]["04ab"], "ann");
+        // an album whose news is turned off is quiet, also one not followed
+        // this run; the others are not
+        let mut muted = Settings::default();
+        muted.set("notes", &json!({ format!("photos:{}", &all["previews"][0]["space"].as_str().unwrap()[..32]): false })).unwrap();
+        assert_eq!(all["previews"][0]["quiet"], false);
+        for shared in [&shared, &BTreeMap::new()] {
+            assert_eq!(store(&device, &secret, &muted, shared, &names, &all)["previews"][0]["quiet"], true);
+        }
         // another device's store keeps nothing of the old one
-        let other = store(&[2u8; 32], &secret, &|_| true, &BTreeMap::new(), &BTreeMap::new(), &all);
+        let other = store(&[2u8; 32], &secret, &Settings::default(), &BTreeMap::new(), &BTreeMap::new(), &all);
         assert!(other["previews"].as_array().unwrap().is_empty());
     }
 }

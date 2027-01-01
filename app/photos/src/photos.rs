@@ -403,6 +403,8 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
 pub fn hidden_now(device: &Device) {
     if let Err(e) = opened(device).and_then(|o| o.glances.tidy(&o.lib.read())) { eprintln!("photos: glances not tidied: {e}"); }
     if let Err(e) = opened(device).and_then(|o| crate::photos_memories::tidy(&o.lib.read())) { eprintln!("photos: what memories saw of them is not tidied: {e}"); }
+    // nor does a family library keep them (photos_giving.rs)
+    device.behind("photos", |s| crate::photos_giving::round(s.device()));
 }
 
 /// The library reads what changed under photos/ (only those entries and
@@ -425,6 +427,8 @@ pub(crate) fn tidied(device: &Device, done: photos_many::What) {
 
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
+/// The one photo zoomed into now, the library's or a shared album's
+pub(crate) fn zoomed(device: &Device) -> Result<Arc<Zoomed<commonty_photos_render::Deep>>, String> { opened(device).map(|o| o.deep) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
@@ -578,15 +582,6 @@ fn as_shown(i: &commonty_photos_core::library::Item, edits: Option<commonty_phot
         Some(r) => Ok((edited_name(&i.name), edited_file(i, &original, &r)?)),
         None => Ok((i.name.clone(), original)),
     }
-}
-
-/// How many of these photos have something blurred in their edits, saved or
-/// kept aside. One whose edits cannot be read now counts too.
-pub(crate) fn blurred(device: &Device, ids: &[[u8; 32]]) -> Result<usize, String> {
-    let p = photos(device)?;
-    let items: Vec<_> = { let l = p.read(); ids.iter().filter_map(|i| l.get(i, false).filter(|i| i.edits.is_some()).cloned()).collect() };
-    let b = Store(device);
-    Ok(items.iter().filter(|i| commonty_photos_store::marks::read(&b, i).map_or(true, |e| e.edits.iter().chain(&e.made).any(|r| r.blurs()))).count())
 }
 
 /// What photos.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -1031,7 +1026,7 @@ impl PhotosExt for Device {
             let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
             // the photo it is a copy of, and the albums it is in: where Save saves
             if let Some(of) = commonty_photos_core::copies::original_of(&i) { d["of"] = json!(hex::encode(of)); }
-            d["albums"] = json!(p.read().albums_shown(shown).into_iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, name, _)| json!({ "id": k, "name": name })).collect::<Vec<_>>());
+            d["albums"] = json!(p.read().albums_shown(shown).into_iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, name, _)| json!({ "id": k, "name": name })).chain(crate::photos_copies::albums_of(self, &i.id)).collect::<Vec<_>>());
             match draft {
                 Ok(draft) => d["draft"] = json!(draft),
                 Err(e) => d["unread"] = json!(e),
@@ -1041,8 +1036,10 @@ impl PhotosExt for Device {
         if what == "copy" {
             // what the editor made of it, saved as a new photo beside it
             let (i, r) = (id(action)?, recipe(&action["recipe"])?.ok_or("there is no edit to save")?);
-            let albums = action["albums"].as_array().into_iter().flatten().map(|a| album_id(&json!({ "album": a }))).collect::<Result<Vec<_>, _>>()?;
-            let said = crate::photos_saved::copy(self, &i, &r, &albums, shown)?;
+            let (theirs, own) = crate::photos_copies::shared_of(&action["albums"]);
+            let albums = own.iter().map(|a| album_id(&json!({ "album": a }))).collect::<Result<Vec<_>, _>>()?;
+            let mut said = crate::photos_saved::copy(self, &i, &r, &albums, shown)?;
+            crate::photos_copies::file(self, &theirs, &mut said);
             if let Err(e) = photos_draft::saved(&p.read(), &i, Some(&r)) { eprintln!("photos: a saved draft stays: {e}"); }
             return Ok(said);
         }
