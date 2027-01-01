@@ -84,6 +84,13 @@ fn what_is_hidden_in_trash_or_in_an_album_kept_back_is_out() {
     assert_eq!(inside(&d), ["c.jpg", "d.jpg"]);
     assert!(d.photos(&json!({ "do": "albumKeepBack", "album": "3".repeat(32), "on": true })).is_err());
 
+    // what is in an album kept back doesn't read: nobody knows what is in it
+    let was = Store(&d).get(&format!("photos/a/{x}")).unwrap();
+    d.save_file(&format!("photos/a/{x}"), b"{").unwrap();
+    assert!(decided(&d).is_err());
+    d.save_file(&format!("photos/a/{x}"), &was).unwrap();
+    assert_eq!(inside(&d), ["c.jpg", "d.jpg"]);
+
     // the record of which albums are kept back doesn't read: nobody knows, so nothing is said
     d.save_file("photos/kept-back", b"{").unwrap();
     assert!(decided(&d).is_err());
