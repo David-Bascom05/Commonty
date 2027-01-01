@@ -3399,6 +3399,7 @@ dependencies = [
  "blake3",
  "clap",
  "commonty-accounts",
+ "commonty-accounts-contacts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-limited",

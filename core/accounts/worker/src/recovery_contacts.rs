@@ -9,7 +9,7 @@
 //
 // The rules are `advance`, as in proofs/model/Accounts/Contacts.lean
 // (`named'`): never early, whatever comes late or twice. The boxes keep a
-// count of the wait of their own (storage-net's contact_wait.rs).
+// count of the wait of their own (storage-net's contacts.rs).
 //
 // The users Worker takes none of these steps until `CONTACTS` is "open":
 // readers from before this refuse a log that holds one.

@@ -13220,6 +13220,10 @@ rec {
             packageId = "commonty-accounts";
           }
           {
+            name = "commonty-accounts-contacts";
+            packageId = "commonty-accounts-contacts";
+          }
+          {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
           }
