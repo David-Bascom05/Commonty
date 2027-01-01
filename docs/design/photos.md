@@ -180,7 +180,11 @@ at the size it is shown. It is met by making loading and drawing fast:
   epoch key (storage.md, Key hierarchy). A device reads which photos each
   pack holds from its table alone, and a pack's pictures when the screen
   shows its month: the visible screen first, read ahead at most a screen.
-  One read per pack, however many tiles ask at once. They are decoded
+  One read per pack, however many tiles ask at once. A pack is added to as
+  storage has it, not as this device last saw it, and one two devices added
+  to apart is joined (`joined::pack`): the pictures of both are in it. A
+  photo whose grid picture is missing gets it again from its screen picture,
+  after an unlock (photos_mend.rs). They are decoded
   (`createImageBitmap`, by the page: the engine decodes with SIMD or hardware
   decoders) and kept decoded in memory around the viewport, drawn once into a
   canvas that keeps its pixels, with a prefetch window that grows with scroll

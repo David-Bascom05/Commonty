@@ -149,11 +149,9 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
-    // read, changed and written with the client held, so nothing arrives between
+    // read and joined with nothing held, then written if nothing arrived meanwhile
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_core::apps::declared("photos", name)?;
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
+        self.0.by("photos").update(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // its own names only: any other file there is the person's, never read,

@@ -16,7 +16,7 @@ use crate::{joined, marks};
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
-use commonty_photos_core::pack::{self, Size};
+use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::{exif, fingerprint, mp4, raw};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
@@ -248,9 +248,6 @@ pub struct Photos {
 /// What a freeing pass did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Freed { pub left_trash: usize, pub originals: usize }
-
-// a month's tiles of one size: entry id and picture
-type Tiles = Vec<([u8; 32], Vec<u8>)>;
 
 // JSON has no "not a number": an entry with such a place would not read again
 fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
@@ -601,7 +598,7 @@ impl Look {
         }
         // which pictures each pack holds, from its table alone: a pack's
         // pictures are read when they are looked at (photos.md, Browsing)
-        let mut listed = b.list("photos/p/")?;
+        let mut listed = Photos::folded(b, "photos/p/", joined::pack)?;
         if listed.len() == self.packs.stamps.len() && listed.iter().all(|(n, s)| self.packs.stamps.get(n) == Some(s)) {
             self.unread = unread;
             return Ok(self);
@@ -950,25 +947,56 @@ impl Photos {
         Ok(out.into_iter().flatten().collect())
     }
 
-    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
+    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
-        let names = self.packs.names.get(&key).cloned().unwrap_or_default();
-        let first = names.len().saturating_sub(1);
-        let mut all: Vec<([u8; 32], Vec<u8>)> = Vec::new();
-        if let Some(last) = names.last() {
-            match self.pack_bytes(b, last) {
-                Ok(bytes) => for (id, r) in pack::table(&bytes)? { all.push((id, bytes[r].to_vec())); },
-                // gone from storage since this device looked (another emptied
-                // Trash): started again; anything else is an error
-                Err(_) if !b.list(last)?.iter().any(|(n, _)| n == last) => {}
+        let prefix = format!("photos/p/{key}-");
+        // the last pack in storage now, not at this device's last look:
+        // another device may have added to it, or started the next
+        let last = b.list(&prefix)?.iter().filter_map(|(n, _)| n[prefix.len()..].parse::<u64>().ok()).max();
+        let mut at = last.unwrap_or(0);
+        let mut left = new;
+        while !left.is_empty() {
+            let there = last.is_some_and(|l| at <= l);
+            let name = format!("{prefix}{at}");
+            let mut fits = 0;
+            let wrote = b.update(&name, joined::pack, &mut |now| {
+                // one emptied from Trash is not taken up again
+                let mut all = match now.filter(|_| there) { Some(p) => pack::tiles(p)?, None => Vec::new() };
+                fits = pack::room(size, &all, &left);
+                all.retain(|(id, _)| !left[..fits].iter().any(|(new, _)| new == id));
+                all.extend(left[..fits].iter().cloned());
+                Ok((fits > 0).then(|| pack::build(&all.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>())))
+            });
+            at += 1;
+            let now = match wrote {
+                Ok(now) => now.ok_or("a pack of grid pictures was not written")?,
+                // one that cannot be read now is left as it is: the next one
+                Err(e) if there => { eprintln!("photos: {name} left as it is: {e}"); continue; }
                 Err(e) => return Err(e),
-            }
+            };
+            left.drain(..fits);
+            self.pack_now(b, &key, &name, &now)?;
         }
-        all.extend(new);
-        self.write_packs(b, size, month, names[..first].to_vec(), first, all)
+        Ok(())
     }
 
-    fn write_packs(&mut self, b: &dyn Blobs, size: Size, month: u32, mut kept_names: Vec<String>, first: usize, all: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
+    // a pack as this device just wrote it, known here without reading it back
+    fn pack_now(&mut self, b: &dyn Blobs, key: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let size = key.split('/').next().unwrap_or_default();
+        self.let_go(name);
+        self.recent.put(name, bytes);
+        for (id, _) in pack::table(bytes)? { self.packs.at.insert(format!("{size}/{}", hex::encode(id)), name.into()); }
+        // its conflict copies are in it
+        let copy = format!("{name} (conflict from ");
+        self.packs.stamps.retain(|n, _| !n.starts_with(&copy));
+        if let Some((_, stamp)) = b.list(name)?.into_iter().find(|(n, _)| n == name) { self.packs.stamps.insert(name.into(), stamp); }
+        let names = self.packs.names.entry(key.into()).or_default();
+        names.retain(|n| !n.starts_with(&copy));
+        if !names.iter().any(|n| n == name) { names.push(name.into()); }
+        Ok(())
+    }
+
+    fn write_packs(&mut self, b: &dyn Blobs, size: Size, month: u32, mut kept_names: Vec<String>, first: usize, all: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let old = self.packs.names.get(&key).cloned().unwrap_or_default();
         let sizes: Vec<([u8; 32], usize)> = all.iter().map(|(id, t)| (*id, t.len())).collect();
@@ -1034,6 +1062,26 @@ impl Photos {
         let mut moved = false;
         self.change(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
         Ok(moved)
+    }
+
+    /// Photos whose screen picture is stored and whose grid picture is not:
+    /// an earlier version could write over another device's (`draw_again`).
+    pub fn undrawn(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String> {
+        let without: Vec<[u8; 32]> = self.lib.items.values().filter(|i| i.trashed.is_none() && !(self.packed(Size::Grid, &i.id) && self.packed(Size::Grid2x, &i.id))).map(|i| i.id).collect();
+        // a pack not read may be the one that holds it
+        if without.is_empty() || self.unread > 0 { return Ok(Vec::new()); }
+        let screens: BTreeSet<String> = b.list("photos/s/")?.into_iter().map(|(n, _)| n).collect();
+        Ok(without.into_iter().filter(|id| screens.contains(&screen_name(id))).collect())
+    }
+
+    /// The grid pictures of an `undrawn` photo, made with no library held
+    /// from its stored screen picture (upright already), into its month.
+    pub fn draw_again(&mut self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String> {
+        Self::writable(b)?;
+        let month = month_of(self.get(id, true).ok_or("no such photo")?);
+        self.add_tiles(b, Size::Grid, month, vec![(*id, r.grid.clone())])?;
+        self.add_tiles(b, Size::Grid2x, month, vec![(*id, r.grid2x.clone())])?;
+        self.save()
     }
 
     /// Videos and HEIC the grid has no picture for: a frame of their own

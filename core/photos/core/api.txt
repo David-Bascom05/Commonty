@@ -193,9 +193,12 @@ crate::pack: impl Size :: pub fn pixels(self) -> u32
 crate::pack: pub fn build(thumbs: &[([u8; 32], &[u8])]) -> Vec<u8>
 crate::pack: pub fn ids(head: &[u8]) -> Result<Vec<[u8; 32]>, String>
 crate::pack: pub fn plan(month: u32, size: Size, thumbs: &[([u8; 32], usize)]) -> Vec<(String, Vec<[u8; 32]>)>
+crate::pack: pub fn room(size: Size, have: &[([u8; 32], Vec<u8>)], new: &[([u8; 32], Vec<u8>)]) -> usize
 crate::pack: pub fn table(pack: &[u8]) -> Result<Table, String>
 crate::pack: pub fn table_len(first: &[u8]) -> Result<usize, String>
+crate::pack: pub fn tiles(pack: &[u8]) -> Result<Tiles, String>
 crate::pack: pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>
+crate::pack: pub type Tiles = Vec<([u8; 32], Vec<u8>)>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf

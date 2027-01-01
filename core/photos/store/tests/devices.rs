@@ -1,6 +1,7 @@
 // One library, two devices, each on its own storage client over one box: what
 // each changes apart is kept, on the photo and on the album.
 use commonty_photos_core::library::Library;
+use commonty_photos_core::pack::{self, Size};
 use commonty_photos_store::colours::{self, Change};
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::{joined, marks, Added, Blobs, Given, Photos};
@@ -491,4 +492,92 @@ fn marks_cropped_away_are_whole_in_the_record_and_not_in_the_entry() {
     let e = marks::read(b, l.library().get(&id).unwrap()).unwrap();
     assert!(e.edits.unwrap().markup.iter().all(|m| m.opacity() == Some(0.25)));
     assert_eq!(e.made, Some(away), "and the whole edit is one Undo away");
+}
+
+// a photo added on one device, into the month the others are in
+fn add(w: &mut World, device: usize, name: &str, seed: u32) -> [u8; 32] {
+    let (b, p) = &mut w.devices[device];
+    match &p.add(b, vec![Upload { name: name.into(), bytes: jpeg(seed), from: None, modified: T, given: Given::default() }], T).unwrap()[0] {
+        Added::Entry { id, .. } => *id,
+        Added::Failed(e) => panic!("{e}"),
+    }
+}
+
+// every photo has its grid pictures, on both devices
+fn all_drawn(w: &World, ids: &[[u8; 32]]) {
+    for (d, (b, p)) in w.devices.iter().enumerate() {
+        for (n, id) in ids.iter().enumerate() {
+            for size in [Size::Grid, Size::Grid2x] {
+                assert!(p.image(b, size, id, false).is_ok(), "device {d}, photo {n}, {size:?}: {:?}", p.image(b, size, id, false).err());
+            }
+        }
+    }
+}
+
+#[test]
+fn photos_added_apart_to_one_month_keep_their_grid_pictures() {
+    let mut w = world();
+    let mut ids = vec![w.id, w.other];
+    // looked at, so each device has the packs in its memory
+    all_drawn(&w, &ids);
+    for round in 0..3 {
+        ids.push(add(&mut w, 0, "c.jpg", 17 + round));
+        ids.push(add(&mut w, 1, "d.jpg", 37 + round));
+        w.sync();
+        all_drawn(&w, &ids);
+    }
+    assert_eq!(w.devices[0].0.list("photos/p/g/").unwrap().len(), 1, "one pack, no copy beside it");
+}
+
+#[test]
+fn a_photo_added_before_the_app_looked_again_leaves_the_others_grid_pictures() {
+    let mut w = world();
+    all_drawn(&w, &[w.id, w.other]);
+    let c = add(&mut w, 0, "c.jpg", 17);
+    // storage on the second device has it, its Photos has not looked yet
+    for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
+    let d = add(&mut w, 1, "d.jpg", 37);
+    w.sync();
+    all_drawn(&w, &[w.id, w.other, c, d]);
+}
+
+#[test]
+fn a_grid_picture_that_was_lost_is_made_again_from_the_photo() {
+    let mut w = world();
+    let c = add(&mut w, 0, "c.jpg", 17);
+    w.sync();
+    assert!(w.devices[1].1.undrawn(&w.devices[1].0).unwrap().is_empty());
+    // as an earlier version left it: a pack written over with its own two
+    for size in ["g", "g2"] {
+        let (b, _) = &w.devices[0];
+        let name = b.list(&format!("photos/p/{size}/")).unwrap()[0].0.clone();
+        let two: Vec<_> = pack::tiles(&b.get(&name).unwrap()).unwrap().into_iter().filter(|(id, _)| *id != c).collect();
+        b.put(&name, &pack::build(&two.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>())).unwrap();
+    }
+    w.sync();
+    let (b, p) = &mut w.devices[1];
+    assert!(p.image(b, Size::Grid, &c, false).is_err());
+    assert_eq!(p.undrawn(b).unwrap(), vec![c]);
+    let r = commonty_photos_render::picture(&p.image(b, Size::Screen, &c, false).unwrap(), 1).unwrap();
+    p.draw_again(b, &c, &r).unwrap();
+    assert!(p.undrawn(b).unwrap().is_empty());
+    w.sync();
+    all_drawn(&w, &[w.id, w.other, c]);
+}
+
+#[test]
+fn a_photo_deleted_for_good_does_not_come_back_with_the_others_pack() {
+    let mut w = world();
+    let (gone, other) = (w.id, w.other);
+    w.change(0, T + 1, |l, id| l.trash(id, T + 1)).unwrap();
+    w.sync();
+    { let (b, p) = &mut w.devices[0]; assert_eq!(p.purge(b, T + 2, true, true).unwrap(), 1); }
+    let d = add(&mut w, 1, "d.jpg", 37);
+    w.sync();
+    all_drawn(&w, &[other, d]);
+    for (b, _) in &w.devices {
+        for (n, _) in b.list("photos/p/").unwrap() {
+            assert!(!pack::ids(&b.get(&n).unwrap()).unwrap().contains(&gone), "{n}");
+        }
+    }
 }
