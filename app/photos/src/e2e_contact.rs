@@ -37,13 +37,12 @@ fn inside(d: &Device) -> Vec<String> {
 fn what_is_hidden_in_trash_or_in_an_album_kept_back_is_out() {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
-    let d = commonty_app_device::testing::alone(tmp.path());
-    d.unlock(Some("654321")).unwrap();
+    let (d, _slow) = commonty_app_device::testing::with_slow_box(tmp.path());
     let t = 1_798_135_325;
     let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
     let added = d.photos_add(names.iter().zip(1u8..).map(|(n, i)| (n.to_string(), jpeg(i * 50), t + i64::from(i))).collect()).unwrap();
     let ids: Vec<Value> = added.as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
-    d.sync_now().unwrap().unwrap();
+    commonty_app_device::testing::until_whole(&d);
     assert_eq!(inside(&d), names);
 
     // what a contact reads of one is the file as it was added, and its picture
@@ -95,12 +94,10 @@ fn what_is_hidden_in_trash_or_in_an_album_kept_back_is_out() {
 fn a_photo_whose_record_does_not_read_is_out_and_so_is_its_double() {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
-    let d = commonty_app_device::testing::alone(tmp.path());
-    d.unlock(Some("654321")).unwrap();
+    let (d, _slow) = commonty_app_device::testing::with_slow_box(tmp.path());
     let t = 1_798_135_325;
     let added = d.photos_add(vec![("a.jpg".into(), jpeg(50), t), ("b.jpg".into(), jpeg(100), t), ("again.jpg".into(), jpeg(100), t + 9)]).unwrap();
-    d.sync_now().unwrap().unwrap();
-    println!("{added}");
+    commonty_app_device::testing::until_whole(&d);
     let ids: Vec<Value> = added.as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
     assert_eq!(inside(&d), ["a.jpg", "b.jpg"], "the same picture twice is one thing");
     d.photos(&json!({ "do": "hide", "id": ids[2], "on": true })).unwrap();
