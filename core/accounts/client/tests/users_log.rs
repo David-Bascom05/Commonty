@@ -793,3 +793,63 @@ fn a_copy_read_alone_is_refused_when_its_head_is_more_than_a_day_old() {
         assert_eq!(got.is_ok(), fresh, "{:?}", got.err());
     }
 }
+
+// A record remembered from before damage tells another history even when the
+// signed head beside it agrees with the log read now: two things signed, and
+// one of them is not in this log
+#[test]
+fn a_remembered_record_is_not_cleared_by_a_head_that_agrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let (w, _, file, _) = seen_more_than(dir.path());
+    let u = device(&w, &file).unwrap();
+    u.state().unwrap();
+    let mut other = u.records()[1].clone();
+    other.at += 1;
+    let side = serde_json::json!({ "signed": u.signed_head().unwrap(), "forked": null, "floor": other });
+    std::fs::write(dir.path().join("users-log.jsonl.head"), side.to_string()).unwrap();
+    let d = device(&w, &file).unwrap();
+    assert!(d.state().is_err() && d.forked().is_some(), "{:?}", d.forked());
+}
+
+#[test]
+fn a_step_signed_with_a_proof_adds_the_way() {
+    let w = worker();
+    let u = Users::new(Box::new(w), fleet(), admins());
+    sign_up(&u, 1, "david");
+    let st = u.state().unwrap();
+    let account = st.account_named("david").unwrap();
+    let way = commonty_accounts_core::signin::Way { key: Speaker::public(&key(9)), kind: commonty_accounts_core::signin::DEVICE };
+    let proof = u.proof(&account, &way, &key(9));
+    let signed = u.add_way_proven_signed(&st, &account, &key(3), way, proof);
+    u.send_signed(&signed).unwrap();
+    let st = u.state().unwrap();
+    assert!(st.signin.accounts.iter().any(|a| a.account == account && a.ways.iter().any(|x| x.key == way.key)));
+}
+
+#[test]
+fn a_mail_key_is_published_when_its_generation_or_key_moves() {
+    let w = worker();
+    let u = Users::new(Box::new(w), fleet(), admins());
+    sign_up(&u, 1, "david");
+    let account = u.state().unwrap().account_named("david").unwrap();
+    let publish = |gen, k: u8| u.publish_mail_key(&account, &key(3), gen, &Speaker::public(&key(k)));
+    assert_eq!(publish(1, 50), Ok(true));
+    assert_eq!(publish(1, 50), Ok(false));
+    assert_eq!(publish(2, 50), Ok(true));
+    assert_eq!(u.mail_key(&account).unwrap().map(|(g, k, _)| (g, k)), Some((2, Speaker::public(&key(50)))));
+}
+
+#[test]
+fn a_mailbox_is_emptied_and_a_refused_guest_step_is_said() {
+    let w = worker();
+    let u = Users::new(Box::new(w), fleet(), admins());
+    sign_up(&u, 1, "david");
+    let id = "0123456789abcdef0123456789abcdef";
+    u.mailbox_put(id, b"hello").unwrap();
+    assert_eq!(u.mailbox_get(id), Ok(Some(b"hello".to_vec())));
+    u.mailbox_delete(id).unwrap();
+    assert_eq!(u.mailbox_get(id), Ok(None));
+    let account = u.state().unwrap().account_named("david").unwrap();
+    let cancel = commonty_accounts_worker::guestbook::Act::CancelInvite { token: "00".repeat(32) };
+    assert!(u.guest_step(&account, &key(3), &cancel).is_err());
+}
