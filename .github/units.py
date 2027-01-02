@@ -27,6 +27,8 @@ WALKED = {
     "commonty-app-device": ["settings", "files"],
     "commonty-app-files": ["files"],
     "commonty-app-photos": ["photos"],
+    # what pictures show, for the apps that have them
+    "commonty-app-looks": ["photos"],
     "commonty-app-movies": ["movies"],
     "commonty-app-mail": ["mail"],
     "commonty-app-git": ["git"],

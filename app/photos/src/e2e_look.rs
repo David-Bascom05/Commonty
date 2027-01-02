@@ -231,7 +231,39 @@ fn photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes(
 }
 
 static BREAKS: std::sync::Mutex<std::collections::BTreeSet<[u8; 32]>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
-pub(crate) fn broken(id: &[u8; 32]) -> Option<Vec<u8>> { BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec()) }
+/// What happens while one photo is looked at
+type Meanwhile = Box<dyn FnOnce() + Send>;
+static MEANWHILE: std::sync::Mutex<std::collections::BTreeMap<[u8; 32], Meanwhile>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(crate) fn broken(id: &[u8; 32]) -> Option<Vec<u8>> {
+    let meanwhile = MEANWHILE.lock().unwrap().remove(id);
+    if let Some(f) = meanwhile { f(); }
+    BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec())
+}
+
+/// A photo that comes in during a long look is looked at next, and then the others' turn is: it waits for hours otherwise
+#[test]
+fn photos_one_that_comes_in_during_a_long_look_goes_first_and_ends_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = std::sync::Arc::new(device(dir.path()));
+    let of = add(&d, &[("a", RED), ("b", RED), ("c", RED), ("d", RED), ("e", RED)]);
+    let models = Models::new(&d.dir.join("models")).unwrap();
+    for (f, at) in model() { models.receive(f, &mut std::fs::File::open(at).unwrap(), &mut |_| ()).unwrap(); }
+    let key = |v: &Value| <[u8; 32]>::try_from(hex::decode(v.as_str().unwrap()).unwrap()).unwrap();
+    // the newest is the first
+    let (then, new) = (d.clone(), std::sync::Arc::new(std::sync::Mutex::new(Value::Null)));
+    let put = new.clone();
+    MEANWHILE.lock().unwrap().insert(key(&of[4]), Box::new(move || {
+        *put.lock().unwrap() = add(&then, &[("new", GREEN)])[0].clone();
+        std::thread::sleep(Duration::from_millis(100));
+    }));
+    let (s, here) = (d.this_sitting().unwrap(), crate::photos::parts(&d).unwrap().of::<photos_look::Here>());
+    assert_eq!(photos_look::turn(&s, &here), Ok(true), "there is more to do");
+    assert_eq!(seen(&d), (json!(2), json!(6)));
+    let new = new.lock().unwrap().clone();
+    assert!(kept(&d, &new) && ids(&search(&d, "green", vec![])) == [new]);
+    assert_eq!(photos_look::turn(&s, &here), Ok(false));
+    assert_eq!(seen(&d), (json!(6), json!(6)));
+}
 
 /// The threat: one photo that cannot be read, and the rest is never looked at
 #[test]
