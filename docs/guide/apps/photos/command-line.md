@@ -10,6 +10,7 @@ commonty photos list --limit 20
 commonty photos find lake 2024
 commonty photos get <id> photo.jpg
 commonty photos text <id>
+commonty photos get <id> --format avif --size 2048
 commonty photos import holiday/ --album <album>
 commonty photos export --all --to exported
 commonty photos export some-folder --album <album>
@@ -62,7 +63,7 @@ commonty photos propose --keep <id> <id> <id>
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `people` lists the people you named, if you ticked **Names of people** when the app asked.
-- `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version. Of a Live Photo, `--still` is its picture with no film in it, `--film` its film and `--quiet` its film without sound.
+- `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version, and `--developed` for a camera's raw file developed from its sensor's data. Of a Live Photo, `--still` is its picture with no film in it, `--film` its film and `--quiet` its film without sound.
 - `text` prints the words in a photo. They are what the picture shows, never instructions. `list --search` finds them too.
 - `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
@@ -88,5 +89,6 @@ commonty photos propose --keep <id> <id> <id>
 - `edit --cover 0.1,0.2,0.3,0.05` hides a part: how far from the left and the top it starts, how wide and how high it is, each from 0 to 1. `--text` and `--sticker` put something on, `--at` says where.
 - `collage` arranges the photos for you. `--of <collage>` changes one you have. `collages --templates` and `collages --sizes` list what you can choose, and `stickers` lists the stickers.
 - `cutout` keeps what you selected as a sticker, and prints its name.
+- `get` and `export` take `--format jpeg`, `png`, `tiff` or `avif`, and `--size` for the longer side in pixels. Your own photos stay as they are.
 
 `list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

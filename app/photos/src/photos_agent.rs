@@ -374,12 +374,12 @@ impl PhotosAgentExt for Device {
                 let only = crate::photos_find::Photos { albums: grant.albums.clone(), names: grant.people };
                 commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
             }
-            Request::PhotosGet { id, what } => {
+            Request::PhotosGet { id, what, format, size } => {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
                 let out = crate::photos_live::of(&what);
-                if out.is_some() || matches!(what.as_str(), "original" | "edited" | "corrected") {
+                if out.is_some() || matches!(what.as_str(), "original" | "edited" | "developed" | "corrected") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read();
@@ -391,19 +391,21 @@ impl PhotosAgentExt for Device {
                 }
                 // the still of one with edits is how it shows
                 let whole = if what == "edited" || out.is_some() { crate::photos::whole_edit(self, &item)? } else { None };
+                let copy = crate::photos_types::asked(&item, &what, format.as_deref(), size)?;
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
                     _ => {
                         let original = lib.original(&b, &i, false)?;
-                        match &whole {
+                        match (&copy, &whole) {
                             _ if what == "corrected" => crate::photos_copy::copy(&item, &original)?,
-                            Some(r) => crate::photos::edited_file(self, &item, &original, r)?,
-                            None => original,
+                            (Some(c), r) => c.made(self, &item, &original, r.as_ref())?,
+                            (None, Some(r)) => crate::photos::edited_file(self, &item, &original, r)?,
+                            (None, None) => original,
                         }
                     }
                 };
-                let name = if what == "corrected" { crate::photos_copy::name(&item) } else if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
+                let name = if what == "corrected" { crate::photos_copy::name(&item) } else if let Some(c) = &copy { c.name(&item.name, &what, whole.is_some()) } else if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
                 let size = bytes.len();
                 Ok(Reply::Then(json!({ "size": size, "name": name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
             }

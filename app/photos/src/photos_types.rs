@@ -1,5 +1,6 @@
 //! What a photo's kind of file changes in the app (photos-types.md)
-use commonty_photos_render::{source, taken, Photo};
+use commonty_photos_core::{library::Item, recipe::Recipe};
+use commonty_photos_render::{source, taken, Copy, Photo};
 
 // kinds that may hold more than the screen's picture of them has
 const MORE: &[&str] = &["avif", "heic", "heif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw"];
@@ -14,6 +15,31 @@ pub(crate) fn for_editor(name: &str, whole: (u32, u32), original: impl FnOnce() 
     let more = name.rsplit_once('.').is_some_and(|(_, e)| MORE.contains(&e.to_ascii_lowercase().as_str()));
     if more { if let Ok(photo) = original().and_then(|o| taken(&o, Some(SCREEN))) { return Ok(photo); } }
     Ok(Photo::of(&source(&screen()?)?, whole))
+}
+
+/// A copy of a photo a program asked for: another type, size, or developed
+pub(crate) struct Asked { copy: Copy, ending: &'static str }
+
+/// None where the file itself is asked for; a video is always that
+pub(crate) fn asked(i: &Item, what: &str, format: Option<&str>, side: Option<u32>) -> Result<Option<Asked>, String> {
+    // (one developed is a copy, and every other photo is there already)
+    let developed = what == "developed" && i.media == 2;
+    if i.media == 1 || !developed && format.is_none() && side.is_none() { return Ok(None); }
+    let (format, ending) = commonty_photos_render::format(format.unwrap_or("jpeg")).ok_or("no such format")?;
+    Ok(Some(Asked { copy: Copy { format, side, developed }, ending }))
+}
+
+impl Asked {
+    pub(crate) fn made(&self, device: &Device, i: &Item, original: &[u8], edit: Option<&Recipe>) -> Result<Vec<u8>, String> {
+        let file = commonty_photos_render::copy_with(original, edit, &self.copy, &commonty_photos_store::stickers::On { b: &Store(device), shelf: device })?;
+        // (what is known of it, in the one kind that has a place for it here)
+        Ok(if self.ending == "jpg" { commonty_photos_core::exif::with_details(&file, &crate::photos::known(i)) } else { file })
+    }
+    pub(crate) fn name(&self, name: &str, what: &str, edited: bool) -> String {
+        let stem = name.rsplit_once('.').map_or(name, |(n, _)| n);
+        let more = if edited { "-edited" } else if what == "developed" && self.copy.developed { "-developed" } else { "" };
+        format!("{stem}{more}.{}", self.ending)
+    }
 }
 
 #[cfg(test)]
@@ -34,5 +60,27 @@ mod tests {
         assert!(seen("a.jxl", Ok(b"not a picture".to_vec())) < 60);
         // every other is not read whole for it
         assert!(seen("a.jpg", Ok(bright.clone())) < 60);
+    }
+
+    #[test]
+    fn a_program_is_given_the_type_and_size_it_asks_for() {
+        let id = "01".repeat(32);
+        let item = |media: u8| -> Item { serde_json::from_value(serde_json::json!({ "id": id, "fp": id, "content": "", "taken": 1_700_000_000, "bytes": 1, "width": 120, "height": 80, "media": media, "name": "a.b.NEF", "kind": "nef" })).unwrap() };
+        // the file itself, where nothing else is asked, and always for a video
+        assert!(asked(&item(0), "original", None, None).unwrap().is_none() && asked(&item(0), "edited", None, None).unwrap().is_none());
+        assert!(asked(&item(0), "developed", None, None).unwrap().is_none());
+        assert!(asked(&item(1), "original", Some("png"), Some(20)).unwrap().is_none());
+        assert!(asked(&item(0), "original", Some("bmp"), None).is_err());
+
+        let file = commonty_photos_render::sample(120, 80, 40);
+        let small = asked(&item(0), "edited", None, Some(60)).unwrap().unwrap();
+        let turned = Recipe { turns: 1, ..Recipe::default() };
+        let made = small.made(&item(0), &file, Some(&turned)).unwrap();
+        assert_eq!((source(&made).unwrap().dimensions(), small.name("a.b.NEF", "edited", true)), ((40, 60), "a.b-edited.jpg".into()));
+        assert_eq!(commonty_photos_core::exif::read(&made).taken, Some(1_700_000_000), "it sorts beside its photo");
+        let raw = asked(&item(2), "developed", Some("tiff"), None).unwrap().unwrap();
+        assert_eq!(raw.name("a.b.NEF", "developed", false), "a.b-developed.tif");
+        assert!(raw.made(&item(2), &file, None).is_ok());
+        assert_eq!(asked(&item(2), "original", Some("jpeg"), None).unwrap().unwrap().name("a.NEF", "original", false), "a.jpg");
     }
 }

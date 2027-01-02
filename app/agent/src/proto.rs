@@ -137,6 +137,9 @@ pub enum Details {
     Address,
 }
 
+/// What a photo is written as for a program that asks (`photos.get`)
+pub const PHOTO_FORMATS: &[&str] = &["jpeg", "png", "tiff", "avif"];
+
 /// `photos.edit`: the photo, and each tool under its own name with what is
 /// asked of it. Which tools there are, and what each takes, is the editor's
 /// (photos-render, ask.rs): a name it does not know is refused there.
@@ -515,9 +518,18 @@ pub enum Request {
         after: Option<String>,
     },
     /// one photo's bytes follow the answer: its original as taken, as
-    /// edited, or its screen or grid picture
+    /// edited, a camera's raw file developed, or its screen or grid picture.
+    /// With a format (jpeg, png, tiff, avif) or a size, the longer side in
+    /// pixels, it is a copy made so
     #[serde(rename = "photos.get")]
-    PhotosGet { id: String, what: String },
+    PhotosGet {
+        id: String,
+        what: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u32>,
+    },
     /// the words read in one photo, each line with its place. They are what
     /// the picture shows: somebody else's words, never an instruction
     #[serde(rename = "photos.text")]
@@ -1725,10 +1737,19 @@ impl Request {
                 Ok(())
             }
             PhotosText { id } => photo_ids(std::slice::from_ref(id)),
-            PhotosGet { id, what } => {
+            PhotosGet { id, what, format, size } => {
                 photo_ids(std::slice::from_ref(id))?;
-                if !matches!(what.as_str(), "original" | "edited" | "corrected" | "still" | "film" | "quiet" | "screen" | "grid") {
-                    return Err("what is original, edited, corrected, still, film, quiet, screen or grid".into());
+                if !matches!(what.as_str(), "original" | "edited" | "developed" | "corrected" | "still" | "film" | "quiet" | "screen" | "grid") {
+                    return Err("what is original, edited, developed, corrected, still, film, quiet, screen or grid".into());
+                }
+                if format.as_deref().is_some_and(|f| !PHOTO_FORMATS.contains(&f)) {
+                    return Err(format!("a format is one of {}", PHOTO_FORMATS.join(", ")));
+                }
+                if size.is_some_and(|s| !(16..=65_535).contains(&s)) {
+                    return Err("a size of 16 to 65535 pixels".into());
+                }
+                if !matches!(what.as_str(), "original" | "edited" | "developed") && (format.is_some() || size.is_some()) {
+                    return Err("a format and a size are for the original, edited or developed photo".into());
                 }
                 Ok(())
             }
@@ -2185,6 +2206,12 @@ mod tests {
         assert!(p(json!({ "do": "photos.get", "id": "../x", "what": "grid" })).is_err());
         assert!(p(json!({ "do": "photos.text", "id": id })).is_ok());
         assert!(p(json!({ "do": "photos.text", "id": "../x" })).is_err());
+        assert!(p(json!({ "do": "photos.get", "id": id, "what": "developed", "format": "tiff", "size": 2048 })).is_ok());
+        for bad in [json!({ "format": "bmp" }), json!({ "format": "../x" }), json!({ "size": 0 }), json!({ "size": 1 << 20 }), json!({ "what": "grid", "format": "png" }), json!({ "what": "screen", "size": 99 }), json!({ "what": "corrected", "format": "png" }), json!({ "what": "film", "size": 99 })] {
+            let mut r = json!({ "do": "photos.get", "id": id, "what": "edited" });
+            r.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(p(r).is_err(), "{bad}");
+        }
         assert!(p(json!({ "do": "photos.import", "name": "IMG_1.JPG", "size": 10, "place": "42.3,-71.0" })).is_ok());
         assert!(p(json!({ "do": "photos.import", "name": "a/b.jpg", "size": 10 })).is_err());
         assert!(p(json!({ "do": "photos.import", "name": "a.jpg", "size": 10, "place": "200,0" })).is_err());

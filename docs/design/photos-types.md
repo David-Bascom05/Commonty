@@ -209,3 +209,23 @@ speed).
 
 A JPEG keeps it. A copy as PNG, TIFF or AVIF does not yet. Apple's own form, in its
 HEIC and older JPEGs, is not read yet; nor is a file whose first picture is the HDR one.
+
+## Another type and size
+
+`copy` in `core/photos/render/src/copy.rs` writes a photo, with its edit or without, as
+JPEG, PNG, TIFF (16 bits) or AVIF, its longer side no more than asked. Programs ask by
+`photos.get { what, format, size }`, the command by `--format` and `--size`;
+`photos.export` gives the ids, and each is fetched so.
+
+- `what: "developed"` is a camera's raw file from its sensor's data; `original` with a
+  format is the picture its camera put inside. A camera that is not read yet is an
+  error in words. Without a format, `developed` is a JPEG.
+- The copy has the narrowest profile that holds the photo's colours. Its tools, turns,
+  straightening and crop are drawn in light, so a TIFF has all its steps. The older
+  adjustments, filters and marks are drawn in a screen's 8 bits of sRGB, and a copy
+  with one of these holds no more, whatever its type.
+- A JPEG keeps the HDR part.
+- A JPEG says when the photo was taken. PNG, TIFF and AVIF do not yet, and none says
+  where: who passes a copy on does not pass on a place without knowing.
+
+HEIC is not written yet, which macOS could do.

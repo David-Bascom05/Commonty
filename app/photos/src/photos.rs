@@ -610,12 +610,16 @@ pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Ite
 /// What the edited photo is saved as: a JPEG beside its original
 pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
 
+/// What a file of a photo says of it, where its owner saves it for themselves
+pub(crate) fn known(i: &commonty_photos_core::library::Item) -> commonty_photos_core::exif::Known<'_> {
+    commonty_photos_core::exif::Known { taken: i.taken, offset_minutes: i.offset_minutes, place: i.place.as_ref().map(|p| (p.lat, p.lon)), camera: i.camera.as_deref(), caption: i.caption.as_deref() }
+}
+
 /// It, for the person's own disk and programs they let in: with the photo's
 /// date, place, camera and caption, as the original has them. What others get
 /// says the date alone (commonty_photos_store::copies::drawn)
 pub(crate) fn edited_file(device: &Device, i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
-    let known = commonty_photos_core::exif::Known { taken: i.taken, offset_minutes: i.offset_minutes, place: i.place.as_ref().map(|p| (p.lat, p.lon)), camera: i.camera.as_deref(), caption: i.caption.as_deref() };
-    Ok(commonty_photos_core::exif::with_details(&edited_here(device, original, r, None)?, &known))
+    Ok(commonty_photos_core::exif::with_details(&edited_here(device, original, r, None)?, &known(i)))
 }
 /// Android's own part of the app takes a file to be saved in one piece, in
 /// the little memory it has

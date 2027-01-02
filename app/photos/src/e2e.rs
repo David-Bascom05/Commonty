@@ -1452,6 +1452,18 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(copy != id && n != 0 && entry(&copy)["edit"] == n && entry(id)["edit"].is_null(), "{said}");
     let on_copy = |was: i64, by: i32| json!({ "do": "photos.edit", "id": copy, "was": was, "adjust": { "exposure": by } });
     assert!(send(on_copy(0, 1), &may).unwrap_err().contains("changed meanwhile"), "made on one that is not there any more");
+    // and it is given as another type and size, with its edit or without
+    let as_type = |what: &str, format: &str| {
+        let (said, bytes) = send(json!({ "do": "photos.get", "id": copy, "what": what, "format": format, "size": 64 }), &Grant::read_only()).unwrap();
+        assert_eq!(said["size"], bytes.len());
+        (said["name"].as_str().unwrap().to_string(), commonty_photos_render::source(&bytes).unwrap())
+    };
+    let ((edited, lighter), (plain, was)) = (as_type("edited", "avif"), as_type("original", "tiff"));
+    assert!(edited.ends_with("-edited.avif") && plain.ends_with(".tif") && !plain.contains("edited"), "{edited} {plain}");
+    assert!(lighter.width().max(lighter.height()) == 64 && lighter.dimensions() == was.dimensions());
+    let sum = |i: &commonty_photos_render::RgbImage| i.as_raw().iter().map(|v| u64::from(*v)).sum::<u64>();
+    assert!(sum(&lighter) > sum(&was) * 11 / 10, "a stop more light: {} and {}", sum(&lighter), sum(&was));
+    assert!(send(json!({ "do": "photos.get", "id": id, "what": "original", "format": "png" }), &Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]) }).is_err(), "one it does not reach");
     let (list, _) = send(json!({ "do": "photos.list" }), &may).unwrap();
     assert!(list["photos"].as_array().unwrap().iter().any(|p| p["id"] == copy.as_str() && p["edit"] == n), "{list}");
     // the editor opens on it, what was before it one step back

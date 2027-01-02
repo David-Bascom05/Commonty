@@ -50,7 +50,7 @@ pub fn edited_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, 
     jpeg_encoder::Encoder::new(&mut out, 92)
         .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
-    Ok(if whole.is_none() { crate::hdr::kept(original, recipe, out, kept) } else { out })
+    Ok(if whole.is_none() { crate::hdr::kept(original, recipe, out, commonty_photos_types::Space::Srgb, kept) } else { out })
 }
 
 /// The same, its pixels: the one way an edit is drawn, for a file, the deep

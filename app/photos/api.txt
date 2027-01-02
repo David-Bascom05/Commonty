@@ -642,6 +642,8 @@ crate::photos_words: pub struct Picture :: pub height: u32
 crate::photos_words: pub struct Picture :: pub item: Item
 crate::photos_words: pub struct Picture :: pub rgb: Vec<u8>
 crate::photos_words: pub struct Picture :: pub width: u32
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
+crate::photos_types: impl Asked
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

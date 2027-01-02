@@ -64,7 +64,7 @@ mod tests {
         for what in ["original", "edited"] { assert_eq!(get(what).unwrap(), ("a.jpg".to_string(), file.clone()), "{what}"); }
         // a program has the same
         use crate::photos_agent::PhotosAgentExt;
-        let got = d.photos_agent(Request::PhotosGet { id: id.clone(), what: "corrected".into() }, "a", &Grant::read_only(), None, &mut |_| Ok(true)).unwrap();
+        let got = d.photos_agent(Request::PhotosGet { id: id.clone(), what: "corrected".into(), format: None, size: None }, "a", &Grant::read_only(), None, &mut |_| Ok(true)).unwrap();
         let commonty_agent::server::Reply::Then(said, parts) = got else { panic!() };
         let mut bytes = Vec::new();
         for mut p in parts { p.read_to_end(&mut bytes).unwrap(); }

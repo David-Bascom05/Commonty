@@ -85,7 +85,7 @@ mod tests {
         } }
         // a program has the same
         let program = |n: usize, what: &str| {
-            let got = d.photos_agent(Request::PhotosGet { id: id(n), what: what.into() }, "a", &Grant::read_only(), None, &mut |_| Ok(true))?;
+            let got = d.photos_agent(Request::PhotosGet { id: id(n), what: what.into(), format: None, size: None }, "a", &Grant::read_only(), None, &mut |_| Ok(true))?;
             let commonty_agent::server::Reply::Then(said, parts) = got else { panic!() };
             let mut bytes = Vec::new();
             for mut p in parts { p.read_to_end(&mut bytes).unwrap(); }
