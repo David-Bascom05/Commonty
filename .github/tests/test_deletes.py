@@ -140,6 +140,8 @@ MAY = {
     "app/passwords/src/passwords.rs": {
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
+    "app/photos/src/photos_agent.rs": {"a look of the person's own, by a program they let edit photos": "photos_agent_served"},
+    "app/photos/src/photos_filters.rs": {ASKED: "general"},
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
@@ -297,6 +299,11 @@ MAY = {
         # a person made one entry of the two versions; what it was made from stays in storage's history
         ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
+    },
+    "core/photos/store/src/copies.rs": {
+        "the pictures of a copy whose entry could not be written: nothing names them": "copy",
+        # (it takes the mark away, never the file: the error is a file kept too long)
+        "a mark that a stored original may go, once the entry that names it was written or read": "one_file write_out",
     },
     "core/photos/store/src/library.rs": {
         ASKED: "album",

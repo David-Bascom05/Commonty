@@ -9,7 +9,9 @@
 const plain = (body) => body.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[#>]+ |^```.*$|\*\*|`/gm, "");
 
 // words a question is built with, which say nothing of what it is about
-const PLAIN = new Set(("a an and any are as at be been before but by can could did do does doing for from get gets give go going got had happen happens has have he help her him his how i if in into is it its " +
+// (and who is meant: a guide is about sharing, not about a mother)
+const PLAIN = new Set(("mum mom dad mother father wife husband " +
+  "a an and any are as at be been before but by can could did do does doing for from get gets give go going got had happen happens has have he help her him his how i if in into is it its " +
   "just know let like make made many may me mean mine more most much must my need new of off on one or our ours out please really s she should show so some something t tell than that the their them then " +
   "there these they thing things this those to too up us use used using want was way we were what when where which who why will with without work working works would you your yours commonty monty app apps").split(" "));
 // how a question begins; anything else said is a place to go or a task

@@ -16,7 +16,7 @@ class Node {
 }
 const el = (tag, props, ...children) => new Node(tag, props, children);
 globalThis.page = { ...frame, el, iconButton: (label, icon, onclick) => el("button", { label, onclick }), menu: (_, items) => { page.items = items; }, dropper: (_, done) => { page.drop = done; return { stop: () => done(null) }; } };
-const code = readFileSync(new URL("../../app/web/screens/photos/masks.js", import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replace('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
+const code = readFileSync(new URL("../../app/web/screens/photos/masks.js", import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replaceAll(`import("../../kit/menu.js")`, "Promise.resolve(globalThis.page)");
 const { masks } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 const turns = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 

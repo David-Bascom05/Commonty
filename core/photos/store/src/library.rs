@@ -785,6 +785,7 @@ impl Photos {
     /// The account's fingerprint key: what an upload's work needs (`make`).
     pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
 
+    pub(crate) fn take_entry(&mut self, i: Item) { self.lib.take(i); }
     pub(crate) fn let_go(&self, name: &str) {
         self.gone.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), self.turn);
         self.recent.forget(name);
@@ -1617,13 +1618,16 @@ impl Photos {
     }
 
     /// Change one entry and write that entry alone.
-    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, f) }
+    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, Self::original_kept, f) }
 
     /// The same where it is no person's doing (an import, a file read again):
     /// it does not count as a person's change (`Item::untouched`).
-    pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, f) }
+    pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, Self::original_kept, f) }
 
-    fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
+    // `kept`: whether the original it then has is surely there
+    pub(crate) fn change_if(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, kept: fn(&dyn Blobs, &str) -> Result<(), String>, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, kept, f) }
+
+    fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, kept: fn(&dyn Blobs, &str) -> Result<(), String>, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
@@ -1632,7 +1636,7 @@ impl Photos {
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
         if !own { mine.touch(); }
-        let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
+        let wrote = kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),
             Err(e) => { self.lib.take(before); return Err(e); }
@@ -1808,7 +1812,7 @@ impl Photos {
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
         // mark originals nothing here refers to now; gc decides later
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
+        let contents: Vec<String> = gone.iter().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         for c in self.lib.unreferenced(&contents) {
             b.put(&mark(&c), now.to_string().as_bytes())?;
             self.seen_marks.insert(c, now);
@@ -1845,16 +1849,16 @@ impl Photos {
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
     // another original than the one it was made with, but for a copy written
-    // out (copies.rs): that one is stored and not marked when it does
+    // out (copies.rs): that one is marked only just before it does
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
-        let mut referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
+        let mut referenced: BTreeSet<String> = self.lib.items.values().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         let changed: BTreeSet<String> = self.changed_since(b)?.into_iter().collect();
         for name in &changed {
             let bytes = was(name);
             let read = bytes.as_deref().is_some_and(|x| if name.starts_with("photos/e/") {
-                serde_json::from_slice::<Item>(x).map(|i| referenced.insert(i.content)).is_ok()
+                serde_json::from_slice::<Item>(x).map(|i| referenced.extend(commonty_photos_core::copies::contents(&i).map(String::from))).is_ok()
             } else { serde_json::from_slice::<core::Album>(x).is_ok() });
             // it may be the one that refers to a marked original
             if !read { return Err(format!("{name} could not be read, so nothing is freed")); }

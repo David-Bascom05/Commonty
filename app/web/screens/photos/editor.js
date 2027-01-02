@@ -34,6 +34,8 @@ export const photoEdit = {
   service: "Photos",
   // a phone's header has its back arrow here
   sub: true,
+  // it takes `p.handed` (below): whoever hands one asks first
+  handed: true,
   // whether something done here is not saved, for a lock, a close or a quit
   holds: () => Boolean(open?.unsaved()),
   // before a lock, a close or a quit: what is not saved is with the app
@@ -472,9 +474,10 @@ export const photoEdit = {
     const where = (button) => new Promise((answered, failed) => {
       if (!albums.length || !sendable(recipe)) { answered([]); return; }
       const to = (label, list) => ({ label, onpick: () => answered(list.map((a) => a.id)) });
-      import("../../kit/menu.js").then(({ menu }) => menu(button, [{ heading: "Save the copy" },
+      import("../../kit/menu.js").then(({ menu }) => over ? answered(null) : menu(button, [{ heading: "Save the copy" },
         ...(albums.length > 1 ? [to("In all its albums", albums)] : []), ...albums.map((a) => to(`In ${a.name}`, [a])),
-        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) })).catch(failed);
+        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) }))
+        .catch((e) => { fail(e); answered(null); });
     });
     // asked once at a time; closing the question is Keep editing
     let asking = null;
