@@ -77,6 +77,7 @@ crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
+crate::account: impl Device :: pub fn test_add_box_at(&self, spec: &str) -> Result<(), String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
 crate::account: impl Device :: pub fn test_invite(&self, email: Option<&str>) -> String
@@ -754,6 +755,8 @@ crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
 crate::net: impl Net :: pub fn stores(&self) -> Vec<(u64, Arc<Reach>)>
 crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
+crate::net: impl Net :: pub fn tell_them(&self, all: Vec<ToTell>, within: Duration) -> (bool, Result<(), String>)
+crate::net: impl Net :: pub fn to_tell(&self, c: &Client, now: bool) -> Vec<ToTell>
 crate::net: impl Pass
 crate::net: impl PieceStore for Reach
 crate::net: impl Reach
@@ -772,6 +775,7 @@ crate::net: pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T
 crate::net: pub fn promptly<T>(f: impl FnOnce() -> T) -> T
 crate::net: pub fn relay(c: &Client) -> Option<String>
 crate::net: pub struct Reach
+crate::net: pub struct ToTell
 crate::notes: #[cfg(target_os = "android")] impl commonty_shared_notify::System for Phone
 crate::notes: #[cfg(target_os = "android")] pub struct Phone
 crate::notes: impl Device
@@ -1170,6 +1174,7 @@ crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
+crate::testing: #[cfg(unix)] pub mod relay
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining
@@ -1236,6 +1241,15 @@ crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
+crate::testing::relay: #[derive(Default)] pub struct Relay
+crate::testing::relay: #[derive(Default)] pub struct Relay :: pub asked: Mutex<BTreeMap<Key, BTreeMap<String, u32>>>
+crate::testing::relay: #[derive(Default)] pub struct Relay :: pub deaf: AtomicBool
+crate::testing::relay: #[derive(Default)] pub struct Relay :: pub known: Mutex<Vec<Key>>
+crate::testing::relay: impl Relay
+crate::testing::relay: pub fn asks(laptop: &Device, phone: &Device)
+crate::testing::relay: pub fn poll(d: &Device) -> Result<Step, String>
+crate::testing::relay: pub fn relayed(dir: &Path, owner: Key, seed: u8) -> (Arc<Relay>, String)
+crate::testing::relay: pub fn signed_up() -> (World, Device)
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
 crate::trust: pub const ACCESS_SEEN: &str

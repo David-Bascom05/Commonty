@@ -5,6 +5,9 @@
 //!
 //! The command is found at COMMONTY_CLI, else beside the test's binary
 //! (`cargo build -p commonty` first).
+#[cfg(unix)]
+#[path = "testing_relay.rs"]
+pub mod relay;
 use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::transport::{Http, Transport};
