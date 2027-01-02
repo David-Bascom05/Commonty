@@ -7,7 +7,7 @@ use commonty_photos_core::index::{civil, Entry};
 use commonty_photos_core::library::{entry, Item, View, DAY};
 use commonty_photos_store::{facts::First, library::Photos};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Days {
@@ -57,11 +57,11 @@ pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entry>, Vec<Days>) {
 
 /// What the first screen shows: a view's months with their days, the newest
 /// month's photos, and what those and the months have under them (the store's `First`).
-pub struct Opened { pub months: Vec<Days>, pub newest: Vec<Item>, pub under: BTreeMap<u32, u32>, pub shows_for: HashMap<[u8; 32], Vec<[u8; 32]>> }
+pub struct Opened { pub months: Vec<Days>, pub newest: Vec<Item>, pub under: BTreeMap<u32, u32>, pub shows_for: HashMap<[u8; 32], Vec<[u8; 32]>>, pub moving: BTreeSet<[u8; 32]> }
 pub fn opened(lib: &Photos, view: View, open: bool) -> Result<Opened, String> {
-    let First { stand, mut newest, under, shows_for } = lib.first(view, open)?;
+    let First { stand, mut newest, under, shows_for, moving } = lib.first(view, open)?;
     newest.sort_by(|a, b| order(&entry(a), &entry(b)));
-    Ok(Opened { months: months(stand.into_iter().flat_map(|(s, n)| std::iter::repeat_n(s, n as usize))), newest, under, shows_for })
+    Ok(Opened { months: months(stand.into_iter().flat_map(|(s, n)| std::iter::repeat_n(s, n as usize))), newest, under, shows_for, moving })
 }
 
 /// One month of a view in the grid's order.

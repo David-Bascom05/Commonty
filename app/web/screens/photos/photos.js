@@ -17,6 +17,7 @@ export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
+import { withDoubted, photoDates } from "./doubted.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoPeople, photoSame, personHead, personIn } from "./people.js";
@@ -31,6 +32,7 @@ import { andSimilar, countOn } from "./series.js";
 import { columns, photoAt, rowOf, zooms } from "./sizes.js";
 import { saver } from "./many.js";
 import "./corrections.js";
+import { underMouse } from "./moment.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
@@ -499,8 +501,8 @@ export function side(at) {
     more: ["-", { label: "Ask Monty", icon: "comments", onpick: () => document.querySelector("#monty .m-btn")?.click() }] });
   // a family's or an organisation's space has its library and its albums;
   // the rest is the person's own
-  nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
   nav.active = at;
+  if (inOrg()) nav.tabs = VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)); else withDoubted(nav, VIEWS);
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
@@ -508,6 +510,7 @@ export function side(at) {
     if (v === "clean") return go("photoClean", {});
     if (v === "people") return go("photoPeople");
     if (v === "map") return go("photoMap");
+    if (v === "dates") return go("photoDates");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
@@ -589,6 +592,7 @@ export const photos = {
       return { done() { moving--; }, back() { moving++; next.back(); draws(was.summary); } };
     };
     const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save, leave });
+    underMouse(scroller);
     head.querySelector(".grow").after(sel.button);
     page.append(saving.box);
     queueMicrotask(saving.follow); // one begun before this page was opened
@@ -758,12 +762,15 @@ export const photos = {
       b.style.width = b.style.height = `${tile}px`;
       return b;
     }
+    const rowsOf = (r) => [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row").map(([, x]) => x);
+    const said = (r) => rowsOf(r).some((x) => x.querySelector(".ph-trouble"));
     // a month that could not be read says so, once, in the first of its rows
     // that is drawn
     function unread(rowEl, r, e) {
-      const of = [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row");
       rowEl.replaceChildren();
-      if (of.some(([, x]) => x.querySelector(".ph-trouble"))) return;
+      if (said(r)) return;
+      // (a photo alone in its row, whose picture did not come either)
+      for (const x of rowsOf(r)) if (x.lost) x.replaceChildren();
       rowEl.append(trouble(el("div", { className: "ph-trouble", role: "status" }), "These photos could not be read", e, () => {
         for (const [i, x] of [...rows]) if (layout[i].kind === "row" && layout[i].month === r.month) { x.remove(); rows.delete(i); }
         draw();
@@ -794,6 +801,7 @@ export const photos = {
       const part = entries.slice(r.start, r.start + r.n);
       rowEl.tiles = part.map((e) => tileUrl(e.id));
       const own = [];
+      let lost = 0;
       rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
@@ -819,7 +827,14 @@ export const photos = {
         own.push(() => tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
           if (gone()) return;
           for (const c of b.querySelectorAll(".rough, .glance")) c.remove();
-          if (!pic) { none(); return; }
+          if (!pic) {
+            none();
+            // not one of them came though the device has them: it is said once, not a wall of empty tiles
+            if (e.tile === false || ++lost < part.length) return;
+            rowEl.lost = true;
+            if (lost > 1 || said(r)) unread(rowEl, r, new Error(`${lost} small pictures did not come`));
+            return;
+          }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
           b.prepend(pic.isConnected && pic.tagName === "IMG" ? pic.cloneNode() : pic);
@@ -829,7 +844,9 @@ export const photos = {
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
+          if (e.film) b.append(el("span", { className: "ph-film", ariaHidden: "true" }));
         }));
+        if (e.film) b.dataset.film = ""; else delete b.dataset.film;
       }
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
@@ -1547,4 +1564,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory, photoDates };

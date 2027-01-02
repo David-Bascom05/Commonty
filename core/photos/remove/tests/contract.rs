@@ -1,8 +1,8 @@
 //! What taking something out promises (photos.md, Remove), on made-up photos
 //! whose true background is known.
 use commonty_photos_core::recipe::{Point, Rect};
-use commonty_photos_remove::{clear, fill as made, spot, Gone};
-use commonty_photos_select::{Mask, Picture, Why};
+use commonty_photos_remove::{clear, fill as made, Gone};
+use commonty_photos_select::{spot, Mask, Picture, Why};
 
 // a wall with grain and shade, darker boards below a straight edge
 fn wall(w: u32, h: u32) -> Picture {

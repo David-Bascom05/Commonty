@@ -62,6 +62,9 @@ pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String> {
     }
 }
 
+/// The picture a camera put inside its raw file
+pub fn open_inside(file: &[u8]) -> Result<Photo, String> { crate::raw::inside(file) }
+
 fn decoded(file: &[u8], format: ImageFormat) -> Result<Photo, String> {
     let reader = || {
         let mut r = ImageReader::with_format(Cursor::new(file), format);
@@ -171,6 +174,10 @@ impl Photo {
 
     /// What the file says of its colours
     pub fn said(&self) -> Said { self.said }
+
+    /// Whether its numbers are a screen's own (sRGB, 8 bits), so that `srgb`
+    /// gives all there is
+    pub fn is_screens(&self) -> bool { self.srgb }
 
     /// The narrowest space that holds the file's colours: what its copy is
     /// written in

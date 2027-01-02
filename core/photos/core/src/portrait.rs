@@ -72,6 +72,9 @@ pub const SLIDERS: &[Slider] = &[
     pair(both("eyes", "size")), pair(both("eyes", "tall")), pair(both("eyes", "wide")), pair(both("eyes", "apart")), pair(both("eyes", "up")), pair(both("eyes", "tilt")), pair(to("eyes", "corner")), pair(both("eyes", "lower")), pair(both("eyes", "lid")), pair(both("eyes", "pupil")),
     pair(both("brows", "up")), pair(both("brows", "thick")), pair(both("brows", "apart")), pair(both("brows", "tilt")), pair(both("brows", "arch")),
     both("hair", "volume"), both("hair", "crown"), both("hair", "line"), to("hair", "frame"),
+    both("body", "height"), both("body", "legs"), both("body", "waist"), both("body", "belly"), both("body", "hips"), both("body", "seat"), both("body", "chest"), both("body", "lift"),
+    both("body", "shoulders"), both("body", "square"), both("body", "trapezius"), both("body", "neck"), to("body", "slimneck"), to("body", "back"),
+    both("body", "arms"), both("body", "upper"), both("body", "forearms"), both("body", "thighs"), both("body", "calves"), to("body", "straight"), to("body", "muscle"), pair(to("eyes", "puff")),
     to("makeup", "clear"), to("makeup", "mend"), owns(to("makeup", "foundation"), SHADES),
     pair(ways(inks(to("makeup", "blush"), &["#e07a78", "#f0937c", "#d8628a", "#c25a4a", "#a8405a", "#8f3f3a"]), &["apples", "lifted", "nose", "under", "temples"])),
     pair(ways(to("makeup", "contour"), &["soft", "sharp", "jaw"])), to("makeup", "nose"),
@@ -151,6 +154,8 @@ pub struct One {
     /// what was found to be a blemish when `skin.blemishes` was first used
     pub marks: Vec<Spot>,
     pub conceal: Vec<Stroke>,
+    /// pushed with a brush, as the bent photo showed it
+    pub push: Vec<Stroke>,
 }
 impl One {
     pub fn much(&self, group: &str, name: &str) -> Much { self.how(group, name).much }
@@ -158,6 +163,12 @@ impl One {
     pub fn how(&self, group: &str, name: &str) -> How { self.set.iter().find(|s| s.0.group == group && s.0.name == name).map_or(How::default(), |s| s.1) }
     /// A slider without sides.
     pub fn at(&self, group: &str, name: &str) -> f32 { self.much(group, name).left }
+    /// The same settings on somebody in another picture of a film, every one
+    /// of them at `k` of its strength. Its places are still the first picture's.
+    pub fn on(&self, person: u32, found: Person, k: f32) -> One {
+        let set = self.set.iter().map(|(s, h)| (*s, How { much: Much { left: h.much.left * k, right: h.much.right * k }, ..*h })).collect();
+        One { person, found, set, ..self.clone() }
+    }
     pub fn any(&self, group: &str) -> bool { self.set.iter().any(|s| s.0.group == group && s.1.much.any()) }
 }
 
@@ -247,6 +258,7 @@ fn person(v: &Value) -> Result<One, String> {
             "spots" => one.spots = spots(Some(v))?,
             "marks" => one.marks = spots(Some(v))?,
             "conceal" => one.conceal = strokes(Some(v))?,
+            "push" => one.push = strokes(Some(v))?,
             "look" => look = crate::portrait_looks::of(v)?,
             group => for (name, v) in v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))? {
                 let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
@@ -282,7 +294,7 @@ pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<
     for (group, v) in change {
         match group.as_str() {
             "person" | "look" => {}
-            "spots" | "conceal" | "marks" => { if v.as_array().is_none_or(Vec::is_empty) { was.remove(group); } else { was.insert(group.clone(), v.clone()); } }
+            "spots" | "conceal" | "push" | "marks" => { if v.as_array().is_none_or(Vec::is_empty) { was.remove(group); } else { was.insert(group.clone(), v.clone()); } }
             "found" => return Err("what was found is not set by hand".into()),
             _ => {
                 let sliders = v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))?;

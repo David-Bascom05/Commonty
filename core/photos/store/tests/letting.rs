@@ -6,7 +6,7 @@ use commonty_photos_store::letting::{Freed, Old, Originals, There};
 use commonty_photos_store::library::{Added, Given, Upload};
 use commonty_photos_store::parts::{Needs, Part, Stays};
 use commonty_photos_store::{Blobs, Photos};
-use commonty_records_store::app::{Set, Table, Text};
+use commonty_records_store::app::{Kept, Set, Table, Text};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Mutex;
@@ -370,6 +370,13 @@ fn while_anything_of_the_library_does_not_read_nothing_goes() {
     b.delete("photos/p/g/202311-9").unwrap();
     one.refresh(&b).unwrap();
     assert_eq!(run(&one, &b, T + 41 * DAY).unwrap().originals, 1);
+    // so does an edit of a file this device has not heard of
+    let y = add(&mut one, &b, 4);
+    let edit = |text: &str| b.world.home(&one.dir).app("photos").edit(&ENTRIES, |e| e.put(y[..16].try_into().unwrap(), Kept::new("edits"), text)).unwrap();
+    edit(&format!("{} {{\"turns\":1}}", "ab".repeat(32)));
+    assert!(run(&one, &b, T + 42 * DAY).unwrap_err().contains("does not read"));
+    edit("");
+    run(&one, &b, T + 42 * DAY).unwrap();
     // so does a photo's place in an album that does not read
     let y = add(&mut one, &b, 3);
     delete(&mut one, &b, &y, T + 50 * DAY);

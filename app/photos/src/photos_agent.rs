@@ -199,6 +199,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         Ok(self.lib.edits(&item.id)?.edits.unwrap_or_default())
     }
     fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Ok(crate::photos_portrait::people(self.b.0, &self.id, false)?.people.clone()) }
+    fn people_of(&self, id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String> { crate::photos_portrait::people_in(self.b.0, &self.other(id)?) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = self.lib.edits(&item.id)?.edits.unwrap_or_default();
@@ -231,7 +232,7 @@ pub(crate) fn ask_window(device: &Device, id: &Key, hidden: bool, r: &mut common
 // fails after that is said beside what was made
 fn many(device: &Device, p: &commonty_photos_store::Shared, grant: &Grant, e: &commonty_agent::proto::PhotosEdit, counted: &mut dyn FnMut() -> Result<(), String>) -> Result<Value, String> {
     let mut ids = Vec::new();
-    for id in std::iter::once(&e.id).chain(&e.also) { let id = id_of(id)?; if !ids.contains(&id) { ids.push(id); } }
+    for id in &e.ids { let id = id_of(id)?; if !ids.contains(&id) { ids.push(id); } }
     let to = |id: &Key| -> Result<commonty_photos_core::recipe::Recipe, String> {
         let lib = p.read();
         let item = reached(&lib, grant, id).ok_or("no such photo")?;
@@ -264,10 +265,12 @@ fn people_ok(grant: &Grant) -> Result<(), String> {
 }
 
 pub(crate) fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
+    let when = commonty_photos_core::dates::date(i);
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
         "width": i.width, "height": i.height, "favourite": i.favourite, "archived": i.archived(), "caption": i.caption,
+        "date": commonty_photos_core::dates::words(&when), "sure": when.sure.name(), "offset": when.offset,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
         "edited": i.edits.is_some(), "edit": edit_of(i),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
@@ -370,28 +373,38 @@ impl PhotosAgentExt for Device {
                 let only = crate::photos_find::Photos { albums: grant.albums.clone(), names: grant.people };
                 commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
             }
-            Request::PhotosGet { id, what } => {
+            Request::PhotosGet { id, what, format, size } => {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
-                if matches!(what.as_str(), "original" | "edited") {
+                let out = crate::photos_live::of(&what);
+                if out.is_some() || matches!(what.as_str(), "original" | "edited" | "developed" | "corrected") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read();
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                let whole = if what == "edited" { crate::photos::whole_edit(self, &item)? } else { None };
+                if let Some(part) = out.map(|o| crate::photos_live::source(&lib, &item, o, false)).transpose()?.flatten() {
+                    drop(lib);
+                    let bytes = crate::photos_live::made(&part, commonty_photos_store::library::read_original(&b, &part.at)?)?;
+                    return Ok(Reply::Then(json!({ "size": bytes.len(), "name": part.name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                }
+                // the still of one with edits is how it shows
+                let whole = if what == "edited" || out.is_some() { crate::photos::whole_edit(self, &item)? } else { None };
+                let copy = crate::photos_types::asked(&item, &what, format.as_deref(), size)?;
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
                     _ => {
                         let original = lib.original(&b, &i, false)?;
-                        match &whole {
-                            Some(r) => crate::photos::edited_file(self, &item, &original, r)?,
-                            None => original,
+                        match (&copy, &whole) {
+                            _ if what == "corrected" => crate::photos_copy::copy(&item, &original)?,
+                            (Some(c), r) => c.made(self, &item, &original, r.as_ref())?,
+                            (None, Some(r)) => crate::photos::edited_file(self, &item, &original, r)?,
+                            (None, None) => original,
                         }
                     }
                 };
-                let name = if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
+                let name = if what == "corrected" { crate::photos_copy::name(&item) } else if let Some(c) = &copy { c.name(&item.name, &what, whole.is_some()) } else if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
                 let size = bytes.len();
                 Ok(Reply::Then(json!({ "size": size, "name": name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
             }
@@ -545,11 +558,17 @@ impl PhotosAgentExt for Device {
             }
             Request::PhotosEdit(e) => {
                 edit_ok(grant)?;
+                if crate::photos_dates_agent::its(&e) {
+                    return crate::photos_dates_agent::edit(self, &p, &e, program, grant, &mut |n| {
+                        let edits = edits(&s).ok_or("locked")?;
+                        (0..n).try_for_each(|_| edits.take(program, ASK_EVERY, confirm))
+                    }).map(Reply::Json);
+                }
                 if let Some(a) = e.album() {
                     write_ok(grant)?;
                     album_ok(grant, a)?;
                 }
-                if !e.also.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
+                if !e.ids.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
                 if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
                     if e.preview { return Err("a video has no preview here".into()); }

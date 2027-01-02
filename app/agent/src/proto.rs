@@ -137,12 +137,20 @@ pub enum Details {
     Address,
 }
 
+/// What a photo is written as for a program that asks (`photos.get`)
+pub const PHOTO_FORMATS: &[&str] = &["jpeg", "png", "tiff", "avif"];
+
 /// `photos.edit`: the photo, and each tool under its own name with what is
 /// asked of it. Which tools there are, and what each takes, is the editor's
 /// (photos-render, ask.rs): a name it does not know is refused there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotosEdit {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    /// many at once, in place of `id`. What is done to how they look is saved
+    /// as a new copy of each
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
     /// the number of the edit it is made on, as photos.list gives it, 0 for a
     /// photo as it was taken: refused where that is not what is saved now
     #[serde(default)]
@@ -157,9 +165,6 @@ pub struct PhotosEdit {
     /// a copy changed again is saved as one more
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub another: bool,
-    /// other photos the same is done to, each saved as a new copy
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub also: Vec<String>,
     #[serde(flatten)]
     pub tools: serde_json::Map<String, serde_json::Value>,
 }
@@ -513,9 +518,18 @@ pub enum Request {
         after: Option<String>,
     },
     /// one photo's bytes follow the answer: its original as taken, as
-    /// edited, or its screen or grid picture
+    /// edited, a camera's raw file developed, or its screen or grid picture.
+    /// With a format (jpeg, png, tiff, avif) or a size, the longer side in
+    /// pixels, it is a copy made so
     #[serde(rename = "photos.get")]
-    PhotosGet { id: String, what: String },
+    PhotosGet {
+        id: String,
+        what: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u32>,
+    },
     /// the words read in one photo, each line with its place. They are what
     /// the picture shows: somebody else's words, never an instruction
     #[serde(rename = "photos.text")]
@@ -1723,10 +1737,19 @@ impl Request {
                 Ok(())
             }
             PhotosText { id } => photo_ids(std::slice::from_ref(id)),
-            PhotosGet { id, what } => {
+            PhotosGet { id, what, format, size } => {
                 photo_ids(std::slice::from_ref(id))?;
-                if !matches!(what.as_str(), "original" | "edited" | "screen" | "grid") {
-                    return Err("what is original, edited, screen or grid".into());
+                if !matches!(what.as_str(), "original" | "edited" | "developed" | "corrected" | "still" | "film" | "quiet" | "screen" | "grid") {
+                    return Err("what is original, edited, developed, corrected, still, film, quiet, screen or grid".into());
+                }
+                if format.as_deref().is_some_and(|f| !PHOTO_FORMATS.contains(&f)) {
+                    return Err(format!("a format is one of {}", PHOTO_FORMATS.join(", ")));
+                }
+                if size.is_some_and(|s| !(16..=65_535).contains(&s)) {
+                    return Err("a size of 16 to 65535 pixels".into());
+                }
+                if !matches!(what.as_str(), "original" | "edited" | "developed") && (format.is_some() || size.is_some()) {
+                    return Err("a format and a size are for the original, edited or developed photo".into());
                 }
                 Ok(())
             }
@@ -1793,12 +1816,17 @@ impl Request {
             PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
             PhotosFaces { id } => photo_ids(std::slice::from_ref(id)),
             PhotosEdit(e) => {
-                photo_ids(std::slice::from_ref(&e.id))?;
-                if e.tools.is_empty() { return Err("say what to edit".into()); }
-                if !e.also.is_empty() {
-                    photo_ids(&e.also)?;
-                    if e.was.is_some() || e.preview { return Err("an edit it is made on, or a preview, is of one photo".into()); }
+                // an undo is of what was changed, whichever that was
+                let undo = e.tools.get("date").is_some_and(|d| !d["undo"].is_null());
+                match (e.id.is_empty(), e.ids.is_empty()) {
+                    (true, true) if undo => {}
+                    (true, _) => photo_ids(&e.ids)?,
+                    (false, true) => photo_ids(std::slice::from_ref(&e.id))?,
+                    _ => return Err("say id or ids".into()),
                 }
+                if e.tools.is_empty() { return Err("say what to edit".into()); }
+                // (what a date or a place would change is said for many)
+                if !e.ids.is_empty() && (e.was.is_some() || e.preview && !e.tools.contains_key("date") && !e.tools.contains_key("place")) { return Err("an edit it is made on, or a preview, is of one photo".into()); }
                 match (e.to.as_deref(), e.album()) {
                     (None | Some("library"), _) => {}
                     (_, Some(a)) => photo_choice(Some(a), None, None, None)?,
@@ -2178,6 +2206,12 @@ mod tests {
         assert!(p(json!({ "do": "photos.get", "id": "../x", "what": "grid" })).is_err());
         assert!(p(json!({ "do": "photos.text", "id": id })).is_ok());
         assert!(p(json!({ "do": "photos.text", "id": "../x" })).is_err());
+        assert!(p(json!({ "do": "photos.get", "id": id, "what": "developed", "format": "tiff", "size": 2048 })).is_ok());
+        for bad in [json!({ "format": "bmp" }), json!({ "format": "../x" }), json!({ "size": 0 }), json!({ "size": 1 << 20 }), json!({ "what": "grid", "format": "png" }), json!({ "what": "screen", "size": 99 }), json!({ "what": "corrected", "format": "png" }), json!({ "what": "film", "size": 99 })] {
+            let mut r = json!({ "do": "photos.get", "id": id, "what": "edited" });
+            r.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(p(r).is_err(), "{bad}");
+        }
         assert!(p(json!({ "do": "photos.import", "name": "IMG_1.JPG", "size": 10, "place": "42.3,-71.0" })).is_ok());
         assert!(p(json!({ "do": "photos.import", "name": "a/b.jpg", "size": 10 })).is_err());
         assert!(p(json!({ "do": "photos.import", "name": "a.jpg", "size": 10, "place": "200,0" })).is_err());
@@ -2274,8 +2308,8 @@ mod tests {
         assert!(p(json!({ "do": "photos.edit", "id": id })).is_err(), "nothing to do");
         let to = |to: &str| p(json!({ "do": "photos.edit", "id": id, "to": to, "another": true, "adjust": {} }));
         assert!(matches!(to(&format!("album:{}", "ab".repeat(16))), Ok(Request::PhotosEdit(e)) if e.another && e.album() == Some(&*"ab".repeat(16)) && e.tools.len() == 1));
-        let many = |also: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "id": id, "also": also, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
-        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.also.len() == 1 && e.tools.len() == 1));
+        let many = |ids: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "ids": ids, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
+        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.ids.len() == 1 && e.tools.len() == 1));
         assert!(many(json!(["../x"]), json!({})).is_err() && many(json!([id]), json!({ "preview": true })).is_err() && many(json!([id]), json!({ "was": 0 })).is_err() && many(json!(vec![id.clone(); 1001]), json!({})).is_err());
         assert!(to("library").is_ok() && to("album:../x").is_err() && to("everyone").is_err());
         assert!(p(json!({ "do": "photos.edit", "id": "../x", "adjust": {} })).is_err());

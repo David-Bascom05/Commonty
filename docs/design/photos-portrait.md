@@ -192,15 +192,44 @@ copied from a photo.
   and Toyama, 2004). Plus is more of what a slider's name says. Everything set bends
   at once, so nothing is drawn twice, and it is made less where it would fold over.
   It comes after every other tool. Auto and looks never bend.
+- **The body's shape** (`body.rs`): limbs nearer to their bone or further, the trunk
+  by how wide it is seen to be, shoulders with the arms that hang from them, height
+  and legs from the feet up with the head as large as it was. It goes by the joints
+  that are seen; a tool whose joints are not does nothing. Nobody grows out of the
+  photo: where there is no room over them they grow less. An arm beside the trunk, and
+  the other leg, stay. Muscle makes the light and shade on bare skin stronger and
+  draws none. **Push** takes what of the person is under the brush along, stroke after
+  stroke.
+- **A look from a photo** (`worn.rs`): the lips, blush, eye shadow and liner of a face
+  in another photo, as that photo is shown, are measured by place and worked back to
+  the pigment, so they suit another skin. The edit has colours and strengths: not
+  which photo, and not who. What a bare face may have by itself is left out. The
+  bounds for that are from 497 faces in NASA's public photos: on 428 nothing was
+  seen. So light makeup is not seen, nor a shadow about as dark as the skin; lashes,
+  contour and brows are not measured. A face with its eyes under 40 pixels apart is
+  not guessed at. The tab has it once Photos has one way to choose a photo (#2513's);
+  the device's side of it (`portraitLook`) is there.
+- **Ready shapes** (`core/photos/core/src/portrait_shapes.rs`): five for the body, four
+  for the face, with a strength. One sets those sliders and is nothing more, so each
+  is moved on by hand.
+- **On a film** (`core/photos/portrait/src/follow.rs`, `core/photos/render/src/portrait/
+  film.rs`, `before.rs`): every second picture is looked at, and the first after a
+  cut. Somebody goes from one picture to the next by where they are and how large;
+  nobody's face is compared, so whoever leaves and comes back is somebody new, and
+  has only what was set for everybody. Each picture is given what the ones just
+  before and after it say too; an eye that shuts is shut in time. Spots and the
+  conceal brush go along on the face. A tool comes and goes with somebody over four
+  pictures. What was seen behind somebody, or filled, is kept while the camera can be
+  followed, by hand too. Keep and Push are a photo's alone.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: hair coloured by a brush; a person's own looks and one taken from a photo;
-the points of a face moved by hand; a puffy lid; the body's shape, ready shapes and
-the push brush; video.
+Not yet: hair coloured by a brush; a person's own looks;
+the points of a face moved by hand; a shape of one's own kept; films in the app (they are
+drawn, and not yet saved).
 
 ## Makeup, per skin tone
 
@@ -251,16 +280,32 @@ the person's and are the wall's now, those not as the wall is, in per cent:
 
 | Tool | 1 | 4 | 7 | 10 |
 | --- | --- | --- | --- | --- |
-| Width, -100 | 2.3 | 2.2 | 1.9 | 1.7 |
-| V shape, 100 | 8.6 | 8.8 | 8.8 | 7.8 |
-| Head, -100 | 1.3 | 1.3 | 1.3 | 1.1 |
-| Shorter, 100 | 3.6 | 3.7 | 3.5 | 3.0 |
-| Lean, 100 | 1.2 | 1.1 | 1.4 | 1.4 |
+| Width, -100 | 3.1 | 3.0 | 4.5 | 4.3 |
+| V shape, 100 | 9.5 | 7.7 | 14.3 | 14.1 |
+| Head, -100 | 1.6 | 1.3 | 2.4 | 2.2 |
+| Shorter, 100 | 4.1 | 4.3 | 6.8 | 11.0 |
+| Lean, 100 | 2.1 | 1.4 | 1.6 | 1.8 |
+| Waist, -100 | 0.3 | 0.0 | 0.0 | 0.0 |
+| Arms, -100 | 4.3 | 3.3 | 2.8 | 2.6 |
+| Thighs and calves, -100 | 3.6 | 3.6 | 3.6 | 3.6 |
+| Legs, 100 | 1.7 | 1.2 | 0.9 | 0.9 |
 
 - Ten pixels from the person and more, the wall is the same to the bit.
 - **Weakest beside the neck**, where the strip is narrow and a frame or a tile's line
-  runs along it: short pieces of a line can stand there. Where skin and wall have the
-  same colour the outline is the model's own, and softer.
+  runs along it: short pieces of a line can stand there. It is worse on dark tones
+  here, as the neck is then as brown as the door's frame beside it. Where skin and
+  wall have the same colour the outline is the model's own, and softer.
+- On a film. How much what is said of a face jumps from one picture to the next, with
+  the real models on a made-up face, in per cent of its size: still 0.17 and 0.38
+  (tones 2 and 9), followed 0.05 and 0.09; moving 0.36 and 0.47, followed 0.26 and
+  0.28. What comes free behind a swaying head that is made smaller, against each
+  picture filled by itself: wrong 9.5 to 3.0 per cent of it (camera still) and 7.1 to
+  3.6 (by hand), jumping from picture to picture 12.1 to 0.5 and 11.0 to 3.1, on tone
+  2; tone 9 is alike. On a still face most tools change no more from picture to
+  picture than the camera's own noise does; dark makeup on light skin up to twice as
+  much. Only made-up films were tried.
+- The body's tools were tried on one made-up body standing, seen from the front, in a
+  shirt and trousers: not on somebody sitting, from the side, or in a skirt or coat.
 - Somebody else in the photo is never copied from if they are set too; one nobody set
   anything for is not in the edit, and could be.
 - Both sides alike: a face with one eye and brow higher, 30 to 35 per cent of the
@@ -281,12 +326,14 @@ for again, on any device.
 
 ```
 photos.faces { id } -> { people: [{ person, face: { x, y, w, h }, body: { x, y, w, h } }] }
-photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, skin?: { smooth: 30 }, eyes?: { under: { left: 20 } },
-               spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }] }, { hold: [{ r, at }] }] }
+photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, shape?: "Slim" | { name, much }, skin?: { smooth: 30 }, eyes?: { under: { left: 20 } },
+               spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }], push?: [{ r, at }] }, { hold: [{ r, at }] }] }
 ```
 
 What is painted takes a colour and a style too: `makeup: { lips: { much: 40, colour:
 "#a8323e", style: "matt" } }`; on the command line `--makeup lips=40/#a8323e/matt`.
+`look: { from: <id>, face?: 1, much?: 70 }` is the makeup in another photo the
+program reaches, of the largest face unless one is named.
 People are numbered from the left. Places are fractions of the photo as taken;
 `r` of its width. What is not named stays; a slider at 0 or null is taken off; a
 list takes the place of the one there. The answer has what each person is set to,

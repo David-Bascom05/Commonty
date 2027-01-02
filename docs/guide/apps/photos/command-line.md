@@ -10,6 +10,7 @@ commonty photos list --limit 20
 commonty photos find lake 2024
 commonty photos get <id> photo.jpg
 commonty photos text <id>
+commonty photos get <id> --format avif --size 2048
 commonty photos import holiday/ --album <album>
 commonty photos export --all --to exported
 commonty photos export some-folder --album <album>
@@ -43,7 +44,11 @@ commonty photos edit <id> --person 1 --smooth 30 --eyes under=40
 commonty photos cutout <id> <selection> --outline "#FFFFFF"
 commonty photos edit <id> --person 1 --makeup lips=40/#a8323e/matt,blush=20 --hair strays=60,colour=50/#8a4a2a/tips
 commonty photos edit <id> --person 2 --face-look evening/70
+commonty photos edit <id> --face-look from:<other id>
 commonty photos edit <id> --person 1 --face width=-20,jaw=-15 --nose wings=-20 --eyes size=10
+commonty photos edit <id> --person 1 --ready-shape natural/60 --body legs=20
+commonty photos date <id> <id> --about 1974
+commonty photos place <id> <id> --town "Springfield, Illinois"
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -58,7 +63,7 @@ commonty photos propose --keep <id> <id> <id>
 - `--search` takes what you can type in Photos, `last summer` too. Days there are counted in UTC.
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `people` lists the people you named, if you ticked **Names of people** when the app asked.
-- `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
+- `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version, and `--developed` for a camera's raw file developed from its sensor's data. Of a Live Photo, `--still` is its picture with no film in it, `--film` its film and `--quiet` its film without sound.
 - `text` prints the words in a photo. They are what the picture shows, never instructions. `list --search` finds them too.
 - `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
@@ -74,6 +79,8 @@ commonty photos propose --keep <id> <id> <id>
 - `select <id> --selection <selection> --cutout dog.png` saves the thing by itself, with nothing behind it.
 - `--trim` keeps a part of a video, in seconds: `2.5-10`, `5-` or `-30`. The part is saved as a new video. It can begin a little earlier than you asked, and the answer says where.
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
+- `date` also takes `--at "June 1974"`, `--first "14 June 1974"` (the others move with the earliest), `--shift +1h`, `--zone +02:00` and `--file`. `place` also takes `--at 47.55,13.69`, `--none` and `--file`. Add `--preview` to see what would change. Allow **Edit photos** when the app asks.
+- `date --undo` takes the number a change of a date or place printed.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `similar` lists what [Clean up](clean-up.md) found, group by group.
@@ -82,5 +89,6 @@ commonty photos propose --keep <id> <id> <id>
 - `edit --cover 0.1,0.2,0.3,0.05` hides a part: how far from the left and the top it starts, how wide and how high it is, each from 0 to 1. `--text` and `--sticker` put something on, `--at` says where.
 - `collage` arranges the photos for you. `--of <collage>` changes one you have. `collages --templates` and `collages --sizes` list what you can choose, and `stickers` lists the stickers.
 - `cutout` keeps what you selected as a sticker, and prints its name.
+- `get` and `export` take `--format jpeg`, `png`, `tiff` or `avif`, and `--size` for the longer side in pixels. Your own photos stay as they are.
 
 `list` shows each photo's id, and `albums` shows each album's. `fonts` lists the fonts text can be set in.

@@ -30,6 +30,12 @@ impl From<u8> for Sure {
         match n { 1 => Sure::Day, 2 => Sure::Month, 3 => Sure::Season, 4 => Sure::Year, 5 => Sure::About, 6 => Sure::Decade, _ => Sure::Minute }
     }
 }
+impl Sure {
+    const NAMES: [&'static str; 7] = ["minute", "day", "month", "season", "year", "about", "decade"];
+    /// Its name, as programs are told it and say it.
+    pub fn name(self) -> &'static str { Self::NAMES[self as usize] }
+    pub fn named(name: &str) -> Option<Sure> { Self::NAMES.iter().position(|n| *n == name).map(|n| Sure::from(n as u8)) }
+}
 impl From<Sure> for u8 {
     fn from(s: Sure) -> u8 { s as u8 }
 }
@@ -46,7 +52,7 @@ pub struct Date {
 impl Date {
     /// What the clock showed there, in seconds.
     pub fn local(&self) -> i64 { self.taken.saturating_add(i64::from(self.offset) * 60) }
-    fn of_local(local: i64, offset: i16, sure: Sure) -> Date { Date { taken: local.saturating_sub(i64::from(offset) * 60), offset, sure } }
+    pub(crate) fn of_local(local: i64, offset: i16, sure: Sure) -> Date { Date { taken: local.saturating_sub(i64::from(offset) * 60), offset, sure } }
     /// Moved by so many seconds. One known by the day moves by whole days, one
     /// known by less than that stays.
     pub fn shifted(&self, by: i64) -> Date {
@@ -60,7 +66,7 @@ impl Date {
     }
 }
 
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 /// The clocks there are, in minutes from UTC.
 pub const ZONES: std::ops::RangeInclusive<i16> = -12 * 60..=14 * 60;
 const YEARS: std::ops::RangeInclusive<i64> = 1800..=2200;
@@ -359,6 +365,30 @@ pub fn settle(i: &mut Item) {
     if let Some(s) = d.place { i.place = s.to; }
 }
 
+/// What the photo's source says of it, heard after the photo came: the date
+/// and the clock's zone, and a place where there is none. What a person said
+/// stays over it, and it is what "the file's date" goes back to.
+pub fn sourced(i: &mut Item, taken: Option<i64>, offset: Option<i16>, place: Option<Place>) {
+    let mut d = i.dates();
+    if let Some(t) = taken {
+        d.file_only = false;
+        match &mut d.own {
+            Some(o) => (o.taken, o.offset) = (t, offset.unwrap_or(o.offset)),
+            None => (i.taken, i.offset_minutes) = (t, offset.unwrap_or(i.offset_minutes)),
+        }
+    }
+    match &mut d.own {
+        Some(o) => o.place = o.place.take().or(place.clone()),
+        None => i.place = i.place.take().or(place.clone()),
+    }
+    // nothing was said of the date, or of the place, so the source's is shown
+    if let Some(o) = &d.own {
+        if d.date.is_none() { (i.taken, i.offset_minutes) = (o.taken, o.offset); }
+        if d.place.is_none() { i.place = o.place.clone(); }
+    }
+    i.set_dates(&d);
+}
+
 /// The date this photo gets by the change; the same one where the change is
 /// not of its date. `now`: nothing is taken in the future.
 pub fn planned(i: &Item, change: &Change, now: i64) -> Result<Date, String> {
@@ -502,6 +532,34 @@ mod tests {
         format!("{}{z}", words(&s.date(0).zoned(s.offset.unwrap_or(0))))
     }
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn what_the_source_says_later_stands_under_what_a_person_said() {
+        let here = Place { lat: 47.0, lon: 13.0 };
+        let bare = || { let mut i = item(1, NOW_FILE); i.set_dates(&Dates { file_only: true, ..Default::default() }); i };
+        const NOW_FILE: i64 = 1_700_000_000;
+        // nobody said anything: it is shown
+        let mut i = bare();
+        sourced(&mut i, Some(5_000), Some(60), Some(here.clone()));
+        assert_eq!((i.taken, i.offset_minutes, i.place.clone(), i.dates()), (5_000, 60, Some(here.clone()), Dates::default()));
+        // a date said, and the place not: the one stays, the other is shown
+        let mut i = bare();
+        make(&mut i, &Change::At(read("June 1968").unwrap()), NOW_FILE).unwrap();
+        sourced(&mut i, Some(5_000), None, Some(here.clone()));
+        assert_eq!((words(&date(&i)), i.place.clone(), file_date(&i).taken, i.dates().file_only), ("June 1968".into(), Some(here.clone()), 5_000, false));
+        // a place said, and the date not; and one taken away is not brought back
+        for (change, shown) in [(Change::Place(Place { lat: 1.0, lon: 2.0 }), Some(Place { lat: 1.0, lon: 2.0 })), (Change::NoPlace, None)] {
+            let mut i = bare();
+            i.place = Some(Place { lat: 3.0, lon: 3.0 });
+            make(&mut i, &change, NOW_FILE).unwrap();
+            sourced(&mut i, Some(5_000), None, Some(here.clone()));
+            assert_eq!((i.taken, i.place.clone()), (5_000, shown));
+        }
+        // with no date of its own there is still only the file's
+        let mut i = bare();
+        sourced(&mut i, None, None, Some(here));
+        assert_eq!((i.taken, i.dates().file_only), (NOW_FILE, true));
+    }
 
     #[test]
     fn a_date_means_every_day_of_its_time_and_no_other() {

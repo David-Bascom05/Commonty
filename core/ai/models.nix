@@ -28,6 +28,11 @@
     url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt";
     sha256 = "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69";
   };
+  # and one of its larger sizes: the same code runs them all
+  sam-base = fetchurl {
+    url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt";
+    sha256 = "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5";
+  };
   # networks that look at a picture, each its maker's own ONNX file
   faceFinder = fetchurl {
     url = "https://huggingface.co/metrika-labs/FaceDetector-medium/resolve/c5daea0ecaa32d8234011081983b379c7d7a17dd/model.onnx";

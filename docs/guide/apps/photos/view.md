@@ -38,6 +38,14 @@ The buttons go when nothing moves. Move the mouse, or tap the photo on a phone, 
 
 A video plays when you open it.
 
+## Play a Live Photo
+
+A Live Photo or motion photo is one photo with a ring on its corner. Rest the mouse on it, or open it and hold your finger on it: it plays without sound. In the open photo, **Play** plays it and **Sound** turns its sound on.
+
+To have them play only with **Play**, turn that off in Photos' **Settings**. One you have edited stays still.
+
+To save only a part of it, click **More** and **Save as**: the **Picture** with no film in it, the **Film**, or the **Film without sound**. **Download** gives the picture as your phone took it. Select photos and click **Download** to get both files of an iPhone's.
+
 ## Correct a date
 
 1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **More**, then **Change date**.
@@ -47,6 +55,14 @@ A video plays when you open it.
 With many photos, **Move together** takes the date of the first one and moves the rest by the same amount: for a camera whose clock was wrong. **One date** gives all of them the same one. **Time zone** keeps the moment and changes the clock shown.
 
 The file is never changed. **Back to the file's date** shows its own date again.
+
+## Check dates
+
+**Check dates** is in Photos' menu while there are photos whose date is not to be believed: in the future, on the first day of a camera's clock, scanned, or known only from the file. Photos says what the name or the photos beside it tell.
+
+- **Use** takes the date found. **Change** lets you say another. **It is right** keeps the one there is, and you are not asked again.
+- The buttons beside a heading do the same for all under it. Nothing changes until you click.
+- To have no such list, switch **Check dates** off in Photos' **Settings**.
 
 ## Correct a place
 
@@ -80,6 +96,8 @@ To see every photo by itself, open the menu at the top right, then Photos settin
 2. Open **More** and click **Download**.
 3. If you edited the photo, choose **With your edits** or **Original, without them**.
 4. Pick where to save it.
+
+A photo whose date or place you corrected still has the old ones in its file. To save it with the new ones, open its details and click **Save a corrected copy**. This works for JPEG photos.
 
 With your edits it is saved as a new JPEG. A phone saves files of up to 100 MB: save a longer video on a computer.
 

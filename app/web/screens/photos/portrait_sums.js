@@ -85,6 +85,23 @@ export function autoOf(set, who, usual) {
   return 0;
 }
 
+// a ready shape at a strength: it sets its kind's sliders, and is known again by
+// them (photos-core, portrait_shapes.rs)
+// (halves away from 0, as the device rounds them)
+const shapeAt = (v, much) => Math.sign(v) * Math.round((Math.abs(v) * much) / 100) || 0;
+export function shape(p, s, much) { for (const [name, v] of Object.entries(s.set)) put(p, s.of, name, shapeAt(v, much)); }
+export function shapeOf(set, who, shapes, of) {
+  const first = shapes.find((s) => s.of === of);
+  if (!first || Object.keys(first.set).every((n) => !valueOf(set, who, of, n))) return null;
+  // (many strengths can round to the same sliders: a round one, or the nearest to them)
+  for (const s of shapes.filter((s) => s.of === of)) {
+    const all = Object.entries(s.set).map(([n, v]) => [valueOf(set, who, of, n), v]), off = (k) => all.reduce((d, [is, v]) => d + Math.abs(is - (v * k) / 100), 0);
+    const fits = Array.from({ length: 100 }, (_, i) => i + 1).filter((k) => all.every(([is, v]) => is === shapeAt(v, k)));
+    if (fits.length) return { name: s.name, much: fits.find((k) => k % 10 === 0) ?? fits.reduce((a, k) => (off(k) < off(a) ? k : a)) };
+  }
+  return null;
+}
+
 // a stroke's places: one only where it went on by a part of the brush's width
 export function thinned(at, r, ratio) {
   const out = [];

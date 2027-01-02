@@ -924,7 +924,7 @@ fn zip_size(s: &str) -> Result<u64, String> {
 
 // the app writes the zips and goes on without this command: it only tells how far it is
 fn export_zips(named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    for o in ["from", "until", "search", "edited"] {
+    for o in ["from", "until", "search", "edited", "developed", "format", "size"] {
         if named.contains_key(o) { return Err(format!("--{o} is not for zips: leave out --to")); }
     }
     let (album, year) = (named.get("album").cloned(), named.get("year").map(|y| y.parse::<i32>().map_err(|_| "a year like 2026")).transpose()?);
@@ -977,7 +977,7 @@ fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>(
 // what of `photos edit` is a person's: photos.edit's "portrait"
 fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
     let mut one = serde_json::Map::new();
-    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup", "face", "nose", "mouth"] {
+    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup", "face", "nose", "mouth", "body"] {
         let Some(all) = named.get(group) else { continue };
         let mut sliders = serde_json::Map::new();
         for s in all.split(',') {
@@ -997,8 +997,10 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
     if let Some(v) = named.get("face-look") {
         // Evening, or Evening/70; "none" takes it off
         let (name, much) = v.split_once('/').map_or((v.as_str(), None), |(n, k)| (n, Some(k)));
-        one.insert("look".into(), match (name.trim(), much) { ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
+        // (or the makeup in another photo: from:<id>/70)
+        one.insert("look".into(), match (name.trim(), much) { (n, k) if n.starts_with("from:") => { let mut l = json!({ "from": n[5..].trim() }); if let Some(k) = k { l["much"] = number(k)?; } l } ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
     }
+    if let Some(v) = named.get("ready-shape") { let (name, much) = v.split_once('/').unwrap_or((v, "100")); one.insert("shape".into(), json!({ "name": name.trim(), "much": number(much)? })); }
     if let Some(v) = named.get("retouch") { one.insert("auto".into(), number(v)?); }
     let numbers = |v: &str| v.split(',').map(number).collect::<Result<Vec<_>, _>>();
     let line = |v: &str| { let n = numbers(v)?; if n.len() < 3 || n.len() % 2 == 0 { return Err("a brush line is r,x,y,...".to_string()); } Ok(json!([{ "r": n[0], "at": n[1..].chunks(2).collect::<Vec<_>>() }])) };
@@ -1008,6 +1010,7 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
         one.insert("spots".into(), n.chunks(3).collect::<Vec<_>>().into());
     }
     if let Some(v) = named.get("conceal") { one.insert("conceal".into(), line(v)?); }
+    if let Some(v) = named.get("push") { one.insert("push".into(), line(v)?); }
     let who = named.get("person");
     if who.is_some() && one.is_empty() { return Err("say what to do with this person".into()); }
     let mut all = Vec::new();
@@ -1017,6 +1020,11 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
     }
     if let Some(v) = named.get("hold") { all.push(json!({ "hold": line(v)? })); }
     Ok((!all.is_empty()).then(|| all.into()))
+}
+
+// what a photo is copied as: `--format` and `--size`
+fn copied(named: &std::collections::BTreeMap<String, String>) -> Result<(Option<String>, Option<u32>), String> {
+    Ok((named.get("format").cloned(), named.get("size").map(|s| s.parse().map_err(|_| "a size is a number of pixels")).transpose()?))
 }
 
 fn photos(args: &[String]) -> Result<(), String> {
@@ -1053,8 +1061,9 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let id = plain.first().ok_or("which photo?")?.clone();
-            let kind = ["edited", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
-            let req = Request::PhotosGet { id, what: kind.into() };
+            let kind = ["edited", "developed", "corrected", "still", "film", "quiet", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
+            let (format, size) = copied(&named)?;
+            let req = Request::PhotosGet { id, what: kind.into(), format, size };
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
@@ -1115,6 +1124,9 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "export" if named.contains_key("to") => export_zips(&named),
         "export" => {
+            let (format, size) = copied(&named)?;
+            // said before the folder is made
+            Request::PhotosGet { id: "0".repeat(64), what: "original".into(), format: format.clone(), size }.check()?;
             let folder = std::path::PathBuf::from(plain.first().ok_or("into which folder?")?);
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             let req = Request::PhotosExport {
@@ -1127,9 +1139,9 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let ids: Vec<String> = c.call(&req)?["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
-            let kind = if named.contains_key("edited") { "edited" } else { "original" };
+            let kind = ["edited", "developed"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
             for (n, id) in ids.iter().enumerate() {
-                let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into() })?;
+                let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into(), format: format.clone(), size })?;
                 let name = safe_name(v["name"].as_str().unwrap_or(""));
                 // never over a file there: a name taken is numbered, the file
                 // made new each time so two exports never meet
@@ -1304,7 +1316,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             if let Some(p) = portrait(&named)? { tools.insert("portrait".into(), p); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
-            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), also: plain[1..].to_vec(), tools });
+            let req = Request::PhotosEdit(PhotosEdit { id: if plain.len() > 1 { String::new() } else { id }, ids: if plain.len() > 1 { plain.clone() } else { Vec::new() }, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools });
             req.check()?;
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
@@ -1382,6 +1394,30 @@ fn photos(args: &[String]) -> Result<(), String> {
         }
         "faces" => {
             let req = Request::PhotosFaces { id: plain.first().ok_or("which photo?")?.clone() };
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
+            Ok(())
+        }
+        "date" | "place" => {
+            let mut asked = serde_json::Map::new();
+            if what == "date" {
+                for name in ["at", "first", "shift", "zone"] { if let Some(v) = named.get(name) { asked.insert(name.into(), v.as_str().into()); } }
+                if let Some(y) = named.get("about") { asked.insert("at".into(), format!("about {y}").into()); }
+                for name in ["file", "right"] { if named.contains_key(name) { asked.insert(name.into(), true.into()); } }
+                if let Some(n) = named.get("undo") { asked.insert("undo".into(), n.parse::<u64>().map_err(|_| "--undo takes the number the change gave")?.into()); }
+            }
+            if named.keys().filter(|k| *k != "preview").count() != 1 + usize::from(named.contains_key("zone") && asked.contains_key("at")) { return Err(format!("say one thing to change: {}", row("photos", args)?.line())); }
+            let asked = match (what, named.get("town"), named.get("at")) {
+                ("date", ..) => asked.into(),
+                (_, Some(t), _) => t.as_str().into(),
+                (_, _, Some(at)) => {
+                    let (lat, lon) = at.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))).ok_or("--at takes a latitude and a longitude, like 47.55,13.69")?;
+                    serde_json::json!({ "lat": lat, "lon": lon })
+                }
+                _ if named.contains_key("file") => serde_json::json!({ "file": true }),
+                _ => Value::Null,
+            };
+            let req = Request::PhotosEdit(PhotosEdit { id: String::new(), ids: plain.clone(), was: None, preview: named.contains_key("preview"), to: None, another: false, tools: [(what.to_string(), asked)].into_iter().collect() });
             req.check()?;
             say!("{}", Client::connect(Service::Photos)?.call(&req)?);
             Ok(())
@@ -1856,9 +1892,12 @@ mod tests {
         assert_eq!(all, json!([{ "person": 2, "makeup": { "lips": { "much": 40.0, "colour": "#a8323e", "style": "matt" }, "blush": { "left": 20.0, "right": 10.0, "style": "lifted" } }, "brows": { "fill": { "much": 30.0, "colour": "own" } } }]));
         let look = |v: &str| portrait(&named(&[("face-look", v)])).map(|p| p.unwrap()[0]["look"].clone());
         assert_eq!((look("evening/70").unwrap(), look("none").unwrap(), look("/30").unwrap()), (json!({ "name": "evening", "much": 70.0 }), json!(null), json!({ "much": 30.0 })));
-        assert!(look("evening/much").is_err());
+        assert_eq!((look("from:ab12").unwrap(), look("from:ab12/40").unwrap()), (json!({ "from": "ab12" }), json!({ "from": "ab12", "much": 40.0 })));
+        assert!(look("evening/much").is_err() && look("from:ab12/much").is_err());
         let bent = portrait(&named(&[("person", "1"), ("face", "width=-20,v=10"), ("nose", "wings=-30"), ("mouth", "smile=15"), ("eyes", "size.left=10")])).unwrap().unwrap();
         assert_eq!((&bent[0]["face"], &bent[0]["nose"]["wings"], &bent[0]["mouth"]["smile"], &bent[0]["eyes"]["size"]["left"]), (&json!({ "width": { "much": -20.0 }, "v": { "much": 10.0 } }), &json!({ "much": -30.0 }), &json!({ "much": 15.0 }), &json!(10.0)));
+        let shaped = portrait(&named(&[("ready-shape", "slim/60"), ("body", "waist=-10"), ("push", "0.1,0.4,0.5,0.45,0.5")])).unwrap().unwrap();
+        assert_eq!((&shaped[0]["shape"], &shaped[0]["push"]), (&json!({ "name": "slim", "much": 60.0 }), &json!([{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]] }])));
         assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());
     }
 

@@ -6,13 +6,15 @@
 
 // half a patch, in cells
 const HALF: i32 = 6;
+// how near the hole a trace of the person may be, in cells
+const TRACE: i32 = 1;
 // how far a patch is looked for, in cells
 const FAR: i32 = 110;
 
 /// For each cell of `hole` how far from it lies the one it is copied from, in
 /// cells. `look`: the photo, in numbers as even as the eye's; `free`: what may
-/// be copied. The same photo is always filled alike.
-pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)> {
+/// be copied; `there`: what else of it is known, and not to be copied. The same photo is always filled alike.
+pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool], there: &[bool]) -> Vec<(i32, i32)> {
     let (wi, hi) = (w as i32, h as i32);
     let mut out = vec![(0, 0); hole.len()];
     let mut known: Vec<bool> = (0..hole.len()).map(|i| free[i] && !hole[i]).collect();
@@ -21,12 +23,16 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     // where a whole patch may be copied from
     let mut sum = vec![0u32; (w + 1) * (h + 1)];
     for y in 0..h { for x in 0..w { sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + sum[(y + 1) * (w + 1) + x] - sum[y * (w + 1) + x] + u32::from(known[y * w + x]); } }
+    for (i, t) in there.iter().enumerate() { if *t { known[i] = true; sure[i] = 1.0; } }
     let whole = |x: i32, y: i32| {
         if x < HALF || y < HALF || x + HALF >= wi || y + HALF >= hi { return false; }
         let at = |x: i32, y: i32| sum[y as usize * (w + 1) + x as usize];
         at(x + HALF + 1, y + HALF + 1) + at(x - HALF, y - HALF) - at(x - HALF, y + HALF + 1) - at(x + HALF + 1, y - HALF) == ((2 * HALF + 1) * (2 * HALF + 1)) as u32
     };
     let cell = |x: i32, y: i32| (x >= 0 && y >= 0 && x < wi && y < hi).then(|| (y * wi + x) as usize);
+    // right beside the hole a trace of the person is left: hardly gone by
+    let mut rim = vec![false; hole.len()];
+    for (i, _) in hole.iter().enumerate().filter(|h| *h.1) { let (x, y) = (i as i32 % wi, i as i32 / wi); for b in -TRACE..=TRACE { for a in -TRACE..=TRACE { if let Some(j) = cell(x + a, y + b) { rim[j] |= known[j]; } } } }
     let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     let edge = |i: usize, known: &[bool]| hole[i] && !known[i] && { let (x, y) = (i as i32 % wi, i as i32 / wi); sides.iter().any(|(a, b)| cell(x + a, y + b).is_some_and(|j| known[j])) };
     // which comes first: where much is known round it, and a line runs in
@@ -48,11 +54,11 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     while let Some(&(i, _)) = front.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
         let (x, y) = (i as i32 % wi, i as i32 / wi);
         let mut best = ((0, 0), f32::MAX);
-        let ours: Vec<(i32, i32, [f32; 3], f32)> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter_map(|(a, b)| cell(x + a, y + b).filter(|&j| known[j]).map(|j| (a, b, look[j], 0.3 + 0.7 * sure[j]))).collect();
+        let ours: Vec<(i32, i32, [f32; 3], f32)> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter_map(|(a, b)| cell(x + a, y + b).filter(|&j| known[j]).map(|j| (a, b, look[j], if rim[j] { 0.1 } else { 0.3 + 0.7 * sure[j] }))).collect();
         let n: f32 = ours.iter().map(|o| o.3).sum::<f32>().max(0.1);
         // each that is to be filled, with what is known nearest to it
         let asked: Vec<(i32, i32, [f32; 3])> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter(|(a, b)| cell(x + a, y + b).is_some_and(|j| hole[j] && !known[j]))
-            .filter_map(|(a, b)| ours.iter().min_by_key(|o| (o.0 - a).pow(2) + (o.1 - b).pow(2)).map(|o| (a, b, o.2))).collect();
+            .filter_map(|(a, b)| ours.iter().min_by_key(|o| (o.0 - a).pow(2) + (o.1 - b).pow(2) + if o.3 < 0.2 { 1000 } else { 0 }).map(|o| (a, b, o.2))).collect();
         let take = |off: (i32, i32), best: &mut ((i32, i32), f32), look: &[[f32; 3]]| {
             if !whole(x + off.0, y + off.1) { return; }
             // of two alike the nearer
@@ -65,7 +71,7 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
             // and none that brings in an edge nothing known asks for
             for (a, b, p) in &asked {
                 let q = look[((y + off.1 + b) * wi + x + off.0 + a) as usize];
-                d += 0.0002 * ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2));
+                d += 0.002 * ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2));
             }
             if d < best.1 { *best = (off, d); }
         };
@@ -100,7 +106,7 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     }
     out
 }
-fn sure_of(ours: &[(i32, i32, [f32; 3], f32)]) -> f32 { ours.iter().map(|o| (o.3 - 0.3) / 0.7).sum::<f32>() / ((2 * HALF + 1) * (2 * HALF + 1)) as f32 }
+fn sure_of(ours: &[(i32, i32, [f32; 3], f32)]) -> f32 { ours.iter().map(|o| ((o.3 - 0.3) / 0.7).max(0.0)).sum::<f32>() / ((2 * HALF + 1) * (2 * HALF + 1)) as f32 }
 
 #[cfg(test)]
 mod tests {
@@ -116,7 +122,7 @@ mod tests {
         let free: Vec<bool> = (0..w * h).map(|i| (i % w) < 104 || i / w < 10).collect();
         let mut look: Vec<[f32; 3]> = real.iter().zip(&free).map(|(c, f)| if *f { *c } else { [0.9, 0.1, 0.1] }).collect();
         for (i, is) in hole.iter().enumerate() { if *is { look[i] = [0.9, 0.1, 0.1]; } }
-        behind(&mut look, (w, h), &hole, &free);
+        behind(&mut look, (w, h), &hole, &free, &[]);
         let wrong = (0..w * h).filter(|&i| hole[i] && (i % w) < 100 && (0..3).any(|c| (look[i][c] - real[i][c]).abs() > 0.02)).count();
         let all = (0..w * h).filter(|&i| hole[i] && (i % w) < 100).count();
         assert!(wrong * 15 < all, "{wrong} of {all}");
@@ -131,7 +137,7 @@ mod tests {
         let hole: Vec<bool> = (0..w * h).map(|i| (60..75).contains(&(i % w)) && (20..70).contains(&(i / w))).collect();
         let free: Vec<bool> = (0..w * h).map(|i| i % w < 80).collect();
         for (i, f) in free.iter().enumerate() { if !f { look[i][1] = 0.3; } }
-        let from = behind(&mut look, (w, h), &hole, &free);
+        let from = behind(&mut look, (w, h), &hole, &free, &[]);
         for (i, o) in from.iter().enumerate() { if hole[i] { assert!((i % w) as i32 + o.0 < 80, "{i} {o:?}"); } }
     }
 }

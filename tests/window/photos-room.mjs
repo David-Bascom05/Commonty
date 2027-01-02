@@ -16,12 +16,13 @@ const hold = (ok, what) => { if (!ok) { failed.push(what); console.error(`NOT SO
 const EDITOR = `(${() => {
   const core = window.__TAURI__.core, before = core.invoke;
   const person = (n, x) => ({ person: n, marks: [], found: { face: { x, y: 0.3, w: 0.12, h: 0.16 }, body: { x: x - 0.05, y: 0.25, w: 0.22, h: 0.7 } } });
-  const groups = { skin: "smooth blemishes even light warmth match detail shine glow hairs forehead frown crow folds lips neck", plump: "cheeks forehead trough socket chin nose mouth", eyes: "under whites iris light lens red size tall wide apart up tilt corner lid lower pupil",
+  const groups = { skin: "smooth blemishes even light warmth match detail shine glow hairs forehead frown crow folds lips neck", plump: "cheeks forehead trough socket chin nose mouth", eyes: "under whites iris light lens red size tall wide apart up tilt corner lid lower pupil puff",
+    body: "height legs waist belly hips seat chest lift muscle shoulders square trapezius neck slimneck back arms upper forearms thighs calves straight",
     teeth: "white stains", brows: "fill up thick arch tilt apart", hair: "colour strays silky gloss grease roots fill beard volume crown line frame", makeup: "lips lipline shadow liner lashes crease aegyo glitter foundation blush contour highlight nose freckles mark dimples mend clear",
     face: "width size v short cheekbones temples smooth even head jaw chin point under forehead middle philtrum lower turn nod lean", nose: "size wings tip bridge root up length", mouth: "full smile size up tilt bow" };
   const sliders = Object.entries(groups).flatMap(([group, names]) => names.split(" ").map((name) => ({ group, name, low: -100, sides: true, colours: group === "makeup" ? ["#a8323e", "#d06a6a", "#8a2a4a", "#c04040"] : [], own: false, styles: group === "makeup" ? ["matt", "satin", "gloss"] : [] })));
   const model = { offered: true, ready: true, size: 1, got: 1, getting: false };
-  const answers = { edits: { edits: null }, portrait: { ready: true, sliders, auto: { skin: { smooth: 40 } }, looks: ["Evening", "Day", "Fresh", "Soft"].map((name) => ({ name, set: {} })) },
+  const answers = { edits: { edits: null }, portrait: { ready: true, sliders, shapes: ["Natural", "Slim", "Tall"].map((name) => ({ name, of: "body", set: {} })).concat(["Soft", "Small"].map((name) => ({ name, of: "face", set: {} }))), auto: { skin: { smooth: 40 } }, looks: ["Evening", "Day", "Fresh", "Soft"].map((name) => ({ name, set: {} })) },
     portraitPeople: { people: [person(1, 0.2), person(2, 0.6)] }, selectModel: { ...model, words: model, text: true }, selecting: { ok: true }, colours: { used: [], saved: [] }, look: { n: 1 }, graph: { levels: [0, 1, 2, 3].map((k) => Array.from({ length: 256 }, (_, i) => 100 + 80 * Math.sin((i + 40 * k) / 30))), lost: { dark: 0.01, bright: 0.02 } } };
   core.invoke = async (name, args) => (name === "photos" && answers[args?.action?.do]) || before(name, args);
 }})();`;

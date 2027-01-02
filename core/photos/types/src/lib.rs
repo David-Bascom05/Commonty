@@ -13,6 +13,7 @@
 mod av1;
 mod avif;
 mod avif_write;
+mod gain;
 mod heic;
 mod heif;
 mod jxl;
@@ -26,7 +27,8 @@ mod system;
 mod tiff;
 mod write;
 
-pub use open::{open, open_or_inside, Photo};
+pub use gain::{carried, gain, Gain};
+pub use open::{open, open_inside, open_or_inside, Photo};
 pub use profile::{Said, Space};
 pub use write::{write, Format};
 

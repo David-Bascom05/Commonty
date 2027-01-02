@@ -161,3 +161,108 @@ system is asked, and after; 60 seconds and 256 MB of stream for ffmpeg.
 Tests: in `heic.rs` and `system/linux.rs`, with files of libheif.
 Open: Windows, macOS and Android are compiled, and were not run. See-through parts are
 not read on Linux and Windows. Writing HEIC, which macOS can do.
+
+## In the editor
+
+`core/photos/render/src/taken.rs` opens an edit's original for the stages (#2451): its
+light as it is in the file, a raw file's developed. A photo whose numbers are a
+screen's (sRGB, 8 bits) goes in as it did, pixel for pixel, and so does every photo
+without a tool set.
+
+The editor draws on the screen's picture, which is sRGB with 8 bits. For the kinds that
+hold more (raw files, TIFF, JPEG XL, AVIF, HEIC) it draws on the original instead, made as
+small as the screen's picture (`app/photos/src/photos_types.rs`), and the eyedropper
+reads the same. So what is seen is what is exported. Where the original is not to be
+had it draws on the screen's picture, and the export may differ.
+
+Open: a JPEG in Display P3 is edited on the screen's picture, whose colours are cut to
+sRGB, as its export's are at the end: they differ where an edit brings such a colour
+back. A raw file without a tool set is exported as its camera's picture, so the first
+tool changes its look. The first tool on a Fujifilm raw file waits 21 s. An edit holds
+the photo's light twice, 24 bytes a pixel.
+
+## Ultra HDR
+
+A phone's JPEG can hold a second, small picture that says how many times brighter each
+place is on a screen that can show it. `core/photos/types/src/gain.rs` reads it in the two
+forms there are, Google's XMP and ISO 21496-1, and writes both; no library. It is found
+by where the first JPEG ends, as programs that change a file often leave the written
+places wrong.
+
+**Through an edit** (`core/photos/render/src/hdr.rs`): the edit is drawn twice at the
+small picture's size, on the photo and on the photo with its brighter part, and what
+then differs is the edited photo's. So it follows every tool, also those made later, and
+none has to know of it. Framing, blurs and marks go through the code the photo itself
+goes through. A tool makes the photo darker or lighter; how much brighter than the
+white beside it a lamp is stays as it was, where the tool leaves it.
+
+| Threat | Test |
+|---|---|
+| A face blurred in the photo is seen in the small picture | `what_is_hidden_is_hidden_in_it_too` |
+| A second picture that says it is gigabytes | `a_second_picture_too_large_is_not_decoded` |
+| Numbers that are none or past any screen | `numbers_in_lists_and_elements_are_read`, `damaged_gains` |
+
+Checked with libultrahdr 1.4.0, both ways, on a photo of 12 million pixels: it reads
+what is written here, whole, cropped and turned, and with Exposure. Finding and reading
+the small picture takes 0.04 s; the whole export 0.8 s, 1.4 s with a tool (not built for
+speed).
+
+A JPEG keeps it. A copy as PNG, TIFF or AVIF does not yet. Apple's own form, in its
+HEIC and older JPEGs, is not read yet; nor is a file whose first picture is the HDR one.
+
+## Another type and size
+
+`copy` in `core/photos/render/src/copy.rs` writes a photo, with its edit or without, as
+JPEG, PNG, TIFF (16 bits) or AVIF, its longer side no more than asked. Programs ask by
+`photos.get { what, format, size }`, the command by `--format` and `--size`;
+`photos.export` gives the ids, and each is fetched so.
+
+- `what: "developed"` is a camera's raw file from its sensor's data; `original` with a
+  format is the picture its camera put inside. A camera that is not read yet is an
+  error in words. Without a format, `developed` is a JPEG.
+- The copy has the narrowest profile that holds the photo's colours. Its tools, turns,
+  straightening and crop are drawn in light, so a TIFF has all its steps. The older
+  adjustments, filters and marks are drawn in a screen's 8 bits of sRGB, and a copy
+  with one of these holds no more, whatever its type.
+- A JPEG keeps the HDR part.
+- A JPEG says when the photo was taken. PNG, TIFF and AVIF do not yet, and none says
+  where: who passes a copy on does not pass on a place without knowing.
+
+HEIC is not written yet, which macOS could do.
+
+## HDR on a screen
+
+Only the open photo is drawn brighter than the page. The picture a window is given for
+it, whole (`fit`) or as the pieces of a zoom (`Deep::piece`), is a JPEG with the photo's
+gain map beside it (`gain.rs`); an engine that does not know it draws the plain one. The
+grid's tiles have none. So nothing in the page asks what a screen can, and there is one
+picture, not two.
+
+- A JPEG's own gain map is used. HEIC, AVIF, JPEG XL, PNG and TIFF whose light goes past
+  white (PQ, HLG, linear) get one made of it (`Gain::of`).
+- An edited photo has its edit's (`hdr::through`), and what hides something hides it there.
+- A whole picture made smaller carries the map as it is: in the measurement it cost
+  no more than the differences between runs.
+- A photo added before this has its plain picture until its pictures are made again; its
+  zoom has the HDR part at once.
+- Not yet: Apple's own gain map in HEIC and JPEG, and one inside HEIC or AVIF.
+- A gain map with a colour of its own for each place is read in the photo's space and
+  laid on a picture in sRGB, which shifts a strong colour a little.
+
+What each web view does with it. "Said" is its maker's own text, "seen" is tried here,
+and "open" is neither:
+
+| Web view | HDR in an `<img>` | |
+|---|---|---|
+| WebKitGTK (Linux) | no | WebKit turns HDR display on for macOS 26, iOS and visionOS alone (`PlatformEnableCocoa.h`; `PlatformEnableGlib.h` names none). It draws the plain picture |
+| WKWebView (macOS, iOS) | from 26 | said for Safari 26 on both; that the same holds in an app's web view is open |
+| WebView2 (Windows) | open | its engine is Chromium. Here Chromium 159 knows `dynamic-range-limit` and decodes the file; brighter than white can't be seen without an HDR screen |
+| Android's WebView | open, and not as it is | Android 14 shows HDR only in a window whose colour mode is `COLOR_MODE_HDR`, which the app does not set |
+
+Sources: [WebKit's flags](https://github.com/WebKit/WebKit/tree/main/Source/WTF/wtf),
+[Safari 26.0](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/),
+[Android](https://developer.android.com/media/grow/ultra-hdr/display).
+
+Left: the switch in Photos' settings (`dynamic-range-limit: standard` on the open photo
+where it is off), Android's colour mode while such a photo is open, and a look at each on
+a real HDR screen.

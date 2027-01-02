@@ -7,6 +7,7 @@
 use crate::dates::{self, Dates};
 use crate::fingerprint;
 use crate::library::{Item, Library};
+use crate::live::Moment;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -58,6 +59,9 @@ pub struct Facts {
 /// The longest a video is that is taken for a photo's moving half
 pub const MOST_MOTION_MS: u32 = 10_000;
 
+// raised when live.rs finds more than before: files are then asked again
+const LOOKER: u64 = 1;
+
 fn with(i: &Item) -> Option<With> { read_with(i.other.get("with")?) }
 /// The photo a stored `with` says it is a part of
 pub fn part_of(w: &Value) -> Option<[u8; 32]> { read_with(w).map(|w| w.of) }
@@ -69,6 +73,19 @@ fn read_with(w: &Value) -> Option<With> {
 impl Item {
     /// Whether it can be a photo's moving half: a video no longer than any is
     pub fn may_move(&self) -> bool { self.media == 1 && (1..=MOST_MOTION_MS).contains(&self.duration_ms) }
+
+    /// The mark Apple puts in a Live Photo's picture and film alike (live.rs)
+    pub fn mark(&self) -> Option<&str> { self.other.get("mark").and_then(Value::as_str) }
+    /// Where a film lies inside its own file: from which byte, and how many
+    pub fn inside(&self) -> Option<(u64, u64)> { let v = self.other.get("film")?; Some((v[0].as_u64()?, v[1].as_u64()?)) }
+    /// Whether its file was asked for both, by this reader of them or a later one
+    pub fn looked(&self) -> bool { self.other.get("looked").and_then(Value::as_u64).is_some_and(|n| n >= LOOKER) }
+    pub fn set_moment(&mut self, m: &Moment) {
+        let mut put = |k: &str, v: Option<Value>| match v { Some(v) => { self.other.insert(k.into(), v); } None => { self.other.remove(k); } };
+        put("mark", m.mark.as_ref().map(|m| json!(m)));
+        put("film", m.inside.map(|(at, len)| json!([at, len])));
+        put("looked", Some(json!(LOOKER)));
+    }
 
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }

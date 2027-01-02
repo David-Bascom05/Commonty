@@ -51,7 +51,7 @@ pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment) {
 }
 // how much more of it darker skin needs for the same to be seen, 0 to 1:
 // what is made for it has more pigment too
-fn rich(mid: f32) -> f32 { rise(-0.5, -2.4, mid) }
+pub fn rich(mid: f32) -> f32 { rise(-0.5, -2.4, mid) }
 // and one nothing shows through: a pencil, a lash
 fn cover(s: &mut Sheet, on: &Plane, k: f32, to: [f32; 3]) {
     for i in 0..on.v.len() { let w = on.v[i] * k; if w > 1e-4 { for (now, to) in s.now.iter_mut().zip(to) { now.v[i] += (to - now.v[i]) * w; } } }
@@ -343,6 +343,19 @@ fn gap(s: &Sheet, p: &Places) -> Plane {
     }).collect() }
 }
 
+/// Where worn.rs measures what is put on: the lips without what shows between them,
+pub fn lips_of(s: &Sheet, p: &Places, skin: &Skin) -> Plane { p.filled(&LIPS).with(&gap(s, p), |a, b| a * (1.0 - b)).with(&skin.over, |a, b| a * b) }
+/// both lids over the lashes, as a shadow lies,
+pub fn lids_of(p: &Places, skin: &Skin) -> Plane {
+    let one = |side: usize| lid(p, skin, side).with(&Plane::near(p.w, p.h, &curve(&p.line(&LID[side]), 25), 0.30 * p.e), |a, b| a * rise(0.15, 0.3, b) * rise(0.92, 0.8, b) * rise(0.3, 0.6, seen(p, side)));
+    one(0).with(&one(1), f32::max)
+}
+/// and the lids' rims, as a line does.
+pub fn rims_of(p: &Places) -> Plane {
+    let one = |side: usize| { let rim = curve(&p.line(&LID[side]), 33); let up = (-p.down.0 * p.e * 0.016, -p.down.1 * p.e * 0.016); Plane::near(p.w, p.h, &rim[4..24].iter().map(|q| (q.0 + up.0, q.1 + up.1)).collect::<Vec<_>>(), 0.02 * p.e).each(|v| v * seen(p, side)) };
+    one(0).with(&one(1), f32::max)
+}
+
 fn lips(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     let h = one.how("makeup", "lips");
     let (k, e) = (h.much.left, p.e);
@@ -356,7 +369,7 @@ fn lips(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     let on = if h.style == 3 {
         let inner = Plane::near(p.w, p.h, &curve(&p.line(&[78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]), 33), 0.19 * e);
         p.filled(&LIPS).blur(0.03 * e).with(&mouth, |a, b| a * (1.0 - b)).with(&skin.over, |a, b| a * b).with(&inner, |a, b| a * (0.25 + 0.75 * b)).with(&whole, |a, b| a * (0.45 + 0.55 * b))
-    } else { whole.blur(0.008 * e).with(&whole, |a, b| (a * b).sqrt()) };
+    } else { whole.blur(0.008 * e).with(&whole, |a, b| (a * b).max(0.0).sqrt()) };
     // (past the lips' edge its colour is measured on the lips beside it)
     lay(s, &soft, &on, k * 0.92, &Pigment { to: chosen("makeup", "lips", &h), mid, body: 0.8 });
     match h.style {

@@ -34,7 +34,7 @@ const WHERE: Latest = Latest::new("where");
 // what is known of a photo beyond the first form (`Item::other`), each a field
 // of its own, so that two devices that change different ones both win. A name
 // that is not here is not written, and said: one more fact is one more line
-const FACTS: [Latest; 10] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new(IMPORT), Latest::new(TOUCHED), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series"), Latest::new("collage")];
+const FACTS: [Latest; 13] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new(IMPORT), Latest::new(TOUCHED), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series"), Latest::new("collage"), Latest::new("mark"), Latest::new("film"), Latest::new("looked")];
 const ARCHIVED: &str = "archived";
 const WITH: &str = "with";
 const IMPORT: &str = "import";
@@ -217,7 +217,10 @@ impl File<'_> {
 // `file`: "<the original's name> <recipe>". So one saved on another device just
 // as the copy became a file of its own is drawn on the picture its maker saw
 fn drawn_on(edit: &[u8]) -> (Option<&str>, &[u8]) {
-    match edit.iter().position(|b| *b == b' ').filter(|_| !edit.starts_with(b"{")) {
+    // (its name begins with its fingerprint: what does not is no name, and the
+    // whole of it an edit this version can't read)
+    let named = edit.len() > 64 && edit[..64].iter().all(u8::is_ascii_hexdigit);
+    match edit.iter().position(|b| *b == b' ').filter(|_| named) {
         Some(n) => (std::str::from_utf8(&edit[..n]).ok(), &edit[n + 1..]),
         None => (None, edit),
     }
@@ -363,7 +366,11 @@ enum Entry { There(Box<Item>), Gone, Unread }
 fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
     let &[file, taken, caption, favourite, hidden, place, edits, gone, held, trashed, remade, own, right, date, stands, said, files, ref facts @ ..] = v else { return None };
     if file.is_empty() { return None; }
-    let Some((mut i, undated)) = file_now(r, file, remade, edits, files).and_then(|f| item(r, &f)) else { return Some(Entry::Unread) };
+    // an edit of a file nothing is known of yet hides no photo: it is one that
+    // does not read, over what the photo was before it
+    let now = file_now(r, file, remade, edits, files);
+    let known = now.is_some();
+    let Some((mut i, undated)) = item(r, now.as_deref().unwrap_or(if remade.is_empty() { file } else { remade })) else { return Some(Entry::Unread) };
     match Holds::of(&mut members(held)).state(!gone.is_empty()) {
         State::Gone => return Some(Entry::Gone),
         State::Trash => i.trashed = Some(to_number(trashed).unwrap_or(0)),
@@ -379,7 +386,7 @@ fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
         if !b.is_empty() { if let Some(v) = to_fact(b) { i.other.insert(f.into(), v); } }
     }
     if undated || [own, right, date, stands, said].iter().any(|b| !b.is_empty()) { i.set_dates(&to_dates(undated, own, right, date, stands, said)); }
-    if !edits.is_empty() { (i.edits, i.changed) = (Some(recipe(edits)), edit_number(edits)); }
+    if !edits.is_empty() { (i.edits, i.changed) = (Some(if known { recipe(edits) } else { Recipe::default() }), edit_number(edits)); }
     Some(Entry::There(Box::new(i)))
 }
 
@@ -450,7 +457,10 @@ fn first(db: &Db, view: View, open: bool, closed: impl FnOnce() -> Arc<Closed> +
             *counts.entry(month).or_default() += many - 1;
             if month == newest { shows_for.insert(g.ids[g.top], of().collect()); }
         }
-        return First { stand: stands(items.iter().map(stands_at)).into_iter().chain(stand).collect(), newest: items, under: counts, shows_for };
+        let here: BTreeSet<RecordId> = items.iter().map(|i| record(&i.id)).collect();
+        let films: BTreeSet<RecordId> = all.iter().filter(|(r, m)| m.part_of.is_some_and(|l| here.contains(&l)) && part(r, m)).filter_map(|(_, m)| m.part_of).collect();
+        let moving = items.iter().filter(|i| i.media != 1 && i.edits.is_none() && (i.inside().is_some() || films.contains(&record(&i.id)))).map(|i| i.id).collect();
+        return First { moving, stand: stands(items.iter().map(stands_at)).into_iter().chain(stand).collect(), newest: items, under: counts, shows_for };
     }
     Default::default()
 }
@@ -496,6 +506,8 @@ pub struct First {
     /// of the newest month's, those each that shows for others has under it,
     /// itself among them (`Photos::shows_for`)
     pub shows_for: HashMap<Id, Vec<Id>>,
+    /// of the newest month's, those whose film plays (`Library::moving`)
+    pub moving: BTreeSet<Id>,
 }
 
 // these photos of `all`, newest first, without those that do not read
@@ -751,6 +763,8 @@ pub struct Edits {
     pub apart: Vec<Recipe>,
 }
 
+const NO_READ: &str = "this photo's edits do not read: a later version of the app saved them";
+
 impl Edits {
     /// Those of them that are not among `seen`.
     pub fn unseen(&self, seen: &[Recipe]) -> Vec<Recipe> {
@@ -763,7 +777,7 @@ impl Edits {
         let mut all = Vec::new();
         // an edit of another file than the one shown can't be chosen over this
         let on = texts.last().and_then(|t| drawn_on(t.as_bytes()).0.map(String::from));
-        for t in texts.iter().filter(|t| drawn_on(t.as_bytes()).0 == on.as_deref()) { all.push(serde_json::from_slice::<Recipe>(drawn_on(t.as_bytes()).1).map_err(|_| "this photo's edits do not read: a later version of the app saved them")?); }
+        for t in texts.iter().filter(|t| drawn_on(t.as_bytes()).0 == on.as_deref()) { all.push(serde_json::from_slice::<Recipe>(drawn_on(t.as_bytes()).1).map_err(|_| NO_READ)?); }
         // the last is the one every device shows
         let edits = all.pop();
         let mut apart: Vec<Recipe> = Vec::new();
@@ -777,7 +791,10 @@ fn aside_id(photo: RecordId, text: &str) -> RecordId { commonty_records::hash(&[
 impl Facts {
     pub(crate) fn edits(&self, id: &Id) -> Result<Edits, String> {
         let r = record(id);
-        self.read(|db| Edits::of(db.kept(&ENTRIES, r, EDITS), asides(db, r).into_iter().map(|a| a.1).collect()))?
+        self.read(|db| {
+            file_in(db, r).ok_or(NO_READ)?;
+            Edits::of(db.kept(&ENTRIES, r, EDITS), asides(db, r).into_iter().map(|a| a.1).collect())
+        })?
     }
 
     /// `to` in the place of `seen`, the edits its maker was shown; any other
@@ -988,6 +1005,8 @@ pub(crate) fn originals(db: &Db) -> Result<BTreeMap<String, Original>, String> {
         if now.content != i.content { both.push((r, now)); }
         items.insert(r, i);
     }
+    // an edit whose file this device has not heard of: that file is needed
+    if db.column(&ENTRIES, EDITS, |b| drawn_on(b).0.map(drop)).into_iter().any(|(r, ())| file_in(db, r).is_none()) { return Err(unsure()); }
     if db.list(&ENTRIES, usize::MAX).iter().any(|r| !items.contains_key(r)) { return Err(unsure()); }
     if unread_members(db) { return Err("an album's record does not read, so no original goes".into()); }
     let holds: BTreeMap<RecordId, Holds> = db.column_of(&ENTRIES, IN, |m| Some(Holds::of(m))).into_iter().collect();

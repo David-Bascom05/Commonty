@@ -5,11 +5,29 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub pixels: Vec<f3
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Light :: pub width: u32
 crate: pub const LUMINANCE: [f32; 3]
 crate: pub const MOST_PIXELS: u64
+crate: pub use gain::
 crate: pub use open::
 crate: pub use profile::
 crate: pub use write::
 crate::avif: impl Colours
 crate::avif: impl Planes
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub height: u32
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub room: (f32, f32)
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub stops: Vec<[f32; 3]>
+crate::gain: #[derive(Clone, Debug, PartialEq)] pub struct Gain :: pub width: u32
+crate::gain: impl Gain
+crate::gain: impl Gain :: pub fn beside(&self, jpeg: &[u8]) -> Result<Vec<u8>, String>
+crate::gain: impl Gain :: pub fn between(&self, plain: &Light, bright: &Light, space: Space) -> Gain
+crate::gain: impl Gain :: pub fn lit(&self, light: &Light) -> Light
+crate::gain: impl Gain :: pub fn of(light: &Light) -> Option<Gain>
+crate::gain: impl Gain :: pub fn part(&self, (x, y, w, h): (f32, f32, f32, f32), width: u32, height: u32) -> Gain
+crate::gain: impl Gain :: pub fn small(&self, side: u32) -> Gain
+crate::gain: impl Gain :: pub fn with(&self, width: u32, height: u32, stops: Vec<[f32; 3]>) -> Gain
+crate::gain: impl How
+crate::gain: impl<'a> Part<'a>
+crate::gain: pub fn carried(from: &[u8], whole: Vec<u8>) -> Vec<u8>
+crate::gain: pub fn gain(file: &[u8]) -> Option<Gain>
 crate::heif: impl Heif<'_>
 crate::heif: impl Heif<'_> :: pub fn part(&self, id: u32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)>
 crate::heif: impl Heif<'_> :: pub fn turned(&self, id: u32) -> u16
@@ -25,6 +43,7 @@ crate::heif: impl<'a> Heif<'a> :: pub fn size(&self, id: u32) -> Option<(u32, u3
 crate::jxl: impl Xyb
 crate::open: impl Photo
 crate::open: impl Photo :: pub fn fitted(&self, side: u32) -> Light
+crate::open: impl Photo :: pub fn is_screens(&self) -> bool
 crate::open: impl Photo :: pub fn light(&self) -> Light
 crate::open: impl Photo :: pub fn part(&self, x: u32, y: u32, width: u32, height: u32) -> Light
 crate::open: impl Photo :: pub fn said(&self) -> Said
@@ -33,6 +52,7 @@ crate::open: impl Photo :: pub fn space(&self) -> Space
 crate::open: impl Photo :: pub fn srgb(&self) -> Vec<u8>
 crate::open: impl Photo :: pub fn turned(mut self, orientation: u16) -> Photo
 crate::open: pub fn open(file: &[u8]) -> Result<Photo, String>
+crate::open: pub fn open_inside(file: &[u8]) -> Result<Photo, String>
 crate::open: pub fn open_or_inside(file: &[u8]) -> Result<(Photo, Option<String>), String>
 crate::open: pub struct Photo
 crate::profile: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said

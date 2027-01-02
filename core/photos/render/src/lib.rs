@@ -3,22 +3,24 @@
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
 //! use their camera's embedded preview. Decoding (commonty-photos-types) and
 //! resizing use SIMD (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
-use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
+use commonty_photos_core::{kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
 use image::DynamicImage;
 
 pub mod adjust;
 pub mod masks;
 pub mod ask;
+mod copy;
 mod crop;
 mod deep;
 mod edit;
 mod background;
+mod filters;
+mod hdr;
 mod looked;
-mod seen;
 mod over;
 mod remove;
-mod filters;
+mod seen;
 mod sharper;
 pub mod light;
 pub mod lines;
@@ -29,8 +31,10 @@ pub mod put;
 pub mod show;
 pub use cutout::{sticker, MOST_SIDE as MOST_STICKER};
 pub mod stages;
+mod taken;
 mod text;
 pub mod warp;
+pub use copy::{copy, copy_with, format, Copy};
 pub use deep::Deep;
 pub use background::{cutout, stays};
 pub use edit::{drawn, drawn_on, drawn_with, edited, edited_of, edited_with, source};
@@ -40,6 +44,7 @@ pub use looked::Looked;
 pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
 pub use seen::seen;
 pub use stages::Photo;
+pub use taken::taken;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
@@ -96,17 +101,17 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 }
 
 /// The renditions of a photo, or an error for a file that is not one this
-/// device can draw (a video, HEIC): the caller keeps the original anyway.
+/// device can draw (a video): the caller keeps the original anyway.
 /// A raw file's are made from its largest preview (`raw::preview`).
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
-        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
+        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif | Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
             let photo = commonty_photos_types::open(original)?;
-            let (w, h) = photo.size();
-            renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
+            let (made, gain) = (renditions(taken::screens(&photo)?)?, hdr::of(original, &photo));
+            // only what an open photo shows: the grid stays as bright as the page
+            Ok(Renditions { screen: hdr::beside(gain.as_ref(), made.screen), half: hdr::beside(gain.as_ref(), made.half), ..made })
         }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
@@ -163,7 +168,7 @@ pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     let scale = (f64::from(box_w) / f64::from(w)).min(f64::from(box_h) / f64::from(h)).min(1.0);
     let (fw, fh) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
     let fitted = if (fw, fh) == (w, h) { img } else { resize(&img, fw, fh, None)? };
-    jpeg(&fitted, 92)
+    Ok(commonty_photos_types::carried(picture, jpeg(&fitted, 92)?))
 }
 
 /// A side of one picture on a `sheet`, in pixels.

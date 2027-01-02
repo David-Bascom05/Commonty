@@ -1,7 +1,7 @@
 //! What a tap on dust, a mark or a wire means: the small thing there that is
 //! unlike what is all round it.
+use crate::{Mask, Picture, Why};
 use commonty_photos_core::recipe::Point;
-use commonty_photos_select::{Mask, Picture, Why};
 
 /// The radius of a spot is at most this part of the photo's width; a wire may
 /// be as long as the photo.

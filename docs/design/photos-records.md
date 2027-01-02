@@ -43,7 +43,7 @@ code of Photos' own.
 | `taken`, `caption`, `favourite`, `hidden`, `where` | newest | the date and its offset; the words; yes or no; a place put right |
 | `own`, `right`, `date`, `stands` | newest | what the file said before the first correction; "this date is right"; the date and the place a person said |
 | `said` | set | every date and place that was ever said: of two said apart the newer shows and the other is still here |
-| `people`, `archived`, `with`, `bare`, `import`, `touched`, `copyOf`, `approved`, `series`, `collage` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
+| `people`, `archived`, `with`, `bare`, `import`, `touched`, `copyOf`, `approved`, `series`, `collage`, `mark`, `film`, `looked` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
 | `in` | set | `library` and `kept`: see below |
 | `trashed` | newest | when it went to Trash; means something only while it is there |
 | `edits` | kept | the whole recipe, and before it the name of the original it was drawn on where that is not the one in `file`. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |

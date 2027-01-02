@@ -155,7 +155,7 @@ impl Skin {
         let shade = s.brightness();
         let even = shade.blur(0.02 * e);
         let out_of = shade.with(&even, |a, b| a - b);
-        let rough = out_of.each(|d| d * d).blur(0.05 * e).each(f32::sqrt);
+        let rough = out_of.each(|d| d * d).blur(0.05 * e).root();
         // everywhere alike, as hairs are: a line of age is rough in one place
         let full = out_of.each(f32::abs).blur(0.05 * e).with(&rough, |m, r| (m / r.max(1e-4)).powi(2));
         let usual = middle(sure.iter().map(|&i| rough.v[i]).collect()).0;

@@ -180,6 +180,27 @@ pub fn boxes(map: &[f32], width: usize, height: usize) -> Vec<Box> {
     out
 }
 
+/// Whether `b` is some of `of` run together: lines of them lie in it one above another
+fn several(b: &Box, of: &[Box]) -> bool {
+    let down = |o: &Box| (o.middle[1] - b.middle[1]) * b.along[0] - (o.middle[0] - b.middle[0]) * b.along[1];
+    let within = || of.iter().filter(|o| o.half[1] < 0.7 * b.half[1] && b.holds(o.middle));
+    within().any(|o| within().any(|p| down(p) - down(o) > o.half[1].max(p.half[1])))
+}
+
+/// The lines of two looks at one picture: of lines that one saw as one and the other apart those apart, else the first's, and
+/// what only the second saw
+pub fn both(first: Vec<Box>, second: Vec<Box>) -> Vec<Box> {
+    let apart = |a: &[Box], b: &[Box]| a.iter().filter(|x| !several(x, b)).copied().collect::<Vec<_>>();
+    let (mut out, more) = (apart(&first, &second), apart(&second, &first));
+    let kept = out.len();
+    for b in more {
+        if !out[..kept].iter().any(|o| o.holds(b.middle) || b.holds(o.middle)) {
+            out.push(b);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +243,18 @@ mod tests {
         dot[5050] = 0.9;
         assert_eq!(boxes(&dot, 200, 100).len(), 0);
         assert!(boxes(&[], 0, 0).is_empty());
+    }
+
+    #[test]
+    fn two_looks_give_each_line_once_and_lines_run_together_apart() {
+        let b = |x: f32, y: f32, l: f32, h: f32| Box { middle: [x, y], along: [1.0, 0.0], half: [l, h] };
+        let (one, two, price) = (b(50.0, 10.0, 40.0, 5.0), b(50.0, 22.0, 40.0, 5.0), b(200.0, 10.0, 20.0, 5.0));
+        let (together, small) = (b(50.0, 16.0, 42.0, 12.0), b(300.0, 90.0, 9.0, 2.0));
+        // whichever look ran them together
+        assert_eq!(both(vec![together, price], vec![one, two, price, small]), [price, one, two, small]);
+        assert_eq!(both(vec![one, two, price], vec![together, price]), [one, two, price]);
+        // a line one look saw in words is one line
+        let words = [b(25.0, 10.0, 12.0, 4.0), b(75.0, 10.5, 12.0, 4.0)];
+        assert_eq!(both(vec![one], words.to_vec()), [one]);
     }
 }

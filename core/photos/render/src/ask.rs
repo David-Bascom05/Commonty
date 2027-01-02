@@ -29,6 +29,9 @@ pub trait Seen {
     fn sticker(&self, _of: &str) -> Result<(), String> { Err("no such sticker".into()) }
     /// The people in the photo as taken, by place, from the left, and never by name
     fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Err("finding people is not ready on this device".into()) }
+    /// The people in another photo, in the picture `other` gives of it; none
+    /// where nobody is in it.
+    fn people_of(&self, _id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String> { Err("no such photo".into()) }
 }
 
 /// One thing `photos.edit` takes: its name there, and what it does to the
@@ -238,7 +241,7 @@ mod tests {
 
     #[test]
     fn what_is_not_given_is_refused() {
-        assert!(Nothing.selected("1").is_err() && Nothing.look("Mine").is_err() && Nothing.other("00").is_err());
+        assert!(Nothing.selected("1").is_err() && Nothing.look("Mine").is_err() && Nothing.other("00").is_err() && Nothing.people_of("00").is_err());
     }
 
     #[test]

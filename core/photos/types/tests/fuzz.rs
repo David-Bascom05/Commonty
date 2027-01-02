@@ -5,7 +5,7 @@
 //! `TYPES_FUZZ_SEED` and `TYPES_FUZZ_ROUNDS` for another run or a longer one
 mod common;
 use common::*;
-use commonty_photos_types::{open, Format, Space};
+use commonty_photos_types::{gain, open, Format, Space};
 use image::{Rgb, RgbImage};
 
 fn from_env(name: &str, or: u64) -> u64 { std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or) }
@@ -132,3 +132,29 @@ fn damaged_profiles() {
     }
     println!("profiles: {used} of {rounds} still used");
 }
+
+// the brighter part of a photo: a file in the file, with numbers of its own
+#[test]
+fn damaged_gains() {
+    let (plain, grey) = (open(ULTRA[0]).unwrap().light(), gain(ULTRA[0]).unwrap());
+    let ours = grey.between(&plain, &grey.lit(&plain), Space::Srgb).beside(&jpeg(&picture(), None)).unwrap();
+    let files = [ULTRA[0].to_vec(), ULTRA[1].to_vec(), ours];
+    let seed = from_env("TYPES_FUZZ_SEED", 1);
+    let (mut r, mut read, mut longest) = (Random(seed), 0, std::time::Duration::ZERO);
+    let rounds = from_env("TYPES_FUZZ_ROUNDS", 1500);
+    for round in 0..rounds {
+        let which = r.below(files.len());
+        let file = damage(&mut r, &files[which]);
+        let began = std::time::Instant::now();
+        if let Some(g) = gain(&file) {
+            read += 1;
+            assert!(g.stops.iter().flatten().all(|v| v.is_finite() && v.abs() <= 10.0), "seed {seed}, round {round}");
+            assert!(g.lit(&plain).pixels.iter().all(|v| v.is_finite()), "seed {seed}, round {round}: no number");
+        }
+        longest = longest.max(began.elapsed());
+    }
+    println!("gains: {read} of {rounds} still read, the longest took {longest:?}");
+    assert!(read > 0 && longest.as_secs() < 20, "seed {seed}: one took {longest:?}");
+}
+
+const ULTRA: [&[u8]; 2] = [include_bytes!("files/ultra.jpg"), include_bytes!("files/ultra-colours.jpg")];

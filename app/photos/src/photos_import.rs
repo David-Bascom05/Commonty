@@ -730,12 +730,13 @@ impl Steps for Device {
         if f.bare || !(facts.bare || was.from.as_deref() != Some(f.from.as_str())) { return Ok(known); }
         let mut next = was.clone();
         next.trashed = None;
-        if facts.bare { if let Some(t) = f.taken { next.taken = t; next.offset_minutes = f.offset.unwrap_or(next.offset_minutes); } }
         next.caption = next.caption.or_else(|| f.caption.clone());
-        next.place = next.place.or_else(|| f.place.map(|(lat, lon)| commonty_photos_core::library::Place { lat, lon }));
         next.favourite |= f.favourite;
         let people = if facts.people.is_empty() { f.people.clone() } else { facts.people.clone() };
+        let bare = facts.bare;
         next.set_facts(&Facts { people, bare: false, archived: facts.archived || f.archived, ..facts });
+        // under what a person said of its date and place
+        commonty_photos_core::dates::sourced(&mut next, f.taken.filter(|_| bare), f.offset, f.place.map(|(lat, lon)| commonty_photos_core::library::Place { lat, lon }));
         if next == (commonty_photos_core::library::Item { trashed: None, ..was }) { return Ok(known); }
         p.write().change_own(&b, id, now, |l| l.set_details(id, &next))?;
         Ok(known)

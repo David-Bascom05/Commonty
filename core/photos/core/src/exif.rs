@@ -87,7 +87,7 @@ pub fn read_own(file: &[u8]) -> Details {
 
 // the EXIF TIFF block: a JPEG's APP1 "Exif", a HEIC's Exif item, or the
 // file itself if a TIFF (or a raw file built as one: ORF, RW2)
-fn tiff_of(b: &[u8]) -> Option<&[u8]> {
+pub(crate) fn tiff_of(b: &[u8]) -> Option<&[u8]> {
     if matches!(crate::raw::form(b), Some(crate::raw::Form::Tiff { .. })) { return Some(b); }
     if b.get(4..8) == Some(b"ftyp") { return heic_exif(b); }
     if !b.starts_with(&[0xff, 0xd8]) { return None; }
@@ -105,7 +105,7 @@ fn tiff_of(b: &[u8]) -> Option<&[u8]> {
 }
 
 // ISO base media boxes in `b`: (type, body)
-fn bmff(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(crate) fn bmff(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while out.len() < 4096 {
@@ -178,21 +178,21 @@ fn heic_exif(b: &[u8]) -> Option<&[u8]> {
     None
 }
 
-struct T<'a> { b: &'a [u8], le: bool }
+pub(crate) struct T<'a> { pub b: &'a [u8], pub le: bool }
 impl<'a> T<'a> {
-    fn of(b: &'a [u8]) -> Option<T<'a>> {
+    pub fn of(b: &'a [u8]) -> Option<T<'a>> {
         Some(T { b, le: match b.get(..2)? { b"II" => true, b"MM" => false, _ => return None } })
     }
     fn u16(&self, i: usize) -> Option<u16> {
         let x: [u8; 2] = self.b.get(i..i + 2)?.try_into().ok()?;
         Some(if self.le { u16::from_le_bytes(x) } else { u16::from_be_bytes(x) })
     }
-    fn u32(&self, i: usize) -> Option<u32> {
+    pub fn u32(&self, i: usize) -> Option<u32> {
         let x: [u8; 4] = self.b.get(i..i + 4)?.try_into().ok()?;
         Some(if self.le { u32::from_le_bytes(x) } else { u32::from_be_bytes(x) })
     }
     // an IFD's entries: (tag, type, count, value offset or inline value's place)
-    fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)> {
+    pub fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)> {
         let Some(n) = self.u16(at) else { return Vec::new() };
         (0..usize::from(n).min(512)).filter_map(|k| {
             let e = at + 2 + k * 12;
@@ -202,12 +202,12 @@ impl<'a> T<'a> {
             Some((tag, kind, count, place))
         }).collect()
     }
-    fn text(&self, place: usize, count: u32) -> Option<String> {
+    pub fn text(&self, place: usize, count: u32) -> Option<String> {
         let raw = self.b.get(place..place + count as usize)?;
         let s = String::from_utf8_lossy(raw.split(|c| *c == 0).next()?).trim().to_string();
         (!s.is_empty()).then_some(s)
     }
-    fn number(&self, kind: u16, place: usize) -> Option<u32> {
+    pub fn number(&self, kind: u16, place: usize) -> Option<u32> {
         match kind { 3 => self.u16(place).map(u32::from), 4 => self.u32(place), _ => None }
     }
     fn rational(&self, place: usize) -> Option<f64> {

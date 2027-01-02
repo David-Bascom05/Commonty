@@ -169,7 +169,7 @@ photos.restore     ids           only what it moved to Trash itself since the un
 
 - The grid is one Tab stop. The arrows, Home, End and the Page keys go from
   photo to photo through the whole view, drawn yet or not; up and down keep to
-  their column. Enter opens, Space takes. Back from a photo the keys go on from
+  their column. Enter opens, Space takes, `d` takes its day. Back from a photo the keys go on from
   the one last looked at (`keys.js`).
 - The ring is drawn inside the tile, 3 px navy with a white line, so it is seen
   on any photo and no edge cuts it.
@@ -240,3 +240,21 @@ photos.restore     ids           only what it moved to Trash itself since the un
   not zoomed by a pinch on the grid.
 - The sidebar is 200 pixels wide.
 - Import is still in the sidebar: a tour of Monty's points there.
+
+## Pictures that do not come
+
+- Where a row's photos are known and none of their pictures come, the month
+  says "These photos could not be read" once, with Try again. One picture that
+  does not come leaves its tile with a sign for a photo or a video.
+
+## The next photo in a library of 100,000
+
+Measured with made-up photos in Chromium (`tests/window/photos-next.mjs`): 60
+presses of the arrow in the middle of the library, looked at (400 ms between
+them) and pressed fast (120 ms).
+
+- The next photo's picture was in the page in the very next frame at every
+  press, at 1600 x 900 and at 390 x 844, as with 2,000 photos.
+- The page's own work for a press: 1 ms in the middle, 1.4 ms at the 95th of a
+  hundred, 3.6 ms at most.
+- Not measured: a middling laptop, a phone, the app's own windows.

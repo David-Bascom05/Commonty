@@ -3,8 +3,9 @@
 // the account's recent and saved colours as Markup has them.
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { colourMenu, swatch } from "../../kit/colour.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { invoke } from "../../app.js";
 
 export function colours(ed) {
@@ -49,9 +50,9 @@ export function colours(ed) {
       const now = colour ?? (own ? null : offered[0]), other = now && !offered.includes(now);
       const one = (c, props) => swatch(c, 1, { ariaPressed: String(c === now), onclick: () => pick(c === offered[0] && !own ? null : c, true), ...props });
       return el("div", { className: "ph-words-row ph-inks", role: "toolbar", ariaLabel: "Colour" },
-        own ? el("button", { type: "button", className: "ph-act ph-word", text: "Own", ariaPressed: String(!now), onclick: () => pick(null, true) }) : null,
+        own ? el("button", { type: "button", className: "ph-act ph-word", text: "Own", ariaPressed: String(!now), onclick: () => pick(null, true) }) : null, // a word in the strip, pressed or not
         ...offered.map((c) => one(c)), other ? one(now) : null,
-        el("button", { type: "button", className: "ph-act", ariaLabel: "Another colour", title: "Another colour", onclick: () => open(now ?? offered[0], pick) }, icon("plus", 18)));
+        iconButton("Another colour", "plus", () => open(now ?? offered[0], pick)));
     },
   };
 }

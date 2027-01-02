@@ -88,6 +88,20 @@ fn an_edit_from_another_device_is_written_out_and_not_the_one_before_it() {
     }
 }
 
+// where the film lies is said of the file the copy was of, not of this one
+#[test]
+fn a_copy_of_a_motion_photo_has_no_film_once_it_is_a_file() {
+    let b = Mem::default();
+    let Left { mut p, id, .. } = orphan(&b);
+    let film = commonty_photos_core::live::Moment { mark: Some("8D3F".into()), inside: Some((5, 7)) };
+    p.change(&b, &id, T + 50, |l| { l.items.get_mut(&id).unwrap().set_moment(&film); Ok(()) }).unwrap();
+    assert_eq!(write_out(&Shared::new(p), &b, &Bare, &id, T + 100), Ok(true));
+    let q = fresh(&b);
+    let i = q.get(&id, true).unwrap();
+    assert!(i.edits.is_none() && i.inside().is_none() && i.mark().is_none() && i.looked());
+    assert!(q.library().moving().is_empty());
+}
+
 #[test]
 fn an_edit_is_drawn_once_whoever_wrote_the_copy_out() {
     for what in ["favourite", "trash", "edit"] {

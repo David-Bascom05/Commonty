@@ -163,6 +163,8 @@ impl Photos {
         let n = new.item;
         let mut i = Item { fp: n.fp, content: n.content, bytes: n.bytes, width: n.width, height: n.height, media: n.media, name: n.name, kind: n.kind, edits: None, ..was.clone() };
         copies::alone(&mut i);
+        // no film in it, nor the mark of one beside it
+        i.set_moment(&Default::default());
         let wrote = self.facts.remade(was, &i, edits)?;
         self.again(&was.id)?;
         Ok(wrote)

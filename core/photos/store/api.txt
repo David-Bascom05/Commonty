@@ -122,6 +122,7 @@ crate::drawn: pub fn keep(b: &dyn Blobs, fp_key: &Id, album: &str, copy: &Item, 
 crate::drawn: pub fn let_go(b: &dyn Blobs, album: &str, id: &Id) -> Result<(), String>
 crate::facts: #[derive(Clone)] pub struct Facts(Arc<dyn Fn() -> Result<App, String> + Send + Sync>)
 crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct First
+crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct First :: pub moving: BTreeSet<Id>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct First :: pub newest: Vec<Item>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct First :: pub shows_for: HashMap<Id, Vec<Id>>
 crate::facts: #[derive(Clone, Debug, Default, PartialEq)] pub struct First :: pub stand: Vec<Stand>
@@ -230,17 +231,19 @@ crate::library: impl Photos :: pub fn album_restore(&mut self, _b: &dyn Blobs, a
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn already(&self, p: &Placed) -> Option<[u8; 32]>
 crate::library: impl Photos :: pub fn ask(&mut self, part: Arc<dyn Part>)
+crate::library: impl Photos :: pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn begun(&self) -> Result<bool, String>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn change_own(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String>
-crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, _now: i64) -> Result<Vec<Added>, String>
+crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn draw_again(&mut self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, recipe: Option<Recipe>) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit_over(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
 crate::library: impl Photos :: pub fn edits(&self, id: &[u8; 32]) -> Result<Edits, String>
+crate::library: impl Photos :: pub fn film_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn first(&self, view: View, open: bool) -> Result<facts::First, String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
@@ -269,6 +272,7 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String>
 crate::library: impl Photos :: pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn pack_kept(&self, name: &str) -> bool

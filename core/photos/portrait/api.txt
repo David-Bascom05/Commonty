@@ -1,5 +1,6 @@
 # commonty-photos-portrait: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod find
+crate: pub mod follow
 crate: pub mod models
 crate: pub mod run
 crate::find: impl Finder for Models
@@ -23,6 +24,20 @@ crate::find: pub struct Seen<'a> :: pub rgb: &'a[u8]
 crate::find: pub struct Seen<'a> :: pub w: usize
 crate::find: pub trait Finder: Send + Sync
 crate::find: pub trait Finder: Send + Sync :: fn find(&self, picture: &Seen) -> Result<Found, String>
+crate::follow: #[derive(Clone, Debug, PartialEq)] pub struct Here
+crate::follow: #[derive(Clone, Debug, PartialEq)] pub struct Here :: pub number: u32
+crate::follow: #[derive(Clone, Debug, PartialEq)] pub struct Here :: pub person: Person
+crate::follow: #[derive(Clone, Debug, PartialEq)] pub struct Here :: pub sure: f32
+crate::follow: #[derive(Default)] pub struct Follow
+crate::follow: impl Follow
+crate::follow: impl Follow :: pub fn add(&mut self, found: Option<Found>, small: Vec<f32>)
+crate::follow: impl Follow :: pub fn new(aspect: f32) -> Follow
+crate::follow: impl Follow :: pub fn take(&mut self, ended: bool) -> Option<Vec<Here>>
+crate::follow: impl Follow :: pub fn wants(&self, small: &[f32]) -> bool
+crate::follow: impl Pose
+crate::follow: pub const AHEAD: usize
+crate::follow: pub const SMALL: (usize, usize)
+crate::follow: pub fn small(w: usize, h: usize, rgb: &[u8]) -> Vec<f32>
 crate::models: #[derive(Clone, Copy, Debug)] pub struct File
 crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub name: &'static str
 crate::models: #[derive(Clone, Copy, Debug)] pub struct File :: pub sha256: &'static str

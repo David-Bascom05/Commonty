@@ -210,7 +210,6 @@ fn what_a_later_version_wrote_is_shown_and_left() {
     app(&w, 0).edit(&ENTRIES, |e| {
         e.put(r(&id), Bytes::new("file"), &file);
         e.put(r(&id), Text::new("later"), "its own");
-        e.put(r(&other), Kept::new("edits"), "{\"turns\":1,\"blur\":{}}{");
     }).unwrap();
     w.sync();
     w.change(1, T + 9, |l, id| l.favourite(id, true)).unwrap();
@@ -220,10 +219,16 @@ fn what_a_later_version_wrote_is_shown_and_left() {
     w.both(|l| { let i = l.get(&id).unwrap(); assert!(i.favourite && i.width == 32, "{i:?}"); });
     assert_eq!(app(&w, 1).read(|db| (db.bytes(&ENTRIES, r(&id), Bytes::new("file")), db.text(&ENTRIES, r(&id), Text::new("later")))).unwrap(), (Some(file), Some("its own".into())));
     // edits that do not read are never as if there were none, nor saved over
-    for (b, p) in &mut w.devices {
-        assert!(p.library().get(&other).unwrap().edits.is_some() && p.edits(&other).is_err());
-        assert!(p.edit(b, &other, T + 20, Some(Recipe { turns: 2, ..Default::default() })).is_err());
-        assert!(p.edit_over(b, &other, T + 20, None, None, &[], &[]).is_err());
+    // (the last is of a file whose batch is not here yet)
+    for bad in ["{\"turns\":1,\"blur\":{}}{".to_string(), "no edit".into(), format!("{} {{\"turns\":1}}", "ab".repeat(32))] {
+        app(&w, 0).edit(&ENTRIES, |e| e.put(r(&other), Kept::new("edits"), &bad)).unwrap();
+        w.sync();
+        w.both(|l| assert_eq!(l.get(&other).unwrap().edits, Some(Recipe::default()), "{bad}"));
+        for (b, p) in &mut w.devices {
+            assert!(p.edits(&other).is_err(), "{bad}");
+            assert!(p.edit(b, &other, T + 20, Some(Recipe { turns: 2, ..Default::default() })).is_err());
+            assert!(p.edit_over(b, &other, T + 20, None, None, &[], &[]).is_err());
+        }
     }
 }
 
@@ -600,7 +605,8 @@ fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
     let mut w = world();
     let id = w.id;
     let known = [("people", json!(["Ana"])), ("archived", json!(true)), ("with", json!({ "of": hex::encode(w.other), "as": "motion" })), ("bare", json!(true)),
-        ("import", json!("x")), ("touched", json!(true)), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "right": true }))];
+        ("import", json!("x")), ("touched", json!(true)), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "right": true })),
+        ("mark", json!("8D3F")), ("film", json!([5, 7])), ("looked", json!(2))];
     for (n, (name, v)) in known.iter().enumerate() { fact(&mut w, n % 2, &id, name, Some(v.clone())).unwrap(); }
     w.change(0, T, |l, id| l.favourite(id, true)).unwrap();
     w.sync();
