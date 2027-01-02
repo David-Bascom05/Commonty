@@ -87,7 +87,7 @@ export const photoPeople = {
     const hidden = Boolean(p?.hidden);
     const body = el("div"), tools = el("span", { className: "ph-people-tools" });
     const title = hidden ? "Hidden people" : "People";
-    const off = () => body.replaceChildren(el("div", { className: "empty" }, "People is off", button("Settings", () => go("photoSettings"))));
+    const off = () => body.replaceChildren(el("div", { className: "empty" }, "People is off", button("Settings", () => go("photosSettings"))));
     ready().then(() => ask({ do: "switches" })).then(async (lines) => {
       if (!lines.some((l) => l.key === "people" && l.on)) return off();
       const o = await ask({ do: "people", hidden });

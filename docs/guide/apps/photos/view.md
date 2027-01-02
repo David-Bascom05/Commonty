@@ -66,7 +66,7 @@ Shots of one moment show as one photo with a small number: how many there are. S
 
 What you do to such a photo in the timeline is done to all of its shots. To put photos together yourself, [select them](select.md), then click **More** and **Show as one**.
 
-To see every photo by itself, open **Settings** in Photos and turn off "Similar photos as one".
+To see every photo by itself, open the menu at the top right, then **Photos settings**, and turn off "Similar photos as one".
 
 ## Mark a favourite
 
@@ -91,7 +91,7 @@ What you keep opens without a connection, as it was added.
 2. Open **More** and click **Keep on this device**. It says **On this device** once all of it is here.
 3. To undo it, click it again. The photo stays on your boxes.
 
-To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
+To keep all your photos or your favourites, open **Backup** and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 
 ## If something goes wrong
 

@@ -979,7 +979,7 @@ parts.out = async () => {
   hold(await p.run("![...document.querySelectorAll('.ph-main button')].some((b) => b.offsetParent && !b.closest('.ph-first')) && !document.querySelector('.ph-main').innerText.includes('0 photos')"), "and nothing else");
   await p.picture("out-empty");
   await p.press("Back up a folder");
-  await p.settles("document.querySelector('.ph-head h1')?.textContent === 'Settings' && document.body.innerText.includes('Pictures')", "a folder picked, Backup shows it");
+  await p.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup' && document.body.innerText.includes('Pictures')", "a folder picked, Backup shows it");
   await p.picture("out-backup");
   await p.close();
   const f = await photos(WIDE, { empty: true }, "favourites");
@@ -1018,7 +1018,7 @@ parts.out = async () => {
   await q.settles("document.activeElement?.type === 'search'", "Search goes to the field");
   await q.run("window.__dev.backup = null");
   await go(q, "photoSettings", {});
-  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Settings'", "Backup");
+  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup'", "Backup");
   await q.run("document.querySelector('.ph-phone c-toggle button').click()");
   await q.settles("document.querySelector('.ph-far b')?.textContent === '840 of 1,210 backed up'", "how far it is, first");
   await q.picture("out-backup");
