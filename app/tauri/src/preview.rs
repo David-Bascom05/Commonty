@@ -3,8 +3,8 @@
 //! feature `preview` alone, which no release has (.github/tests/test_preview.py).
 //!
 //! Everything it keeps is in COMMONTY_PREVIEW_HOME, a folder of its own, and
-//! every address it has is a port nothing listens on: it reaches no service
-//! and no box but three folders in there. What it shows is read from `world` in
+//! every address it has is a port nothing listens on, or its own two people's
+//! service and boxes on this computer (preview_family.rs). What it shows is read from `world` in
 //! that folder (tests/photos/preview/world.py makes it), once.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
@@ -64,7 +64,7 @@ pub fn isolate() {
     eprintln!("{FLAG}: everything is in {}; its PIN is {PIN}", root.display());
 }
 
-fn nowhere() -> commonty_app_device::signin::Config {
+pub(crate) fn nowhere() -> commonty_app_device::signin::Config {
     commonty_app_device::signin::Config {
         transport: std::sync::Arc::new(commonty_accounts::transport::Http::new(NOWHERE)),
         owner: Some([7; 32]),
@@ -84,6 +84,8 @@ fn nowhere() -> commonty_app_device::signin::Config {
 /// The made-up device of this folder, made at the first start, and unlocked
 pub fn device(dir: &Path) -> Device {
     use commonty_storage::client::Client;
+    if crate::preview_family::here(dir) { return crate::preview_family::device(dir, PIN).unwrap_or_else(|e| fail(format!("its two people: {e}"))); }
+    // a folder from before there were two: as it was made
     let storage = dir.join(commonty_app_device::device::STORAGE);
     let made = dir.join("preview-made");
     if !made.exists() {
@@ -115,10 +117,14 @@ pub fn fill(app: tauri::AppHandle) {
         let world = home.join("world");
         let list: Vec<Value> = std::fs::read(world.join("world.json")).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(|e| e.to_string())).unwrap_or_else(|e| { eprintln!("{FLAG}: no made-up photos in {}: {e}", world.display()); Vec::new() });
         let (device, at) = (app.state::<Device>(), home.join("filled"));
+        // Ada's, which are in no library of the other's
+        let (hers, list): (Vec<_>, Vec<_>) = list.into_iter().enumerate().partition(|(n, _)| n % 400 == 7);
+        let [hers, list] = [hers, list].map(|l| l.into_iter().map(|(_, v)| v).collect::<Vec<Value>>());
         let from: usize = std::fs::read_to_string(&at).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         for (n, some) in list.chunks(AT_ONCE).enumerate().skip(from / AT_ONCE) {
             while device.this_sitting().is_none() { std::thread::sleep(std::time::Duration::from_secs(1)); }
-            if let Err(e) = put(&device, &world, some) { eprintln!("{FLAG}: {e}"); std::thread::sleep(std::time::Duration::from_secs(1)); continue; }
+            let ids = match put(&device, &world, some) { Ok(ids) => ids, Err(e) => { eprintln!("{FLAG}: {e}"); std::thread::sleep(std::time::Duration::from_secs(1)); continue; } };
+            if let Err(e) = crate::preview_family::share(&device, PIN, &ids, files_of(&world, &hers)) { eprintln!("{FLAG}: the shared album: {e}"); }
             let done = (n + 1) * AT_ONCE;
             let _ = std::fs::write(&at, done.min(list.len()).to_string());
             crate::tell::changed(&app, &["photos"]);
@@ -127,7 +133,7 @@ pub fn fill(app: tauri::AppHandle) {
     });
 }
 
-fn put(device: &Device, world: &Path, some: &[Value]) -> Result<(), String> {
+fn put(device: &Device, world: &Path, some: &[Value]) -> Result<Vec<String>, String> {
     let text = |v: &Value, k: &str| v[k].as_str().map(String::from);
     let mut files = Vec::new();
     for v in some {
@@ -139,6 +145,7 @@ fn put(device: &Device, world: &Path, some: &[Value]) -> Result<(), String> {
         files.push(Bring::Whole(Upload { name, bytes: std::fs::read(world.join(&file)).map_err(|e| format!("{file}: {e}"))?, from: Some("added".into()), modified: v["taken"].as_i64().unwrap_or(0), given }));
     }
     let (added, _) = device.photos_bring_with(files, true)?;
+    let mut shown = Vec::new();
     for (v, (a, ..)) in some.iter().zip(&added) {
         match a {
             Added::Failed(e) => eprintln!("{FLAG}: {}: {e}", v["file"]),
@@ -147,12 +154,18 @@ fn put(device: &Device, world: &Path, some: &[Value]) -> Result<(), String> {
                 for (k, what) in [("hidden", "hide"), ("archived", "archive"), ("trashed", "trash")] {
                     if v[k] == true { device.photos(&json!({ "do": "many", "what": what, "ids": [hex::encode(id)] }))?; }
                 }
+                if !["hidden", "archived", "trashed"].iter().any(|k| v[k] == true) { shown.push(hex::encode(id)); }
                 // an edited copy beside it, as the editor saves one
                 if v["edit"].is_object() { device.photos(&json!({ "do": "copy", "id": hex::encode(id), "recipe": v["edit"] }))?; }
             }
         }
     }
-    Ok(())
+    Ok(shown)
+}
+
+// names, bytes and times, as the library takes them
+fn files_of(world: &Path, some: &[Value]) -> Vec<(String, Vec<u8>, i64)> {
+    some.iter().filter_map(|v| { let f = v["file"].as_str().filter(|f| !f.contains('/'))?; Some((f.to_string(), std::fs::read(world.join(f)).ok()?, v["taken"].as_i64()?)) }).collect()
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ OWN = {"tests/photos/preview/run.nix"}
 class Preview(unittest.TestCase):
     def test_no_default_names_it(self):
         t = (ROOT / "app/tauri/Cargo.toml").read_text()
-        self.assertIn("\npreview = []\n", t)
+        self.assertIn('\npreview = ["commonty-app-device/testing"]\n', t)
         default = re.search(r"^default = (.*)$", t, re.M)
         self.assertNotIn("preview", default[1] if default else "")
 

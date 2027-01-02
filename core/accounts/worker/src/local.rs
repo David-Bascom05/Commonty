@@ -134,13 +134,38 @@ pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<S
     serve_with(TcpListener::bind(listen)?, service, Arc::new(AtomicU64::new(0)))
 }
 
+/// The same with what it stores kept in `file`, and read from there at the next
+/// start (the app's preview: app/tauri/src/preview_family.rs)
+pub fn serve_kept(listen: &str, file: std::path::PathBuf, owner: commonty_accounts_core::log::Key, admins: Vec<String>, names: ed25519_dalek::SigningKey) -> std::io::Result<SocketAddr> {
+    let bad = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+    let stored: BTreeMap<String, String> = match std::fs::read(&file) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| bad(e.to_string()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e),
+    };
+    let mut service = Service::restore(owner, admins, stored.clone().into_iter().collect()).map_err(|e| bad(e.message()))?;
+    service.set_names_key(names);
+    serve_from(TcpListener::bind(listen)?, Arc::new(Mutex::new(service)), Arc::new(AtomicU64::new(0)), stored, Some(file))
+}
+
 fn serve_with(listener: TcpListener, service: Arc<Mutex<Service>>, ahead: Arc<AtomicU64>) -> std::io::Result<SocketAddr> {
+    serve_from(listener, service, ahead, BTreeMap::new(), None)
+}
+
+fn serve_from(listener: TcpListener, service: Arc<Mutex<Service>>, ahead: Arc<AtomicU64>, mut stored: BTreeMap<String, String>, file: Option<std::path::PathBuf>) -> std::io::Result<SocketAddr> {
     let addr = listener.local_addr()?;
     std::thread::spawn(move || {
-        let mut stored = BTreeMap::new();
         for stream in listener.incoming().flatten() {
+            let was = file.is_some().then(|| stored.clone());
             if let Err(e) = one(stream, &service, &ahead, &mut stored) {
                 eprintln!("users (local): {e}");
+            }
+            if let Some(f) = file.as_ref().filter(|_| was.as_ref() != Some(&stored)) {
+                let part = f.with_extension("part");
+                let kept = serde_json::to_vec(&stored).map_err(std::io::Error::from).and_then(|b| std::fs::write(&part, b)).and_then(|()| std::fs::rename(&part, f));
+                if let Err(e) = kept {
+                    eprintln!("users (local): not kept: {e}");
+                }
             }
         }
     });

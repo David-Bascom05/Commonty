@@ -10,6 +10,7 @@
   bubblewrap,
   ffmpeg-headless,
   libheif,
+  openssh,
   commonty-app,
 }:
 let
@@ -28,6 +29,7 @@ writeShellApplication {
     bubblewrap
     ffmpeg-headless
     (lib.getBin libheif)
+    openssh
   ];
   text = ''
     home=''${1:-''${XDG_CACHE_HOME:-$HOME/.cache}/commonty-preview}

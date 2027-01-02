@@ -43,6 +43,8 @@ mod titlebar;
 /// The owner's look at unmerged work, in a build of its own alone
 #[cfg(feature = "preview")]
 mod preview;
+#[cfg(feature = "preview")]
+mod preview_family;
 #[cfg(not(feature = "preview"))]
 mod preview { pub const fn on() -> bool { false } }
 mod walk;

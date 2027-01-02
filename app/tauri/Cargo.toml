@@ -19,7 +19,7 @@ path = "src/main.rs"
 # models on this device on the graphics card, through Vulkan (docs/design/ai.md): the Linux packages
 vulkan = ["commonty-app-ai/vulkan"]
 # `--preview`, the owner's look at unmerged work with a made-up account (preview.rs): no release has it
-preview = []
+preview = ["commonty-app-device/testing"]
 stand-in = ["commonty-app-translate/stand-in", "commonty-translate/stand-in"]
 
 [build-dependencies]
