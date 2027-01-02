@@ -122,6 +122,9 @@ impl Film {
         let (first, last) = (self.index(at), self.index(end - 1));
         let (lock, cv) = &*self.held;
         let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // being read since before they were needed: one of these that fails is
+        // asked again, as the network may be back since it was begun
+        let mut early: HashSet<usize> = (first..=last).filter(|i| h.asked.contains(i) && !h.queue.contains(i)).collect();
         for i in (first..=last).rev() {
             // one read ahead that failed is asked again now that it is needed
             h.failed.remove(&i);
@@ -145,7 +148,7 @@ impl Film {
                 if let Some(b) = h.got.get(&i) {
                     break b.clone();
                 }
-                if let Some(e) = h.failed.remove(&i) {
+                if let Some(e) = h.failed.remove(&i).filter(|_| !early.remove(&i)) {
                     // nothing more is read for a range that failed; another
                     // that waits for what was queued asks again
                     h.drop_queue();
@@ -253,6 +256,31 @@ mod tests {
         }
         down.store(0, Ordering::SeqCst);
         assert_eq!(film.range(300, 100).unwrap(), vec![3; 100]);
+    }
+
+    // the same where the read ahead fails only once the player waits for it
+    #[test]
+    fn a_read_ahead_that_fails_while_it_is_waited_for_is_tried_again() {
+        let (fail, failing) = std::sync::mpsc::channel::<()>();
+        let failing = Mutex::new(Some(failing));
+        let read: ChunkRead = Arc::new(move |i| {
+            if i == 3 {
+                if let Some(f) = failing.lock().unwrap().take() {
+                    f.recv().unwrap();
+                    return Err("no network".into());
+                }
+            }
+            Ok(vec![i as u8; 100])
+        });
+        let film = Arc::new(Film::new(vec![100; 10], read));
+        film.range(0, 200).unwrap();
+        film.range(200, 100).unwrap();
+        let until = |there: &dyn Fn(&Held) -> bool| while !there(&film.held.0.lock().unwrap()) { std::thread::yield_now() };
+        until(&|h| h.asked.contains(&3) && !h.queue.contains(&3));
+        let playing = { let film = film.clone(); std::thread::spawn(move || film.range(300, 100)) };
+        until(&|h| h.last_end == 400);
+        fail.send(()).unwrap();
+        assert_eq!(playing.join().unwrap().unwrap(), vec![3; 100]);
     }
 
     // a TV's player asks for several ranges at once: one that fails takes the
