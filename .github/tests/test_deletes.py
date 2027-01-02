@@ -305,6 +305,12 @@ MAY = {
         # (it takes the mark away, never the file: the error is a file kept too long)
         "a mark that a stored original may go, once the entry that names it was written or read": "one_file write_out",
     },
+    "core/looks/src/index.rs": {
+        # the numbers of what pictures show, made again from the pictures; no picture is touched
+        "made again: rows are written into a new file first, and its old one goes after": "anew",
+        "made again: a file that was read whole and is damaged; one not read stays": "tidy",
+        "made again: the switch off, or a model no longer used": "away",
+    },
     "core/photos/store/src/library.rs": {
         ASKED: "album",
         OWN: "write_packs",

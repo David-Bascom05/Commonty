@@ -130,6 +130,7 @@ fn written(row: &Row, out: &mut Vec<u8>) {
 
 /// An app's index as this device has read it. Kept for a sitting and no
 /// longer: it says much of what the pictures show
+#[derive(Clone)]
 pub struct Index {
     at: String,
     model: Model,
@@ -160,6 +161,22 @@ impl Index {
         self.rows.is_empty()
     }
 
+    /// These are found no more, here alone: in a copy that is searched while `sweep` takes them out of the files
+    pub fn without(&mut self, ids: &BTreeSet<Id>) {
+        self.rows.retain(|id, _| !ids.contains(id));
+        self.keep_vectors(|id| !ids.contains(id));
+    }
+
+    /// Each picture, and which state of it was looked at
+    pub fn each(&self) -> impl Iterator<Item = (&Id, u64)> {
+        self.rows.iter().map(|(id, (_, state))| (id, *state))
+    }
+
+    /// Whether anything is known of it, in whatever state
+    pub fn any(&self, id: &Id) -> bool {
+        self.rows.contains_key(id)
+    }
+
     /// Whether the picture was looked at as it is now
     pub fn has(&self, id: &Id, state: u64) -> bool {
         self.rows.get(id).is_some_and(|(_, s)| *s == state)
@@ -169,7 +186,7 @@ impl Index {
     /// forgotten. One that does not read is no error: its pictures are looked
     /// at again (`tidy` removes it). One that could not be had now is asked
     /// for again the next time. Whether anything is different
-    pub fn refresh(&mut self, b: &dyn Blobs) -> Result<bool, String> {
+    pub fn renew(&mut self, b: &dyn Blobs) -> Result<bool, String> {
         let there: BTreeSet<String> = b.list(&format!("{}/", self.at))?.into_iter().map(|(n, _)| n).collect();
         let gone: Vec<String> = self.files.keys().filter(|n| !there.contains(*n)).cloned().collect();
         self.forget(&gone);
@@ -232,7 +249,7 @@ impl Index {
     }
 
     // files that are gone, and with them those that had one of their pictures
-    // too: `refresh` reads what is left of these again
+    // too: `renew` reads what is left of these again
     fn forget(&mut self, names: &[String]) {
         if names.is_empty() {
             return;
@@ -301,7 +318,7 @@ impl Index {
         if let Some(e) = wrong {
             return Err(e);
         }
-        self.refresh(b)?;
+        self.renew(b)?;
         Ok(n)
     }
 
@@ -350,13 +367,13 @@ impl Index {
         loop {
             let mut of: Vec<(usize, String)> = self.files.iter().filter_map(|(n, rows)| rows.filter(|r| *r < FULL / 2).map(|r| (r, n.clone()))).collect();
             if of.len() < LOOSE {
-                return self.refresh(b).map(|_| ());
+                return self.renew(b).map(|_| ());
             }
             of.sort();
             let mut all = 0;
             let names: Vec<String> = of.into_iter().take_while(|(r, _)| { all += r; all <= FULL }).map(|(_, n)| n).collect();
             if names.len() < 2 {
-                return self.refresh(b).map(|_| ());
+                return self.renew(b).map(|_| ());
             }
             self.anew(b, &names, &|_, _| true, true)?;
         }
@@ -382,10 +399,14 @@ pub fn clear(b: &dyn Blobs, prefix: &str) -> Result<usize, String> {
     away(b, prefix, &|_| true)
 }
 
-/// What other models than `model` left, once its own index is whole
-pub fn only(b: &dyn Blobs, prefix: &str, model: &Model) -> Result<usize, String> {
-    let mine = format!("{prefix}/{}/", hex::encode(model.id));
-    away(b, prefix, &|n| !n.starts_with(&mine))
+/// What models no longer used left. Named one by one: an app may meet the numbers
+/// of a model newer than itself, and those are another device's work
+pub fn retired(b: &dyn Blobs, prefix: &str, models: &[[u8; 8]]) -> Result<usize, String> {
+    let theirs: Vec<String> = models.iter().map(|m| format!("{prefix}/{}/", hex::encode(m))).collect();
+    if theirs.is_empty() {
+        return Ok(0);
+    }
+    away(b, prefix, &|n| theirs.iter().any(|t| n.starts_with(t)))
 }
 
 fn away(b: &dyn Blobs, prefix: &str, of: &dyn Fn(&str) -> bool) -> Result<usize, String> {

@@ -44,7 +44,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   let pairs = people ? [[0, 5], [1, 6], [2, 3]].map((p) => p.map((n) => who[n].key)) : [];
   const model = { on: people, looks: true, own: !phone, chosen: "a1", here: false, seen: 0, of: 3000, getting: { got: 120e6, size: 268e6 }, wifi: false, failed: null,
     models: [{ id: "a1", name: "AuraFace", size: 260694151 }, { id: "b2", name: "SFace", size: 38696353 }] };
-  const dev = (window.__dev = { model, who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
+  const dev = (window.__dev = { like: {}, looked: { on: false }, model, who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + (e.sure === 6 ? 50 : e.sure > 3 ? 0 : d.getUTCMonth() + 1); };
   const dayOf = (e) => e.sure > 1 ? 0 : new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
@@ -70,10 +70,13 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       if (at.days.at(-1)?.[0] !== d) at.days.push([d, 0]);
       at.days.at(-1)[1]++;
     }
+    // (what only looks like the words, as photos.rs gives it: a month of no number)
+    if (alike(view).length) out.push({ month: 0, count: alike(view).length, days: [] });
     return out;
   };
   const of_ = (view, e) => { const g = view === "timeline" && groups.find((x) => x.top === e.id); return g && shows(g).length > 1 ? { of: shows(g) } : {}; };
-  const month = (view, m) => list(view).filter((e) => monthOf(e) === m).map((e) => ({ ...given(e), ...of_(view, e) }));
+  const alike = (view) => (view.startsWith("search/") && dev.like[view.slice(7)] || []).map((n) => all[n]).filter((e) => SHOWN.timeline(e) && !list(view).includes(e));
+  const month = (view, m) => m === 0 ? alike(view).map(given) : list(view).filter((e) => monthOf(e) === m).map((e) => ({ ...given(e), ...of_(view, e) }));
   const DO = { favourite: (e, on) => { const was = e.favourite; e.favourite = on; return was !== on; }, hide: (e, on) => { const was = e.hidden; e.hidden = on; return was !== on; }, archive: (e, on) => { const was = Boolean(e.archived); e.archived = on; return was !== on; },
     trash: (e) => { const was = e.trashed; e.trashed ??= 1; return !was; }, restore: (e) => { const was = e.trashed; e.trashed = null; return Boolean(was); } };
   const changed = (dev.changed = (r) => { listed = new Map(); return r; });
@@ -87,7 +90,9 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     peopleModel: () => model,
     peopleModelChoose: (a) => Object.assign(model, { chosen: a.model, here: true, getting: null, seen: 1200 }),
     peopleModelGive: () => { model.models.push({ id: "c3", name: "my faces.onnx", own: true }); return Object.assign(model, { chosen: "c3", here: true, getting: null, seen: 3000 }); },
-    switches: () => [{ key: "people", name: "People", on: people }],
+    switches: () => [{ key: "people", name: "People", on: people }, { key: "looks", name: "Search by what is in a photo", on: dev.looked.on }],
+    switch: (a) => { if (a.key === "looks") dev.looked.on = a.on; return answers.switches(); },
+    looked: () => dev.looked,
     people: (a) => ({ people: who.filter((p) => p.photos.length && p.hidden === Boolean(a.hidden)).sort((x, y) => Boolean(y.name) - Boolean(x.name) || y.photos.length - x.photos.length).map(shown), questions: answers.peopleSame().length, hidden: who.filter((p) => p.hidden).length }),
     person: (a) => { const p = person(a.key); if (!p?.photos.length) throw new Error("nobody is here any more"); return shown(p); },
     peopleIn: (a) => who.filter((p) => !p.hidden && p.photos.includes(a.id)).map((p) => ({ ...shown(p), cover: { photo: a.id, place: placed(a.id, p) } })),

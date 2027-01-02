@@ -20,7 +20,7 @@ import { el } from "./kit/dom.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as oneSearch from "./screens/search.js";
-import { headChips } from "./one-search.js";
+import { headChips, readied } from "./one-search.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as buckets from "./screens/files/buckets.js";
@@ -766,6 +766,7 @@ header.addEventListener("input", (e) => {
   const text = e.target.value, at = current;
   setTimeout(() => { if (current !== at || header.searchField.value !== text) return; go("search", { query: text }); header.type(); }, 0);
 });
+header.addEventListener("focusin", (e) => { if (e.target === header.searchField) readied(); });
 header.addEventListener("friends", () => go("friends"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;

@@ -512,6 +512,9 @@ pub enum Request {
         /// only this person's (photos.people), with the leave for names
         #[serde(default)]
         person: Option<String>,
+        /// what they show, in any words: the nearest first
+        #[serde(default)]
+        looks_like: Option<String>,
         #[serde(default)]
         limit: Option<u32>,
         #[serde(default)]
@@ -1717,7 +1720,13 @@ impl Request {
                 }
                 Ok(())
             }
-            PhotosList { view, album, from, to, text: t, kind, person, limit, after } => {
+            PhotosList { view, album, from, to, text: t, kind, person, looks_like, limit, after } => {
+                if let Some(l) = looks_like {
+                    if l.trim().is_empty() {
+                        return Err("say what they look like".into());
+                    }
+                    text(l, 200)?;
+                }
                 if person.as_deref().is_some_and(|p| !hex(p, 32)) {
                     return Err("a person is named by their id".into());
                 }
@@ -2334,6 +2343,10 @@ mod tests {
         assert_eq!(p(json!({ "do": "photos.people" })).unwrap().service(), Service::Photos);
         assert!(p(json!({ "do": "photos.list", "person": "ab".repeat(16) })).is_ok());
         assert!(p(json!({ "do": "photos.list", "person": "Ada" })).is_err());
+        assert!(p(json!({ "do": "photos.list", "looks_like": "a dog on a beach" })).is_ok());
+        for bad in [" ".to_string(), "x".repeat(201)] {
+            assert!(p(json!({ "do": "photos.list", "looks_like": bad })).is_err());
+        }
         assert!(!Grant::all().people, "names are never given with the rest");
     }
 

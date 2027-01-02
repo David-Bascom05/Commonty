@@ -1054,6 +1054,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 text: named.get("search").cloned(),
                 kind: if named.contains_key("videos") { Some("video".into()) } else if named.contains_key("photos") { Some("photo".into()) } else { None },
                 person: named.get("person").cloned(),
+                looks_like: named.get("looks-like").cloned(),
                 limit: named.get("limit").map(|l| l.parse().map_err(|_| "a limit is a number")).transpose()?,
                 after: None,
             };

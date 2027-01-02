@@ -141,6 +141,7 @@ members = [
     "app/authn",
     "app/device",
     "app/org",
+    "app/looks",
     "app/photos",
     "app/movies",
     "app/files",
@@ -211,6 +212,8 @@ opt-level = 0
 [profile.test.package.commonty-app-git]
 opt-level = 0
 [profile.test.package.commonty-app-keystore]
+opt-level = 0
+[profile.test.package.commonty-app-looks]
 opt-level = 0
 [profile.test.package.commonty-app-mail]
 opt-level = 0

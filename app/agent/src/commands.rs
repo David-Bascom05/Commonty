@@ -337,7 +337,7 @@ pub const COMMANDS: &[Command] = &[
     },
     // photos
     Command {
-        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites | --archived] [--person <id>] [--limit <n>]", note: "", about: "Lists photos and videos, newest first, archived ones too.",
+        group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--until <date>] [--search <text>] [--photos | --videos] [--favourites | --archived] [--person <id>] [--looks-like <words>] [--limit <n>]", note: "", about: "Lists photos and videos, newest first, archived ones too.",
         opts: &[
             opt("album", "<id>", "Only this album."),
             opt("from", "<date>", "Taken on this day or later, as YYYY-MM-DD."),
@@ -348,6 +348,7 @@ pub const COMMANDS: &[Command] = &[
             flag("favourites", "Only favourites."),
             flag("archived", "Only archived ones."),
             opt("person", "<id>", "Only those with this person, as `photos people` lists them."),
+            opt("looks-like", "<words>", "Only those that show this, as `\"a dog on a beach\"`. The nearest first."),
             opt("limit", "<n>", "At most this many. 100, unless you say."),
         ],
         does: Does::Reads, prints: "One a line: its id, when it was taken, `photo` or `video`, and its name. `(more: narrow it, or raise --limit)` on standard error when there are more.",

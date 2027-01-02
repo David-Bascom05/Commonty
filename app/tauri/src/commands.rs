@@ -47,7 +47,11 @@ pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) 
 
 #[tauri::command(async)]
 pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String> {
-    device.in_one_sitting(|| Ok(commonty_app_device::find::apps(&device)))
+    device.in_one_sitting(|| {
+        // (asked as the field is chosen: what reads the words starts)
+        commonty_app_device::find::ready(&device);
+        Ok(commonty_app_device::find::apps(&device))
+    })
 }
 
 /// A file of this device shown as a PDF: the session for `mountPdf`, or why not

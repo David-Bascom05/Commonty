@@ -18,7 +18,9 @@ const monthOf = (d) => written(d, { month: "long", year: "numeric" });
 
 // over the photos of one time: 197406, 197400 the year, 197421 to 197424 its
 // spring to winter, 197050 the seventies
+// (a search's last part has no number: what only looks like the words)
 export function heading(m) {
+  if (!m) return "Looks like this";
   const year = Math.floor(m / 100), part = m % 100;
   if (part === 0) return String(year);
   if (part === 50) return `${year}s`;

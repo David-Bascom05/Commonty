@@ -527,7 +527,12 @@ fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: boo
     let read = |i| { let words = &words; move |w: &str| crate::photos_words::says(words, i, w) };
     let mut entries: Vec<_> = all.iter().filter(|(i, town, albums, who)| query.finds_or(i, *town, albums, who, read(i)) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds_or(i, Some(&t.name), albums, who, read(i)))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(days::order);
-    let ids = Arc::new(entries.iter().map(|e| (days::stands(e), e.id)).collect::<Vec<_>>());
+    let mut ids: Vec<_> = entries.iter().map(|e| (days::stands(e), e.id)).collect();
+    // what only looks like the words, under the rest: a month of no number
+    let shown = |i: &[u8; 32]| lib.get(i, false).filter(|i| !i.hidden && i.trashed.is_none());
+    let like = crate::photos_find::like(&s, (typed, now), shown, &ids);
+    ids.extend(like.into_iter().map(|i| ((0, 0), i)));
+    let ids = Arc::new(ids);
     let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
     s.memory(|m: &mut photos_search::Last| m.0 = Some((typed.to_string(), ids.clone()))).ok_or("locked")?;
     Ok((ids, suggested))
@@ -1090,6 +1095,7 @@ impl PhotosExt for Device {
         }
         if what.starts_with("memor") { return crate::photos_memories::ask(self, action); }
         if what.starts_with("people") || what.starts_with("person") { return crate::photos_people::ask(self, what, action); }
+        if what == "looked" { return crate::photos_by_look::state(self); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         // the looks, this photo through each, and another's colours
         if what == "filters" { return crate::photos_filters::window(self, action, shown); }
@@ -1495,7 +1501,7 @@ pub(crate) fn named(n: &str) -> Option<([u8; 32], Option<i64>)> {
 
 // A photo in the grid. One with edits is drawn from its screen picture where
 // that is here, so a small part of it cut out is still sharp, else from its tile
-fn tile(device: &Device, lib: &Shared, size: Size, i: &[u8; 32], shown: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn tile(device: &Device, lib: &Shared, size: Size, i: &[u8; 32], shown: bool) -> Result<Vec<u8>, String> {
     let (item, larger) = {
         let lib = lib.read();
         let item = lib.get(i, shown).cloned().ok_or("no such picture")?;

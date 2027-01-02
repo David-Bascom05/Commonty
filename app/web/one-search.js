@@ -22,6 +22,8 @@ export const ask = (app, words, { chips = [], space = "", most = 50, by = "resul
 // the apps that have a Finder, read once an unlocking
 let apps = null;
 export const findable = () => (apps ??= invoke("findable").catch((e) => { apps = null; throw e; }));
+/** The field was chosen: the device gets ready what reads the words, so that the first key waits for nothing */
+export const readied = () => invoke("findable").catch((e) => console.info("search: not ready", e));
 window.addEventListener("commonty-locked", () => { apps = null; });
 
 /** The header's chips on a page: an app's own search begins with that app's */

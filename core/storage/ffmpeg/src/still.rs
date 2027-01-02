@@ -44,7 +44,17 @@ impl Drop for Reaped {
 // `contained`: in bubblewrap where the computer has it (tests run a stand-in
 // from a folder bubblewrap hides, with the limits alone)
 pub fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>> {
-    let at = (duration_ms / 10).min(300_000) as f64 / 1000.0;
+    taken(ffmpeg, contained, demux, total, read, (duration_ms / 10).min(300_000), wait)
+}
+
+/// The picture a video shows at `at_ms`; None where this computer cannot make one
+pub fn still_at(demux: &str, total: u64, read: serve::Ranges, at_ms: u64) -> Option<Vec<u8>> {
+    if !available() { return None; }
+    taken("ffmpeg", true, demux, total, read, at_ms, STILL_WAIT)
+}
+
+fn taken(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, at_ms: u64, wait: Duration) -> Option<Vec<u8>> {
+    let at = at_ms as f64 / 1000.0;
     // never larger than the poster's size, whatever the file says
     let got = run(ffmpeg, contained, (total, read), &["-f", demux, "-ss", &format!("{at:.3}")],
         &["-frames:v", "1", "-vf", "scale='min(780,iw)':'min(780,ih)':force_original_aspect_ratio=decrease", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4"], STILL_MOST, wait)?;

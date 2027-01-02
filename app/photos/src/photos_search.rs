@@ -70,6 +70,25 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 /// What is looked for: every word of it is to hold for a photo
 pub struct Query { names: bool, words: Vec<String>, has_month: bool, when: Vec<(usize, usize, Days)> }
 
+/// What is typed, without its days, months and years, and those as a search of their own: no picture looks like "2024"
+pub fn days_apart(typed: &str, now: Now) -> (String, Option<Query>) {
+    let day = |w: &str| {
+        let w = w.trim_matches(',').to_lowercase();
+        let digits = w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit()) && (w.starts_with("19") || w.starts_with("20"));
+        digits || (w.len() >= 7 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b.is_ascii_digit() || b == b'-')) || MONTHS.iter().any(|m| m.to_lowercase() == w)
+    };
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    let low: Vec<String> = words.iter().map(|w| w.trim_matches(',').to_lowercase()).collect();
+    let (mut days, mut rest, mut at) = (Vec::new(), Vec::new(), 0);
+    while at < words.len() {
+        // (a season without a year is something a picture can show)
+        let n = match when(&low, at, now) { Some((_, Days::Season(_))) | None => usize::from(day(words[at])), Some((n, _)) => n };
+        if n == 0 { rest.push(words[at]); } else { days.extend(&words[at..at + n]); }
+        at += n.max(1);
+    }
+    (rest.join(" "), (!days.is_empty()).then(|| Query::of(&days.join(" "), now)))
+}
+
 impl Query {
     /// `now`: what "yesterday" and "last summer" are measured from
     pub fn of(typed: &str, now: Now) -> Query {
@@ -222,6 +241,19 @@ mod tests {
         // a decade is no one year
         assert!(finds("the 70s", "1970s", feb) && finds("about 1974", "the 70s", feb));
         assert!(!finds("the 70s", "1970", feb) && !finds("the 70s", "1974", feb));
+    }
+
+    #[test]
+    fn what_a_photo_shows_is_asked_without_the_days() {
+        let of = |t: &str| { let (w, q) = days_apart(t, Now { day: 1_500, south: false }); (w, q.map(|q| q.words.join(" "))) };
+        assert_eq!(of("dog on a beach 2024"), ("dog on a beach".into(), Some("2024".into())));
+        assert_eq!(of("May snow 2025-12"), ("snow".into(), Some("may 2025-12".into())));
+        assert_eq!(of("7 dogs, maybe 1200"), ("7 dogs, maybe 1200".into(), None));
+        assert_eq!(of("2024"), (String::new(), Some("2024".into())));
+        assert_eq!(of("dog last summer"), ("dog".into(), Some("last summer".into())));
+        assert_eq!(of("snow winter 2023"), ("snow".into(), Some("winter 2023".into())));
+        // a season alone is something a picture shows
+        assert_eq!(of("summer dress"), ("summer dress".into(), None));
     }
 
     #[test]

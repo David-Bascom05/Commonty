@@ -28,6 +28,8 @@ mod e2e_together;
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_look;
 #[cfg(all(test, unix))]
 mod e2e_memories;
 #[cfg(all(test, unix))]
@@ -107,6 +109,7 @@ mod photos_shared_view;
 mod photos_undo;
 pub mod photos_trim;
 pub mod photos_named;
+pub mod photos_by_look;
 mod photos_find;
 mod photos_news;
 mod photos_saved;
@@ -185,6 +188,7 @@ impl Service for Photos {
         if photos::used_here(device) {
             photos::read_again(device);
             photos_switches::tidy(device);
+            photos_by_look::watch(device);
         }
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {

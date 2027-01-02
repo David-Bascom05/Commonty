@@ -49,7 +49,7 @@ export function rail({ scroller, name }) {
     let was = -APART, year = 0;
     for (const m of months) {
       const y = Math.floor(m.month / 100);
-      if (y === year) continue;
+      if (y === year || !y) continue; // (what only looks like a search has no year)
       year = y;
       const at = Math.min(1, m.top / (range || 1)) * track + size / 2;
       if (at - was < APART) continue;
