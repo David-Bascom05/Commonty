@@ -300,6 +300,7 @@
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
 .ph-switches .part { padding-left: 52px; }
+.ph-looked { margin: 0; padding: 12px 20px; color: var(--ink-3); font-size: var(--t-sm); }
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
