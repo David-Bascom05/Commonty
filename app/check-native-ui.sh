@@ -80,7 +80,7 @@ run_case() {
     # socket that isn't there: "none" was a host name, looked up in DNS at
     # each first play, and a lost reply held the film at its start 5 s at a
     # time (5, 10 and 20 s first plays, all its pieces in by 100 ms)
-    PULSE_SERVER=unix:/nonexistent "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
+    PULSE_SERVER=unix:/nonexistent "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX" GST_DEBUG=decodebin3:5 GST_DEBUG_NO_COLOR=1 "GST_DEBUG_FILE=$ui_logs/gst-%p.log"
     # composited, as people's windows are: without it a playing video's frame
     # waits on the page while a pause on the page waits on that frame, and the
     # window hangs (WebKitGTK 2.52 with GStreamer 1.24, 2026-12-17).
