@@ -14,6 +14,7 @@ mod mail_here;
 mod old;
 mod opened;
 mod outside;
+mod pictured;
 mod pictures;
 mod folders;
 mod labels;
@@ -45,6 +46,7 @@ impl commonty_app_device::hooks::Service for Mail {
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn revoked(&self, device: &commonty_app_device::device::Device) {
         texts::remove(device);
+        pictured::remove(device);
         opened::remove(device);
     }
     // another device deleted some, or marked them as spam

@@ -1,28 +1,15 @@
 use super::*;
-use commonty_ai_device::worker;
-use commonty_ai_runtime::list::ModelFile;
-use commonty_ai_runtime::store::Store;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::find::{find, Asked, Found, How};
 use commonty_app_device::testing::{again, alone, PIN};
-use commonty_looks::models::Files;
 use serde_json::json;
 
-const ENGINE: &str = "COMMONTY_TEST_LOOKS";
+const ENGINE: &str = "pictures::tests::the_engine";
 /// Not a test by itself: the engine's process of the others
 #[test]
 fn the_engine() {
-    if std::env::var_os(ENGINE).is_some() {
-        let mut out = std::fs::OpenOptions::new().write(true).open("/dev/fd/3").unwrap();
-        std::process::exit(worker::serve_to(&mut out));
-    }
-}
-fn as_engine() -> std::process::Command {
-    let mut c = std::process::Command::new("sh");
-    c.args(["-c", "exec \"$0\" \"$@\" 3>&1 1>&2"]).arg(std::env::current_exe().unwrap());
-    c.args(["--exact", "pictures::tests::the_engine", "--nocapture"]).env(ENGINE, "1");
-    c
+    looks::testing::engine();
 }
 
 /// A device with a model made up by hand, which knows red, green and blue
@@ -30,22 +17,7 @@ fn opened(dir: &std::path::Path) -> Device {
     crate::register();
     let at = alone(dir).dir.clone();
     std::fs::write(at.join(commonty_app_device::signin::BOUND), json!({ "username": "ann", "account": "07".repeat(32) }).to_string()).unwrap();
-    static M: std::sync::OnceLock<[(ModelFile, std::path::PathBuf); 2]> = std::sync::OnceLock::new();
-    let of = |p: std::path::PathBuf| {
-        let b = std::fs::read(&p).unwrap();
-        (ModelFile { quant: "t".into(), url: p.display().to_string(), sha256: commonty_ai_runtime::sha256_hex(&b), size: b.len() as u64, projector: None }, p)
-    };
-    let all = M.get_or_init(|| {
-        let (p, w) = commonty_looks::made_up::model(&tempfile::tempdir().unwrap().keep());
-        let all = [of(p), of(w)];
-        let _ = looks::INSTEAD.set(Files { pictures: all[0].0.clone(), words: all[1].0.clone(), wide: 32 });
-        let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
-        all
-    });
-    let store = Store::new(&at.join("models")).unwrap();
-    for (f, p) in all {
-        store.receive(f, &mut std::fs::File::open(p).unwrap(), &mut |_| ()).unwrap();
-    }
+    looks::testing::made_up(&at, ENGINE);
     let d = again(dir);
     d.unlock(Some(PIN)).unwrap();
     d

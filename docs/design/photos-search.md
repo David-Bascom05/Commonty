@@ -7,7 +7,7 @@ Built: the model on our own engine, in a crate of its own (`core/looks`), which
 knows of no app and no account; the index of what it saw (`index.rs`); the model on a
 device (`app/looks`); the look at the library behind the window and what is found by it
 (`app/photos/src/photos_look.rs`, `photos_find.rs`). Not built: a phone's own look,
-Windows and Mac, Mail.
+Windows and Mac.
 
 ## How it works
 
@@ -118,6 +118,22 @@ found by name and by what they say, in the one search and on Files' own page (`a
 |---|---|
 | Someone reads the disk, or comes to a locked device; numbers left once switched off | `what_the_pictures_show_is_sealed_goes_with_the_lock_and_with_the_model` |
 
+## Mail
+
+A message is found by a picture sent with it, under the messages that say the words (`app/mail/src/pictured.rs`).
+
+- Looked at behind the window after the list's first words, from messages that are on this device. None is fetched for it, so
+  a message that left the device before the model came is not found by its pictures until it is here again.
+- Spam and the Trash are never looked at nor found; put there, a message's numbers go at the next look.
+- Kept on this device alone, as Files' are: `mail-pictures-<account>/texts`.
+- With a sign of Mail's in the words (`from:ann`) no picture is looked for. The chips narrow pictures too.
+- On Home and in the one search. Mail's own list does not show them yet.
+
+| Threat | Test (`app/mail/src/pictured/tests.rs`) |
+|---|---|
+| Spam or the Trash is found; something is left after the lock or the switch | `a_mail_is_found_by_a_picture_sent_with_it_and_never_spam_nor_the_trash` |
+| A box is asked for a message because of its pictures | `no_message_is_fetched_for_its_pictures` |
+
 ## The model
 
 | | SigLIP 2 B/32, 256 px | SigLIP 2 B/16, 224 px |
@@ -208,7 +224,7 @@ In the app, on the same machine, a release build (`e2e_look.rs`, the two tests r
 
 ## Open
 
-- Mail's pictures, a phone's own look, Windows and Mac.
+- Pictures in Mail's own list, a phone's own look, Windows and Mac.
 - Where the converted files lie. Commonty's own release files, as Translate's
   do; they are not there yet.
 - Speed on a real laptop, a phone, a graphics card, Windows and Mac.

@@ -27,11 +27,8 @@ fuser = { version = "0.23", default-features = false }
 zeroize = "1"
 
 [dev-dependencies]
-commonty-ai-device = { path = "../../core/ai/device", features = ["testing"] }
-commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-looks = { path = "../looks", features = ["testing"] }
-commonty-looks = { path = "../../core/looks", features = ["testing"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 libc = "0.2"
 tempfile = "3"

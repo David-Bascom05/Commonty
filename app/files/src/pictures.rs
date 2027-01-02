@@ -27,10 +27,6 @@ impl Shelved for Pictures {
     const SEALED: &'static str = "commonty files pictures 1";
 }
 
-fn is_picture(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, e)| ["jpg", "jpeg", "png", "webp", "gif"].iter().any(|k| e.eq_ignore_ascii_case(k)))
-}
-
 type Of = HashMap<Arc<str>, Vec<Shown>>;
 /// The pictures there are, by what is in them, and the copy of storage they were listed from
 #[derive(Default)]
@@ -45,7 +41,7 @@ fn listed(s: &Sitting) -> Result<Arc<Of>, String> {
         return Ok(l);
     }
     let mut all = Of::new();
-    for f in shown(&c).into_iter().filter(|f| is_picture(&f.name)) {
+    for f in shown(&c).into_iter().filter(|f| kept::is_picture(&f.name)) {
         all.entry(kept::id_of(&hex::encode(f.content))).or_default().push(f);
     }
     let all = Arc::new(all);

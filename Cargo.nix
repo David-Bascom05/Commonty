@@ -7731,15 +7731,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-ai-device";
-            packageId = "commonty-ai-device";
-            features = [ "testing" ];
-          }
-          {
-            name = "commonty-ai-runtime";
-            packageId = "commonty-ai-runtime";
-          }
-          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
@@ -7747,11 +7738,6 @@ rec {
           {
             name = "commonty-app-looks";
             packageId = "commonty-app-looks";
-            features = [ "testing" ];
-          }
-          {
-            name = "commonty-looks";
-            packageId = "commonty-looks";
             features = [ "testing" ];
           }
           {
@@ -8160,6 +8146,7 @@ rec {
           }
         ];
         features = {
+          "testing" = [ "commonty-ai-device/testing" "commonty-looks/testing" ];
         };
         resolvedDefaultFeatures = [ "testing" ];
       };
@@ -8197,6 +8184,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
           }
           {
             name = "commonty-mail";
@@ -8284,6 +8275,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+            features = [ "testing" ];
           }
           {
             name = "commonty-mail-core";

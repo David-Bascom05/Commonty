@@ -24,6 +24,8 @@ mod by;
 mod by;
 pub use by::Eyes;
 pub mod kept;
+#[cfg(all(feature = "testing", target_os = "linux"))]
+pub mod testing;
 
 const APP: &str = "looks";
 /// Left free on the disk beside the model

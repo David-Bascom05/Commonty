@@ -10,6 +10,8 @@ rust-version = "1.92"
 commonty-shared-take = { path = "../shared/take" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+# what the pictures sent with mail show (pictured.rs)
+commonty-app-looks = { path = "../looks" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
@@ -38,6 +40,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 commonty-mail-core = { path = "../../core/mail/core" }
 commonty-storage-net = { path = "../../core/storage/net" }
 commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-looks = { path = "../looks", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 tempfile = "3"

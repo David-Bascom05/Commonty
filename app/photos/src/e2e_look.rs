@@ -5,61 +5,29 @@ use crate::e2e_filing::{two, Two};
 use crate::photos::{PhotosExt, Store};
 use crate::photos_after::tests::{nowhere, HIDES};
 use crate::photos_look;
-use commonty_ai_device::worker;
-use commonty_ai_runtime::list::ModelFile;
 use commonty_ai_runtime::store::Store as Models;
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::find::{find, Asked, Chip, Found, How};
 use commonty_app_device::testing::{alone, PIN};
 use commonty_app_looks as looks;
-use commonty_looks::models::Files;
 use commonty_photos_store::Blobs;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const RED: [u8; 3] = [230, 20, 20];
 const GREEN: [u8; 3] = [20, 220, 30];
 const BLUE: [u8; 3] = [20, 30, 230];
 
-const ENGINE: &str = "COMMONTY_TEST_LOOKS";
+const ENGINE: &str = "e2e_look::the_engine";
 /// Not a test by itself: the engine's process of the others
 #[test]
-fn the_engine() {
-    if std::env::var_os(ENGINE).is_some() {
-        let mut out = std::fs::OpenOptions::new().write(true).open("/dev/fd/3").unwrap();
-        std::process::exit(worker::serve_to(&mut out));
-    }
-}
-fn as_engine() -> std::process::Command {
-    let mut c = std::process::Command::new("sh");
-    c.args(["-c", "exec \"$0\" \"$@\" 3>&1 1>&2"]).arg(std::env::current_exe().unwrap());
-    c.args(["--exact", "e2e_look::the_engine", "--nocapture"]).env(ENGINE, "1");
-    c
-}
+fn the_engine() { looks::testing::engine(); }
 
-/// The made-up model's files, in place of the real one's from here on
-fn model() -> &'static [(ModelFile, PathBuf); 2] {
-    static M: OnceLock<[(ModelFile, PathBuf); 2]> = OnceLock::new();
-    M.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap().keep();
-        let (p, w) = commonty_looks::made_up::model(&dir);
-        let of = |p: PathBuf| {
-            let b = std::fs::read(&p).unwrap();
-            (ModelFile { quant: "t".into(), url: p.display().to_string(), sha256: commonty_ai_runtime::sha256_hex(&b), size: b.len() as u64, projector: None }, p)
-        };
-        let all = [of(p), of(w)];
-        let _ = looks::INSTEAD.set(Files { pictures: all[0].0.clone(), words: all[1].0.clone(), wide: 32 });
-        let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
-        all
-    })
-}
 /// The model is on this device, and the look begins
 fn looking(d: &Device) {
-    let s = Models::new(&d.dir.join("models")).unwrap();
-    for (f, at) in model() { s.receive(f, &mut std::fs::File::open(at).unwrap(), &mut |_| ()).unwrap(); }
+    looks::testing::made_up(&d.dir, ENGINE);
     photos_look::watch(d);
 }
 
@@ -278,8 +246,7 @@ fn photos_one_that_comes_in_during_a_long_look_goes_first_and_ends_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let d = std::sync::Arc::new(device(dir.path()));
     let of = add(&d, &[("a", RED), ("b", RED), ("c", RED), ("d", RED), ("e", RED)]);
-    let models = Models::new(&d.dir.join("models")).unwrap();
-    for (f, at) in model() { models.receive(f, &mut std::fs::File::open(at).unwrap(), &mut |_| ()).unwrap(); }
+    looks::testing::made_up(&d.dir, ENGINE);
     let key = |v: &Value| <[u8; 32]>::try_from(hex::decode(v.as_str().unwrap()).unwrap()).unwrap();
     // the newest is the first
     let (then, new) = (d.clone(), std::sync::Arc::new(std::sync::Mutex::new(Value::Null)));
@@ -318,7 +285,7 @@ fn photos_a_picture_that_cannot_be_read_stops_nothing() {
 fn how_long_a_search_takes() {
     let folder = PathBuf::from(std::env::var_os("COMMONTY_LOOKS_MODEL").expect("COMMONTY_LOOKS_MODEL"));
     let many: usize = std::env::var("COMMONTY_LOOKS_MANY").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
-    let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
+    looks::testing::runs_as(ENGINE);
     let dir = tempfile::tempdir().unwrap();
     let d = device(dir.path());
     let s = Models::new(&d.dir.join("models")).unwrap();
@@ -330,8 +297,8 @@ fn how_long_a_search_takes() {
         // (the same picture twice would be one photo)
         [out.into_inner(), n.to_le_bytes().to_vec()].concat()
     };
-    for from in (0..many).step_by(500) {
-        d.photos_add((from..many.min(from + 500)).map(|n| (format!("IMG_{n}.jpg"), tiny(n), 1_400_000_000 + n as i64 * 15_000)).collect()).unwrap();
+    for from in (0..many).step_by(5_000) {
+        d.photos_add((from..many.min(from + 5_000)).map(|n| (format!("IMG_{n}.jpg"), tiny(n), 1_400_000_000 + n as i64 * 15_000)).collect()).unwrap();
     }
     // numbers of no picture, as many as there are photos
     let lib = crate::photos::library_of(&d).unwrap().read();
@@ -366,7 +333,7 @@ fn how_long_a_search_takes() {
 #[ignore = "needs the model's files"]
 fn how_long_the_look_takes() {
     let folder = PathBuf::from(std::env::var_os("COMMONTY_LOOKS_MODEL").expect("COMMONTY_LOOKS_MODEL"));
-    let _ = worker::INSTEAD.set(std::sync::Arc::new(as_engine));
+    looks::testing::runs_as(ENGINE);
     let dir = tempfile::tempdir().unwrap();
     let d = device(dir.path());
     let s = Models::new(&d.dir.join("models")).unwrap();

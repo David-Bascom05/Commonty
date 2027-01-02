@@ -227,6 +227,8 @@ fn look(d: &Device, s: &Sitting) {
                 return;
             }
         }
+        // the pictures sent with them, after the words
+        crate::pictured::look(s);
     });
     if !begun {
         s.memory(|l: &mut Looking| l.going = false);

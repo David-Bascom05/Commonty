@@ -20,6 +20,11 @@ const THREADS: usize = 4;
 /// Nothing is looked at below this much of the battery
 const LOW: u8 = 30;
 
+/// Whether its name says that the model can look at it
+pub fn is_picture(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| ["jpg", "jpeg", "png", "webp", "gif"].iter().any(|k| e.eq_ignore_ascii_case(k)))
+}
+
 /// What a picture's numbers are kept under: what is in its file, and the model. Another model's are never met
 pub fn id_of(content: &str) -> Arc<str> {
     format!("{content} {}", hex(&files().model().id)).into()
@@ -109,6 +114,11 @@ pub fn look(eyes: &Eyes, id: Arc<str>, file: &[u8]) -> Result<Kept, String> {
         Err(Blind::Gone(e)) => return Err(e),
     };
     Ok(Kept { id, text: written(v.as_ref()), whole: true })
+}
+
+/// Something with no picture in it that can be looked at, so that it is not opened for one again
+pub fn nothing(id: Arc<str>) -> Kept {
+    Kept { id, text: String::new(), whole: true }
 }
 
 /// Pictures that are `gone` go; all of them where there is no model, as after the person switched it off
