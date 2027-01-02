@@ -46,6 +46,8 @@ commonty photos edit <id> --person 2 --face-look evening/70
 commonty photos edit <id> --face-look from:<other id>
 commonty photos edit <id> --person 1 --face width=-20,jaw=-15 --nose wings=-20 --eyes size=10
 commonty photos edit <id> --person 1 --ready-shape natural/60 --body legs=20
+commonty photos date <id> <id> --about 1974
+commonty photos place <id> <id> --town "Springfield, Illinois"
 commonty photos trash <id>
 commonty photos restore <id>
 commonty photos favourite <id> <id>
@@ -76,6 +78,8 @@ commonty photos propose --keep <id> <id> <id>
 - `select <id> --selection <selection> --cutout dog.png` saves the thing by itself, with nothing behind it.
 - `--trim` keeps a part of a video, in seconds: `2.5-10`, `5-` or `-30`. The part is saved as a new video. It can begin a little earlier than you asked, and the answer says where.
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
+- `date` also takes `--at "June 1974"`, `--first "14 June 1974"` (the others move with the earliest), `--shift +1h`, `--zone +02:00` and `--file`. `place` also takes `--at 47.55,13.69`, `--none` and `--file`. Add `--preview` to see what would change. Allow **Edit photos** when the app asks.
+- `date --undo` takes the number a change of a date or place printed.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `similar` lists what [Clean up](clean-up.md) found, group by group.

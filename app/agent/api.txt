@@ -401,6 +401,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub also: Vec<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub another: bool
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub id: String
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub ids: Vec<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub preview: bool
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub to: Option<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PhotosEdit :: pub tools: serde_json::Map<String, serde_json::Value>

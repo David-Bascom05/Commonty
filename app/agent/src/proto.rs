@@ -142,7 +142,12 @@ pub enum Details {
 /// (photos-render, ask.rs): a name it does not know is refused there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotosEdit {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    /// many at once, in place of `id`. What is done to how they look is saved
+    /// as a new copy of each
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
     /// the number of the edit it is made on, as photos.list gives it, 0 for a
     /// photo as it was taken: refused where that is not what is saved now
     #[serde(default)]
@@ -157,9 +162,6 @@ pub struct PhotosEdit {
     /// a copy changed again is saved as one more
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub another: bool,
-    /// other photos the same is done to, each saved as a new copy
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub also: Vec<String>,
     #[serde(flatten)]
     pub tools: serde_json::Map<String, serde_json::Value>,
 }
@@ -1793,12 +1795,17 @@ impl Request {
             PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
             PhotosFaces { id } => photo_ids(std::slice::from_ref(id)),
             PhotosEdit(e) => {
-                photo_ids(std::slice::from_ref(&e.id))?;
-                if e.tools.is_empty() { return Err("say what to edit".into()); }
-                if !e.also.is_empty() {
-                    photo_ids(&e.also)?;
-                    if e.was.is_some() || e.preview { return Err("an edit it is made on, or a preview, is of one photo".into()); }
+                // an undo is of what was changed, whichever that was
+                let undo = e.tools.get("date").is_some_and(|d| !d["undo"].is_null());
+                match (e.id.is_empty(), e.ids.is_empty()) {
+                    (true, true) if undo => {}
+                    (true, _) => photo_ids(&e.ids)?,
+                    (false, true) => photo_ids(std::slice::from_ref(&e.id))?,
+                    _ => return Err("say id or ids".into()),
                 }
+                if e.tools.is_empty() { return Err("say what to edit".into()); }
+                // (what a date or a place would change is said for many)
+                if !e.ids.is_empty() && (e.was.is_some() || e.preview && !e.tools.contains_key("date") && !e.tools.contains_key("place")) { return Err("an edit it is made on, or a preview, is of one photo".into()); }
                 match (e.to.as_deref(), e.album()) {
                     (None | Some("library"), _) => {}
                     (_, Some(a)) => photo_choice(Some(a), None, None, None)?,
@@ -2274,8 +2281,8 @@ mod tests {
         assert!(p(json!({ "do": "photos.edit", "id": id })).is_err(), "nothing to do");
         let to = |to: &str| p(json!({ "do": "photos.edit", "id": id, "to": to, "another": true, "adjust": {} }));
         assert!(matches!(to(&format!("album:{}", "ab".repeat(16))), Ok(Request::PhotosEdit(e)) if e.another && e.album() == Some(&*"ab".repeat(16)) && e.tools.len() == 1));
-        let many = |also: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "id": id, "also": also, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
-        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.also.len() == 1 && e.tools.len() == 1));
+        let many = |ids: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "ids": ids, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
+        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.ids.len() == 1 && e.tools.len() == 1));
         assert!(many(json!(["../x"]), json!({})).is_err() && many(json!([id]), json!({ "preview": true })).is_err() && many(json!([id]), json!({ "was": 0 })).is_err() && many(json!(vec![id.clone(); 1001]), json!({})).is_err());
         assert!(to("library").is_ok() && to("album:../x").is_err() && to("everyone").is_err());
         assert!(p(json!({ "do": "photos.edit", "id": "../x", "adjust": {} })).is_err());

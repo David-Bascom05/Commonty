@@ -76,6 +76,7 @@ mod photos_dates_shared;
 mod photos_proposed;
 pub mod photos_crop;
 pub mod photos_dates;
+pub mod photos_dates_agent;
 pub mod photos_filters;
 pub mod streets;
 pub mod towns;

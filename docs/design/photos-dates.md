@@ -5,7 +5,7 @@ What is built of "Dates and places: the spec" in [photos.md](photos.md), and how
 **Built:** correcting dates, time zones and places (a town or a press on the map), one or
 many, with undo, from the viewer and from photos selected in the grid
 (`app/web/screens/photos/dates.js`, `places.js`; `corrections.js` offers them there).
-**Open:** Check dates, the corrected copy, albums, agents.
+**Open:** looking for an address, Check dates, the corrected copy, albums, agents.
 
 ## How it is kept
 
@@ -32,11 +32,3 @@ GeoNames' 227,000 places of more than 500 people or that govern others, 3.7 MB, 
 No box and no network learns where a photo was taken. A photo's details and the search know
 the small towns too. A few villages are not in GeoNames' list (Hallstatt, Austria): a press
 on the map names the nearest one it has.
-
-## An address
-
-Looked for where no town begins with what was typed (`app/photos/src/streets.rs`): the town
-in the built-in list, then the street by its name (St, Ave, Str. written out) and the house
-number in the map's own tiles, up to 4 km round the town. No service is asked. The
-boxes learn what they learn when somebody looks at the map there. Without the detailed map
-only towns are found. A number the map hasn't gives the street, and none is said.

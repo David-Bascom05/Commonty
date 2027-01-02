@@ -1553,11 +1553,11 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
         image::codecs::jpeg::JpegEncoder::new(&mut file).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([40 + n as u8, 60, 80]))).unwrap();
         laptop.photos_add(vec![(name.to_string(), file, 1_700_000_500)]).unwrap()[0]["id"].as_str().unwrap().to_string()
     }).collect();
-    let like = |also: Value| json!({ "do": "photos.edit", "id": plain[0], "also": also, "like": other });
-    assert!(send(like(json!(["12".repeat(32)])), &may).is_err());
+    let like = |more: &str| json!({ "do": "photos.edit", "ids": [plain[0], more], "like": other });
+    assert!(send(like(&"12".repeat(32)), &may).is_err());
     let filed = Grant { write: false, edit: true, albums: Some(vec![album.clone()]), people: false };
     assert!(send(json!({ "do": "photos.edit", "id": other, "like": plain[0] }), &filed).unwrap_err().contains("no such photo"));
-    let (said, _) = send(like(json!([plain[1], plain[0]])), &may).unwrap();
+    let (said, _) = send(json!({ "do": "photos.edit", "ids": [plain[0], plain[1], plain[0]], "like": other }), &may).unwrap();
     let copies = said["copies"].as_array().unwrap();
     assert!(copies.len() == 2 && said["failed"] == json!([]), "{said}");
     for (c, of) in copies.iter().zip(&plain) {

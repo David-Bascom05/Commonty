@@ -36,7 +36,7 @@ about. Tools draw on the library as it stood: however long one takes, nothing wa
 - `like: "<id>"` takes another photo's light and colour. Only tools named in
   `core/photos/core/src/given.rs` go; what stays behind (crop, marks, masks, what was taken out) is
   named in the answer as `left`.
-- `also: ["<id>", ...]` does the same to more photos. Each is saved as a new copy, so undoing it
+- `ids: ["<id>", ...]` in place of `id` does the same to many photos. Each is saved as a new copy, so undoing it
   all is taking the copies away. None is begun unless the program may edit them all. One that
   fails after that is named with why, beside those that were made.
 
