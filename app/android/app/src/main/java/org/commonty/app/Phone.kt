@@ -830,6 +830,18 @@ object Phone {
         if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
     }
 
+    // What the look at the library waits for (Rust: photos_look.rs)
+    @JvmStatic
+    fun power(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        // Android 9 does not say how warm it is
+        val hot = Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+        return JSONObject()
+            .put("charging", context.getSystemService(android.os.BatteryManager::class.java).isCharging)
+            .put("hot", hot)
+            .toString()
+    }
+
     @JvmStatic
     fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val info = android.app.ActivityManager.MemoryInfo()

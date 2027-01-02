@@ -8,14 +8,27 @@ rust-version = "1.92"
 
 [features]
 # another model in place of the real one: tests only
-testing = []
+testing = ["commonty-ai-device/testing", "commonty-looks/testing"]
 
 [dependencies]
+base64 = "0.22"
 commonty-app-device = { path = "../device" }
 commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-looks = { path = "../../core/looks" }
+commonty-power = { path = "../../core/power" }
 commonty-storage = { path = "../../core/storage/store" }
 
 # the engine in a process of its own: Linux first
 [target.'cfg(target_os = "linux")'.dependencies]
 commonty-ai-device = { path = "../../core/ai/device" }
+
+# a phone looks within the app, after all else it does
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-looks = { path = ".", features = ["testing"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"

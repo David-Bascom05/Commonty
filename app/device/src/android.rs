@@ -533,6 +533,18 @@ pub fn memory() -> Option<u64> {
     call("memory", "").ok()?["total"].as_u64()
 }
 
+/// What its work behind the window waits for
+#[derive(Clone, Copy, Debug)]
+pub struct Power {
+    pub charging: bool,
+    /// it is warm enough to slow down
+    pub hot: bool,
+}
+pub fn power() -> Option<Power> {
+    let v = call("power", "").ok()?;
+    Some(Power { charging: v["charging"] == true, hot: v["hot"] == true })
+}
+
 /// On a network that counts what it carries
 pub fn metered() -> bool {
     call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)

@@ -45,6 +45,7 @@ crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &st
 crate: pub use commonty_app_device::device::now
 crate: pub use commonty_people::face
 crate::faces: impl Faces
+crate::find: impl Finder for Finds
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub at: u64
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub servers: Vec<Shown>

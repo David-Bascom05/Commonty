@@ -75,6 +75,10 @@ fn chips_of(name: &str, small: &str) -> impl Iterator<Item = (&'static str, Stri
 }
 
 impl Finder for Finds {
+    fn ready(&self, device: &commonty_app_device::device::Device) {
+        commonty_app_looks::ready(device);
+    }
+
     fn find(&self, ask: &Ask) -> Result<Found, String> {
         let all = files(ask.sitting(), &ask.space)?;
         let query = Query::of(&ask.words);
@@ -108,8 +112,12 @@ impl Finder for Finds {
         let by_name: HashSet<&str> = named.iter().map(|f| f.name.as_str()).collect();
         let lines: std::collections::HashMap<&str, &commonty_words::Found> = told.hits.iter().map(|(f, l)| (f.name.as_str(), l)).collect();
         let said: Vec<_> = told.hits.iter().filter(|(f, _)| !by_name.contains(f.name.as_str()) && allowed(&f.name, &f.name.to_lowercase())).collect();
-        let n = named.len() + said.len();
-        let found = named.iter().map(|f| (f.name.as_str(), f.small.clone())).chain(said.iter().map(|(f, _)| (f.name.as_str(), f.name.to_lowercase())));
+        // what only looks like the words comes last
+        let known: HashSet<&str> = by_name.iter().copied().chain(said.iter().map(|(f, _)| f.name.as_str())).collect();
+        let like = if ask.space.is_empty() && !query.is_empty() && !ask.ended() { crate::pictures::like(ask.sitting(), &ask.words, &known) } else { Vec::new() };
+        let like: Vec<_> = like.into_iter().filter(|f| allowed(&f.name, &f.name.to_lowercase())).collect();
+        let n = named.len() + said.len() + like.len();
+        let found = named.iter().map(|f| (f.name.as_str(), f.small.clone())).chain(said.iter().map(|(f, _)| (f.name.as_str(), f.name.to_lowercase()))).chain(like.iter().map(|f| (f.name.as_str(), f.name.to_lowercase())));
         let chips = narrowing(n, found.flat_map(|(name, small)| chips_of(name, &small)), &["kind", "folder"], CHIPS, &ask.chips);
         let hit = |name: &str, label: Option<&String>, time: u64, namespace: Option<&String>, how: How| {
             let shown = label.map_or(name, String::as_str);
@@ -122,7 +130,8 @@ impl Finder for Finds {
             }
         };
         let hits = named.iter().map(|f| hit(&f.name, f.label.as_ref(), f.time, f.namespace.as_ref(), How::Named))
-            .chain(said.iter().map(|(f, _)| hit(&f.name, None, f.time, None, How::Said))).take(ask.most).collect();
+            .chain(said.iter().map(|(f, _)| hit(&f.name, None, f.time, None, How::Said)))
+            .chain(like.iter().map(|f| hit(&f.name, None, f.time, None, How::Looks))).take(ask.most).collect();
         Ok(Found { n: Some(n), more: n > ask.most, hits, chips, left: told.left, ended: false })
     }
 }

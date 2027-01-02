@@ -6,6 +6,7 @@
 pub mod asr_lang;
 pub mod backend;
 pub mod graph;
+pub mod looks;
 pub mod net;
 pub mod onnx;
 pub mod owl;
@@ -23,7 +24,7 @@ struct Raw {
     _private: [u8; 0],
 }
 
-// The C layer's functions. The phone's app has none of these (build.rs builds the networks of net.rs alone for it): there each of them is one that is
+// The C layer's functions. The phone's app has none of these (build.rs builds the networks of net.rs and looks.rs alone for it): there each of them is one that is
 // never reached, since `cpu_supported` says no before a model is opened.
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
@@ -38,8 +39,6 @@ macro_rules! native {
         })*
     };
 }
-
-pub mod looks;
 
 native! {
     fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;

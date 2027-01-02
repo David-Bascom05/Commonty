@@ -33,6 +33,7 @@ macro_rules! native {
         })*
     };
 }
+pub(crate) use native;
 
 native! {
     fn ce_net_open(threads: c_int, stop: *const c_void) -> *mut Raw;

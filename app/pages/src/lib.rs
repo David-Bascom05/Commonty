@@ -15,6 +15,7 @@
 //! later write standing
 mod asked;
 pub mod attach;
+mod find;
 pub mod pages;
 pub mod pages_boxes;
 mod pages_here;
@@ -247,6 +248,9 @@ fn left(sitting: &Sitting) {
 struct PagesService;
 
 impl commonty_app_device::hooks::Service for PagesService {
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
+    }
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn after_sync(&self, device: &Device) {

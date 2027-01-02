@@ -8,6 +8,7 @@
 #[cfg(all(test, unix))]
 mod e2e;
 mod faces;
+mod find;
 pub mod kept;
 mod post;
 mod servers;
@@ -518,6 +519,9 @@ pub(crate) fn is_ask(o: &Out) -> bool {
 struct People;
 
 impl Service for People {
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
+    }
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn after_sync(&self, device: &Device) {

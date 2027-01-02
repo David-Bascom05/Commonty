@@ -8020,6 +8020,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+          }
+          {
             name = "commonty-power";
             packageId = "commonty-power";
           }
@@ -8060,6 +8064,17 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+            features = [ "testing" ];
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
           }
           {
             name = "libc";
@@ -8431,6 +8446,10 @@ rec {
         libName = "commonty_app_looks";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "commonty-ai-device";
             packageId = "commonty-ai-device";
             target = { target, features }: ("linux" == target."os" or null);
@@ -8448,11 +8467,16 @@ rec {
             packageId = "commonty-looks";
           }
           {
+            name = "commonty-power";
+            packageId = "commonty-power";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
         ];
         features = {
+          "testing" = [ "commonty-ai-device/testing" "commonty-looks/testing" ];
         };
         resolvedDefaultFeatures = [ "testing" ];
       };
@@ -8490,6 +8514,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
           }
           {
             name = "commonty-mail";
@@ -8577,6 +8605,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+            features = [ "testing" ];
           }
           {
             name = "commonty-mail-core";

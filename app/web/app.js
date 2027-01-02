@@ -162,7 +162,7 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own, unsaved() while it has changes
+// back(), onSearch(text) for a search of its own (asTyped(): at every letter), unsaved() while it has changes
 // not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
@@ -759,12 +759,13 @@ header.addEventListener("chipoff", (e) => {
   go("search", { query: text });
   header.type();
 });
-// a page with no search of its own: the results come as one types there too
+// a page with no search of its own: the results come as one types there too,
+// and where the app's own can be asked at every letter (asTyped)
 header.addEventListener("input", (e) => {
   const s = current?.screen;
-  if (e.target !== header.searchField || e.isComposing || !e.target.value.trim() || !s || s.onSearch || s.asks || s.unsaved?.()) return;
+  if (e.target !== header.searchField || e.isComposing || !e.target.value.trim() || !s || (s.onSearch && !s.asTyped?.()) || s.asks || s.unsaved?.()) return;
   const text = e.target.value, at = current;
-  setTimeout(() => { if (current !== at || header.searchField.value !== text) return; go("search", { query: text }); header.type(); }, 0);
+  setTimeout(() => { if (current !== at || header.searchField.value !== text) return; if (s.onSearch) s.onSearch(text); else go("search", { query: text }); header.type(); }, 0);
 });
 header.addEventListener("focusin", (e) => { if (e.target === header.searchField) readied(); });
 header.addEventListener("friends", () => go("friends"));

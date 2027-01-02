@@ -49,8 +49,8 @@ fn kinds(i: &Item) -> Vec<&'static str> {
 }
 
 // the type a file says it is of, and the end of its name: "jpeg", "jpg"
-fn types(i: &Item) -> [String; 2] {
-    [i.kind.rsplit('/').next().unwrap_or_default().to_lowercase(), i.name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase())]
+fn types(i: &Item) -> [&str; 2] {
+    [i.kind.rsplit('/').next().unwrap_or_default(), i.name.rsplit_once('.').map_or("", |(_, e)| e)]
 }
 
 fn parts(text: &str) -> impl Iterator<Item = &str> { text.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()) }
@@ -59,8 +59,18 @@ fn parts(text: &str) -> impl Iterator<Item = &str> { text.split(|c: char| !c.is_
 // in it ("x-t5") when it is there as it is
 fn says(text: &str, word: &str) -> bool {
     if text.is_empty() { return false; }
+    // asked of every photo at every key: most names need no copy in small letters
+    if text.is_ascii() {
+        if word.bytes().all(|b| b.is_ascii_alphanumeric()) { return parts(text).any(|p| begins(p, word)); }
+        return word.is_ascii() && text.as_bytes().windows(word.len().max(1)).any(|w| w.eq_ignore_ascii_case(word.as_bytes()));
+    }
     let low = text.to_lowercase();
     if word.chars().all(char::is_alphanumeric) { parts(&low).any(|p| p.starts_with(word)) } else { low.contains(word) }
+}
+
+// `word` is in small letters
+fn begins(text: &str, word: &str) -> bool {
+    if text.is_ascii() { text.len() >= word.len() && text.as_bytes()[..word.len()].eq_ignore_ascii_case(word.as_bytes()) } else { text.to_lowercase().starts_with(word) }
 }
 
 fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
@@ -68,7 +78,14 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 }
 
 /// What is looked for: every word of it is to hold for a photo
-pub struct Query { names: bool, words: Vec<String>, has_month: bool, when: Vec<(usize, usize, Days)> }
+pub struct Query {
+    names: bool,
+    words: Vec<String>,
+    /// the months each word may mean
+    months: Vec<Vec<i64>>,
+    has_month: bool,
+    when: Vec<(usize, usize, Days)>,
+}
 
 /// What is typed, without the words that say when, and those as a search of their own: no picture looks like "2024" or
 /// "last summer". `now`: what those are measured from
@@ -96,12 +113,13 @@ impl Query {
     /// `now`: what "yesterday" and "last summer" are measured from
     pub fn of(typed: &str, now: Now) -> Query {
         let words: Vec<String> = typed.split_whitespace().take(32).map(|w| w.trim_matches(',').to_lowercase()).filter(|w| !w.is_empty()).collect();
-        let has_month = words.iter().any(|w| month_of(w).next().is_some());
+        let months: Vec<Vec<i64>> = words.iter().map(|w| month_of(w).collect()).collect();
+        let has_month = months.iter().any(|m| !m.is_empty());
         let (mut dates, mut at) = (Vec::new(), 0);
         while at < words.len() {
             match when(&words, at, now) { Some((n, days)) => { dates.push((at, n, days)); at += n; } None => at += 1 }
         }
-        Query { names: true, words, has_month, when: dates }
+        Query { names: true, words, months, has_month, when: dates }
     }
 
     /// For a program: names of people find nothing unless it was given them,
@@ -120,7 +138,7 @@ impl Query {
                 || i.camera.as_deref().is_some_and(|c| says(c, w))
                 || i.caption.as_deref().is_some_and(|c| says(c, w))
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
-                || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w)))
+                || (w.len() >= 3 && types(i).iter().any(|t| begins(t, w)))
                 || (w.len() >= 3 && says(&i.name, w))
                 || read(w)
         })
@@ -138,7 +156,7 @@ impl Query {
         let dated = |n: usize| self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.hold(span));
         // "1974" is no January, "June 1974" not its first day, and "1990s" no 1990
         let (y, m, d) = (if sure <= Sure::About { y } else { 0 }, if sure <= Sure::Month { m } else { 0 }, if sure <= Sure::Day { d } else { 0 });
-        !self.words.is_empty() && self.words.iter().enumerate().all(|(n, w)| {
+        !self.words.is_empty() && self.words.iter().zip(&self.months).enumerate().all(|(n, (w, months))| {
             if dated(n) { return true; }
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
             if let Some(n) = number {
@@ -146,7 +164,7 @@ impl Query {
                 // a number alone is no day: "24" is one beside "December"
                 if w.len() <= 2 && self.has_month && n == d { return true; }
             }
-            month_of(w).any(|n| n == m)
+            months.contains(&m)
                 || (w.len() >= 7 && w.as_bytes()[4] == b'-' && format!("{y:04}-{m:02}-{d:02}").starts_with(w.as_str()))
                 || is(w)
         })
@@ -281,6 +299,29 @@ mod tests {
         assert_eq!(of("snow winter 2023"), ("snow".into(), Some("winter 2023".into())));
         // a season alone is something a picture shows
         assert_eq!(of("summer dress"), ("summer dress".into(), None));
+    }
+
+    #[test]
+    fn a_text_says_a_word_the_same_with_and_without_its_copy() {
+        let slow = |t: &str, w: &str| !t.is_empty() && { let low = t.to_lowercase(); if w.chars().all(char::is_alphanumeric) { parts(&low).any(|p| p.starts_with(w)) } else { low.contains(w) } };
+        for t in ["", "IMG_2041.HEIC", "Apple iPhone 15", "X-T5", "Straße in Köln", "K\u{212a}elvin", "New York", "a", "\u{130}stanbul"] {
+            for w in ["img", "2041", "041", "x-t5", "-t", "iphone", "1", "kö", "straße", "york", "new y", "k", "kelvin", "kk", "i", "img_2041.heic.more"] {
+                assert_eq!(says(t, w), slow(t, w), "{t:?} {w:?}");
+                assert_eq!(begins(t, w), t.to_lowercase().starts_with(w), "{t:?} {w:?}");
+            }
+        }
+    }
+
+    // cargo test --release -p commonty-app-photos --lib how_long_names_take -- --ignored --nocapture
+    #[test]
+    #[ignore = "prints how long 100,000 photos take"]
+    fn how_long_names_take() {
+        let all: Vec<Item> = (0..100_000i64).map(|n| item((n % 251) as u8, T - n * 15_000, serde_json::json!({ "name": format!("IMG_{n}.jpg") }))).collect();
+        for q in ["im", "dog on a beach", "img 99"] {
+            let (query, began) = (Query::of(q), std::time::Instant::now());
+            let n = all.iter().filter(|i| query.finds(i, None, &[], &[])).count();
+            eprintln!("{q:?}: {n} in {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+        }
     }
 
     #[test]

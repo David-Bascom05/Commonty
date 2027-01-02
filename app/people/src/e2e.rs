@@ -1295,6 +1295,37 @@ fn a_name_and_picture_show_to_friends_alone_and_only_once_set() {
     assert_eq!(face(ben, ann), json!({}));
 }
 
+// The threats: a search tells a service or a box what was typed, and the name
+// somebody showed is found after they are no friend any more
+#[test]
+fn friends_are_found_by_both_names_and_nobody_is_asked() {
+    use commonty_app_device::find::{find, held_to, Asked};
+    crate::register();
+    let (w, p) = World::new(&["ann", "ben", "annabel", "cat"]);
+    let (ann, ben, bel, cat) = (&p[0], &p[1], &p[2], &p[3]);
+    let all = [ann, ben, bel, cat];
+    befriend(&w, ben, ann, &all);
+    befriend(&w, ben, bel, &all);
+    ann.people(&Ask::SetName { name: "Ann Lee".into() }).unwrap();
+    w.until(&all, "ben sees it", || face(ben, ann)["name"] == "Ann Lee");
+    let found = |words: &str| {
+        let f = find(ben, Asked { app: "people".into(), words: words.into(), by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+        f.hits.into_iter().map(|h| (h.title, h.under, h.open.1["find"].as_str().unwrap().to_string())).collect::<Vec<_>>()
+    };
+    let one = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    for name in ["ann", "ben", "annabel", "cat"] { w.cut(name, true); }
+    held_to(ben, "people", "ann", &["ben"]);
+    assert_eq!(found("ann"), [one("Ann Lee", "ann · Your friend", "ann"), one("annabel", "Your friend", "annabel")]);
+    assert_eq!(found("lee"), [one("Ann Lee", "ann · Your friend", "ann")]);
+    // who is no friend: by the whole username alone, and never oneself
+    assert_eq!(found("@Cat"), [one("cat", "Add as a friend", "cat")]);
+    assert!(found("ca").is_empty() && found("ben").is_empty());
+    for name in ["ann", "ben", "annabel", "cat"] { w.cut(name, false); }
+    ben.people(&Ask::Remove { person: id(ann) }).unwrap();
+    w.until(&all, "no friends any more", || names(ann, "friends").is_empty());
+    assert!(found("lee").is_empty());
+}
+
 // What another device of the same person set counts, and names and pictures
 // that cannot be read stop neither the list nor what else is sent
 #[test]

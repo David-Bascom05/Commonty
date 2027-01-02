@@ -9,11 +9,11 @@ const percent = (got, all) => `${Math.floor(Math.min(1, got / Math.max(1, all)) 
 /** What the line says of a state (photos_by_look.rs), "" for nothing */
 export function told(s) {
   if (!s.on) return "";
-  if (!s.looks) return "A computer with Linux looks at your photos. This device finds by names, days and places.";
+  if (!s.looks) return "A computer with Linux or a newer Android phone looks at your photos. This device finds by names, days and places.";
   if (s.getting) return `Downloading the search, ${percent(s.getting.got, s.getting.size)}`;
   if (s.wifi) return "The search waits for Wi-Fi";
   if (s.failed) return s.failed;
-  return s.seen < s.of ? `${s.seen.toLocaleString()} of ${s.of.toLocaleString()} photos can be searched by what is in them` : "";
+  return s.seen < s.of ? `${s.seen.toLocaleString()} of ${s.of.toLocaleString()} photos can be searched by what is in them${s.charge ? ". The rest while the phone charges" : ""}` : "";
 }
 
 /** The line, and `read` to ask anew; while there is more to come it asks by itself */

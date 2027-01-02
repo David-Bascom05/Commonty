@@ -30,6 +30,8 @@ mod e2e_filing;
 mod e2e_locked;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_look;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_family_find;
 #[cfg(all(test, unix))]
 mod e2e_memories;
 #[cfg(all(test, unix))]
@@ -111,6 +113,7 @@ mod photos_shared_view;
 mod photos_undo;
 pub mod photos_trim;
 pub mod photos_named;
+mod photos_family_find;
 pub mod photos_by_look;
 mod photos_find;
 mod photos_news;
@@ -165,6 +168,7 @@ impl Service for Photos {
     }
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
+    fn revoked(&self, device: &Device) { photos_family_find::remove(device); }
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
     }

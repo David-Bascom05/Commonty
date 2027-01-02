@@ -1250,7 +1250,7 @@ fn this_device() -> String {
 /// A title as the screens draw it: what TMDB said while it may be shown,
 /// else ours.
 // a title's name and year: as looked up, else as it came
-fn shown_as(m: &Movies, t: &library::Title, now: i64) -> (String, Option<u32>) {
+pub(crate) fn shown_as(m: &Movies, t: &library::Title, now: i64) -> (String, Option<u32>) {
     let found = meta::shown(m.details(&t.id), now);
     (found.map_or(&t.name, |f| &f.title).clone(), found.and_then(|f| f.year).or(t.year))
 }

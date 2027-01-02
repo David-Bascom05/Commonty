@@ -37,13 +37,13 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 option(COMMONTY_VULKAN "the GPU through Vulkan" OFF)
 set(GGML_VULKAN ${COMMONTY_VULKAN} CACHE BOOL "" FORCE)
 set(V ${CMAKE_CURRENT_SOURCE_DIR}/../vendor)
-# A phone: the networks that look at a picture (src/net.rs) and the ggml they need, nothing of speech or language. Each
+# A phone: the networks that look at a picture (src/net.rs, src/looks.rs) and the ggml they need, nothing of speech or language. Each
 # function in a part of its own, so that the app's linker leaves out what nobody calls
 option(COMMONTY_NETS_ONLY "the small networks alone" OFF)
 if (COMMONTY_NETS_ONLY)
   add_compile_options(-ffunction-sections -fdata-sections)
   add_subdirectory(${V}/llama.cpp/ggml ggml EXCLUDE_FROM_ALL)
-  add_library(commonty_engine STATIC shim_net.cpp shim_log.cpp)
+  add_library(commonty_engine STATIC shim_net.cpp shim_looks.cpp shim_log.cpp)
   target_compile_definitions(commonty_engine PRIVATE COMMONTY_NETS_ONLY)
   target_link_libraries(commonty_engine PUBLIC ggml)
   if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")

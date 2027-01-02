@@ -6,8 +6,8 @@ there is, what was measured, and what is open.
 Built: the model on our own engine, in a crate of its own (`core/looks`), which
 knows of no app and no account; the index of what it saw (`index.rs`); the model on a
 device (`app/looks`); the look at the library behind the window and what is found by it
-(`app/photos/src/photos_by_look.rs`, `photos_find.rs`). Not built: a phone's own look,
-Windows and Mac, Files and Mail.
+(`app/photos/src/photos_by_look.rs`, `photos_find.rs`). A phone with 64 bits looks itself too. Not built:
+Windows and Mac.
 
 ## How it works
 
@@ -62,7 +62,8 @@ On a computer with Linux, unasked, while Photos is switched on in the account.
   is open (`core/ai/device/src/worker/looks.rs`). The one that looks at pictures has the lowest
   priority; the one that reads words is another, started when the search field is chosen.
 - **Order:** the newest photo first, from the square tile of 256 pixels the library has; then videos,
-  each first by its own picture and later by four more out of its length. A photo that comes in is next, whenever it was taken.
+  each first by its own picture and later by four more out of its length. A photo that comes in is next, whenever it was taken,
+  and the others' turn comes right after it, however long the look at the rest goes on.
   After those it takes one step of People's look (photos-people.md): there is one runner.
 - **It gives way:** to the person looking at photos, at once; below 30 % of the battery; for a minute
   when the processor had to slow down for heat. Between two photos it rests half as long as it worked, on a
@@ -101,6 +102,78 @@ app that runs, and is not shown there meanwhile, as the library says what may sh
 
 These run with a model of a few kilobytes made by hand (`core/looks/src/made_up.rs`), which knows
 three colours, in the real process.
+
+## The family library
+
+A space's library is found in the one search beside the person's own photos, and from its own page (`app/photos/src/photos_family_find.rs`):
+by day, by who added a photo, and by what it shows. What is found opens in the library.
+
+- Every member's own device looks at it, after the person's own photos: the libraries of the spaces that give them Photos,
+  opened there before or not, asked of the boxes at most every ten minutes, and at once when the change feed tells of one.
+- It looks at the tiles this device keeps of shared albums, or at the screen picture where a tile was let go.
+- What is learned stays on that device: `photos-family-<account>/texts`, sealed to its key, as Files' pictures are. A member
+  with two computers has it looked at on both; nothing of it goes to the other members, or to the person's other devices.
+- A photo taken out of the library, or a library that is no longer the person's, is found no more and its numbers go at the next
+  look. The switch takes all of them, and so does the end of the device's membership of the account.
+- Shared albums are not looked at. A program is given nothing of a family library.
+
+| Threat | Test (`app/photos/src/e2e_family_find.rs`) |
+|---|---|
+| Found or kept after it was taken out, the person left the family, the switch went off, or the device left the account; learned numbers in the person's storage; a program reads it | `photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else` |
+
+## Files
+
+Pictures among the person's files (JPEG, PNG, WebP, GIF, up to 32 MB) are found by what they show too, after those
+found by name and by what they say, in the one search and on Files' own page (`app/files/src/pictures.rs`).
+
+- They are looked at behind the window, after the texts are read, the newest first, by the same model in the same process.
+- What they show is kept on this device alone, as the texts are: `files-pictures-<account>/texts`, sealed to this device's key
+  (`app/looks/src/kept.rs`). Each computer looks for itself. A phone does not look at them (A phone, below).
+- A picture is known by what is in it: renamed or copied it is not looked at again, and deleted its numbers go at the next look.
+- There is a model only while Photos' switch is on; without it the numbers go at the next look.
+- Not looked at: a shared space's files, and videos.
+
+| Threat | Test (`app/files/src/pictures/tests.rs`) |
+|---|---|
+| Someone reads the disk, or comes to a locked device; numbers left once switched off | `what_the_pictures_show_is_sealed_goes_with_the_lock_and_with_the_model` |
+
+## Mail
+
+A message is found by a picture sent with it, under the messages that say the words (`app/mail/src/pictured.rs`).
+
+- Looked at behind the window after the list's first words, from messages that are on this device. None is fetched for it, so
+  a message that left the device before the model came is not found by its pictures until it is here again.
+- Spam and the Trash are never looked at nor found; put there, a message's numbers go at the next look.
+- Kept on this device alone, as Files' are: `mail-pictures-<account>/texts`.
+- With a sign of Mail's in the words (`from:ann`) no picture is looked for. The chips narrow pictures too.
+- On Home and in the one search. Mail's own list does not show them yet.
+
+| Threat | Test (`app/mail/src/pictured/tests.rs`) |
+|---|---|
+| Spam or the Trash is found; something is left after the lock or the switch | `a_mail_is_found_by_a_picture_sent_with_it_and_never_spam_nor_the_trash` |
+| A box is asked for a message because of its pictures | `no_message_is_fetched_for_its_pictures` |
+
+## A phone
+
+An Android phone of 64 bits with 3 GB of memory or more searches by itself, without a network too, and looks at photos itself
+(`app/looks/src/within.rs`). A TV, a smaller or older phone and the iPhone find by names, days and places.
+
+- **Searching** needs the two files (411 MB, fetched over Wi-Fi alone) and the index other devices made. What reads words leaves the
+  memory a minute after the last search.
+- **Looking** is the same runner as a computer's. It looks only while the phone charges, and while no other device says that it
+  looks. It waits when the phone says it is warm. Another device's numbers are never made again.
+- **Within the app**: a phone gives an app no second process for this. So it opens only the two files of Commonty's list,
+  checked by their hash, and only the library's own small pictures, which the person's devices made. Pictures in Files and Mail,
+  which anybody may have sent, are not opened on a phone.
+- A lock, or the switch, ends it after the one picture or line under way, and that one's answer is thrown away.
+
+| Threat | Test |
+|---|---|
+| The look or the words go on after the lock; another file is opened in the app | `what_looks_within_the_app_ends_with_the_lock_and_opens_no_file_but_the_lists` |
+| A phone's battery is spent on it | `a_phone_looks_only_while_it_charges_and_finds_what_is_known_without` |
+
+Measured: the real model built for ARM and run by qemu gives the original's numbers (0.9988 alike or more, as on a computer).
+No phone was at hand: neither its speed nor its warmth is known. The made-up model runs on ARM in `nix build .#android-nets`.
 
 ## The model
 
@@ -175,24 +248,26 @@ The networks open in 45 ms (pictures) and 167 ms (words).
 
 In the app, on the same machine, a release build (`e2e_look.rs`, the two tests run by hand), four threads:
 
-| | 20,000 photos | the spec |
-|---|---|---|
-| A search by words not asked before | 75 ms the middle one, 89 ms the longest | 50 ms |
-| of it reading the words | 64 ms | |
-| of it comparing | 3.5 ms | |
-| The same words again | 16 ms | 50 ms |
-| By name alone | 2 ms | 50 ms |
-| One photo looked at, of 400 real ones | 76 ms | |
-| 20,000 looked at, worked out from that | 25 min, 38 with the rests | 1 hour |
+| | 20,000 photos | the spec | 100,000 photos | the spec |
+|---|---|---|---|---|
+| A search by words not asked before | 58 ms the middle one, 68 ms the longest | 50 ms | 94 ms, 118 ms the longest | 100 ms |
+| of it reading the words | 43 ms | | 44 ms | |
+| of it comparing | 7.2 ms | | 16.9 ms | |
+| The same words again | 12 ms | 50 ms | 47 ms | 100 ms |
+| By name alone, two letters | 2 ms | 50 ms | 10 ms | 100 ms |
+| One photo looked at, of 400 real ones | 76 ms | | | |
+| All looked at, worked out from that | 25 min, 38 with the rests | 1 hour | | |
 
 - **The look within an hour**: met here; on a battery it rests longer and takes about 1 h 40 min.
-- **50 ms to the photos at 20,000: not met** for words not asked before. Reading the words is all but 11 ms of it, and
+- **100 ms at 100,000: met** by the middle one, not by the longest. **50 ms at 20,000: not met** for words not asked
+  before; met for names and for words asked again. Reading the words is 43 of the 58 ms, and
   its network always reads 64 places, however short the line. What it would take: a words' network half the
   size taught from this one, or a graphics card.
 
 ## Open
 
-- Files' and Mail's pictures, a phone's own look, Windows and Mac.
+- Pictures in Mail's own list, the iPhone, Windows and Mac.
+- A smaller download for a phone: three quarters of the words' file is the table of pieces, most of them of languages its owner does not write.
 - Where the converted files lie. Commonty's own release files, as Translate's
   do; they are not there yet.
 - Speed on a real laptop, a phone, a graphics card, Windows and Mac.

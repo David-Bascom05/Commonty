@@ -9,11 +9,15 @@ use std::collections::BTreeMap;
 
 /// senders offered as chips
 const SENDERS: usize = 3;
-const FILE: &str = "With a file";
+pub(crate) const FILE: &str = "With a file";
 
 pub(crate) struct Finds;
 
 impl Finder for Finds {
+    fn ready(&self, device: &commonty_app_device::device::Device) {
+        commonty_app_looks::ready(device);
+    }
+
     fn find(&self, ask: &Ask) -> Result<Found, String> {
         // mail is the person's own. Mail's signs (from:ann) work here as there
         if !ask.space.is_empty() || ask.ended() {
@@ -47,6 +51,9 @@ impl Finder for Finds {
             chips.push(Chip { kind: "with".into(), value: FILE.into(), n: None });
         }
         chips.retain(|c| ask.of(&c.kind).all(|v| v != c.value));
+        // a message with a picture that looks like the words, under those that say them
+        let like = if more || ask.words.is_empty() { Vec::new() } else { crate::pictured::like(ask, &shown().map(|e| e.id.as_str()).collect())? };
+        let more = more || shown().count() + like.len() > ask.most;
         let hits = shown().map(|e| Hit {
             id: e.id.clone(),
             title: if e.subject.is_empty() { "(no subject)".into() } else { e.subject.clone() },
@@ -56,7 +63,7 @@ impl Finder for Finds {
             line: None,
             picture: None,
             open: ("mail".into(), json!({ "open": e.id, "query": ask.words })),
-        }).collect();
+        }).chain(like).take(ask.most).collect();
         Ok(Found { hits, more, chips, ..Found::default() })
     }
 }

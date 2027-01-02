@@ -281,6 +281,7 @@ let
       buildPhase = ''
         ${setup "arm64-v8a"}
         cargo test --offline --frozen --target aarch64-linux-android -p commonty-ai-engine -p commonty-ai-faces --test net --test models
+        cargo test --offline --frozen --target aarch64-linux-android -p commonty-looks --features testing --lib
       '';
       installPhase = "touch $out";
     };

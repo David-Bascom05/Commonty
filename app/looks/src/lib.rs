@@ -2,8 +2,9 @@
 //! Photos, Files and Mail ask here, so there is one model on the disk and
 //! one process that reads words. Its two files are fetched by hash behind the
 //! window; a picture is looked at, and a line read, in processes of their
-//! own, shut in, which end with the lock. Linux first: elsewhere there is
-//! nothing to look with yet, and an app finds by names alone.
+//! own, shut in, which end with the lock. A phone has none and looks within
+//! the app (within.rs). Elsewhere there is nothing to look with yet, and an
+//! app finds by names alone.
 use commonty_ai_runtime::bring::{bring, lacking, Not};
 use commonty_ai_runtime::fetch::{Fetch, Https};
 use commonty_ai_runtime::store::{self, Store};
@@ -19,10 +20,19 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 #[path = "process.rs"]
 mod by;
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(target_os = "android", target_pointer_width = "64"))]
+#[path = "within.rs"]
+mod by;
+// for its tests
+#[cfg(all(test, target_os = "linux"))]
+mod within;
+#[cfg(not(any(target_os = "linux", all(target_os = "android", target_pointer_width = "64"))))]
 #[path = "nothing.rs"]
 mod by;
 pub use by::Eyes;
+pub mod kept;
+#[cfg(all(feature = "testing", target_os = "linux"))]
+pub mod testing;
 
 const APP: &str = "looks";
 /// Left free on the disk beside the model
@@ -32,15 +42,28 @@ const NETWORK_FOR: Duration = Duration::from_secs(10);
 /// Lines read and kept, as the same is looked for again on the way back
 const LINES: usize = 256;
 
+/// Whether a picture is opened in a process of its own. Where it is not, only the library's are looked at, which the
+/// person's own devices made: none that came with mail or lies in a folder
+pub const APART: bool = cfg!(target_os = "linux");
+/// A phone with less memory than this finds by names alone: what reads words takes some 100 MB, and what looks as much again
+#[cfg(target_os = "android")]
+const MEMORY: u64 = 2_500_000_000;
+
 /// Whether this device has what looks: nothing is fetched where it has not
-pub const LOOKS: bool = cfg!(target_os = "linux");
+pub fn can() -> bool {
+    #[cfg(target_os = "android")]
+    if commonty_app_device::android::is_tv() || commonty_app_device::android::memory().is_none_or(|m| m < MEMORY) {
+        return false;
+    }
+    APART || cfg!(all(target_os = "android", target_pointer_width = "64"))
+}
 
 /// Whether this program fetches the model by itself: the window says so, and no test
 pub static BY_ITSELF: AtomicBool = AtomicBool::new(false);
 
 /// Whether there is something to look with here, or will be
 pub fn possible(device: &Device) -> bool {
-    LOOKS && (here(device) || BY_ITSELF.load(Ordering::SeqCst))
+    (here(device) || BY_ITSELF.load(Ordering::SeqCst)) && can()
 }
 
 /// Another model in place of the real one (feature `testing`)
@@ -78,7 +101,7 @@ pub enum Why {
 /// What the device holds of it while it is unlocked
 #[derive(Default)]
 struct Here {
-    processes: by::Processes,
+    processes: Arc<by::Processes>,
     /// one download at a time
     getting: AtomicBool,
     got: AtomicU64,
@@ -135,7 +158,7 @@ pub fn get(device: &Device, wanted: fn(&Device) -> bool, after: fn(&Device)) -> 
 
 /// As `get`, from `source`, asking `metered` whether the network costs money
 pub fn get_from(device: &Device, source: fn() -> Box<dyn Fetch>, metered: fn() -> bool, wanted: fn(&Device) -> bool, after: fn(&Device)) -> Result<(), String> {
-    if !LOOKS {
+    if !can() {
         return Ok(());
     }
     let sitting = device.this_sitting().ok_or("locked")?;
@@ -211,7 +234,7 @@ pub fn words(s: &Sitting, line: &str) -> Result<Option<Arc<Small>>, String> {
     if let Some(v) = of(&h.lines).get(&line) {
         return Ok(Some(v.clone()));
     }
-    let Some(v) = by::read(s, &h, &line)?.map(Arc::new) else { return Ok(None) };
+    let Some(v) = by::read(s, &h.processes, &line)?.map(Arc::new) else { return Ok(None) };
     let mut lines = of(&h.lines);
     if lines.len() >= LINES {
         lines.clear();
@@ -226,16 +249,16 @@ pub fn ready(device: &Device) {
         return;
     }
     device.behind(APP, |s| {
-        if let Err(e) = held(s).and_then(|h| by::open(s, &h)) {
+        if let Err(e) = held(s).and_then(|h| by::open(s, &h.processes)) {
             eprintln!("looks: what reads words is not ready: {e}");
         }
     });
 }
 
-/// What looks at pictures, ready; its process ends when this is dropped. None: not on this device, or not yet
+/// What looks at pictures, ready; its process ends when the last of these is dropped. None: not on this device, or not yet
 pub fn eyes(s: &Sitting) -> Result<Option<Eyes>, String> {
     if !here(s.device()) {
         return Ok(None);
     }
-    by::eyes(s, held(s)?)
+    by::eyes(s, held(s)?.processes.clone())
 }

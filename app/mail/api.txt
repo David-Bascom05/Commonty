@@ -76,6 +76,8 @@ crate::old: impl<R: Read> Read for Counted<R>
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
+crate::pictured: impl OfSitting for Passing
+crate::pictured: impl Shelved for Pictures
 crate::pictures: impl OfSitting for Shown
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records

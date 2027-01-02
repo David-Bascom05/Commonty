@@ -251,7 +251,9 @@ impl PhotosAlbumsExt for Device {
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
         let lib = p.read();
-        lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+        lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)?;
+        crate::photos_family_find::changed(self); // what is searched is read again
+        Ok(())
     }
 
     // the organisation's record as checked, and this account

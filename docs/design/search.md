@@ -56,8 +56,8 @@ keeps the words.
 
 ## One way in for apps
 
-Built for Photos, Files and Mail. Pages, Games, Friends and Git are still asked each
-in its own way by the page of results. The index of pictures is not built.
+Built for Photos, Files, Mail, Pages, Music, Movies, Friends and Games. Git is still asked
+in its own way by the page of results, at Enter alone, as its boxes are asked. What a picture shows is in photos-search.md.
 
 - An app gives a `Finder` (`app/device/src/find.rs`, `hooks::Service::finder`):
   one function, from words and chips to ranked results, the chips that narrow
@@ -74,7 +74,9 @@ in its own way by the page of results. The index of pictures is not built.
   those before it; the app looks for that between its steps. A lock ends them all.
 - A chip has a kind, a value and, where the app knows it, how many results it leaves.
   Photos: place, album, year and kind. Files: kind and folder. Mail: the sender, and with a
-  file. A chip of another app's kind finds nothing.
+  file. Music: artists, albums, playlists or songs. Movies: films or shows. A chip of another app's kind finds nothing.
+- An app that was never opened on a device is not opened for a search there. Music finds in the person's own library alone; the
+  catalogues of others are asked over the network, by Music's own search.
 - For programs: `find { app, words, chips, limit }` (`find::for_program`, cli.md), one
   app at a time, each with the permission for that app. `commonty find "dog" --in photos,files`
   asks them one after the other. A program that was given some albums searches
@@ -89,6 +91,9 @@ hidden, and ending when a newer one is asked.
 |---|---|---|
 | A hidden or deleted photo is found, or counted | Photos' timeline decides, as on its pages | `photos_hidden_and_trash_are_never_found` (`app/photos`) |
 | A search tells a box what is looked for | a message that is not here is not fetched for it | `the_one_search_finds_mail_here_and_asks_no_box` (`app/mail`) |
+| A deleted page, or a song or film in Trash, is found | the app's own lists decide | `pages_are_found_by_title_then_text_and_a_deleted_one_by_nothing`, `music_is_found_by_artist_album_and_song_and_trash_by_nothing`, `movies_are_found_by_name_and_year_and_trash_by_nothing` |
+| A search tells a service what was typed, or finds a friend that was by the name they showed | Friends are found in what this device has read | `friends_are_found_by_both_names_and_nobody_is_asked` |
+| A search asks a box or the controller about game servers, or finds one in Trash or not said yes to | the servers as last heard | `servers_are_found_as_last_heard_and_nobody_is_asked` |
 | A program finds more than it was given | the finder itself keeps to the program's albums | `photos_hidden_and_trash_are_never_found` (`app/photos`), `photos_requests_are_checked` (`app/agent`) |
 | An app's own files show among the person's | the list of the person's files decides | `files_are_found_by_name_then_by_what_they_say_and_narrowed` (`app/files`) |
 | An app that is off is searched | it is refused before it is asked | `an_app_that_is_off_is_not_searched` (`app/device`) |

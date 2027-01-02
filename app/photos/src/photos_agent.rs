@@ -377,7 +377,7 @@ impl PhotosAgentExt for Device {
                 Ok(Reply::Json(json!({ "photos": page, "more": all.len() > start + limit })))
             }
             Request::Find { .. } => {
-                let only = crate::photos_find::Photos { albums: grant.albums.clone(), names: grant.people };
+                let only = crate::photos_find::Photos { albums: grant.albums.clone(), names: grant.people, family: false };
                 commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
             }
             Request::PhotosGet { id, what, format, size } => {

@@ -8,6 +8,7 @@ crate: pub mod movies_convert
 crate: pub mod movies_here
 crate: pub mod movies_on_tv
 crate: pub mod prelude
+crate::find: impl Finder for Finds
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
 crate::movies: #[cfg(not(target_os = "android"))] pub fn dropped(device: &Device, paths: Vec<PathBuf>)

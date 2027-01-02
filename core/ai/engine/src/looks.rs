@@ -1,5 +1,6 @@
 //! The networks that put a picture and words in one space (docs/design/photos.md, Search by what is in a photo), opened from
 //! the files `core/looks/convert.py` writes. What the numbers mean, and how a line becomes word pieces, is `core/looks`.
+use crate::net::native;
 use crate::{Error, Raw};
 use std::ffi::{CString, c_char, c_float, c_int};
 use std::path::Path;
@@ -30,7 +31,10 @@ unsafe impl Send for Looks {}
 
 impl Looks {
     pub fn open(path: &Path, use_gpu: bool, threads: usize) -> Result<Looks, Error> {
-        crate::cpu_supported().map_err(|_| Error::Engine)?;
+        if !cfg!(commonty_nets) {
+            return Err(Error::Engine);
+        }
+        crate::processor().map_err(|_| Error::Engine)?;
         let c = CString::new(path.to_str().ok_or(Error::Model)?).map_err(|_| Error::Model)?;
         let (mut wide, mut long, mut patch) = (0, 0, 0);
         // SAFETY: `c` is a NUL-terminated string for the call; the numbers outlive theirs.
