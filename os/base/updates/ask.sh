@@ -3,10 +3,12 @@
 # release exactly as the admin signed it, and is signed with the box's TPM key
 # as reports are. Prints the answer; fails when there is none.
 #
-# Arguments: the release file and its signature. From the wrapper: BOX, ALERTS,
+# Arguments: the release file, its signature, and "turn" when only whether the
+# box may restart now is asked. From the wrapper: BOX, ALERTS,
 # PCR_BANK.
 dir=/boot/commonty/unlock
-jq -cn --rawfile release "$1" --rawfile releaseSig "$2" '{release: $release, releaseSig: $releaseSig}' |
+jq -cn --rawfile release "$1" --rawfile releaseSig "$2" --arg turn "${3:-}" --arg bootId "$(cat /proc/sys/kernel/random/boot_id)" \
+  '{release: $release, releaseSig: $releaseSig, bootId: $bootId, turn: ($turn == "turn")}' |
   tr -d '\n' >"$work/question"
 at=$(date +%s)
 printf 'commonty rollout v1\0%s\0%s\0%s' "$BOX" "$at" "$(sha256sum <"$work/question" | cut -d' ' -f1)" >"$work/message"

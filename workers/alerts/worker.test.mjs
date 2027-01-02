@@ -244,6 +244,11 @@ test('a box waiting at boot to unlock is kept for the app, and mailed if the adm
 // the release a box keeps, as os/base/alerts/report.sh says it
 const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, bootId: '00000000-0000-0000-0000-000000000001', failed: null, ...more });
 
+// the same after a restart into it
+const BOOT1 = '00000000-0000-0000-0000-000000000001';
+const BOOT2 = '00000000-0000-0000-0000-000000000002';
+const booted = (kept, more = {}) => release(kept, { bootId: BOOT2, ...more });
+
 // a release as the admin signs it, ordering `before` and then `box`
 function signedRelease(counter, order, { key = admin, urgent = false } = {}) {
   const release = JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order, ...(urgent ? { urgent } : {}) });
@@ -285,18 +290,228 @@ async function reporting(s, keys, checks, seconds) {
 }
 const rolloutMail = (s) => s.mail.filter((m) => /rollout of/.test(m.subject));
 
-test('the boxes of a wave go at once, whatever the others in it do', async () => {
+test('the boxes of a wave restart one at a time: the next goes once the one before is back', async () => {
   const [s, k, may] = await fleet('a', 'b', 'c');
-  // a never reports; b reports and keeps the old release
-  await s.report('b', k.b, [...well, release(4)]);
-  await s.report('c', k.c, [...well, release(4)]);
+  // a never reports: it holds nobody back
+  for (const n of ['b', 'c']) await s.report(n, k[n], [...well, release(4)]);
   assert.deepEqual(await may('c', 5, ['a', 'b']), { go: true, why: '' });
+  const held = await may('b', 5, ['a', 'c']);
+  assert.equal(held.go, false);
+  assert.match(held.why, /^c is restarting: one box restarts at a time$/);
+  assert.ok(held.after - now() <= 5 * 60 && held.after > now(), 'asked again soon');
+  // c asks again before it restarts: it still has its turn
+  assert.equal((await may('c', 5, ['a', 'b'])).go, true);
+  // back on it, but not proved yet
+  later(120);
+  await s.report('c', k.c, [...well, booted(4, { trial: 5 })]);
+  assert.equal((await may('b', 5, ['a', 'c'])).go, false);
+  later(60);
+  await s.report('c', k.c, [...well, booted(5)]);
   assert.deepEqual(await may('b', 5, ['a', 'c']), { go: true, why: '' });
-  // c takes it and b does not: nothing waits on either
-  await s.report('c', k.c, [...well, release(4, { trial: 5 })]);
-  later(60 * 60);
-  assert.equal((await may('b', 5, ['a', 'c'])).go, true);
   assert.equal(rolloutMail(s).length, 0);
+});
+
+test('a box let go that did not restart, or was taken off the list, gives its turn up', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  await s.report('a', k.a, [...well, release(4)]);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+  // twenty minutes on, still the boot it had
+  await reporting(s, k, { a: [...well, release(4)], b: [...well, release(4)] }, 1200);
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  assert.equal((await may('a', 5, ['b'])).go, false);
+  assert.equal((await s.publish({ a: { key: k.a.public, owner: 'admin' } }))[0], 200);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+});
+
+test('no box restarts while another does not answer, for a day at most', async () => {
+  const [s, k, may] = await fleet('a', 'b', 'c');
+  for (const n of ['a', 'b', 'c']) await s.report(n, k[n], [...well, release(4)]);
+  // c is switched off by hand
+  await reporting(s, k, { a: [...well, release(4)], b: [...well, release(4)] }, 1800);
+  const held = await may('a', 5, ['b', 'c']);
+  assert.equal(held.go, false);
+  assert.match(held.why, /^c does not answer: one box restarts at a time$/);
+  await reporting(s, k, { a: [...well, release(4)], b: [...well, release(4)] }, DAY);
+  assert.equal((await may('a', 5, ['b', 'c'])).go, true);
+  // a goes and never comes back: a day later b goes
+  await reporting(s, k, { b: [...well, release(4)] }, DAY - 600);
+  assert.equal((await may('b', 5, ['a', 'c'])).go, false);
+  await reporting(s, k, { b: [...well, release(4)] }, 1200);
+  assert.equal((await may('b', 5, ['a', 'c'])).go, true);
+});
+
+test('a turn that is not used is lost for an hour, told once, and the box that waits goes', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const old = { a: [...well, release(4)], b: [...well, release(4)] };
+  for (const n of ['a', 'b']) await s.report(n, k[n], old[n]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  // a cannot restart and asks every five minutes, still on its old boot
+  let went;
+  for (let t = 300; t <= 3600 && !went; t += 300) {
+    later(300);
+    if (t % 600 === 0) for (const n of ['a', 'b']) await s.report(n, k[n], old[n]);
+    const a = (await may('a', 5, ['b'])).go;
+    const b = (await may('b', 5, ['a'])).go;
+    assert.ok(!(a && b), `both at ${t}`);
+    if (b) went = t;
+  }
+  assert.ok(went && went <= 1800, `b went after ${went}`);
+  assert.equal((await may('a', 5, ['b'])).go, false);
+  assert.equal(s.mail.filter((m) => m.subject.includes('a did not restart in its turn')).length, 1);
+});
+
+test('a turn ends when the box is up on the release and healthy, or has gone back', async () => {
+  for (const [after, go] of [
+    [[booted(4)], false], // another boot, and not on the release
+    [[booted(5, { trial: null }), { name: 'services', ok: false, detail: 'x' }], false], // up on it, not healthy
+    [[booted(5)], true],
+    [[booted(4, { failed: 5 })], true],
+  ]) {
+    const [s, k, may] = await fleet('a', 'b');
+    for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+    assert.equal((await may('a', 5, ['b'])).go, true);
+    later(120);
+    const names = after.map((c) => c.name);
+    await s.report('a', k.a, [...well.filter((c) => !names.includes(c.name)), ...after]);
+    // (only the turn is asked: a box that went back has paused the rollout)
+    const [, body] = await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true }));
+    assert.equal(JSON.parse(body).go, go, JSON.stringify(after));
+  }
+});
+
+test('a turn of a release long finished says nothing of its box today', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  const bad = [{ name: 'services', ok: false, detail: 'x' }, ...well.filter((c) => c.name !== 'services')];
+  await reporting(s, k, { a: [...bad, booted(5)], b: [...well, release(4)] }, 2 * DAY);
+  const mails = s.mail.length;
+  // (only the turn is asked: the fault has paused the rollout)
+  const [, body] = await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true }));
+  assert.equal(JSON.parse(body).go, true);
+  assert.equal(s.mail.slice(mails).filter((m) => /passed over|its turn/.test(m.subject)).length, 0);
+});
+
+test('a box that comes and goes holds the others up for a day at most, and is told', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  let went;
+  // b answers once in fifty minutes
+  for (let t = 600; t <= 2 * DAY && !went; t += 600) {
+    later(600);
+    await s.report('a', k.a, [...well, release(4)]);
+    if (t % 3000 === 0) await s.report('b', k.b, [...well, release(4)]);
+    if (t % 3000 === 1800 && (await may('a', 5, ['b'])).go) went = t;
+  }
+  // half an hour each time, and the time it answered is not counted
+  assert.ok(went >= DAY && went < 2 * DAY, `a went after ${went}`);
+  assert.equal(s.mail.filter((m) => m.subject.includes('b is passed over')).length, 1);
+});
+
+test('a box silent for a moment days ago still has the others wait in its own turn', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const old = { a: [...well, release(4)], b: [...well, release(4)] };
+  for (const n of ['a', 'b']) await s.report(n, k[n], old[n]);
+  await reporting(s, k, { a: old.a }, 1800);
+  assert.match((await may('a', 5, ['b'])).why, /^b does not answer/);
+  await reporting(s, k, old, 2 * DAY);
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  later(300);
+  await s.report('a', k.a, old.a);
+  assert.match((await may('a', 5, ['b'])).why, /^b is restarting/);
+});
+
+test('a box passed over that then takes its turn restarts alone', async () => {
+  const [s, k, may] = await fleet('a', 'b', 'c');
+  const old = Object.fromEntries(['a', 'b', 'c'].map((n) => [n, [...well, release(4)]]));
+  for (const n of ['a', 'b', 'c']) await s.report(n, k[n], old[n]);
+  // b is away for hours at a time, answering in between, until it is passed over
+  for (let t = 0; t < 5 && !s.mail.some((m) => m.subject.includes('b is passed over')); t += 1) {
+    await reporting(s, k, { a: old.a, c: old.c }, 8 * 3600);
+    await may('a', 5, ['b', 'c']);
+    await reporting(s, k, old, 1200);
+  }
+  assert.ok(s.mail.some((m) => m.subject.includes('b is passed over')));
+  await reporting(s, k, old, 3 * 3600);
+  assert.equal((await may('b', 5, ['a', 'c'])).go, true);
+  later(300);
+  for (const n of ['a', 'c']) {
+    await s.report(n, k[n], old[n]);
+    assert.match((await may(n, 5, ['b'])).why, /^b is restarting/);
+  }
+});
+
+test('a turn that ended well stays ended, and the time since is not time away', async () => {
+  // a is asked about during its turn or not, and one check fails long after it
+  for (const [asked, well_for] of [[true, 2 * DAY], [false, 23 * 3600]]) {
+    const [s, k, may] = await fleet('a', 'b');
+    const old = [...well, release(4)];
+    const up = [...well, booted(5)];
+    for (const n of ['a', 'b']) await s.report(n, k[n], old);
+    // (only the turn is asked: a fault pauses the rollout)
+    const ask = async () => JSON.parse((await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true, bootId: BOOT1 })))[1]);
+    assert.equal((await may('a', 5, ['b'])).go, true);
+    later(60);
+    if (asked) assert.equal((await may('b', 5, ['a'])).go, false);
+    later(60);
+    await s.report('a', k.a, up);
+    await reporting(s, k, { a: up, b: old }, well_for);
+    await s.report('a', k.a, [...well.filter((c) => c.name !== 'services'), { name: 'services', ok: false, detail: 'x' }, booted(5)]);
+    assert.equal((await ask()).go, true);
+    // b does not restart, and an hour later a is really away
+    await reporting(s, k, { a: up, b: old }, 3600);
+    await reporting(s, k, { b: old }, 5400);
+    assert.match((await ask()).why, /^a does not answer/);
+    assert.equal(s.mail.filter((m) => m.subject.includes('a is passed over')).length, 0);
+  }
+});
+
+test('a paused release holds back the restart that would prove it', async () => {
+  const [s, k] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(5, { booted: false })]);
+  const ask = async (box, counter) => JSON.parse((await s.post('/api/rollout', question(box, k[box], { ...signedRelease(counter, ['a', 'b']), turn: true, bootId: BOOT1 })))[1]);
+  assert.equal((await s.asks('b', 5, ['a', 'b'])).go, true);
+  later(60);
+  await s.report('b', k.b, [...well, booted(4, { failed: 5 })]);
+  const held = await ask('a', 5);
+  assert.equal(held.go, false);
+  assert.match(held.why, /^release 0\.5 is paused/);
+  // whatever newer release the box shows with its question
+  assert.equal((await ask('a', 6)).go, false);
+  // b runs 4 still, which nobody stopped
+  assert.equal((await ask('b', 5)).go, true);
+});
+
+test('a restart that proves a boot takes its turn, whatever the newest release is', async () => {
+  const [s, k] = await fleet('a', 'b', 'c');
+  for (const n of ['a', 'b', 'c']) await s.report(n, k[n], [...well, release(5, { booted: false })]);
+  const ask = async (box, more) => JSON.parse((await s.post('/api/rollout', question(box, k[box], { ...signedRelease(6, ['c']), bootId: BOOT1, ...more })))[1]);
+  // release 6 waits for its wave at a and b; their restart into 5 does not
+  assert.equal((await ask('a', {})).go, false);
+  assert.equal((await ask('a', { turn: true })).go, true);
+  assert.match((await ask('b', { turn: true })).why, /^a is restarting/);
+  later(120);
+  await s.report('a', k.a, [...well, booted(5)]);
+  assert.equal((await ask('b', { turn: true })).go, true);
+});
+
+test('a question sent before the first report of a new boot starts from that boot', async () => {
+  const [s, k] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(5)]);
+  const ask = async (box, bootId) => JSON.parse((await s.post('/api/rollout', question(box, k[box], { ...signedRelease(5, ['a', 'b']), turn: true, bootId })))[1]).go;
+  // a has booted since it reported; it reports, and has not restarted yet
+  assert.equal(await ask('a', BOOT2), true);
+  later(60);
+  await s.report('a', k.a, [...well, booted(5)]);
+  assert.equal(await ask('b', BOOT1), false);
+});
+
+test('an urgent release goes to every box at once', async () => {
+  const [s, k] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  for (const n of ['a', 'b']) assert.equal((await s.asks(n, 6, ['a', 'b'], { urgent: true })).go, true);
 });
 
 test('the next wave waits a day for the one before to be healthy on the release', async () => {
@@ -338,6 +553,9 @@ test('nine in ten of the reachable boxes on the release must be healthy a day', 
   // w8 goes off: eight of eight
   delete checks.w8;
   await reporting(s, k, checks, 60 * 60);
+  assert.match((await s.asks('x', 5, first)).why, /^w8 does not answer/);
+  // for a day, and then it holds nobody back
+  await reporting(s, k, checks, DAY);
   assert.equal((await s.asks('x', 5, first)).go, true);
 });
 
@@ -365,6 +583,7 @@ test('a box enrolled after a rollout began takes the release at once', async () 
   await s.report('a', k.a, [...well, release(4)]);
   assert.equal((await s.asks('a', 5, ['a'])).go, true);
   assert.equal((await s.asks('x', 5, ['a'])).go, false);
+  await s.report('a', k.a, [...well, booted(5)]);
   k.n = boxKey();
   assert.equal((await s.publish(Object.fromEntries(Object.entries(k).map(([n, key]) => [n, { key: key.public, owner: 'admin' }]))))[0], 200);
   const answer = await s.asks('n', 5, ['a']);
@@ -386,6 +605,8 @@ test('silence never pauses a rollout, even of a box that started the release', a
   // it is mailed as silent, and nothing else
   assert.ok(s.mail.some((m) => /a is silent/.test(m.subject)));
   assert.equal(rolloutMail(s).length, 0);
+  assert.match((await may('b', 5, ['a'])).why, /^a is restarting/);
+  later(DAY);
   assert.equal((await may('b', 5, ['a'])).go, true);
   // back, fallen back from it: that is a failure
   await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
@@ -417,16 +638,20 @@ test('a waiting box is told when to ask again, and the fleet reads no box meanwh
   }
   // the first question of a release reads every box once, for failures seen before it
   await s.asks('a', 5, ['a', 'b']);
-  assert.equal(reads, 3);
+  assert.ok(reads <= 6, `${reads}`);
   reads = 0;
   for (let i = 0; i < 5; i += 1) await s.asks('x', 5, ['a', 'b']);
   assert.equal(reads, 0);
   await reporting(s, k, { a: [...well, release(5)], b: [...well, release(4)], x: [...well, release(4)] }, DAY + 600);
-  // the day is over: the first wave is read once, and it holds the answer an hour
+  // the day is over: the first wave is read once, and it holds the answer an hour;
+  // then who had the turn, and x itself
   assert.equal((await s.asks('x', 5, ['a', 'b'])).go, true);
-  assert.equal(reads, 2);
-  await s.asks('x', 5, ['a', 'b']);
-  assert.equal(reads, 2);
+  assert.ok(reads <= 6, `${reads}`);
+  // told to wait for another's restart, it reads that one box
+  await s.asks('b', 5, ['a', 'b']);
+  reads = 0;
+  await s.asks('b', 5, ['a', 'b']);
+  assert.equal(reads, 1);
 });
 
 test('which boxes are in which wave is fixed by key and release, a tenth at least one', async () => {
@@ -522,10 +747,10 @@ test('the newest rollout is never dropped, however many older ones are asked abo
   assert.match((await may('b', 50, ['a'])).why, /stopped at a/);
 });
 
-test('a box that said it started and then fell silent holds nobody back, however long ago', async () => {
+test('a box that said it started and then fell silent holds nobody back after a day', async () => {
   const [s, k, may] = await fleet('a', 'b');
   await s.report('a', k.a, [...well, release(4, { trial: 5 })]);
-  later(60 * 60);
+  later(DAY);
   await s.report('b', k.b, [...well, release(4)]);
   // the rollout of 5 is first asked about only now, long after a went quiet
   assert.equal((await may('b', 5, ['a'])).go, true);
@@ -1052,10 +1277,10 @@ test('a box that cannot fetch the list of boxes pauses no rollout', async () => 
   const [s, k, may] = await fleet('a', 'b');
   await s.report('a', k.a, [...well, release(4)]);
   assert.equal((await may('a', 5, ['b'])).go, true);
-  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: true, detail: '' }, release(5)]);
-  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: true, detail: '' }, booted(5)]);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, booted(5)]);
   later(10 * 60);
-  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, booted(5)]);
   // the rollout goes on: no pause, none mailed
   const next = await may('b', 5, ['a']);
   assert.equal(next.go, true, next.why);

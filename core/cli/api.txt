@@ -136,7 +136,9 @@ crate::shared::rollout: impl Wait
 crate::shared::rollout: impl Wait :: pub fn load(file: &Path, counter: u64, now: u64) -> Option<Wait>
 crate::shared::rollout: impl Wait :: pub fn save(file: &Path, counter: u64, answer: &Answer, now: u64) -> Result<()>
 crate::shared::rollout: pub const LONGEST_WAIT: u64
-crate::shared::rollout: pub fn ask(asker: &str, release: &Path, signature: &Path) -> Result<Answer>
+crate::shared::rollout: pub fn alone(file: &Path, counter: u64, now: u64, place: u64) -> bool
+crate::shared::rollout: pub fn ask(asker: &str, release: &Path, signature: &Path, turn: bool) -> Result<Answer>
+crate::shared::rollout: pub fn place(order: &[String], name: &str) -> u64
 crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan
 crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan :: Failed
 crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan :: Old
