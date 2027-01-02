@@ -447,6 +447,8 @@ c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); 
   c-header .mid { display: none; flex: 0; }
   c-header.searching .mid { display: flex; position: absolute; inset: 0 60px 0 16px; align-items: center; background: var(--navy); }
   c-header.searching .search, c-header.stays .search { width: 100%; }
+  /* the field is over it: the results have the spaces as tabs */
+  c-header:is(.searching, .stays) .space { display: none; }
   c-header.stays .search-open { visibility: hidden; }
   c-header.stays .mid { display: flex; position: absolute; inset: 0 60px 0 54px; align-items: center; background: var(--navy); }
   c-header .search .chip { height: 32px; border-radius: 16px; }
