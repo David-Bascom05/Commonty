@@ -90,6 +90,7 @@ crate: pub mod owl
 crate: pub mod reading
 crate: pub mod sam
 crate: pub mod tflite
+crate: pub mod looks
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -218,3 +219,15 @@ crate::tflite: impl Reading
 crate::tflite: impl<'a> Table<'a>
 crate::tflite: pub const MOST_BYTES: usize
 crate::tflite: pub fn read(b: &[u8]) -> Result<Graph, String>
+crate::looks: impl Drop for Looks
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn open(path: &Path, use_gpu: bool, threads: usize) -> Result<Looks, Error>
+crate::looks: impl Looks :: pub fn picture(&mut self, patches: &[f32]) -> Result<Vec<f32>, Error>
+crate::looks: impl Looks :: pub fn pieces(&mut self) -> Result<Vec<u8>, Error>
+crate::looks: impl Looks :: pub fn words(&mut self, ids: &[i32]) -> Result<Vec<f32>, Error>
+crate::looks: pub struct Looks
+crate::looks: pub struct Looks :: pub long: usize
+crate::looks: pub struct Looks :: pub patch: usize
+crate::looks: pub struct Looks :: pub wide: usize
+crate::looks: pub struct Looks :: pub words: bool
+crate::looks: unsafe impl Send for Looks

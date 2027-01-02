@@ -2846,6 +2846,18 @@ name = "commonty-held"
 version = "0.1.0"
 
 [[package]]
+name = "commonty-looks"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-engine",
+ "fast_image_resize",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-loopback"
 version = "0.1.0"
 dependencies = [

@@ -107,6 +107,7 @@ members = [
     "app/shared/notify",
     "core/sheets",
     "core/words",
+    "core/looks",
     "app/shared/pdf",
     "app/shared/take",
     "app/shared/cast",

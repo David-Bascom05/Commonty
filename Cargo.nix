@@ -793,6 +793,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-looks" = rec {
+      packageId = "commonty-looks";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-looks";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-loopback" = rec {
       packageId = "commonty-loopback";
       build = internal.buildRustCrateWithFeatures {
@@ -11529,6 +11539,45 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/held; };
         libName = "commonty_held";
+
+      };
+      "commonty-looks" = rec {
+        crateName = "commonty-looks";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/looks; };
+        libName = "commonty_looks";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "fast_image_resize";
+            packageId = "fast_image_resize";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" "webp" "gif" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
 
       };
       "commonty-loopback" = rec {

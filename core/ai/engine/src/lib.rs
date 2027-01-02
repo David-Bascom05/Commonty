@@ -39,6 +39,8 @@ macro_rules! native {
     };
 }
 
+pub mod looks;
+
 native! {
     fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;
     fn ce_whisper_close(w: *mut Raw);
