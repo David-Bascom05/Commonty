@@ -169,7 +169,7 @@ photos.restore     ids           only what it moved to Trash itself since the un
 
 - The grid is one Tab stop. The arrows, Home, End and the Page keys go from
   photo to photo through the whole view, drawn yet or not; up and down keep to
-  their column. Enter opens, Space takes. Back from a photo the keys go on from
+  their column. Enter opens, Space takes, `d` takes its day. Back from a photo the keys go on from
   the one last looked at (`keys.js`).
 - The ring is drawn inside the tile, 3 px navy with a white line, so it is seen
   on any photo and no edge cuts it.
@@ -240,3 +240,9 @@ photos.restore     ids           only what it moved to Trash itself since the un
   not zoomed by a pinch on the grid.
 - The sidebar is 200 pixels wide.
 - Import is still in the sidebar: a tour of Monty's points there.
+
+## Pictures that do not come
+
+- Where a row's photos are known and none of their pictures come, the month
+  says "These photos could not be read" once, with Try again. One picture that
+  does not come leaves its tile with a sign for a photo or a video.

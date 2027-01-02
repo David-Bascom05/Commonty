@@ -44,11 +44,13 @@ export function brief(e) {
   return e.sure ? day(e) : written(local(e), { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 // all that is told of a photo in one line, for who does not see it: "Video,
-// 42 seconds, Nov 24, 2025, 16:12, New York, favourite"
+// 42 seconds, Nov 24, 2025, 16:12, New York, favourite: The boat"
 export function told(e, town) {
   const long = e.media === 1 && e.duration ? Math.max(1, Math.round(e.duration / 1000)) : 0, m = Math.floor(long / 60), s = long % 60;
-  return [e.media === 1 ? "Video" : "Photo", m && `${m} ${m === 1 ? "minute" : "minutes"}`, s && `${s} ${s === 1 ? "second" : "seconds"}`,
+  const all = [e.media === 1 ? "Video" : "Photo", m && `${m} ${m === 1 ? "minute" : "minutes"}`, s && `${s} ${s === 1 ? "second" : "seconds"}`,
     e.sure ? day(e) : written(local(e), { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }), town, e.flags & 1 ? "favourite" : ""].filter(Boolean).join(", ");
+  const says = e.caption?.trim().replace(/\s+/g, " ") ?? "";
+  return says ? `${all}: ${says.length > 200 ? `${says.slice(0, 200)}…` : says}` : all;
 }
 // and the time, with its zone where the clocks here showed another
 export function full(e) {

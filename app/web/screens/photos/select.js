@@ -155,6 +155,12 @@ export function selecting({ scroller, head, view, months, save }) {
     if (e.querySelector(".ph-day-ring")) return;
     e.prepend(el("button", { type: "button", className: "ph-day-ring", tabIndex: -1, ariaPressed: "false", ariaLabel: `Select ${e.day.label}`, onclick: () => day(e.day) })); // a tile's ring, for a day: the kit has none
   }
+  // the day a tile's photo is of, by the key d
+  function dayWith(t) {
+    const m = months().find((x) => x.month === Number(t.dataset.month)), is = dayOf(t.entry).split("/")[1];
+    let start = 0;
+    for (const [d, n] of m?.days ?? []) { if (d && String(d) === is) { day({ month: m.month, count: m.count, start, n }); return; } start += n; }
+  }
   // all of a day taken, or let go when it was
   async function day({ month: m, count: n, start: from, n: size }) {
     if (busy) return;
@@ -303,6 +309,7 @@ export function selecting({ scroller, head, view, months, save }) {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") all();
     else if (e.ctrlKey || e.metaKey || e.altKey) return;
     else if (e.key === " " && t?.entry) take(t, e.shiftKey);
+    else if (e.key.toLowerCase() === "d" && t?.entry) dayWith(t);
     else if (on && e.key === "Escape") start(false);
     else if (on && e.key === "Delete" && !e.repeat && !["trash", "hiddenTrash"].includes(view())) does("trash");
     else return;

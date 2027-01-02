@@ -683,6 +683,13 @@ parts.keys = async () => {
   await p.key(" ");
   await p.settles("/^1 selected/.test(document.querySelector('.ph-many h2').textContent)", "Space takes it");
   await p.key("Escape");
+  // d takes its day, and lets it go again
+  await p.key("d");
+  const ofDay = `(() => { const e = ${tile}.entry, on = (x) => new Date((x.taken + (x.offset ?? 0) * 60) * 1000).toISOString().slice(0, 10); return window.__dev.all.filter((x) => !x.trashed && !x.hidden && on(x) === on(e)).length; })()`;
+  await p.settles(`document.querySelector('.ph-many h2').textContent === ${ofDay} + ' selected'`, "d takes its day");
+  await p.key("d");
+  await p.settles("!/^[1-9]/.test(document.querySelector('.ph-many h2')?.textContent ?? '')", "and lets it go");
+  await p.key("Escape");
   const was = await p.run(has);
   await p.run(`${tile}.click()`);
   await p.settles("document.querySelector('.ph-pic img')", "it opens");

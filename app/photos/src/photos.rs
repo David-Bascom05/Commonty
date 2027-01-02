@@ -533,8 +533,11 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     let of = lib.library().get(&e.id).filter(|i| i.media != 1);
     let edit = of.and_then(shown_as);
     let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
-    json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
-        "sure": e.sure as u8, "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "left": lib.library().get(&e.id).and_then(|i| i.trashed).map(|t| days::left(t, lib.trash_days(), commonty_app_device::device::now() as i64)) })
+    let mut v = json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
+        "sure": e.sure as u8, "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "left": lib.library().get(&e.id).and_then(|i| i.trashed).map(|t| days::left(t, lib.trash_days(), commonty_app_device::device::now() as i64)) });
+    // said with the photo to who does not see it; most have none
+    if let Some(c) = lib.library().get(&e.id).and_then(|i| i.caption.as_ref()).filter(|c| !c.is_empty()) { v["caption"] = json!(c); }
+    v
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
