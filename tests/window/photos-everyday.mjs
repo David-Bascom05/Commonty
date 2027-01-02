@@ -965,6 +965,23 @@ parts.mouse = async () => {
   }
 };
 
+// A phone on its side is the same phone
+parts.side = async () => {
+  const size = { width: 867, height: 412, coarse: true }, p = await photos(size, { photos: 300, years: 1, org: true });
+  hold(await p.run("!document.querySelector('.ph-nav').checkVisibility() && Math.abs(document.querySelector('.ph-scroll').getBoundingClientRect().bottom - innerHeight) <= 1"), "on its side: no list beside the photos, which go down to the end");
+  await p.picture("side");
+  const e = JSON.parse(await p.run("JSON.stringify(window.__dev.all.find((e) => e.w > e.h && !e.video && !e.trashed && !e.hidden && e.town))"));
+  await go(p, "photo", { id: e.id, view: "timeline", month: e.month });
+  await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-when small').textContent && document.querySelector('.ph-fact')", "a photo on its side");
+  hold(await p.run("[...document.querySelectorAll('.ph-bar > button')].map((b) => b.ariaLabel ?? b.className).join() === 'Back,ph-when,Favourite,More' && [...document.querySelectorAll('.ph-acts button')].every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.top > innerHeight / 2; })"), "laid out as upright");
+  hold(await p.run("(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return Math.abs(r.height - innerHeight) <= 1 && Math.abs(r.left + r.right - innerWidth) <= 2; })()"), "as high as the screen, in the middle");
+  await p.picture("side-photo");
+  await p.run("document.querySelector('.ph-when').click()");
+  await p.settles("Math.abs(document.querySelector('.ph-info').getBoundingClientRect().top - innerHeight * 0.4) < 3", "its details rise");
+  await p.picture("side-sheet");
+  await p.close();
+};
+
 // What could not be read says so where it belongs, and can be tried again
 parts.trouble = async () => {
   const p = await photos(WIDE, { photos: 800, years: 2 });
