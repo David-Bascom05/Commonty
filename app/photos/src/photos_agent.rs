@@ -199,6 +199,7 @@ impl commonty_photos_render::ask::Seen for Screen<'_> {
         Ok(commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default())
     }
     fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String> { Ok(crate::photos_portrait::people(self.b.0, &self.id, false)?.people.clone()) }
+    fn people_of(&self, id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String> { crate::photos_portrait::people_in(self.b.0, &self.other(id)?) }
     fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
         let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
         let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();

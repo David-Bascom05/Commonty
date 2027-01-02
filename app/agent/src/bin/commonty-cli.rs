@@ -997,7 +997,8 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
     if let Some(v) = named.get("face-look") {
         // Evening, or Evening/70; "none" takes it off
         let (name, much) = v.split_once('/').map_or((v.as_str(), None), |(n, k)| (n, Some(k)));
-        one.insert("look".into(), match (name.trim(), much) { ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
+        // (or the makeup in another photo: from:<id>/70)
+        one.insert("look".into(), match (name.trim(), much) { (n, k) if n.starts_with("from:") => { let mut l = json!({ "from": n[5..].trim() }); if let Some(k) = k { l["much"] = number(k)?; } l } ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
     }
     if let Some(v) = named.get("ready-shape") { let (name, much) = v.split_once('/').unwrap_or((v, "100")); one.insert("shape".into(), json!({ "name": name.trim(), "much": number(much)? })); }
     if let Some(v) = named.get("retouch") { one.insert("auto".into(), number(v)?); }
@@ -1858,7 +1859,8 @@ mod tests {
         assert_eq!(all, json!([{ "person": 2, "makeup": { "lips": { "much": 40.0, "colour": "#a8323e", "style": "matt" }, "blush": { "left": 20.0, "right": 10.0, "style": "lifted" } }, "brows": { "fill": { "much": 30.0, "colour": "own" } } }]));
         let look = |v: &str| portrait(&named(&[("face-look", v)])).map(|p| p.unwrap()[0]["look"].clone());
         assert_eq!((look("evening/70").unwrap(), look("none").unwrap(), look("/30").unwrap()), (json!({ "name": "evening", "much": 70.0 }), json!(null), json!({ "much": 30.0 })));
-        assert!(look("evening/much").is_err());
+        assert_eq!((look("from:ab12").unwrap(), look("from:ab12/40").unwrap()), (json!({ "from": "ab12" }), json!({ "from": "ab12", "much": 40.0 })));
+        assert!(look("evening/much").is_err() && look("from:ab12/much").is_err());
         let bent = portrait(&named(&[("person", "1"), ("face", "width=-20,v=10"), ("nose", "wings=-30"), ("mouth", "smile=15"), ("eyes", "size.left=10")])).unwrap().unwrap();
         assert_eq!((&bent[0]["face"], &bent[0]["nose"]["wings"], &bent[0]["mouth"]["smile"], &bent[0]["eyes"]["size"]["left"]), (&json!({ "width": { "much": -20.0 }, "v": { "much": 10.0 } }), &json!({ "much": -30.0 }), &json!({ "much": 15.0 }), &json!(10.0)));
         let shaped = portrait(&named(&[("ready-shape", "slim/60"), ("body", "waist=-10"), ("push", "0.1,0.4,0.5,0.45,0.5")])).unwrap().unwrap();

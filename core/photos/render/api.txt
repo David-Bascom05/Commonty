@@ -142,6 +142,7 @@ crate::ask: pub trait Seen :: fn focal35(&self) -> Option<f64>
 crate::ask: pub trait Seen :: fn look(&self, name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String>
+crate::ask: pub trait Seen :: fn people_of(&self, _id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
@@ -207,6 +208,9 @@ crate::masks: pub struct Cover<'a>
 crate::matching: pub const NAME: &str
 crate::matching: pub fn matched(own: &RgbImage, other: &RgbImage) -> Look
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait: pub use ask::look_of
+crate::portrait: pub use worn::worn
+crate::portrait::ask: pub fn look_of(img: &image::RgbImage, people: &[Person], face: Option<usize>) -> Result<Value, String>
 crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)>
 crate::portrait::bends: impl Frame
@@ -243,7 +247,11 @@ crate::portrait::makeup: pub fn foundation(s: &mut Sheet, skin: &Skin, one: &One
 crate::portrait::makeup: pub fn ink(c: [u8; 3]) -> [f32; 3]
 crate::portrait::makeup: pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment)
 crate::portrait::makeup: pub fn lens(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn lids_of(p: &Places, skin: &Skin) -> Plane
+crate::portrait::makeup: pub fn lips_of(s: &Sheet, p: &Places, skin: &Skin) -> Plane
 crate::portrait::makeup: pub fn mend(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)
+crate::portrait::makeup: pub fn rich(mid: f32) -> f32
+crate::portrait::makeup: pub fn rims_of(p: &Places) -> Plane
 crate::portrait::makeup: pub struct Pigment
 crate::portrait::makeup: pub struct Pigment :: pub body: f32
 crate::portrait::makeup: pub struct Pigment :: pub mid: f32
@@ -368,6 +376,7 @@ crate::show: pub fn frame(now: &Slide, t: f32, next: Option<(&Slide, f32, f32)>,
 crate::show: pub fn slide(picture: &[u8], wide: u32, high: u32) -> Result<Slide, String>
 crate::show: pub struct Slide
 crate::stages: impl Begun
+crate::portrait::worn: pub fn worn(p: &Picture, who: &Person) -> Option<Value>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn auto(&self, much: f32) -> [(&'static str, f32); 9]
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>

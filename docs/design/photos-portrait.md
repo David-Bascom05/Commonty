@@ -200,6 +200,15 @@ copied from a photo.
   the other leg, stay. Muscle makes the light and shade on bare skin stronger and
   draws none. **Push** takes what of the person is under the brush along, stroke after
   stroke.
+- **A look from a photo** (`worn.rs`): the lips, blush, eye shadow and liner of a face
+  in another photo, as that photo is shown, are measured by place and worked back to
+  the pigment, so they suit another skin. The edit has colours and strengths: not
+  which photo, and not who. What a bare face may have by itself is left out. The
+  bounds for that are from 497 faces in NASA's public photos: on 428 nothing was
+  seen. So light makeup is not seen, nor a shadow about as dark as the skin; lashes,
+  contour and brows are not measured. A face with its eyes under 40 pixels apart is
+  not guessed at. The tab has it once Photos has one way to choose a photo (#2513's);
+  the device's side of it (`portraitLook`) is there.
 - **Ready shapes** (`core/photos/core/src/portrait_shapes.rs`): five for the body, four
   for the face, with a strength. One sets those sliders and is nothing more, so each
   is moved on by hand.
@@ -209,7 +218,7 @@ copied from a photo.
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: hair coloured by a brush; a person's own looks and one taken from a photo;
+Not yet: hair coloured by a brush; a person's own looks;
 the points of a face moved by hand; a shape of one's own kept; video.
 
 ## Makeup, per skin tone
@@ -304,6 +313,8 @@ photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, shape?: "Slim" 
 
 What is painted takes a colour and a style too: `makeup: { lips: { much: 40, colour:
 "#a8323e", style: "matt" } }`; on the command line `--makeup lips=40/#a8323e/matt`.
+`look: { from: <id>, face?: 1, much?: 70 }` is the makeup in another photo the
+program reaches, of the largest face unless one is named.
 People are numbered from the left. Places are fractions of the photo as taken;
 `r` of its width. What is not named stays; a slider at 0 or null is taken off; a
 list takes the place of the one there. The answer has what each person is set to,

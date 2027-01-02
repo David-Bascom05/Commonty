@@ -15,6 +15,9 @@ mod places;
 mod shape;
 mod sheet;
 mod skin;
+mod worn;
+pub use ask::look_of;
+pub use worn::worn;
 
 use crate::{light::Picture, stages::See};
 use commonty_photos_core::{found::Person, portrait::{One, Portrait, Stroke}};

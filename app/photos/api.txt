@@ -544,6 +544,7 @@ crate::photos_portrait: impl OfSitting for Looked
 crate::photos_portrait: pub fn faces(here: &Here) -> Value
 crate::photos_portrait: pub fn leave(device: &Device, photo: Option<&Key>)
 crate::photos_portrait: pub fn people(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Here>, String>
+crate::photos_portrait: pub fn people_in(device: &Device, img: &commonty_photos_render::RgbImage) -> Result<Vec<Person>, String>
 crate::photos_portrait: pub struct Here
 crate::photos_portrait: pub struct Here :: pub people: Vec<Person>
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
