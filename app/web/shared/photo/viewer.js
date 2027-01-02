@@ -13,14 +13,15 @@ import { look, deep, fitted, called, onPixel } from "./look.js";
 // how long the bar and the buttons stay once nothing moves
 const REST = 2000;
 
-// `title`: what stands beside Back, `actions`: the bar's buttons ("details" in
-// the list is its own). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
+// `title`: what stands beside Back, `actions`: the bar's buttons, along the foot
+// on a phone, `above`: those that stay at the top there ("details" in either
+// list is its own). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `beside(way)`: { p, size }, the picture of the one
 // there and its original's size, for a finger to draw in. `small(n)`, `go(n,
 // quick)`: the strip along the foot (strip.js). `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
 // `keys`: the app's own, by their names, each once a press.
-export function viewer({ title = null, actions, step, close, again, beside = () => null, small = null, go = null, original, letGo, keys: own = {} }) {
+export function viewer({ title = null, above = [], actions, step, close, again, beside = () => null, small = null, go = null, original, letGo, keys: own = {} }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -29,10 +30,12 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   const waits = el("span", { className: "ph-waits", role: "status" });
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
   // the details are under the photo: scrolled to, or by the button and "i"
-  const far = () => Math.min(info.offsetHeight, left.offsetHeight);
+  // on a phone a sheet over the lower part, the photo in sight above it
+  const far = () => Math.min(info.offsetHeight, Math.round(left.offsetHeight * (innerWidth <= 720 ? 0.6 : 1)));
   const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : far(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const ours = (a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a);
   const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),
-    el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
+    ...above.map(ours), el("div", { className: "ph-acts" }, ...actions.map(ours)));
   const foot = small ? strip({ beside: small, go: (n, quick) => { wake(); go(n, quick); } }) : null;
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom, foot?.el);
   // the photo stands still until the details have come up to its foot, and
@@ -202,7 +205,7 @@ export function viewer({ title = null, actions, step, close, again, beside = () 
   document.addEventListener("keydown", keys);
 
   const api = {
-    root, stage, info,
+    root, stage, info, details: toDetails,
     // the hand is a finger, as far as it is known
     get touched() { return left.classList.contains("touch"); },
     // whether there is one before it, and one after

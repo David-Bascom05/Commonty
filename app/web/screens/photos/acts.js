@@ -16,15 +16,16 @@ const acts = [];
 //   fewer or more it stands there and cannot be pressed;
 // `bar`: on a computer it has a button of its own in the bar. Without, and on
 //   a phone, it is under More;
+// `foot`: on a phone it is one of those along the foot of the open photo;
 // `one`: also in the viewer, for the one photo shown (one.js says what such
 //   an act can have besides: `fits`, `on`, `key`);
 // `does({ ids, entries, view, at })`: the photos in the order they were
 //   taken up, the view as `go("photos", { view, at })` takes it, and how far
 //   it is scrolled. Selecting ends once it is done, unless it gives false
 //   (the person thought better of it). What it throws is shown.
-export function addAct({ title, icon, views = ALL, least = 1, most = Infinity, bar = false, one = false, many = true, fits: has = () => true, on = null, key = null, does }) {
+export function addAct({ title, icon, views = ALL, least = 1, most = Infinity, bar = false, foot = false, one = false, many = true, fits: has = () => true, on = null, key = null, does }) {
   if (!title || !icon || typeof does !== "function") throw new Error("an act has a title, an icon and what it does");
-  acts.push({ title, icon, views, least, most, bar, one, many, has, on, key, does });
+  acts.push({ title, icon, views, least, most, bar, foot, one, many, has, on, key, does });
 }
 
 // those of a view, for many photos or for the one shown; a search is one

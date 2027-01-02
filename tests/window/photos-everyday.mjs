@@ -444,7 +444,7 @@ parts.whole = async () => {
     hold(await p.run("window.__dev.views.at(-1)") === `${size.width}x${size.height}`, "its picture is made for the whole window");
     await p.settles("/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d/.test(document.querySelector('.ph-when b').textContent) && document.querySelector('.ph-when small').textContent", "its day and time, and where it was taken");
     hold(await p.run(`${over}`) === all, "what lies over it is there at first");
-    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === "Share,Favourite,Edit,Details,Move to Trash,More", "the buttons, few");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === (touch ? "Share,Edit,Add to album,Move to Trash" : "Share,Favourite,Edit,Details,Move to Trash,More"), "the buttons, few");
     hold(await p.run("(() => { const all = [...document.querySelectorAll('.ph-bar .ph-act, .ph-when')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()); return all.every((r) => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.height >= 34) && all.every((r, i) => all.every((q, j) => i >= j || r.right <= q.left || q.right <= r.left || r.bottom <= q.top || q.bottom <= r.top)); })()"), "each on the screen, none over another");
     await p.picture("whole");
     // at rest the photo alone
@@ -895,6 +895,49 @@ parts.facts = async () => {
     await p.picture("facts");
     await p.run("[...document.querySelectorAll('.ph-in button')].find((b) => b.textContent === 'On the hills').click()");
     await p.settles("!document.querySelector('.ph-viewer')", "to the album");
+    await p.close();
+  }
+};
+
+// An open photo on a phone: black, back, its date, Favourite and More above,
+// what is done along the foot in words, and the details a sheet over the
+// lower part, by a tap on the date or a finger going up
+parts.page = async () => {
+  for (const [width, height] of [[412, 867], [360, 740]]) {
+    const p = await photos({ width, height, coarse: true }, { photos: 60, years: 1, org: true }), at = `at ${width}`;
+    const open = (is) => p.run(`(() => { const e = window.__dev.all.find((e) => ${is} && !e.trashed && !e.hidden && !e.video && e.town); return import("./app.js").then((m) => { m.go("photo", { id: e.id, view: "timeline", month: e.month }); }); })()`);
+    const middle = (q) => p.run(`(() => { const r = document.querySelector(${JSON.stringify(q)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const top = "document.querySelector('.ph-info').getBoundingClientRect().top", sheet = `Math.abs(${top} - innerHeight * 0.4) < 3`;
+    await open("e.w > e.h");
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-when small').textContent", "a photo is open");
+    hold(await p.run("getComputedStyle(document.querySelector('.ph-viewer')).backgroundColor") === "rgb(0, 0, 0)", "on black");
+    hold(await p.run("[...document.querySelectorAll('.ph-bar > button')].map((b) => b.ariaLabel ?? b.className).join()") === "Back,ph-when,Favourite,More", "above it");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts button')].map((b) => b.innerText.trim()).join()") === "Share,Edit,Add to album,Trash", "at the foot, in words");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts button')].every((b) => b.scrollWidth <= b.clientWidth && b.clientHeight >= 48 && b.getBoundingClientRect().bottom <= innerHeight)"), `each word has its room ${at}`);
+    await p.picture("page");
+    await p.tap(width / 2, height / 2);
+    await p.settles("getComputedStyle(document.querySelector('.ph-bar')).opacity === '0'", "a tap hides both");
+    await new Promise((r) => setTimeout(r, 500)); // not a double tap
+    await p.tap(width / 2, height / 2);
+    await p.settles("getComputedStyle(document.querySelector('.ph-bar')).opacity === '1'", "and another brings them");
+    await new Promise((r) => setTimeout(r, 500));
+    await p.tap(...await middle(".ph-when"));
+    await p.settles(sheet, `the date raises the details over the lower part ${at}`);
+    hold(await p.run(`(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return r.top >= 0 && r.bottom <= ${top} + 1; })()`), `a wide photo is whole above them ${at}`);
+    const rows = JSON.parse(await p.run("JSON.stringify(['.ph-fact[data-at=\"10\"]', '.ph-caption', '.ph-fact[data-at=\"40\"]', '.ph-fact[data-at=\"20\"]', '.ph-fact[data-at=\"90\"]'].map((q) => document.querySelector(q)?.getBoundingClientRect().top ?? null))"));
+    hold(rows.every((y, i) => y !== null && (!i || y > rows[i - 1])), `date, caption, place, camera, file: ${rows}`);
+    await p.settles("document.querySelector('.ph-little[data-drawn]')", "with its small map");
+    await p.picture("page-sheet");
+    await p.finger([width / 2, 120], [width / 2, 320], { ms: 200 });
+    await p.settles("document.querySelector('.ph-viewer').scrollTop === 0", "a finger down puts them away");
+    await open("e.h > e.w");
+    await p.settles("document.querySelector('.ph-pic img')?.naturalHeight > document.querySelector('.ph-pic img')?.naturalWidth", "a tall one");
+    await p.rest();
+    await p.picture("page-tall");
+    await p.finger([width / 2, height * 0.6], [width / 2, height * 0.35], { ms: 200 });
+    await p.settles(sheet, `a finger going up raises them too ${at}`);
+    hold(await p.run(`document.querySelector('.ph-pic').getBoundingClientRect().bottom > innerHeight * 0.25`), "the tall one is in sight");
+    await p.picture("page-tall-sheet");
     await p.close();
   }
 };

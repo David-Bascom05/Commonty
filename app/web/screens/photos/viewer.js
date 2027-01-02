@@ -110,7 +110,7 @@ addFact({ name: "Place", at: 40, shows: place });
 addFact({ name: "Map", at: 41, late: true, wide: true, shows: (d) => d.place && smallMap(d.place, place(d)) });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
 
-addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
+addViewAct({ title: "Add to album", icon: "plus", foot: true, views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
@@ -207,13 +207,15 @@ export const photo = {
     const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });
     const adds = p.readOnly ? [] : actsForOne(view);
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
-    const narrow = innerWidth <= 720; // no room for what others add: it is under More
-    const own = narrow ? [] : adds.filter((a) => a.bar), rest = adds.filter((a) => !own.includes(a));
+    // a phone: what is done stands along the foot, with words, Favourite and
+    // More at the top, and what others add is under More
+    const narrow = innerWidth <= 720;
+    const own = adds.filter((a) => (narrow ? a.foot : a.bar)), rest = adds.filter((a) => !own.includes(a));
     const sends = !p.readOnly && !hidden && !trashed && shares({ ids: [p.id], entries: [first] }) ? () => share({ ids: [line.now.id], entries: [line.now] }) : null;
     const hides = () => away("hide", !hidden);
     const less = () => [{ label: "Download", icon: "download", onpick: () => save(more) },
       ...(hidden || trashed ? [] : [keeper()]), { label: hidden ? "Unhide" : "Hide", icon: "lock", onpick: hides }];
-    const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key })]);
+    const added = own.map((a) => [a, act(said(a.title, [first]), said(a.icon, [first]), () => does(a), { key: a.key, words: narrow })]);
     const more = act("More", "more", () => {
       const now = one();
       import("../../kit/menu.js").then(({ menu }) => more.isConnected && menu(more, [...rest.filter((a) => a.has(now)).map((a) => ({ label: said(a.title, [now.entry]), icon: said(a.icon, [now.entry]), ...(a.on ? { checked: Boolean(a.on(now)) } : {}), onpick: () => does(a) })), ...less()], { label: "More" }), fail);
@@ -223,25 +225,27 @@ export const photo = {
       for (const [a, b] of added) {
         b.hidden = !a.has(now);
         b.ariaLabel = b.title = said(a.title, [now.entry]);
-        b.replaceChildren(icon(said(a.icon, [now.entry]), 20));
+        b.firstChild.replaceWith(icon(said(a.icon, [now.entry]), 20));
+        if (narrow) b.lastChild.textContent = b.title;
         if (a.on) b.ariaPressed = String(Boolean(a.on(now)));
       }
     };
     // when it was taken, and where once its details are read
-    const on = el("b"), at = el("small"), when = el("div", { className: "ph-when" }, on, at);
+    const on = el("b"), at = el("small"), when = narrow ? el("button", { type: "button", className: "ph-when", title: "Details (i)", onclick: () => eye.details() }, on, at) : el("div", { className: "ph-when" }, on, at);
     const drawWhen = (e) => { const t = brief(e); if (on.textContent === t && on.dataset.id === e.id) return; on.textContent = t; on.dataset.id = e.id; at.textContent = ""; };
     const eye = viewer({
       close,
       title: when,
       // looked at from another app: nothing here changes it
-      actions: p.readOnly ? ["details"] : [
-        ...(sends ? [act("Share", "invite", sends, { key: "s" })] : []),
-        heart,
-        act("Edit", "pen", edit, { key: "e" }),
-        "details",
+      above: !narrow ? [] : p.readOnly ? ["details"] : [heart, more],
+      actions: p.readOnly ? (narrow ? [] : ["details"]) : [
+        ...(sends ? [act("Share", "invite", sends, { key: "s", words: narrow })] : []),
+        ...(narrow ? [] : [heart]),
+        act("Edit", "pen", edit, { key: "e", words: narrow }),
+        ...(narrow ? [] : ["details"]),
         ...added.map(([, b]) => b),
-        trashed ? act("Restore", "undo", out, { words: true }) : act("Move to Trash", "trash", out, { key: "Delete" }),
-        more,
+        trashed ? act("Restore", "undo", out, { words: true }) : act("Move to Trash", "trash", out, { key: "Delete", words: narrow && "Trash" }),
+        ...(narrow ? [] : [more]),
       ],
       // what is in Trash has nowhere further to go by a key
       keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
