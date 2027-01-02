@@ -68,6 +68,11 @@ pub trait Service: Sync + Send {
     fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
         Ok(())
     }
+    /// What the one search asks of this app (find.rs; docs/design/search.md).
+    /// None by default: nothing of it is found
+    fn finder(&self) -> Option<&'static dyn crate::find::Finder> {
+        None
+    }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
     fn client_synced(&self, _device: &Device, _client: &Client) {}

@@ -243,6 +243,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("here", json!({ "action": { "do": "keep", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
         ("here", json!({ "action": { "do": "letGo", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
         ("files", json!({ "action": { "do": "seen" } })),
+        ("find", json!({ "asked": { "app": "files", "words": MARKER } })),
+        ("findable", json!({})),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -267,6 +269,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("scan_code", json!({})),
         ("opened_code", json!({})),
         ("opened_note", json!({})),
+        ("open_fit", json!({ "asked": { "kind": "link", "value": "https://example.org" } })),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -458,7 +461,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
-            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
+            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "trashKept", "trashDays", "switches", "switch", "people", "peopleIn", "peopleModel", "peopleModelChoose", "peopleModelGive", "peopleSame", "person", "personName", "personHide", "personCover", "personNot", "personSame", "personUnjoin", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
@@ -480,6 +483,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("reading", &["able", "picture", "page", "stop"]),
+        ("translation", &["able", "ask", "more", "stop", "cancel", "mobile", "remove"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {

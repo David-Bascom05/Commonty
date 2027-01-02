@@ -59,9 +59,11 @@ LAYERS = {
     "core/pdf": CORE,
     # the words in a file, for every app's search (docs/design/search.md)
     "core/words": CORE,
+    "core/looks": CORE,
     # Excel's files changed cell by cell (docs/design/sheets-edit.md)
     "core/sheets": CORE,
     "core/cli": CORE,
+    "core/translate": CORE,
     "core/vmm": CORE,
     # the model runtime and the engine: Dictation and AI stand on them, and boxes will
     "core/ai": CORE,
@@ -75,7 +77,13 @@ LAYERS = {
     "app/authn": DEVICE,
     "app/agent": DEVICE,
     "app/updater": DEVICE,
+    # a text in, its translation out, for every app (docs/design/translator-app.md)
+    "app/translation": DEVICE,
+    # a picture in, its lines of text out, for every app (docs/design/photos-text.md)
+    "app/reading": DEVICE,
     "app/org": DEVICE,
+    # what looks at pictures, for every app that has some (docs/design/photos-search.md)
+    "app/looks": DEVICE,
     "app/tauri": SHELL,
     # the box's program for computers, with the games on them
     "core/compute/program": SHELL,
@@ -107,7 +115,6 @@ LAYERS = {
     "core/photos": "photos",
     "core/projects": "projects",
     "core/voice": "dictation",
-    "core/translate": "translate",
 }
 
 

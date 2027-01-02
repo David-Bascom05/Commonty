@@ -1,0 +1,34 @@
+# commonty-app-looks: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Files>
+crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why
+crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why :: Failed(String)
+crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why :: Nothing
+crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why :: Wifi
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Blind
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Blind :: Gone(String)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum Blind :: This(String)
+crate: impl Drop for Held
+crate: impl OfSitting for Held
+crate: pub const LOOKS: bool
+crate: pub fn eyes(s: &Sitting) -> Result<Option<Eyes>, String>
+crate: pub fn files() -> Files
+crate: pub fn get(device: &Device, wanted: fn(&Device) -> bool, after: fn(&Device)) -> Result<(), String>
+crate: pub fn get_from(device: &Device, source: fn() -> Box<dyn Fetch>, metered: fn() -> bool, wanted: fn(&Device) -> bool, after: fn(&Device)) -> Result<(), String>
+crate: pub fn getting(device: &Device) -> Option<(u64, u64)>
+crate: pub fn here(device: &Device) -> bool
+crate: pub fn possible(device: &Device) -> bool
+crate: pub fn ready(device: &Device)
+crate: pub fn remove(device: &Device) -> Result<(), String>
+crate: pub fn why(device: &Device) -> Why
+crate: pub fn words(s: &Sitting, line: &str) -> Result<Option<Arc<Small>>, String>
+crate: pub static BY_ITSELF: AtomicBool
+crate: pub use by::Eyes
+crate::by: impl Default for Processes
+crate::by: impl Drop for Eyes
+crate::by: impl Eyes
+crate::by: impl Eyes :: pub fn look(&self, _: &[u8]) -> Result<Small, Blind>
+crate::by: impl Eyes :: pub fn look(&self, file: &[u8]) -> Result<Small, Blind>
+crate::by: impl Processes
+crate::by: impl Processes :: pub fn end(&self)
+crate::by: pub enum Eyes
+crate::by: pub struct Eyes

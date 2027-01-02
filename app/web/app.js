@@ -19,6 +19,8 @@ import "./kit/stage.js";
 import { el } from "./kit/dom.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
+import * as oneSearch from "./screens/search.js";
+import { headChips, readied } from "./one-search.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as buckets from "./screens/files/buckets.js";
@@ -165,7 +167,7 @@ const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked, screenLock: signin.screenLock,
-  home: home.home, search: home.search,
+  home: home.home, search: oneSearch.search,
   mail: mail.mail, compose: mail.compose,
   files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
@@ -241,9 +243,9 @@ export function go(name, params = {}, sure = false) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
+      placeholder: screen.placeholder ?? "", chips: headChips(screen, params), monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space, friends: asks,
-      appSettings: screen.settings ? `${screen.service} settings` : "" });
+      stays: name === "search", appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
@@ -461,7 +463,7 @@ function renderOffline() {
     finally { again.disabled = false; }
     renderOffline();
   };
-  b.replaceChildren(el("span", { text: "Offline. Showing what this device has; new mail arrives when you reconnect." }), again);
+  b.replaceChildren(el("span", { text: "Offline" }), again);
 }
 // The live change feed (docs/design/feed.md): the app synced what another
 // device or a box changed and names the services. A screen of one of them
@@ -499,7 +501,7 @@ async function agentChanged() {
   if (q?.id !== asked?.id) renderAsk(q);
 }
 // Read, or read and add; the whole library, or only the albums ticked
-function photoScope(albums) {
+function photoScope(albums, people) {
   const choice = (name, options) => el("div", { className: "ask-choice", role: "radiogroup" },
     ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
@@ -508,15 +510,16 @@ function photoScope(albums) {
     ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, where, list);
+  const names = people ? el("c-check", { label: "Names of people" }) : null;
+  const node = el("div", { className: "ask-scope" }, how, where, list, names);
   return {
     node,
     value() {
-      const write = how.querySelector("input:checked").value === "write";
-      if (where.querySelector("input:checked").value === "all") return { write };
+      const write = how.querySelector("input:checked").value === "write", people = Boolean(names?.checked);
+      if (where.querySelector("input:checked").value === "all") return { write, people };
       const picked = [...list.querySelectorAll("input:checked")].map((x) => x.value);
       if (!picked.length) { toast("Tick the albums it may use", "error"); return null; }
-      return { write, albums: picked };
+      return { write, albums: picked, people };
     },
   };
 }
@@ -532,7 +535,7 @@ function renderAsk(q) {
   $("agent-ask")?.remove();
   if (!q) return;
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
-  const scope = q.photos ? photoScope(q.albums ?? []) : null;
+  const scope = q.photos ? photoScope(q.albums ?? [], q.people) : null;
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
@@ -740,8 +743,24 @@ function phoneBack() {
 window.__back = phoneBack;
 header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
-  else go("search", { query: e.detail });
+  else go("search", { query: e.detail, entered: true });
 });
+// a chip of it taken off: in an app its own, and then everything is looked
+// through for the same words (docs/design/search.md, One search)
+header.addEventListener("chipoff", (e) => {
+  const text = header.searchField.value;
+  if (current?.screen.off) { current.screen.off(e.detail, text); return; }
+  go("search", { query: text });
+  header.type();
+});
+// a page with no search of its own: the results come as one types there too
+header.addEventListener("input", (e) => {
+  const s = current?.screen;
+  if (e.target !== header.searchField || e.isComposing || !e.target.value.trim() || !s || s.onSearch || s.asks || s.unsaved?.()) return;
+  const text = e.target.value, at = current;
+  setTimeout(() => { if (current !== at || header.searchField.value !== text) return; go("search", { query: text }); header.type(); }, 0);
+});
+header.addEventListener("focusin", (e) => { if (e.target === header.searchField) readied(); });
 header.addEventListener("friends", () => go("friends"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;

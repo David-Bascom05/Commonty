@@ -21,6 +21,7 @@ mod e2e_backups_again;
 #[cfg(all(test, unix))]
 mod e2e_every_device_lost;
 mod explain;
+mod fits_open;
 mod frametest;
 mod headless;
 mod leaving;
@@ -44,6 +45,7 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_find;
 mod walk_files;
 mod walk_here;
 mod walk_games;
@@ -116,6 +118,8 @@ fn handler() -> Handler {
     let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
         commands::list_things,
+        commands::find,
+        commands::findable,
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
@@ -148,6 +152,7 @@ fn handler() -> Handler {
         commands::games,
         commands::guests,
         commands::photos,
+        commands::open_fit,
         commands::movies,
         commands::music,
         commands::dictation,
@@ -172,6 +177,8 @@ fn handler() -> Handler {
         commands::files,
         commands::tv,
         commands::translate,
+        commands::reading,
+        commands::translation,
         commands::here,
     ]);
     let real = gated(real);
@@ -412,6 +419,9 @@ pub fn run() {
     // every test mode, said once: no address fleet.json pins (signin.rs)
     if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
         commonty_app_device::signin::refuse_pinned();
+    } else {
+        // what finds photos by what they show comes by itself: 411 MB, never for a test
+        commonty_app_looks::BY_ITSELF.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     smoke::start();
     agenttest::start();
@@ -514,8 +524,9 @@ pub fn run() {
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
-                // and a photo that stands in a page, drawn into its export (pages/export.js)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
+                // and a photo that stands in a page, drawn into its export (pages/export.js);
+                // and a file's picture, whose text is read (shared/reading/open.js)
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s" | "fp");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),

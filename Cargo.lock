@@ -1508,7 +1508,12 @@ name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
+ "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
+ "commonty-looks",
+ "image",
+ "libc",
  "rustix",
  "serde",
  "serde_json",
@@ -1521,10 +1526,33 @@ dependencies = [
 name = "commonty-ai-engine"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-reading",
  "commonty-ai-runtime",
+ "png",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-ai-faces"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "image",
+ "serde",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-reading"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1566,6 +1594,7 @@ dependencies = [
  "commonty-app-games",
  "commonty-app-git",
  "commonty-app-keystore",
+ "commonty-app-looks",
  "commonty-app-mail",
  "commonty-app-movies",
  "commonty-app-music",
@@ -1575,8 +1604,11 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-reading",
  "commonty-app-translate",
+ "commonty-app-translation",
  "commonty-app-updater",
+ "commonty-calendar",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
@@ -1617,6 +1649,7 @@ dependencies = [
  "gtk",
  "hex",
  "image",
+ "jiff 1.1.0",
  "minisign",
  "num-bigint 0.5.1",
  "objc2-app-kit",
@@ -1793,6 +1826,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
  "zstd",
 ]
@@ -1917,6 +1952,17 @@ dependencies = [
  "zbus",
  "zeroize",
  "zvariant",
+]
+
+[[package]]
+name = "commonty-app-looks"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-device",
+ "commonty-looks",
+ "commonty-storage",
 ]
 
 [[package]]
@@ -2141,16 +2187,25 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-device",
+ "commonty-ai-faces",
+ "commonty-ai-reading",
+ "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-app-looks",
  "commonty-app-org",
+ "commonty-app-reading",
  "commonty-feed",
+ "commonty-looks",
  "commonty-photos-core",
  "commonty-photos-import",
+ "commonty-photos-people",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-power",
  "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-ffmpeg",
@@ -2162,7 +2217,9 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
+ "ureq",
  "zeroize",
 ]
 
@@ -2196,14 +2253,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-reading"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-device",
+ "commonty-ai-reading",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "image",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-app-translate"
 version = "0.1.0"
 dependencies = [
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-translation",
  "commonty-storage",
  "commonty-translate",
  "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translation"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "commonty-translate",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2725,6 +2814,23 @@ name = "commonty-held"
 version = "0.1.0"
 
 [[package]]
+name = "commonty-looks"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "commonty-storage-media",
+ "fast_image_resize",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-loopback"
 version = "0.1.0"
 dependencies = [
@@ -3147,6 +3253,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-people"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -3165,14 +3279,17 @@ dependencies = [
 name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-keys",
  "commonty-accounts-testing",
  "commonty-accounts-worker",
+ "commonty-ai-reading",
  "commonty-photos-codecs",
  "commonty-photos-core",
+ "commonty-photos-people",
  "commonty-photos-render",
  "commonty-storage",
  "commonty-storage-media",

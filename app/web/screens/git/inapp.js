@@ -11,7 +11,10 @@ import { currentSpace, inOrg } from "../../space.js";
 import { linkedIssues } from "./issues.js";
 import * as device from "../../here.js";
 import { changed } from "../../shared/preview/preview.js";
+import { openFit } from "../../fits.js";
+import { translating } from "../../kit/translate.js";
 import { fileViewer } from "../../shared/file/file.js";
+import { readings } from "../../shared/reading/open.js";
 import { kindOf } from "../../shared/file/kinds.js";
 import { keyList, keysUse } from "../../shared/keys/keys.js";
 
@@ -66,7 +69,8 @@ function opened(place, { id, repo, at, name, size, plain, link }) {
   const which = [repo, at, name].join("\0");
   if (open?.which !== which) {
     shut();
-    const v = fileViewer({});
+    const words = translating(invoke);
+    const v = fileViewer({ words, reading: readings(invoke, { words, open: openFit }) });
     v.stage.autofocus = false;
     open = { which, v };
     v.show({

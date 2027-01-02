@@ -607,6 +607,15 @@ pub fn turn(still: impl Fn() -> bool) -> Option<Turn> {
     Some(Turn)
 }
 
+/// One page's picture for what reads scans (app/reading), at `scale` pixels a point
+pub fn page(device: &Device, action: &Value) -> Result<Vec<u8>, String> {
+    let (id, n) = (action["session"].as_u64().ok_or("no session")?, action["page"].as_u64().ok_or("no page")?);
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let viewer = sitting.memory(|o: &mut Open| o.0.get(id)).flatten().ok_or("not open")?;
+    let _mine = turn(|| sitting.now()).ok_or("busy")?;
+    viewer.tile(n as usize, action["scale"].as_f64().unwrap_or(2.0), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())
+}
+
 /// The `pdf:` scheme: "/<session>/<page>/<scale>" (and "/whole", with its marks), or "/<session>/begun", answers with that page as a
 /// PNG, drawn on a thread of this sitting, stoppable and bounded in time
 pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder) {

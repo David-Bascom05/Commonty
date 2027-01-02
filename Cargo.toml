@@ -36,7 +36,9 @@ members = [
     "core/calendar",
     "core/ai/runtime",
     "core/ai/engine",
+    "core/ai/faces",
     "core/ai/device",
+    "core/ai/reading",
     "core/ai/box",
     "core/voice",
     "core/voice/mic",
@@ -75,6 +77,7 @@ members = [
     "core/photos/core",
     "core/photos/monty",
     "core/photos/codecs",
+    "core/photos/people",
     "core/photos/render",
     "core/photos/store",
     "core/photos/import",
@@ -95,6 +98,7 @@ members = [
     "app/shared/notify",
     "core/sheets",
     "core/words",
+    "core/looks",
     "app/shared/pdf",
     "app/shared/take",
     "app/shared/cast",
@@ -128,6 +132,7 @@ members = [
     "app/authn",
     "app/device",
     "app/org",
+    "app/looks",
     "app/photos",
     "app/movies",
     "app/files",
@@ -143,6 +148,8 @@ members = [
     "app/games",
     "app/dictation",
     "app/translate",
+    "app/reading",
+    "app/translation",
     "app/updater",
     "app/tauri",
     "app/agent",
@@ -217,7 +224,11 @@ opt-level = 0
 opt-level = 0
 [profile.test.package.commonty-app-projects]
 opt-level = 0
+[profile.test.package.commonty-app-reading]
+opt-level = 0
 [profile.test.package.commonty-app-translate]
+opt-level = 0
+[profile.test.package.commonty-app-translation]
 opt-level = 0
 [profile.test.package.commonty-app-updater]
 opt-level = 0

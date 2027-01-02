@@ -171,7 +171,7 @@ fn an_allow_holds_for_the_same_bytes_until_the_lock() {
     assert_eq!(g.decide(&tool, Service::Git), Decision::Ask);
     g.answer(&tool, Service::Git, true);
     assert!(g.allowed(&tool, Service::Git));
-    assert!(!g.allowed(&tool, Service::Mail), "per service");
+    assert!(!g.allowed(&tool, Service::Mail) && !g.allowed(&tool, Service::Translate), "per service");
     assert!(!g.allowed(&rebuilt, Service::Git), "other bytes are another program");
     assert_ne!(tool.key(), rebuilt.key());
     g.lock();

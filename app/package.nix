@@ -59,6 +59,7 @@
   commontyGit ? null,
 }:
 let
+  models = import ../core/ai/models.nix { inherit fetchurl; };
   rust = import ../core/rust.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
@@ -84,6 +85,7 @@ let
       ../core/ai/engine/vendor
       ../core/ai/engine/tests
       ../core/ai/device/tests
+      ../core/ai/faces/tests
       ./ai/tests
     ]
   );
@@ -146,13 +148,17 @@ let
       "-p"
       "commonty-app-translate"
       "-p"
+      "commonty-app-translation"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;
     # the updater's HTTP client wants the system's certificates even for the
     # tests' local server
     preCheck = ''
-      export COMMONTY_TEST_CHAT_MODEL=${(import ../core/ai/models.nix { inherit fetchurl; }).chat}
+      export COMMONTY_TEST_CHAT_MODEL=${models.chat}
+      export COMMONTY_TEST_FACE_FINDER=${models.faceFinder} COMMONTY_TEST_FACE_POINTS=${models.facePoints} COMMONTY_TEST_SFACE=${models.sface}
+      export COMMONTY_TEST_TEXT_FINDS=${models.textFinds} COMMONTY_TEST_TEXT_READS=${models.textReads} COMMONTY_TEST_TEXT_LETTERS=${models.textLetters}
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
     ''
     + lib.optionalString (commonty != null) ''

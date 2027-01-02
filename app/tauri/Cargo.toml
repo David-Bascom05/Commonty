@@ -33,6 +33,7 @@ commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-looks = { path = "../looks" }
 commonty-app-files = { path = "../files" }
 # the walk's own spreadsheet (walk_files.rs)
 commonty-sheets = { path = "../../core/sheets" }
@@ -59,6 +60,8 @@ commonty-app-games = { path = "../games" }
 commonty-app-dictation = { path = "../dictation" }
 commonty-voice = { path = "../../core/voice" }
 commonty-app-translate = { path = "../translate" }
+commonty-app-reading = { path = "../reading" }
+commonty-app-translation = { path = "../translation" }
 commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
@@ -128,6 +131,9 @@ serde_json = "1"
 # serde: the PIN arrives in memory that is wiped
 zeroize = { version = "1", features = ["serde"] }
 getrandom = "0.2"
+# a date read in a picture, as an event for any calendar (fits_open.rs)
+commonty-calendar = { path = "../../core/calendar" }
+jiff = "1.1"
 # called from Rust only, no capability grants the window their commands: where
 # an attachment is saved, which files are attached, a mail link opened in the
 # system browser

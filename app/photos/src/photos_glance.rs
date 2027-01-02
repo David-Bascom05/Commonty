@@ -60,6 +60,9 @@ impl Glances {
     /// The window asked for a picture: that goes first.
     pub fn asked(&self) { *held(&self.asked) = Some(Instant::now()); }
 
+    /// Whether the window asked for no picture for so long
+    pub fn quiet(&self, long: Duration) -> bool { held(&self.asked).is_none_or(|t| t.elapsed() >= long) }
+
     /// Those of photos hidden or gone are dropped, here and from the disk.
     pub fn tidy(&self, lib: &Photos) -> Result<(), String> {
         let now = lib.grid_packs();
@@ -146,6 +149,20 @@ impl Glances {
         }
         Ok(out)
     }
+}
+
+/// After photos were hidden or are gone: nothing small is kept of them. Where
+/// that fails they are hidden all the same, and the next pass drops it.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    crate::photos::parts(a.device)?.of::<Glances>().tidy(&a.lib.read())
+}
+
+impl crate::photos_parts::Part for Glances {
+    fn locked(&self) { *held(&self.packs) = None; }
+    // (never Hidden's)
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, id: &[u8; 32]) -> bool { held(&self.packs).as_ref().is_some_and(|p| p.values().any(|p| p.of.contains_key(id))) }
 }
 
 /// The pass behind the window, for this sitting.
@@ -246,6 +263,7 @@ mod tests {
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
+        two.read().flush_kept(); // the packs are written behind the pass
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
     }

@@ -39,6 +39,8 @@ Code, tests and OS use the same areas.
     the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
     llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
     (`commonty-ai-device`): models on this device, in a process of their own.
+    `faces` (`commonty-ai-faces`): where faces are in a picture, and numbers that
+    tell two apart, by a model that can be exchanged.
     `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
     shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
@@ -158,6 +160,8 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
 | `widths-window`    | Every app's settings in Chromium at five widths: they reach across the window, sections side by side where two fit |
 | `tv-window`        | The app on a TV in Chromium: let in, gone through and played by a remote's keys alone; nothing left once it is removed |
+| `reading-window` | The text in an open picture and a scanned page, in Chromium on a desktop and a phone: on its letters at any size, taken, translated in its place, what reads fetched at a press alone |
+| `translate-window` | Translate as every app has it, in Chromium on a desktop and a phone: a mail, a drawn mail, a file, lines; the original as it was, nothing saved, the files at the first press, no mark-up from a translation |
 | `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
 | `extension-window` | The browser extension in Chromium, the small set: offered, filled, saved, refused elsewhere, locked, eight pages like real ones; its finder on every form |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |

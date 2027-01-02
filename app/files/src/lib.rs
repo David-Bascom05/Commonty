@@ -9,6 +9,7 @@ mod fs;
 mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
+mod find;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]
@@ -40,6 +41,10 @@ impl Service for Files {
     }
     fn texts(&self, device: &Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(hooks::Said<'_>) -> bool) -> Result<(), String> {
         search::texts(device, wanted, take)
+    }
+
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
     }
 
     // what the search reads follows the files: behind the window, never here

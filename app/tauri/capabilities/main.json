@@ -6,6 +6,8 @@
   "permissions": [
     "allow-status",
     "allow-list-things",
+    "allow-find",
+    "allow-findable",
     "allow-open-thing",
     "allow-open-pdf",
     "allow-open-mail-pdf",
@@ -32,6 +34,7 @@
     "allow-scan-code",
     "allow-opened-code",
     "allow-opened-note",
+    "allow-open-fit",
     "allow-org",
     "allow-agent",
     "allow-photos",
@@ -62,6 +65,8 @@
     "allow-files",
     "allow-tv",
     "allow-translate",
+    "allow-reading",
+    "allow-translation",
     "allow-here"
   ]
 }

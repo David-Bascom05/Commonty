@@ -160,6 +160,9 @@ pub enum Job {
     /// answered: the `Generate` of it with a slot and the same limits goes on
     /// from there. Only this device's own engine does it
     Read { messages: Vec<Message>, limits: Limits },
+    /// for a model that is no chat, a translator: what it writes after these three, always the likeliest. `before` and
+    /// `after` are the program's own, the model's marks in them; `words` are a person's, and a mark in them is only words
+    Write { before: String, words: String, after: String, max_output: u32 },
     Embed { texts: Vec<String> },
     /// text to speech on the device (answer 10)
     Speak { text: String, voice: String },

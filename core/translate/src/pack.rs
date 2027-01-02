@@ -60,6 +60,14 @@ pub fn pack() -> Pack {
     serde_json::from_str(include_str!("../pack/pack.json")).expect("pack.json is the crate's own, and a test reads it")
 }
 
+/// Written text needs no ears: the pack without the speech files, and with the same translator
+pub fn text() -> Pack {
+    let all = pack();
+    let files: Vec<File> = all.files.into_iter().filter(|f| f.part == Part::Translate).collect();
+    let models = all.models.into_iter().filter(|m| files.iter().any(|f| f.model == m.name)).collect();
+    Pack { version: all.version, memory_mb: Memory { listen: 0, ..all.memory_mb }, files, models }
+}
+
 /// The words of a licence named in the pack
 pub fn licence_text(licence: &str) -> Option<&'static str> {
     (licence == "Apache-2.0").then_some(include_str!("../pack/apache-2.0.txt"))
@@ -102,5 +110,17 @@ impl File {
         }
         let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if got == self.sha256 { Ok(()) } else { Err(wrong()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_pack_is_the_translator_the_whole_one_has_and_no_ears() {
+        let (all, text) = (pack(), text());
+        assert!(text.files.iter().all(|f| all.files.contains(f) && f.part == Part::Translate) && text.files.len() == 1);
+        assert!(text.models.len() == 1 && text.memory_mb() < all.memory_mb());
     }
 }

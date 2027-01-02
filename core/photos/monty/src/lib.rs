@@ -34,7 +34,7 @@ pub fn manifest() -> Manifest {
             view("photos.hidden", "Hidden", "Photos you hid, opened only after this device's own check", &["hidden photos", "private photos"], "photos/hidden"),
             view("photos.trash", "Trash", "Photos you deleted, kept for a while, to restore or empty", &["bin", "deleted photos", "recycle bin"], "photos/trash"),
             view("photos.import", "Import", "Add photos and videos from this device, a folder or Google Takeout", &["import photos", "add photos", "upload photos"], "photos/import"),
-            view("photos.backup", "Backup and Trash", "Whether this device's photos are backed up, and how long the Trash keeps photos", &["backup status", "photo backup", "backup settings"], "photos/backup"),
+            view("photos.backup", "Photos' settings", "Whether this device's photos are backed up, how long the Trash keeps photos, and what Photos does by itself", &["photos settings", "backup status", "photo backup", "backup settings"], "photos/backup"),
         ],
         controls: vec![
             control("photos.nav", "photos.timeline", "The Photos sidebar"),
@@ -44,12 +44,15 @@ pub fn manifest() -> Manifest {
         ],
         actions: vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
+            action("photos.text", "Read the words in a photo", "Read the words in one photo the member named or selected", vec![item("id", "photo")], Effect::Read, "photos.text", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
-            // agent.md: asks every time. Its undo is Restore in the Trash view,
-            // which is not an agent request, so no undo is published
-            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", None, "photos"),
+            // agent.md: asks every time; its undo is for what Monty itself moved there
+            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", Some("photos.restore"), "photos"),
+            action("photos.restore", "Restore from Trash", "Take photos just moved to the Trash out of it again", vec![ids()], Effect::Change, "photos.restore", None, "photos"),
+            action("photos.favourite", "Favourite photos", "Make the chosen photos favourites, or no longer", vec![ids()], Effect::Change, "photos.favourite", None, "photos"),
+            action("photos.hide", "Hide photos", "Move the chosen photos to Hidden, which opens with the PIN", vec![ids()], Effect::Risky, "photos.hide", None, "photos"),
         ],
         routines: vec![
             Routine {
@@ -255,12 +258,17 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.backup-check", "did my photos back up"), p("photos.backup-check", "where do I see the backup"),
         p("photos.list", "list my photos from last summer"), p("photos.list", "what photos do I have of the beach"), p("photos.list", "list my videos"),
         p("photos.list", "photos from 2025"), p("photos.list", "find pictures of the dog"),
+        p("photos.text", "what does this photo say"), p("photos.text", "read the text in this picture"), p("photos.text", "what is written on the sign in this photo"),
+        p("photos.text", "read out the receipt in this photo"), p("photos.text", "give me the words in this picture"),
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
         p("photos.albums-list", "list albums"), p("photos.albums-list", "how many photos are in each album"),
         p("photos.album-add", "add these to the holiday album"), p("photos.album-add", "put the selected photos in Lisbon"), p("photos.album-add", "add this photo to the kids album"),
         p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "file these under the Kids album"),
         p("photos.album-remove", "take these out of the holiday album"), p("photos.album-remove", "remove the selected from this album"), p("photos.album-remove", "remove this photo from the album"),
         p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "pull these out of the Kids album"),
+        p("photos.restore", "take those photos out of the trash again"), p("photos.restore", "undo moving them to trash"), p("photos.restore", "bring the photos back from trash"), p("photos.restore", "put back what you just deleted from photos"), p("photos.restore", "restore the photos you moved to trash"),
+        p("photos.favourite", "make these photos favourites"), p("photos.favourite", "favourite this photo"), p("photos.favourite", "add the photo to my favourites"), p("photos.favourite", "mark these pictures as favourites"), p("photos.favourite", "take this photo out of my favourites"),
+        p("photos.hide", "hide these photos"), p("photos.hide", "hide this picture"), p("photos.hide", "move these photos to hidden"), p("photos.hide", "put this photo in hidden"), p("photos.hide", "make these photos private in hidden"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
     ]

@@ -11,11 +11,19 @@ commonty-shared-take = { path = "../shared/take" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-looks = { path = "../looks" }
 commonty-agent = { path = "../agent" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-ai-faces = { path = "../../core/ai/faces" }
+commonty-ai-reading = { path = "../../core/ai/reading" }
+commonty-app-reading = { path = "../reading" }
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
+commonty-photos-people = { path = "../../core/photos/people" }
+commonty-looks = { path = "../../core/looks" }
+commonty-power = { path = "../../core/power" }
 commonty-feed = { path = "../../core/feed" }
 commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-import = { path = "../../core/photos/import" }
@@ -34,9 +42,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
+# People's model in a process of its own: Linux first
+[target.'cfg(target_os = "linux")'.dependencies]
+commonty-ai-device = { path = "../../core/ai/device" }
+
 [dev-dependencies]
+commonty-app-reading = { path = "../reading", features = ["stand-in"] }
 commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-looks = { path = "../looks", features = ["testing"] }
+commonty-looks = { path = "../../core/looks", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the pinned test models and the process they run in (core/ai/engine/tests/common)
+commonty-ai-device = { path = "../../core/ai/device", features = ["testing"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

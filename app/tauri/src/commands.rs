@@ -38,6 +38,22 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// One app's answer to the one search (docs/design/search.md), and the apps
+/// that can be asked. Each is asked by itself: a slow one holds up no other
+#[tauri::command(async)]
+pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String> {
+    device.in_one_sitting(|| commonty_app_device::find::find(&device, asked))
+}
+
+#[tauri::command(async)]
+pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String> {
+    device.in_one_sitting(|| {
+        // (asked as the field is chosen: what reads the words starts)
+        commonty_app_device::find::ready(&device);
+        Ok(commonty_app_device::find::apps(&device))
+    })
+}
+
 /// A file of this device shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
@@ -760,9 +776,9 @@ pub fn agent(
         Do::TurnOff => {
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, albums, level } => {
+        Do::Answer { id, allow, write, albums, people, level } => {
             // for Photos, how much the person chose: read unless they said add
-            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
+            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone(), people });
             // a login that asks for the PIN (extension.md): the Allow is the PIN
             let proved = allow && agent.proof(id);
             if proved {
@@ -882,6 +898,14 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // the person picks files in the system's dialog, here: the window
         // never names a file to read
+        // People's model of one's own (photos_people_model.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("peopleModelGive") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(file) = app.dialog().file().set_title("A model for faces").add_filter("ONNX", &["onnx"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(serde_json::Value::Null) };
+            commonty_app_photos::photos_people_model::give(&device, &Picked::at(file))
+        }
         #[cfg(not(target_os = "android"))]
         Some("add") => {
             use tauri_plugin_dialog::DialogExt;
@@ -1059,6 +1083,10 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         _ => device.music(&app, &action, &pin),
     })
 }
+
+/// What fits a part of a text read in a picture, pressed by the person (docs/design/photos-text.md)
+#[tauri::command(async)]
+pub fn open_fit(app: tauri::AppHandle, device: State<'_, Device>, asked: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| crate::fits_open::open(&app, &asked)) }
 
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
@@ -1511,6 +1539,25 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
 pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     use crate::backups::BackupsExt;
     device.backups(&app, &action)
+})}
+
+/// Reading the text in an open picture, for every app (app/reading)
+#[tauri::command(async)]
+pub fn reading(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let reader = commonty_app_reading::of(&device)?;
+    // a page of an open PDF that has no words of its own: a scan
+    if action["do"] == "page" {
+        return reader.shown(&action, || crate::pdf::page(&device, &action));
+    }
+    reader.handle(&action)
+})}
+
+/// Translating a text, for every app (app/translation)
+#[tauri::command(async)]
+pub fn translation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    commonty_app_translation::of(&device)?.handle(&action)
 })}
 
 /// The live translator (app/translate), on a phone so far
