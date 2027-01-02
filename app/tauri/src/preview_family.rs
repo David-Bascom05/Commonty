@@ -58,16 +58,15 @@ pub fn device(dir: &Path, pin: &str) -> Result<Device, String> {
     let typed = || Some(Zeroizing::new(pin.to_string()));
     if first {
         let users = Users::http(&url, OWNER, vec![public]);
-        let text = |e: commonty_accounts::Error| e.to_string();
         // who invites the two, and is nobody else here
-        let begun = invite_key(&new_secret()?);
+        let begun = invite_key(&*new_secret()?);
         first_invite(&users, &admin, Speaker::public(&begun));
-        users.hold(&begun, "house").map_err(text)?;
+        users.hold(&begun, "house")?;
         let computer = SigningKey::from_bytes(&[6; 32]);
-        let house = users.sign_up(&begun, "house", &SigningKey::from_bytes(&[4; 32]), &computer, None).map_err(text)?;
+        let house = users.sign_up(&begun, "house", &SigningKey::from_bytes(&[4; 32]), &computer, None)?;
         for (d, name) in both.iter().zip(["preview", "ada"]) {
             let secret = new_secret()?;
-            users.invite(&house, &computer, &Speaker::public(&invite_key(&secret)), None, None).map_err(text)?;
+            users.invite(&house, &computer, &Speaker::public(&invite_key(&secret)), None, None)?;
             d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() })?;
             d.test_sign_up(typed())?;
         }

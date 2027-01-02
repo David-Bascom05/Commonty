@@ -185,7 +185,7 @@ fn photos_a_program_finds_by_looks_only_in_the_albums_it_was_given() {
     let red = json!({ "do": "photos.list", "looks_like": "red" });
     let n = |v: &Value| v["photos"].as_array().unwrap().len();
     assert_eq!(n(&say(&Grant::read_only(), red.clone())), 2);
-    let some = Grant { write: false, albums: Some(vec![album]), people: false };
+    let some = Grant { write: false, edit: false, albums: Some(vec![album]), people: false };
     let one = say(&some, red.clone());
     assert!(n(&one) == 1 && one["photos"][0]["id"] == of[0], "{one}");
     assert_eq!(say(&some, json!({ "do": "find", "app": "photos", "words": "red" }))["n"], 1);

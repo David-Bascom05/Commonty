@@ -591,7 +591,7 @@ impl PhotosAgentExt for Device {
                 crate::photos_live::trimmed(&mut e.tools)?;
                 if let Some(m) = e.tools.get("motion") {
                     if e.tools.len() > 1 || e.preview || e.another || e.album().is_some() { return Err("how a film plays is set by itself".into()); }
-                    let may = |lib: &Photos| reached(lib, grant, &i).is_some_and(|x| e.was.is_none_or(|n| n == edit_of(&x)));
+                    let may = |lib: &commonty_photos_store::Photos| reached(lib, grant, &i).is_some_and(|x| e.was.is_none_or(|n| n == edit_of(&x)));
                     if !may(&p.read()) { return Err("no such photo, or its edit was changed meanwhile".into()); }
                     { let lib = p.read(); if !lib.get(&i, false).is_some_and(|x| crate::photos_live::has_film(&lib, x)) { return Err("this photo has no film".into()); } }
                     edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
@@ -711,7 +711,7 @@ mod tests {
         assert!(ask("a", &Grant::read_only(), Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert!(ask("a", &Grant { write: true, edit: false, albums: Some(vec!["a".repeat(32)]), people: false }, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).is_err());
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex[..1].to_vec(), on: true }).unwrap()["changed"], 1);
-        let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, person: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
+        let listed = |view: Option<&str>| ask("a", &all, Request::PhotosList { view: view.map(Into::into), album: None, from: None, to: None, text: None, kind: None, person: None, looks_like: None, limit: None, after: None }).unwrap()["photos"].as_array().unwrap().len();
         assert_eq!((listed(None), listed(Some("timeline")), listed(Some("archive"))), (4, 3, 1));
         assert_eq!(ask("a", &all, Request::PhotosArchive { ids: hex.clone(), on: false }).unwrap()["changed"], 1);
         ask("a", &all, Request::PhotosTrash { ids: hex[..2].to_vec() }).unwrap();

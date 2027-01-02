@@ -79,11 +79,11 @@ pub fn days_apart(typed: &str, now: Now) -> (String, Option<Query>) {
     };
     let words: Vec<&str> = typed.split_whitespace().collect();
     let low: Vec<String> = words.iter().map(|w| w.trim_matches(',').to_lowercase()).collect();
-    let (mut days, mut rest, mut at) = (Vec::new(), Vec::new(), 0);
+    let (mut days, mut rest, mut at) = (Vec::<&str>::new(), Vec::new(), 0);
     while at < words.len() {
         // (a season without a year is something a picture can show)
         let n = match when(&low, at, now) { Some((_, Days::Season(_))) | None => usize::from(day(words[at])), Some((n, _)) => n };
-        if n == 0 { rest.push(words[at]); } else { days.extend(&words[at..at + n]); }
+        if n == 0 { rest.push(words[at]); } else { days.extend_from_slice(&words[at..at + n]); }
         at += n.max(1);
     }
     (rest.join(" "), (!days.is_empty()).then(|| Query::of(&days.join(" "), now)))
