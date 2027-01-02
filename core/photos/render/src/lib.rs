@@ -10,9 +10,11 @@ use std::io::Cursor;
 
 mod deep;
 mod edit;
+mod seen;
 mod text;
 pub use deep::Deep;
 pub use edit::edited;
+pub use seen::seen;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
