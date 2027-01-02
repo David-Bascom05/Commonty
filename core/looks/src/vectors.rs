@@ -50,6 +50,18 @@ impl Many {
         fits
     }
 
+    /// Without those `keep` says no to, by their places
+    pub fn keep(&mut self, keep: impl Fn(usize) -> bool) {
+        let mut to = 0;
+        for i in (0..self.len()).filter(|i| keep(*i)) {
+            self.by[to] = self.by[i];
+            self.of.copy_within(i * self.wide..(i + 1) * self.wide, to * self.wide);
+            to += 1;
+        }
+        self.by.truncate(to);
+        self.of.truncate(to * self.wide);
+    }
+
     /// How near each is to `v`, in their order, on up to `threads` threads
     pub fn near(&self, v: &Small, threads: usize) -> Vec<f32> {
         if v.of.len() != self.wide || self.is_empty() {

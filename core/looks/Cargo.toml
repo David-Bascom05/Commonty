@@ -8,6 +8,9 @@ rust-version = "1.92"
 
 [dependencies]
 commonty-ai-engine = { path = "../ai/engine" }
+commonty-storage-media = { path = "../storage/media" }
+blake3 = "1"
+hex = "0.4"
 # both already in the tree (photos-render)
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 fast_image_resize = "6"
