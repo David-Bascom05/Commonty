@@ -4418,14 +4418,18 @@ pub(crate) mod tests {
         }
         let (sync, back) = away_until(&d);
         assert!(d.inner().client.is_none(), "the client is out");
+        // what it waited for and its own work, not the wall clock: a macOS
+        // runner stopped one read for 72 ms (2027-01-01)
+        let waits = d.client_waits.load(std::sync::atomic::Ordering::SeqCst);
         for _ in 0..50 {
             for (what, read) in &reads {
-                let began = std::time::Instant::now();
+                let began = crate::thread_cpu::now();
                 read(&d);
-                let took = began.elapsed();
-                assert!(took < std::time::Duration::from_millis(50), "reading {what} took {took:?} during a sync");
+                let took = crate::thread_cpu::now() - began;
+                assert!(took < std::time::Duration::from_millis(50), "reading {what} took {took:?} of work during a sync");
             }
         }
+        assert_eq!(d.client_waits.load(std::sync::atomic::Ordering::SeqCst), waits, "a read waited for the client");
         back.wait();
         sync.join().unwrap();
     }
