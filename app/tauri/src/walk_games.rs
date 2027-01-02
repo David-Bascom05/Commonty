@@ -219,6 +219,10 @@ fn there(thing: &str) -> bool {
 }
 
 impl Source for Stand {
+    fn hosting(&self, _: &str) -> Option<[u8; 32]> {
+        Some([9; 32])
+    }
+
     fn me(&self) -> Result<(String, [u8; 32]), String> {
         Ok(("david".into(), ME))
     }
