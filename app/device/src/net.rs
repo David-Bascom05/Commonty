@@ -898,6 +898,35 @@ mod tests {
         c.save().unwrap();
     }
 
+    // An unlock holds the device's state while it gives the boxes to the
+    // reads, so it asks them nothing (away from home each question took
+    // seconds, and the whole app waited); the next connect does, and the box
+    // then knows the account
+    #[test]
+    fn held_boxes_are_asked_nothing_until_the_next_connect() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut laptop, _) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let key = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
+        add(&mut laptop, &spec(&key, &[Route::Direct(format!("http://{}", silent.local_addr().unwrap()))]));
+        Net::default().hold(&mut laptop);
+        assert!(laptop.store(place_id(&key)).is_some());
+        assert!(silent.accept().is_err(), "the box was asked something");
+
+        let (mut laptop, _) = Client::init(&tmp.path().join("other"), "laptop").unwrap();
+        let direct = serve(&rt, &tmp.path().join("box"), laptop.owner());
+        add(&mut laptop, &direct);
+        let net = Net::default();
+        net.hold(&mut laptop);
+        let place = laptop.cat.boxes[0].place;
+        assert!(laptop.store(place).unwrap().get("account").is_err(), "not taught yet");
+        assert_eq!(net.connect(&mut laptop), 1);
+        assert!(laptop.store(place).unwrap().get("account").is_ok());
+        assert!(net.held.lock().unwrap().is_empty());
+    }
+
     // A Worker that refuses, drops or is away when a new account is first
     // sent is asked again until it takes it, and not after; the first file
     // is on the box for a second device all along
