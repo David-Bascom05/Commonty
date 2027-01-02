@@ -29,7 +29,7 @@ use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{hurried_first, hurry, DirStore, Faults, PieceStore};
+use crate::boxes::{hurried_first, hurry, quick, quickly, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -4178,10 +4178,11 @@ impl Client {
             slots.push(slot);
             rest = tail;
         }
+        let quick = quick();
         slots
             .into_par_iter()
             .zip(refs.par_iter())
-            .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))?;
+            .try_for_each(|(slot, r)| quickly(quick, || self.read_chunk_as(r, slot, keep)))?;
         Ok(out)
     }
 
@@ -4288,7 +4289,7 @@ impl Client {
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
                 let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
-                if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
+                if here.is_ok() || quick() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
                     return here;
                 }
                 let mut sealed = self.sealed_from_boxes(loc)?;
@@ -4411,8 +4412,10 @@ impl Client {
         if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
             return Err(Error::Corrupt("chunk beyond its bundle"));
         }
-        if let Ok(b) = hurried_first(|| self.fetch_range(stripe, offset, len)) {
-            return Ok(b);
+        match hurried_first(|| self.fetch_range(stripe, offset, len)) {
+            Ok(b) => return Ok(b),
+            Err(e) if quick() => return Err(e),
+            Err(_) => {}
         }
         // A waiter rechecks the cache after the first reader finished. Locks
         // contain no payload and have a fixed count, including for hostile IDs.
@@ -4675,7 +4678,7 @@ impl Client {
             pos += take;
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
-        let hurry = hurry();
+        let (hurry, quick) = (hurry(), quick());
         let read: Vec<Vec<u8>> = parts
             .par_iter()
             .map(|&(p, o, l)| hurry.with(|| {
@@ -4685,7 +4688,7 @@ impl Client {
                     }
                 }
                 let got = self.read_piece_range(stripe, p, o, l);
-                if got.is_err() && hurry.left() {
+                if got.is_err() && (quick || hurry.left()) {
                     // not waited for: the same range from the others
                     let mut others = self.piece_distances(stripe);
                     if let Some(d) = others.get_mut(p as usize) { *d = u64::MAX; }

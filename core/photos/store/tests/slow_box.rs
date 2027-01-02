@@ -285,3 +285,40 @@ fn a_library_read_in_part_frees_nothing() {
     assert_eq!(lib.weekly(&mem, later).unwrap().expect("still due").left_trash, 1);
     assert_eq!(marks(), 0);
 }
+
+// Entries the quick tries do not bring (their pieces moved) come last, one
+// after another, and keep none of the others waiting
+#[test]
+fn what_the_quick_tries_do_not_bring_comes_last() {
+    struct Moved<'a> { mem: &'a Mem, moved: Vec<String>, asked: Mutex<Vec<String>>, now: std::sync::atomic::AtomicUsize }
+    impl Blobs for Moved<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+            if !self.moved.iter().any(|m| m == n) { self.asked.lock().unwrap().push(n.into()); return self.mem.get(n); }
+            if commonty_storage::boxes::quick() { return Err("not where it was".into()); }
+            assert_eq!(self.now.fetch_add(1, std::sync::atomic::Ordering::SeqCst), 0, "two at once");
+            std::thread::sleep(Duration::from_millis(5));
+            self.now.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            self.asked.lock().unwrap().push(n.into());
+            self.mem.get(n)
+        }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+        fn age(&self) -> Option<i64> { Option::Some(0) }
+    }
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let up = |n: u8| Upload { name: format!("{n}.jpg"), bytes: commonty_photos_render::sample(64, 48, n), from: None, modified: T + i64::from(n / 24) * 31 * 86_400, given: Given::default() };
+    p.add(&mem, (0..20).map(|n| up(n * 12)).collect(), T).unwrap();
+    let all: Vec<String> = mem.list("photos/e/").unwrap().into_iter().map(|e| e.0).collect();
+    for moved in [all[3..6].to_vec(), all.clone()] {
+        let phone = tempfile::tempdir().unwrap();
+        let lib = Shared::new(Photos::open(phone.path(), [1; 32], [2; 32]).unwrap());
+        let b = Moved { mem: &mem, moved, asked: Mutex::default(), now: 0.into() };
+        lib.refresh(&b).unwrap();
+        assert_eq!((lib.read().library().items.len(), lib.read().unread()), (20, 0));
+        let asked: Vec<String> = b.asked.into_inner().unwrap().into_iter().filter(|n| n.starts_with("photos/e/")).collect();
+        assert_eq!(asked.len(), 20, "one was read twice");
+        if b.moved.len() == 3 { assert!(asked[17..].iter().all(|n| b.moved.contains(n)), "the others waited"); }
+    }
+}

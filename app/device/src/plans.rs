@@ -127,6 +127,7 @@ pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8
     }
     use std::io::{Read, Seek, SeekFrom};
     device.with_client(|c| {
+        if commonty_storage::boxes::quick() && !c.is_here(name) { return Err("not read by the quick tries".into()); }
         let mut r = c.reader(name).map_err(|e| e.to_string())?;
         r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
         let mut out = Vec::new();

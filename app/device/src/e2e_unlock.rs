@@ -406,7 +406,7 @@ fn an_unlock_ends_at_the_answer_and_opens_no_removed_device() {
     let public = key.verifying_key().to_bytes();
     let gate = Arc::new(RootGate::new(Box::new(UsersLog::new(&url, owner, vec![admin_public.clone()]).every(0)), 0));
     let disk = Arc::new(commonty_storage::boxes::DirStore::create(&tmp.path().join("box")).unwrap());
-    let (at, _held) = at_home(Arc::new(PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate.clone())), key);
+    let (at, held) = at_home(Arc::new(PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate.clone())), key);
     let boxes = vec![BoxRec { place: place_id(&public), path: spec(&public, &[Route::Direct(at)]), region: "r".into(), home: "h".into(), name: "box".into() }];
     // a box takes nothing signed in the second it started
     std::thread::sleep(Duration::from_millis(1100));
@@ -467,4 +467,6 @@ fn an_unlock_ends_at_the_answer_and_opens_no_removed_device() {
     assert_eq!(asked.into_inner().unwrap(), Some(1), "answers waited for");
     assert!(!d.confirm_standing(before, &|wait| assert_eq!(wait.as_secs(), 2)));
     assert!(d.session().is_none(), "locked at the next question");
+    // not waited for: a device's long question to the box ends only by its time
+    std::mem::forget(held);
 }

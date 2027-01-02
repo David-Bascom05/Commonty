@@ -367,6 +367,38 @@ fn boxes_that_never_answer_are_said_to_be_out_of_reach() {
     }
 }
 
+// The app started again with some of the library still missing, however few:
+// said to be still on its way for as long as any of it is
+#[test]
+fn a_library_with_some_missing_is_never_said_to_be_whole() {
+    let a = Away::unindexed(40, 3);
+    a.phone("phone");
+    let d = Arc::new(a.w.device("phone"));
+    d.unlock_now(Some(PIN), &|_| Ok(())).unwrap();
+    a.relay.trip.store(150, SeqCst);
+    let began = Instant::now();
+    while open(&d).unwrap().0 == 0 { assert!(began.elapsed() < Duration::from_secs(60)); }
+    let stopped = a.w.tmp.path().join("stopped");
+    assert!(std::process::Command::new("cp").arg("-a").args([&a.w.tmp.path().join("phone"), &stopped]).status().unwrap().success());
+    d.lock(Why::Asked);
+    a.relay.silent.store(7, SeqCst);
+    let d = Arc::new(a.w.device("stopped"));
+    d.unlock_now(Some(PIN), &|_| Ok(())).unwrap();
+    let (n, reading) = open(&d).unwrap();
+    assert!(n > 0 && n < 40, "{n} kept");
+    assert!(reading, "{n} of 40 said to be all");
+    a.relay.silent.store(0, SeqCst);
+    a.relay.trip.store(0, SeqCst);
+    let began = Instant::now();
+    loop {
+        let (n, reading) = open(&d).unwrap();
+        assert!(reading || n == 40, "{n} of 40 said to be all");
+        if !reading { break; }
+        assert!(began.elapsed() < Duration::from_secs(120), "{n} of 40");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 // Photos added here before the boxes were read at all are shown at once,
 // whether the boxes answer or not
 #[test]

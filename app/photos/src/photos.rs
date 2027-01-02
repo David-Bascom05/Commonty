@@ -339,7 +339,6 @@ impl Blobs for FirstRead<'_> {
 /// reading ended and nothing of it came, or none in `LONG`: the page asks
 /// again, and the reading goes on.
 fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
-    const FEW: usize = 50;
     const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
     const LONG: std::time::Duration = std::time::Duration::from_secs(20);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
@@ -347,17 +346,15 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
     let b = FirstRead { store: Store(device), sitting: sitting.clone() };
     // not even photos this device added itself before it read the boxes
     let nothing = |l: &Photos| !l.was_read() && l.is_empty();
-    // once begun, to the last of it; one that never comes is not asked for ever
-    let far = |l: &Photos| {
-        let (lacks, began) = (l.lacks(&b)?, o.readings.load(SeqCst));
-        Ok::<_, String>(!l.was_read() || lacks >= FEW || (lacks > 0 && (1..20).contains(&began)))
-    };
+    // to the last of it: while anything is missing it is being read, and said so
+    let far = |l: &Photos| Ok::<_, String>(!l.was_read() || l.lacks(&b)? > 0 || l.unread() > 0);
     if !far(&o.lib.read())? { return Ok(false); }
     if b.list("photos/e/")?.is_empty() {
         return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(false) };
     }
     if !o.reading.swap(true, SeqCst) {
-        o.readings.fetch_add(1, SeqCst);
+        // one that never comes is asked for ever more seldom
+        let again = AGAIN * if o.readings.fetch_add(1, SeqCst) < 20 { 1 } else { 20 };
         *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (device, o) = (device.clone(), o.clone());
         std::thread::spawn(move || {
@@ -370,7 +367,7 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
             let reading = o.reading.clone();
             drop((o, device, sitting));
             // out of reach, or the minute's requests used up: asked again then
-            if stopped { std::thread::sleep(AGAIN); }
+            if stopped { std::thread::sleep(again); }
             reading.store(false, SeqCst);
         });
     }

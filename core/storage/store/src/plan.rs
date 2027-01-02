@@ -124,6 +124,7 @@ impl FilePlan {
                 let r = &self.ctx.reader;
                 match r.bundle_range(stripe, c.offset, c.sealed as u64) {
                     Ok(b) => b,
+                    Err(e) if crate::boxes::quick() => return Err(e),
                     // the pieces moved since the plan was made: the boxes' word on where
                     Err(_) => r.bundle_range(&r.fresher(stripe), c.offset, c.sealed as u64)?,
                 }

@@ -57,6 +57,7 @@ pub fn not_asked(e: &io::Error) -> bool {
 
 thread_local! {
     static HURRIED: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+    static QUICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether this thread's read goes on without a box rather than wait for a
@@ -93,14 +94,29 @@ pub fn goes_on_without() -> bool {
     HURRIED.with(|h| h.borrow().as_ref().map(|left| left.store(true, Ordering::Relaxed)).is_some())
 }
 
+/// `read` with the quick tries alone when `on`: of the pieces known here, no
+/// box waited for, and none asked where else they may be. What fails so can
+/// still be read the patient way, by whom it keeps nobody waiting
+pub fn quickly<T>(on: bool, read: impl FnOnce() -> T) -> T {
+    let was = QUICK.with(|q| q.replace(on));
+    let out = read();
+    QUICK.with(|q| q.set(was));
+    out
+}
+
+pub fn quick() -> bool {
+    QUICK.with(|q| q.get())
+}
+
 /// A read that any k of n boxes can serve: no box is waited for while the
 /// others may do. The first try finds out who is away, the second has them
 /// last; only then the boxes left out are waited for
 pub fn hurried_first<T, E>(read: impl Fn() -> Result<T, E>) -> Result<T, E> {
-    for _ in 0..2 {
+    for last in [false, true] {
         let left = Arc::new(AtomicBool::new(false));
         let got = Hurry(Some(left.clone())).with(&read);
-        if got.is_ok() || !left.load(Ordering::Relaxed) {
+        // a box that refused the first try is last in the second
+        if got.is_ok() || if quick() { last } else { !left.load(Ordering::Relaxed) } {
             return got;
         }
     }

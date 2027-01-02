@@ -11,7 +11,7 @@
 // is checked before it sizes an allocation or picks a piece, every stripe
 // must be signed by the owner's keys, and a chunk counts only when it opens
 // to the hash named for it.
-use crate::boxes::{hurried_first, hurry, PieceStore};
+use crate::boxes::{hurried_first, hurry, quick, PieceStore};
 use crate::client::SharedChunk;
 use crate::codec::{Reader, Writer};
 use crate::keys::Signers;
@@ -313,6 +313,7 @@ impl RefReader {
             parts.push((p, pos % plen, take));
             pos += take;
         }
+        let quick = quick();
         hurried_first(|| {
             let near = nearest(&self.distances(stripe), stripe.k as u64);
             let read = side_by_side(&parts, |&(p, within, take)| {
@@ -321,7 +322,11 @@ impl RefReader {
                         return Ok(b);
                     }
                 }
-                self.piece_range(stripe, p, within, take).or_else(|_| self.rebuilt(stripe, p, within, take))
+                self.piece_range(stripe, p, within, take).or_else(|e| {
+                    if !quick { return self.rebuilt(stripe, p, within, take); }
+                    let others: Vec<u64> = by_distance(&self.distances(stripe)).into_iter().filter(|i| *i != p as u64).take(stripe.k as usize).collect();
+                    if others.len() == stripe.k as usize { self.decoded(stripe, &others, p, within, take) } else { Err(e) }
+                })
             })?;
             Ok(read.concat())
         })

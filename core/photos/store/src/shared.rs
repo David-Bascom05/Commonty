@@ -7,9 +7,10 @@
 //! keep a change waiting: it reads the boxes with nothing held.
 use crate::library::{pack_month, Freed, INDEX, LATER};
 use crate::{Blobs, Photos};
+use commonty_storage::boxes::quickly;
 use commonty_storage::merged;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -48,10 +49,11 @@ impl Shared {
     /// (an import changes the library every second), it is made of what was
     /// read by then, the change waiting for no box; the rest stays as last
     /// seen, for the next refresh. Much to read comes in portions, each put in
-    /// place and kept on the disk before the next is asked for.
+    /// place and kept on the disk before the next is asked for; what the quick
+    /// tries do not bring comes last, one after another (`Read::portion`).
     pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
+        let read = Read { b, had: Mutex::default(), behind: Mutex::default(), quick: AtomicBool::new(true), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
         let mut tried = 0;
         loop {
             let held = (tried == TRIES).then(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
@@ -100,8 +102,9 @@ const AT_ONCE: usize = 8;
 
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more; `later`, for no entry or
-// pack beyond the portion read
-pub(crate) struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool, later: AtomicBool }
+// pack beyond the portion read; `quick`, entries and packs by the quick tries
+// alone, those that did not come so being `behind` the others
+pub(crate) struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, behind: Mutex<BTreeSet<String>>, quick: AtomicBool, closed: AtomicBool, later: AtomicBool }
 struct Had { stamp: String, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
 
 impl Read<'_> {
@@ -110,27 +113,43 @@ impl Read<'_> {
         let had = || self.had.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(got) = had().get(name).and_then(|h| h.parts.get(&part)) { return got.clone(); }
         self.open()?;
-        if self.later.load(Relaxed) && (name.starts_with("photos/e/") || name.starts_with("photos/p/")) { return Err(LATER.into()); }
-        let got = get();
+        let many = name.starts_with("photos/e/") || name.starts_with("photos/p/");
+        if many && (self.later.load(Relaxed) || self.behind().contains(name)) { return Err(LATER.into()); }
+        let quick = many && self.quick.load(Relaxed);
+        let got = quickly(quick, get);
+        if quick && got.is_err() { self.behind().insert(name.to_string()); return got; }
         if let Some(h) = had().get_mut(name) { h.parts.insert(part, got.clone()); }
         got
     }
+
+    fn behind(&self) -> MutexGuard<'_, BTreeSet<String>> { self.behind.lock().unwrap_or_else(|e| e.into_inner()) }
 
     // the bytes of it that came already
     pub(crate) fn has(&self, name: &str) -> bool { self.had.lock().unwrap_or_else(|e| e.into_inner()).get(name).is_some_and(|h| h.parts.values().any(Result::is_ok)) }
 
     // The next portion of what `lib` lacks, read side by side, the newest
     // months first as far as the packs' tables tell (an entry's name says
-    // nothing of its month); whether there is more. An error when none of it
-    // came and more is to come
+    // nothing of its month); whether there is more. First each by the quick
+    // tries, which hold nobody up; then those behind, one at a time, asked for
+    // wherever they may be. An error when none of a portion came, nor two of
+    // it the patient way, and more is to come
     fn portion(&self, lib: &Photos) -> Result<bool, String> {
         self.later.store(false, Relaxed);
         if let Some(h) = self.had.lock().unwrap_or_else(|e| e.into_inner()).get_mut(INDEX) { h.parts.retain(|_, got| got.is_ok()); }
         let mut want = lib.wanted(self)?;
         {
             let had = self.had.lock().unwrap_or_else(|e| e.into_inner());
-            want.retain(|n| had.get(n).is_none_or(|h| h.parts.is_empty()));
+            let behind = self.behind();
+            want.retain(|n| behind.contains(n) || had.get(n).is_none_or(|h| h.parts.is_empty()));
         }
+        self.quick.store(true, Relaxed);
+        let (last, new): (Vec<String>, Vec<String>) = want.into_iter().partition(|n| self.behind().contains(n));
+        if new.is_empty() && !last.is_empty() {
+            let (_, left) = self.patiently(&last, FIRST);
+            self.later.store(left, Relaxed);
+            return Ok(left);
+        }
+        let want = new;
         let most = if lib.was_read() { PORTION } else { FIRST };
         let all = want.len();
         let (mut packs, mut entries): (Vec<String>, Vec<String>) = want.into_iter().partition(|n| n.starts_with("photos/p/"));
@@ -161,10 +180,27 @@ impl Read<'_> {
             packs.append(&mut entries);
             side_by_side(&packs);
         }
-        let more = all > packs.len() + entries.len();
-        if more && came.into_inner() == 0 { return Err(format!("not read yet: {}", why.into_inner().unwrap_or_else(|e| e.into_inner()))); }
+        let more = all > packs.len() + entries.len() || !self.behind().is_empty();
+        if more && came.into_inner() == 0 {
+            let tried: Vec<String> = packs.into_iter().chain(entries).collect();
+            if self.patiently(&tried, 2).0 == 0 { return Err(format!("not read yet: {}", why.into_inner().unwrap_or_else(|e| e.into_inner()))); }
+        }
         self.later.store(more, Relaxed);
         Ok(more)
+    }
+}
+
+impl Read<'_> {
+    // `most` of `names`, which were behind, read one after another; how many
+    // came, and whether there are more
+    fn patiently(&self, names: &[String], most: usize) -> (usize, bool) {
+        self.quick.store(false, Relaxed);
+        let came = names.iter().take(most).filter(|name| {
+            self.behind().remove(*name);
+            if name.starts_with("photos/p/") { Photos::pack_ids(self, name).is_ok() } else { self.get(name).is_ok() }
+        }).count();
+        self.quick.store(true, Relaxed);
+        (came, !self.behind().is_empty())
     }
 }
 

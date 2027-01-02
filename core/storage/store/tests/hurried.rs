@@ -1,6 +1,6 @@
 //! A read any k of n boxes can serve waits for no box that is away while the
 //! others may do (boxes.rs, `hurried_first`)
-use commonty_storage::boxes::{goes_on_without, unasked, MemStore, PieceStore};
+use commonty_storage::boxes::{goes_on_without, quickly, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -12,6 +12,8 @@ struct Dialled {
     inner: MemStore,
     away: AtomicBool,
     late: AtomicBool,
+    refuses: AtomicBool,
+    whole: AtomicBool,
     waited: AtomicU64,
     asked: AtomicU64,
 }
@@ -19,6 +21,7 @@ struct Dialled {
 impl Dialled {
     fn there(&self) -> io::Result<()> {
         self.asked.fetch_add(1, SeqCst);
+        if self.refuses.load(SeqCst) { return Err(io::ErrorKind::NotConnected.into()); }
         if !self.away.load(SeqCst) { return Ok(()); }
         if goes_on_without() { return Err(unasked("not waited for".into())); }
         self.waited.fetch_add(1, SeqCst);
@@ -28,7 +31,7 @@ impl Dialled {
 
 impl PieceStore for Dialled {
     fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.inner.put(n, b) }
-    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.there()?; self.inner.get(n) }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.whole.store(true, SeqCst); self.there()?; self.inner.get(n) }
     fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.there()?; self.inner.get_range(n, o, l) }
     fn exists(&self, n: &str) -> io::Result<bool> { self.inner.exists(n) }
     fn delete(&self, n: &str) -> io::Result<()> { self.inner.delete(n) }
@@ -43,7 +46,7 @@ impl PieceStore for Dialled {
 
 fn world(dir: &std::path::Path) -> (Client, Vec<Arc<Dialled>>, Vec<u8>) {
     let (mut c, _) = Client::init(&dir.join("phone"), "phone").unwrap();
-    let boxes: Vec<_> = (0..3).map(|_| Arc::new(Dialled { inner: MemStore::new(1 << 32), away: false.into(), late: false.into(), waited: 0.into(), asked: 0.into() })).collect();
+    let boxes: Vec<_> = (0..3).map(|_| Arc::new(Dialled { inner: MemStore::new(1 << 32), away: false.into(), late: false.into(), refuses: false.into(), whole: false.into(), waited: 0.into(), asked: 0.into() })).collect();
     for (i, b) in boxes.iter().enumerate() {
         c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), b.clone());
     }
@@ -136,4 +139,31 @@ fn a_block_that_could_not_be_read_is_not_kept() {
     assert!(view.get("pack").is_err());
     for b in &boxes { b.away.store(false, SeqCst); }
     assert!(view.get("pack").unwrap() == pack);
+}
+
+// The quick tries: one box out, silent or refusing, costs them nothing; with
+// too few left they end there, no box waited for and none asked where else
+// the pieces are, which the patient way then does
+#[test]
+fn the_quick_tries_end_where_the_patient_way_begins() {
+    for planned in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (c, boxes, pack) = world(tmp.path());
+        let read = || if planned { c.plan("pack").unwrap().range(0, u64::MAX).map_err(|e| e.to_string()) } else { c.get("pack").map_err(|e| e.to_string()) };
+        let whole = || boxes.iter().filter(|b| b.whole.swap(false, SeqCst)).count();
+        whole();
+        for gone in 0..3 {
+            for out in [&boxes[gone].away, &boxes[gone].refuses] {
+                out.store(true, SeqCst);
+                assert!(quickly(true, read).unwrap() == pack, "planned {planned}, box {gone} out");
+                out.store(false, SeqCst);
+            }
+            for b in c.cached_stored() { assert!(c.drop_cached(&b)); }
+        }
+        assert_eq!((waits(&boxes), whole()), (0, 0), "planned {planned}, one box out");
+        for b in &boxes[..2] { b.away.store(true, SeqCst); b.late.store(true, SeqCst); }
+        assert!(quickly(true, read).is_err());
+        assert_eq!((waits(&boxes), whole()), (0, 0), "planned {planned}, two boxes out");
+        assert!(read().unwrap() == pack);
+    }
 }
