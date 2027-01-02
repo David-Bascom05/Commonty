@@ -190,7 +190,14 @@ most=60 until_ok "the gallery watched again" planned $CHANGED || failed "nothing
 
 step "closed"
 # closed: no process of the app's own is there, and none is started
-$adb shell am kill $pkg
+# The app is the front one under the lock too, and am kill leaves that one
+# (and any the phone counts as recent): the home screen goes in front, and the
+# process is ended as in walk.sh. Not waited for: nothing is drawn while asleep
+$adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >&2
+in_back() { local d; d=$($adb shell dumpsys activity activities | grep -F 'Hist  #'); [ -n "$d" ] && ! grep -qF "$pkg/" <<<"${d%%$'\n'*}"; }
+most=30 until_ok "the home screen in front" in_back || failed "the app is still the front one"
+pid=$($adb shell pidof $pkg | tr -d '\r') || true
+[ -z "$pid" ] || $adb shell run-as $pkg kill $pid
 most=30 until_ok "the app gone" app_gone || failed "the app is still there"
 photo 3
 plans "closed"

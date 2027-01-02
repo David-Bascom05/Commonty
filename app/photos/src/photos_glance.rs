@@ -244,6 +244,7 @@ mod tests {
         g.make(&two, &b, true, || false).unwrap();
         assert_eq!(reads(), before);
         g.make(&two, &b, true, || true).unwrap();
+        two.read().flush_kept(); // written behind the pass
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
         g.make(&two, &b, true, || true).unwrap();
