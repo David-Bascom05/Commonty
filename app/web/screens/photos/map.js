@@ -243,6 +243,8 @@ function make([m, s], list) {
       else if (this.keep && !map.getBounds().contains(this.keep)) map.jumpTo({ center: this.keep });
       this.refit = false;
       if (map.isStyleLoaded() || this.drawn) map.redraw();
+      // and once more when the page has settled: the window may have emptied it again
+      requestAnimationFrame(() => { if (made === this && this.drawn) map.redraw(); });
     },
     // `then` once what `add` puts on the photos is drawn, or the map has
     // nothing left to do (it has no photos)

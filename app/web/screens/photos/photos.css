@@ -87,6 +87,9 @@
 /* who added it, in the bar, and whether the person likes it */
 .ph-bar .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy-deep); }
 .ph-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--head-ink); font-size: var(--t-sm); }
+.ph-share-box { display: flex; flex-direction: column; gap: 16px; }
+.ph-share-box p { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
+.ph-share-do { display: flex; justify-content: flex-end; }
 /* the details: three columns over the whole width, one on a phone */
 .ph-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding: 24px 32px 32px; }
 .ph-facts-part { display: flex; flex-direction: column; gap: 14px; min-width: 0; }

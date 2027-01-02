@@ -222,3 +222,9 @@ photos.restore     ids           only what it moved to Trash itself since the un
 - While nobody has moved the map, a window that changes its shape shows all the
   photos again. Once moved it stays, and a group whose photos are under it
   stays in sight.
+
+## Sharing an album
+
+- With whom, and what becomes of it, stand in one box before anything happens:
+  the album moves there, and what of its description, cover and order it has
+  stays behind. One button, Share (`sharebox.js`).
