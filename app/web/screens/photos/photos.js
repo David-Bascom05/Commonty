@@ -17,6 +17,7 @@ export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
+import { withDoubted, photoDates } from "./doubted.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoPeople, photoSame, personHead, personIn } from "./people.js";
@@ -499,8 +500,8 @@ export function side(at) {
     more: ["-", { label: "Ask Monty", icon: "comments", onpick: () => document.querySelector("#monty .m-btn")?.click() }] });
   // a family's or an organisation's space has its library and its albums;
   // the rest is the person's own
-  nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
   nav.active = at;
+  if (inOrg()) nav.tabs = VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)); else withDoubted(nav, VIEWS);
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
@@ -508,6 +509,7 @@ export function side(at) {
     if (v === "clean") return go("photoClean", {});
     if (v === "people") return go("photoPeople");
     if (v === "map") return go("photoMap");
+    if (v === "dates") return go("photoDates");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
@@ -1558,4 +1560,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory, photoDates };

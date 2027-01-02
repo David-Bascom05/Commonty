@@ -9,6 +9,7 @@ pub mod closed;
 pub mod copies;
 pub mod corrected;
 pub mod dates;
+pub mod doubts;
 pub mod given;
 pub mod masks;
 pub mod exif;

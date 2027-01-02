@@ -282,8 +282,10 @@ crate::photos_cutout: pub fn window(d: &Device, a: &Value, open: bool) -> Result
 crate::photos_copy: pub fn copy(i: &Item, original: &[u8]) -> Result<Vec<u8>, String>
 crate::photos_copy: pub fn in_file(i: &Item, near: &dyn Fn(f64, f64) -> Option<String>) -> Value
 crate::photos_copy: pub fn name(i: &Item) -> String
+crate::photos_dates: impl Asked
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
+crate::photos_dates: pub fn doubted(device: &Device, lib: &Photos, rows: bool, from: usize) -> Value
 crate::photos_dates: pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str>
 crate::photos_dates: pub fn plan(device: &Device, lib: &Photos, ids: &[[u8; 32]], asked: &Value, open: bool) -> Result<Value, String>
 crate::photos_dates: pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: bool, who: &str) -> Result<Value, String>
@@ -600,6 +602,7 @@ crate::photos_similar: pub struct Found
 crate::photos_similar: pub struct Found :: pub copies: Vec<Copies>
 crate::photos_similar: pub struct Found :: pub left: usize
 crate::photos_similar: pub struct Found :: pub series: Vec<Series>
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_switches: pub fn ask(device: &Device, action: &Value) -> Result<Value, String>
 crate::photos_switches: pub fn on(device: &Device, key: &str) -> bool
 crate::photos_switches: pub fn tidy(device: &Device)

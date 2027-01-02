@@ -8,6 +8,7 @@ crate: pub mod closed
 crate: pub mod copies
 crate: pub mod corrected
 crate: pub mod dates
+crate: pub mod doubts
 crate: pub mod exif
 crate: pub mod export
 crate: pub mod facts
@@ -206,6 +207,21 @@ crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Beside
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Name
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: FileOnly
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: FirstDay
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Future
+crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Why :: Scan
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub id: [u8; 32]
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub says: Option<(Date, By)>
+crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub why: Why
+crate::doubts: pub fn doubts(all: &[&Item], now: i64) -> Vec<Doubt>
+crate::doubts: pub fn from_name(name: &str, offset: i16, now: i64) -> Option<Date>
+crate::doubts: pub fn why(i: &Item, now: i64) -> Option<Why>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>

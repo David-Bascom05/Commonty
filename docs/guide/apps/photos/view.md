@@ -48,6 +48,14 @@ With many photos, **Move together** takes the date of the first one and moves th
 
 The file is never changed. **Back to the file's date** shows its own date again.
 
+## Check dates
+
+**Check dates** is in Photos' menu while there are photos whose date is not to be believed: in the future, on the first day of a camera's clock, scanned, or known only from the file. Photos says what the name or the photos beside it tell.
+
+- **Use** takes the date found. **Change** lets you say another. **It is right** keeps the one there is, and you are not asked again.
+- The buttons beside a heading do the same for all under it. Nothing changes until you click.
+- To have no such list, switch **Check dates** off in Photos' **Settings**.
+
 ## Correct a place
 
 1. Open the photo and its details, and click **Change** beside **Place**. For many, click **Select** in Photos, pick them and click **More**, then **Change place**.
