@@ -22,6 +22,7 @@ crate: pub mod library
 crate: pub mod looks
 crate: pub mod masks
 crate: pub mod memories
+crate: pub mod live
 crate: pub mod mp4
 crate: pub mod over
 crate: pub mod pack
@@ -239,6 +240,11 @@ crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub s
 crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub iso: Option<u32>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)] pub struct Shot :: pub lens: Option<String>
 crate::exif: impl<'a> T<'a>
+crate::exif: impl<'a> T<'a> :: pub fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)>
+crate::exif: impl<'a> T<'a> :: pub fn number(&self, kind: u16, place: usize) -> Option<u32>
+crate::exif: impl<'a> T<'a> :: pub fn of(b: &'a[u8]) -> Option<T<'a>>
+crate::exif: impl<'a> T<'a> :: pub fn text(&self, place: usize, count: u32) -> Option<String>
+crate::exif: impl<'a> T<'a> :: pub fn u32(&self, i: usize) -> Option<u32>
 crate::exif: pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 crate::exif: pub fn parse_local(s: &str) -> Option<i64>
 crate::exif: pub fn parse_offset(s: &str) -> Option<i16>
@@ -381,6 +387,9 @@ crate::facts: impl Item
 crate::facts: impl Item :: pub fn archived(&self) -> bool
 crate::facts: impl Item :: pub fn dates(&self) -> Dates
 crate::facts: impl Item :: pub fn facts(&self) -> Facts
+crate::facts: impl Item :: pub fn inside(&self) -> Option<(u64, u64)>
+crate::facts: impl Item :: pub fn looked(&self) -> bool
+crate::facts: impl Item :: pub fn mark(&self) -> Option<&str>
 crate::facts: impl Item :: pub fn may_move(&self) -> bool
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
 crate::facts: impl Item :: pub fn set_dates(&mut self, d: &Dates)
@@ -388,6 +397,8 @@ crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
 crate::facts: impl Item :: pub fn set_stands(&mut self, s: &Stands)
 crate::facts: impl Item :: pub fn stands(&self) -> Stands
 crate::facts: impl Item :: pub fn touch(&mut self)
+crate::facts: impl Item :: pub fn set_moment(&mut self, m: &Moment)
+crate::facts: impl Item :: pub fn still_untouched(&mut self)
 crate::facts: impl Item :: pub fn untouched(&self) -> bool
 crate::facts: impl Library
 crate::facts: impl Library :: pub fn archive(&mut self, id: &[u8; 32], on: bool) -> Result<(), String>
@@ -746,6 +757,27 @@ crate::memories: pub fn between(photos: Vec<Photo>, away: &[Away], from: i64, to
 crate::memories: pub fn km(a: (f64, f64), b: (f64, f64)) -> f64
 crate::memories: pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, today: i64) -> Vec<Memory>
 crate::memories: pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo>
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a>
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub edited: bool
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub id: [u8; 32]
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub name: &'a str
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub taken: i64
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub inside: Option<(u64, u64)>
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub mark: Option<String>
+crate::live: impl Library
+crate::live: impl Library :: pub fn join(&mut self, film: &[u8; 32], picture: &[u8; 32]) -> Result<(), String>
+crate::live: impl Library :: pub fn moments(&self, of: &[[u8; 32]]) -> Vec<([u8; 32], [u8; 32])>
+crate::live: impl Library :: pub fn unasked(&self) -> Vec<[u8; 32]>
+crate::live: pub fn belongs(film: &One, pictures: &[One]) -> Option<[u8; 32]>
+crate::live: pub fn film_in(file: &[u8]) -> Option<Range<usize>>
+crate::live: pub fn film_mark(file: &[u8]) -> Option<String>
+crate::live: pub fn moment(file: &[u8], film: bool) -> Moment
+crate::live: pub fn picture_mark(file: &[u8]) -> Option<String>
+crate::live: pub mod samples
+crate::live::samples: pub fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8>
+crate::live::samples: pub fn film(mark: &str, quicktime: bool) -> Vec<u8>
+crate::live::samples: pub fn picture(mark: &str) -> Vec<u8>
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>

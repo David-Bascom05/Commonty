@@ -186,6 +186,7 @@ crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name
 crate::library: impl Photos :: pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String>
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn already(&self, p: &Placed) -> Option<[u8; 32]>
+crate::library: impl Photos :: pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String>
@@ -221,6 +222,7 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String>
 crate::library: impl Photos :: pub fn pack_ahead(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn pack_kept(&self, name: &str) -> bool

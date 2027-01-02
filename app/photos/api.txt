@@ -478,6 +478,7 @@ crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
 crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
+crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_moments(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
 crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>

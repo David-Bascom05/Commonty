@@ -1256,3 +1256,53 @@ fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_
     let kept = two.album_kept(&album).unwrap().1;
     assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
 }
+
+#[test]
+fn a_live_photos_two_files_are_one_photo_however_they_come_in() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let (pic, mov) = (("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)));
+    for (first, then) in [(&pic, &mov), (&mov, &pic)] {
+        // one call after the other, as an iPhone hands them over; then both at once
+        for at_once in [false, true] {
+            let b = Mem::default();
+            let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let mut p = device(d.path());
+            let files = vec![up(first.0, first.1.clone(), T), up(then.0, then.1.clone(), T)];
+            let got: Vec<[u8; 32]> = if at_once { ids(&p.add(&b, files, T).unwrap()) } else { files.into_iter().flat_map(|f| ids(&p.add(&b, vec![f], T).unwrap())).collect() };
+            let (still, moving) = if first.0 == "IMG_1.JPG" { (got[0], got[1]) } else { (got[1], got[0]) };
+            for shown in [&p, &{ let mut q = device(other.path()); q.refresh(&b).unwrap(); q }] {
+                assert_eq!((shown.listed(View::Timeline, false).len(), shown.library().parts(&still)), (1, vec![moving]), "{} first, at once: {at_once}", first.0);
+            }
+            // both files are there as they came
+            assert_eq!((p.original(&b, &still, false).unwrap(), p.original(&b, &moving, false).unwrap()), (pic.1.clone(), mov.1.clone()));
+        }
+    }
+    // a film of another day with the same mark, and one that is cut short, stay as they are
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    ids(&p.add(&b, vec![up(pic.0, pic.1.clone(), T), up(mov.0, mov.1.clone(), T + 3 * 86_400), up("b.MOV", mov.1[..mov.1.len() - 9].to_vec(), T)], T).unwrap());
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+}
+
+#[test]
+fn live_photos_an_earlier_version_kept_as_two_are_joined() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    // as an earlier version left them: nothing asked, nothing joined
+    let got: Vec<[u8; 32]> = [("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)), ("other.jpg", jpeg(4))].into_iter().flat_map(|(n, f)| ids(&p.add(&b, vec![up(n, f, if n == "other.jpg" { T + 7000 } else { T })], T).unwrap())).collect();
+    for id in &got { p.change(&b, id, T, |l| { let i = l.items.get_mut(&hex::encode(id)).unwrap(); for k in ["mark", "looked", "with"] { i.other.remove(k); } Ok(()) }).unwrap(); }
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+    let mut asked = Vec::new();
+    while let Some(id) = p.library().unasked().first().copied() {
+        let m = p.own_moment(&b, &id).unwrap();
+        p.asked(&b, &id, &m, T + 1).unwrap();
+        asked.push(id);
+    }
+    assert_eq!(asked, [got[1], got[0]], "the film, then its picture, and no other");
+    assert_eq!((p.listed(View::Timeline, false).len(), p.library().parts(&got[0])), (2, vec![got[1]]));
+}

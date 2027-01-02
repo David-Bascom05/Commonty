@@ -22,6 +22,7 @@ pub mod guides;
 pub mod index;
 pub mod kept;
 pub mod library;
+pub mod live;
 pub mod looks;
 pub mod memories;
 pub mod mp4;
