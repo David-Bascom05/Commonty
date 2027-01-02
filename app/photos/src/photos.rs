@@ -1235,6 +1235,12 @@ impl PhotosExt for Device {
             let gone = crate::photos_after::around(self, &p, || p.purge(&b, commonty_app_device::device::now() as i64, true, shown))?;
             return Ok(json!({ "gone": gone }));
         }
+        // (it asks no more of the library than any other file that is added)
+        if what == "moment" {
+            let up = || photos_live::moment(p.read().get(&id(action)?, shown).ok_or("no such photo")?, action);
+            let name = up()?.name;
+            return match added_whatever_answers(self, || up().map(Bring::Whole))? { Added::Failed(e) => Err(e), a => Ok(added_json(&name, &a)) };
+        }
         let deleted = opened(self)?.deleted;
         // one thing to many photos, and what takes the last back (photos_many.rs,
         // photos_undo.rs): each answers with the word its own undoing needs

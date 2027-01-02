@@ -78,5 +78,13 @@ still saved as its original.
 - `motion::shows` says whether a film may be seen with an edit: only where the edit changes
   nothing of the picture, and holds nothing this version doesn't know.
 
-**Open:** another moment as the photo, long exposure, saving a trimmed film, edits that hold for the film, the choice where photos are shared,
+## Another moment
+
+**Another moment** in the open photo (`film.js`): a moment of the film, or all of it in one
+picture with what moves drawn out. The page draws it in the film's whole size and says when
+that is smaller than the photo. It is kept as a photo of its own beside this one
+(`photos_live::moment`): same time and place, named after it, `copyOf` it. The photo stays as it
+is. It does not take the photo's place in the grid.
+
+**Open:** another moment in the photo's own place, saving a trimmed film, edits that hold for the film, the choice where photos are shared,
 shared albums, collages and the TV.

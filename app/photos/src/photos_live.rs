@@ -76,6 +76,19 @@ pub fn trimmed(tools: &mut serde_json::Map<String, Value>) -> Result<(), String>
 
 pub fn has_film(lib: &Photos, i: &Item) -> bool { i.media != 1 && (i.inside().is_some() || !lib.library().parts(&i.id).is_empty()) }
 
+/// A picture the page drew from the film, a moment of it (`at`, in
+/// milliseconds) or all of it, kept as a photo of its own beside this one: of
+/// its time and place, and said to come from it. The photo stays as it is.
+pub fn moment(i: &Item, action: &Value) -> Result<commonty_photos_store::library::Upload, String> {
+    use base64::Engine;
+    if !motion::shows(i.edits.as_ref()) { return Err("Your edits are not on its film yet, so the film would show what they hide".into()); }
+    let bytes = action["picture"].as_str().and_then(|p| base64::engine::general_purpose::STANDARD.decode(p).ok()).filter(|b| b.starts_with(&[0xff, 0xd8])).ok_or("no picture of the film")?;
+    let stem = i.name.rsplit_once('.').map_or(&*i.name, |(n, _)| n);
+    let name = match action["at"].as_u64() { Some(ms) => format!("{stem} {:.1} s.jpg", ms as f64 / 1000.0), None => format!("{stem} long exposure.jpg") };
+    let given = commonty_photos_store::library::Given { taken: Some(i.taken), offset: Some(i.offset_minutes), place: i.place.as_ref().map(|p| (p.lat, p.lon)), hidden: i.hidden, facts: commonty_photos_core::facts::Facts { copy_of: Some(i.id), ..Default::default() }, ..Default::default() };
+    Ok(commonty_photos_store::library::Upload { name, bytes, from: Some("added".into()), modified: i.taken, given })
+}
+
 pub fn gif_name(name: &str) -> String { format!("{}.gif", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
 /// A GIF of the film's pictures, drawn by the page as it plays there. Not of
 /// one whose edits hide something: the page is given no film of that either.
@@ -174,6 +187,13 @@ mod tests {
         for (n, bad, grant) in [(0, json!({ "motion": { "effect": "loop" } }), &Grant::read_only()), (0, json!({ "motion": { "effect": "loop" }, "adjust": { "exposure": 1 } }), &may), (0, json!({ "motion": { "effect": "spin" } }), &may),
             (0, json!({ "motion": { "effect": "loop" }, "was": 7 }), &may), (0, json!({ "trim": { "from": 90 } }), &may)] { assert!(sets(n, bad.clone(), grant).is_err(), "{bad}"); }
         sets(0, json!({ "motion": { "effect": null, "trim": null } }), &may).unwrap();
+        // another moment: a photo of its own, of the same time, and this one stays
+        let new = d.photos(&json!({ "do": "moment", "id": id(0), "picture": small, "at": 700 })).unwrap();
+        let of = |id: &str| d.photos(&json!({ "do": "details", "id": id })).unwrap();
+        let (a, b) = (of(new["id"].as_str().unwrap()), of(&id(0)));
+        assert_eq!((a["name"].as_str(), &a["taken"], a["width"].as_u64()), (Some("IMG_1 0.7 s.jpg"), &b["taken"], Some(16)));
+        assert_eq!(get(0, "original").unwrap().1, std::fs::read(into.join("IMG_1.JPG")).unwrap());
+        assert!(d.photos(&json!({ "do": "moment", "id": id(0), "picture": "bm90IG9uZQ==" })).is_err());
         // covered: no film of it goes out, for the person or a program
         let cover = json!({ "markup": [{ "kind": "rect", "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2 }, "color": "#000000", "width": 0.01 }] });
         let edit = |over: &serde_json::Value, seen: &serde_json::Value| d.photos(&json!({ "do": "edit", "id": id(0), "recipe": cover, "over": over, "seen": seen })).unwrap();
@@ -181,7 +201,7 @@ mod tests {
         // (how it played before is said first, as another edit would be)
         let said = if said["changed"] == true { edit(&said["there"], &said["unseen"]) } else { said };
         assert_eq!(said["ok"], true, "{said}");
-        assert!(d.photos_download(&gif).is_err());
+        assert!(d.photos_download(&gif).is_err() && d.photos(&json!({ "do": "moment", "id": id(0), "picture": small })).is_err());
         for what in ["film", "quiet"] { assert!(get(0, what).unwrap_err().contains("edits") && program(0, what).is_err(), "{what}"); }
         assert_eq!(d.photos_download_start(&json!({ "ids": [id(0)] }), into).unwrap(), 1);
     }
