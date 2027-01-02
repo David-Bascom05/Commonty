@@ -196,7 +196,8 @@ fn photos_a_video_shows_a_photo_with_its_edits_or_not_at_all() {
         commonty_photos_render::show::frame(&s, 0.0, None, 160, 90).chunks(3).all(|p| p.iter().max().unwrap() - p.iter().min().unwrap() < 10)
     };
     assert!(!grey());
-    ask(&t.laptop, json!({ "do": "edit", "id": ids[0], "recipe": { "filter": { "name": "Mono", "strength": 1.0 } } }));
+    let look = ask(&t.laptop, json!({ "do": "filters", "look": "Mono" }))["tool"].clone();
+    ask(&t.laptop, json!({ "do": "edit", "id": ids[0], "recipe": { "tools": { "look": look } } }));
     assert!(grey(), "shown as it was taken");
     crate::photos::Store(&t.laptop).put(&format!("photos/marks/{}", ids[0]), b"not a record").unwrap();
     assert!(drawn(&t.laptop, &keys[0], (160, 90)).is_err(), "its original in place of its edits");

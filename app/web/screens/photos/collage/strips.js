@@ -5,7 +5,6 @@
 import { el } from "../../../kit/dom.js";
 import { iconButton } from "../../../shared/photo/parts.js";
 import { colourChip, popover } from "../pieces.js";
-import { FILTERS } from "../filters.js";
 import { leastZoom } from "./cells.js";
 import { offered } from "./good.js";
 import { ask } from "./ask.js";
@@ -118,10 +117,10 @@ export function pages({ it, page, show, add, change }) {
     all.length > 1 ? act("Remove page", "trash", () => change({ do: "removepage", page: page().id })) : null].filter(Boolean);
 }
 
-const plain = { turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, filter: null, trim: null, markup: [] };
+const plain = { turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, trim: null, markup: [] };
 const FRAMES = [["None", null], ["White", { color: "#FFFFFF", width: 0.04 }], ["Instant", { color: "#FFFFFF", width: 0.05, foot: 0.18, shadow: true }], ["Black", { color: "#1B2420", width: 0.03 }], ["Gold", { color: "#C9A24B", width: 0.03 }]];
 // one photo's tools
-export function photoTools({ page, tile, set, stage, replace, remove, order, all, whole }) {
+export function photoTools({ page, tile, set, stage, replace, remove, order, all, whole, wrong }) {
   const t = tile(), c = stage.cell(t.id), p = page();
   // (turned: so is its shape, and where the eye and its faces are)
   const turnBy = () => set((x) => {
@@ -139,12 +138,16 @@ export function photoTools({ page, tile, set, stage, replace, remove, order, all
     if (x.faces) x.faces = x.faces.map((f) => ({ ...f, x: 1 - f.x - f.w }));
     if (x.view) x.view = { ...x.view, x: 1 - x.view.x };
   });
-  const filter = el("c-button", { label: t.edit?.filter?.name ?? "Filter", size: "small", variant: "secondary", icon: "filters", onclick: async () => {
-    const { menu } = await import("../../../kit/menu.js");
-    const give = (x, name) => { x.edit = { ...plain, ...(x.edit ?? {}), filter: name && { name, strength: 1 } }; };
-    const now = tile().edit?.filter?.name ?? null;
-    menu(filter, [...[null, ...Object.keys(FILTERS)].map((name) => ({ label: name ?? "No filter", checked: name === now, onpick: () => { set((x) => give(x, name)); filter.label = name ?? "Filter"; } })), "-",
-      { label: "This one on every photo", onpick: () => all((x) => give(x, tile().edit?.filter?.name ?? null)) }], { label: "Filter" });
+  const lookNow = () => tile().edit?.tools?.look ?? null;
+  const give = (x, look) => { const { look: _, ...tools } = x.edit?.tools ?? {}; x.edit = { ...plain, ...(x.edit ?? {}), tools: look ? { ...tools, look } : tools }; };
+  const look = el("c-button", { label: lookNow()?.name ?? "Look", size: "small", variant: "secondary", icon: "filters", onclick: async () => {
+    const { menu } = await import("../../../kit/menu.js"), now = lookNow()?.name ?? null;
+    const pick = async (name) => { const to = name && (await ask({ do: "filters", look: name })).tool; set((x) => give(x, to)); look.label = name ?? "Look"; };
+    try {
+      const { own, looks } = await ask({ do: "filters" });
+      menu(look, [...[null, ...[...own, ...looks].filter((l) => l.draws).map((l) => l.name)].map((name) => ({ label: name ?? "No look", checked: name === now, onpick: () => pick(name).catch(wrong) })), "-",
+        { label: "This one on every photo", onpick: () => { const l = lookNow(); all((x) => give(x, l)); } }], { label: "Look" });
+    } catch (e) { wrong(e); }
   } });
   const frame = el("c-button", { label: "Frame", size: "small", variant: "secondary", onclick: async () => {
     const { menu } = await import("../../../kit/menu.js"), now = JSON.stringify(tile().frame ?? null);
@@ -155,5 +158,5 @@ export function photoTools({ page, tile, set, stage, replace, remove, order, all
     oninput: (e) => stage.scaled({ tile: t.id }, e.detail / 100 / (tile().view?.zoom ?? 1)) }) : null;
   const lock = p.free ? act("Lock", "padlock", () => { set((x) => { if (x.locked) delete x.locked; else x.locked = true; }); lock.ariaPressed = String(Boolean(tile().locked)); }) : null;
   if (lock) lock.ariaPressed = String(Boolean(t.locked));
-  return [zoom, whole ? act("Edit photo", "adjust", whole, "E") : null, act("Turn", "turn-right", turnBy, "R"), act("Mirror", "flip", mirror), filter, frame, ...(p.free ? [act("Forward", "to-front", () => order(1), "]"), act("Backward", "to-back", () => order(-1), "["), lock] : []), act("Replace", "repicture", replace), act("Remove", "trash", remove, "Delete")].filter(Boolean);
+  return [zoom, whole ? act("Edit photo", "adjust", whole, "E") : null, act("Turn", "turn-right", turnBy, "R"), act("Mirror", "flip", mirror), look, frame, ...(p.free ? [act("Forward", "to-front", () => order(1), "]"), act("Backward", "to-back", () => order(-1), "["), lock] : []), act("Replace", "repicture", replace), act("Remove", "trash", remove, "Delete")].filter(Boolean);
 }

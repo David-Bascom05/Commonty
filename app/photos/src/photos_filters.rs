@@ -120,9 +120,14 @@ fn edit(action: &Value) -> Result<Recipe, String> {
     Ok(r)
 }
 
-/// What is asked of no photo: the looks, and a change to the person's own.
+/// What is asked of no photo: the looks, one of them whole (`look`), and a change to the person's own.
 pub fn general(action: &Value, b: &dyn Blobs) -> Result<Value, String> {
     let text = |v: &Value| v.as_str().map(str::to_string).ok_or("say which, by its name");
+    // one look as an edit has it: a collage's page puts it on its own photos
+    if let Some(name) = action["look"].as_str() {
+        let look = looks::read(b).saved.iter().map(|s| s.look()).chain(LOOKS.iter().map(|g| g.look())).find(|l| l.name == name).ok_or("no look has that name")?;
+        return Ok(json!({ "tool": look.tool() }));
+    }
     let Some((what, v)) = action["change"].as_object().and_then(|c| c.iter().next()) else { return Ok(list(b)) };
     match what.as_str() {
         "make" => make(b, &text(&v["name"])?, &edit(action)?),

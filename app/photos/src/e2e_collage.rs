@@ -76,11 +76,17 @@ fn a_photo_is_edited_in_it_and_stays_as_it_is_itself() {
     assert_eq!((tile["w"].as_u64(), tile["h"].as_u64()), (Some(640), Some(480)));
     let own = ask(&d, json!({ "do": "edits", "id": ids[0] }));
     tile["view"] = json!({ "x": 0.2, "y": 0.2, "zoom": 2.0 });
-    tile["edit"] = json!({ "turns": 1, "flip": false, "straighten": 0.0, "crop": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5 }, "brightness": 0.0, "contrast": 0.0, "warmth": 0.0, "saturation": 0.0, "filter": null, "trim": null, "markup": [] });
+    tile["edit"] = json!({ "turns": 1, "flip": false, "straighten": 0.0, "crop": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5 }, "brightness": 0.0, "contrast": 0.0, "warmth": 0.0, "saturation": 0.0, "trim": null, "markup": [] });
     let got = ask(&d, json!({ "do": "collageEdited", "tile": tile }))["tile"].clone();
     assert_eq!((got["w"].as_u64(), got["h"].as_u64()), (Some(480), Some(320)), "its shape as edited: {got}");
     assert!(got["id"] == tile["id"] && got["edit"]["turns"] == 1 && got["view"].is_null() && got["color"].is_string(), "{got}");
     assert_eq!(ask(&d, json!({ "do": "edits", "id": ids[0] })), own, "the photo's own edit");
+    // a look from the collage's own list, by its name
+    let mut grey = got.clone();
+    grey["edit"]["tools"]["look"] = ask(&d, json!({ "do": "filters", "look": "Mono" }))["tool"].clone();
+    let with = ask(&d, json!({ "do": "collageEdited", "tile": grey }))["tile"].clone();
+    assert!(with["edit"]["tools"]["look"]["name"] == "Mono" && with["color"] != got["color"], "{with}");
+    assert!(d.photos(&json!({ "do": "filters", "look": "none of them" })).is_err());
     // no edit: as it was taken
     let mut none = got.clone();
     none.as_object_mut().unwrap().remove("edit");

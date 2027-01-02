@@ -1215,6 +1215,7 @@ export const photoShared = {
     const shown = () => (v?.entries ?? []).filter((e) => !own || e.by === "You");
     // the photo the person comes back from, and whether they go to one
     let back = p.at, inPhoto = false;
+    const openPhoto = (id) => { inPhoto = true; go("sharedPhoto", { album, id, from: p.from ?? ["photoShared", { album }], visit: seen, tapped: performance.now() }); };
     // likes and comments: how many each photo has, and the album's own
     let said = {}, talking = null, popped = null;
     // its news: on or off on this device
@@ -1297,7 +1298,7 @@ export const photoShared = {
       page?.stop();
       page = grid(space ? byMonth(entries) : [{ entries }], (e) => {
         const b = tile(e, () => {
-          if (!selecting) { inPhoto = true; go("sharedPhoto", { album, id: e.id, from: p.from ?? ["photoShared", { album }], visit: seen, tapped: performance.now() }); return; }
+          if (!selecting) { openPhoto(e.id); return; }
           if (picked.has(e.id)) picked.delete(e.id); else picked.add(e.id);
           b.classList.toggle("picked", picked.has(e.id));
           drawGrid.tools?.();
@@ -1403,10 +1404,9 @@ export const photoShared = {
         v = sharedViews.get(album) ?? kept.view;
       } else if (!v) v = await invoke("photos", { action: { do: "sharedOpen", album } });
       if (v) sharedViews.set(album, v);
-      // one the search found
-      at = p.shared ? v?.entries.findIndex((e) => e.id === p.shared) ?? -1 : -1;
-      if (at >= 0) mode = "photo";
       draw();
+      // one the search found
+      if (p.shared && v?.entries.some((e) => e.id === p.shared)) return openPhoto(p.shared);
       // read again from the boxes; drawn again only when something changed
       invoke("photos", { action: space ? { do: "sharedFamilySync", org: space.id } : { do: "sharedSync", album } }).then((fresh) => {
         const changed = JSON.stringify(fresh) !== JSON.stringify(v);

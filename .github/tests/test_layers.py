@@ -97,6 +97,7 @@ THREADS = {
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
     "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
+    "core/storage/ffmpeg/src/remake.rs": (1, "yes, a moment: 32 bytes, the sides of a film's first picture, until its ffmpeg is stopped"),
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
     "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),

@@ -155,7 +155,7 @@ export const photoCollage = {
         strip.replaceChildren(...[...(x.kind === "words" ? wordsTools(has) : x.kind === "sticker" ? stickerTools(has) : []), el("i", { className: "ph-ed-line" }), ...pieceTools({ ...has, copy, order, remove })]);
       } else if (x) {
         const one = (f, done_) => { const id = st.picked?.tile; if (id) set((q) => f(q.tiles.find((t) => t.id === id)), done_); };
-        strip.replaceChildren(...photoTools({ page, tile: () => thing(st.picked) ?? x, set: one, stage: st, order, remove, replace: () => replace(x.id), whole: editable(x) ? () => whole(x) : null, all: (f) => set((q) => q.tiles.forEach(f)) }));
+        strip.replaceChildren(...photoTools({ page, tile: () => thing(st.picked) ?? x, set: one, stage: st, order, remove, replace: () => replace(x.id), whole: editable(x) ? () => whole(x) : null, all: (f) => set((q) => q.tiles.forEach(f)), wrong }));
       } else {
         const has = { it, page, set, change, wrong, turn: controls };
         const of = {
