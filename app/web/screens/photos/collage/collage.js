@@ -12,6 +12,7 @@ import { forgetPieces, forgetStickers, newPieceId, pickStyle, pieceTools, plainW
 import { asks, within } from "./ask.js";
 import { held } from "./model.js";
 import { moving } from "./moving.js";
+import { photoEdit } from "../editor.js";
 import { stage as makeStage, forgetPhotos } from "./stage.js";
 import { layout, looks, pages, photoTools, shape } from "./strips.js";
 
@@ -77,6 +78,9 @@ adopt("ph-collage", `
 const PARTS = [["Layout", "grid"], ["Shape", "rect"], ["Look", "fill"], ["Text", "text"], ["Stickers", "smile"], ["Photos", "photos"]];
 const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
 let open = null; // the collage on the page
+// the one whose photo is in the photo editor: as it was left, with its steps.
+// { it, page, tile, given } (`given`: the edit made there, on its way in)
+let away = null;
 
 export const photoCollage = {
   frame: "app",
@@ -151,7 +155,7 @@ export const photoCollage = {
         strip.replaceChildren(...[...(x.kind === "words" ? wordsTools(has) : x.kind === "sticker" ? stickerTools(has) : []), el("i", { className: "ph-ed-line" }), ...pieceTools({ ...has, copy, order, remove })]);
       } else if (x) {
         const one = (f, done_) => { const id = st.picked?.tile; if (id) set((q) => f(q.tiles.find((t) => t.id === id)), done_); };
-        strip.replaceChildren(...photoTools({ page, tile: () => thing(st.picked) ?? x, set: one, stage: st, order, remove, replace: () => replace(x.id), all: (f) => set((q) => q.tiles.forEach(f)) }));
+        strip.replaceChildren(...photoTools({ page, tile: () => thing(st.picked) ?? x, set: one, stage: st, order, remove, replace: () => replace(x.id), whole: editable(x) ? () => whole(x) : null, all: (f) => set((q) => q.tiles.forEach(f)) }));
       } else {
         const has = { it, page, set, change, wrong, turn: controls };
         const of = {
@@ -195,6 +199,25 @@ export const photoCollage = {
       } catch (e) { wrong(e); }
     }
 
+    // a photo of the library in the photo editor: what is done there is this
+    // collage's, and the photo itself stays as it is. (An editor that takes no
+    // edit from elsewhere would change the photo; an album's is not in the library)
+    const editable = (x) => Boolean(photoEdit.handed && !p.together && !x.kept);
+    async function whole(x) {
+      try { await it.flush(); } catch (e) { wrong(e); return; }
+      if (over) return;
+      const mine = away = { it, page: page().id, tile: x.id, given: Promise.resolve() };
+      const give = async (recipe) => {
+        const t = mine.it.now.pages.flatMap((q) => q.tiles).find((y) => y.id === x.id);
+        if (!t) return;
+        const { tile } = await ask({ do: "collageEdited", tile: { ...t, edit: recipe ?? undefined } });
+        mine.it.set((c) => { for (const q of c.pages) { const i = q.tiles.findIndex((y) => y.id === x.id); if (i >= 0) q.tiles[i] = tile; } });
+        await mine.it.flush();
+      };
+      go("photoEdit", { id: x.photo, view: p.hidden ? "hidden" : "timeline", handed: { recipe: thing({ tile: x.id })?.edit ?? null,
+        give: (recipe) => (mine.given = mine.given.then(() => give(recipe)).catch(fail)), back: () => go("photoCollage", p) } });
+    }
+
     async function saveAs() {
       const { menu } = await import("../../../kit/menu.js");
       const n = it.now.pages.length, one = it.now.pages.findIndex((x) => x.id === page().id) + 1;
@@ -228,6 +251,7 @@ export const photoCollage = {
       else if ((k === "+" || k === "=") && st.picked) hit(() => st.scaled(st.picked, 1.1));
       else if (k === "-" && st.picked) hit(() => st.scaled(st.picked, 1 / 1.1));
       else if (k === "]") hit(() => order(1)); else if (k === "[") hit(() => order(-1));
+      else if (k === "e" && st.picked?.tile && editable(thing(st.picked))) hit(() => whole(thing(st.picked)));
       else if (k === "s" && !st.picked) hit(() => change({ do: "shuffle", page: page().id }));
       else if (k === "enter" && thing(st.picked)?.kind === "words") hit(write);
       else if (k === "pagedown" || k === "pageup") hit(() => { const all = it.now.pages, n = all[all.findIndex((x) => x.id === page().id) + (k === "pagedown" ? 1 : -1)]; if (n) { at = n.id; st.pick(null); drawn(); } });
@@ -252,9 +276,11 @@ export const photoCollage = {
     };
 
     const late = setTimeout(() => { waits.textContent = p.id ? "Opening" : "Arranging"; }, 250);
-    (p.id ? ask({ do: "collageOpen", id: p.id }).then((r) => ({ ...r, kept: true })) : ask({ do: "collageNew", ids: p.ids ?? [], template: p.template, size: p.size, title: p.title })).then((got) => {
+    const was = away?.it.id === p.id ? away : null;
+    away = null;
+    (was ? was.given.then(() => ({ id: p.id, kept: true })) : p.id ? ask({ do: "collageOpen", id: p.id }).then((r) => ({ ...r, kept: true })) : ask({ do: "collageNew", ids: p.ids ?? [], template: p.template, size: p.size, title: p.title })).then((got) => {
       if (over) return;
-      it = held(got, { drawn, fail: wrong, ask, together: Boolean(p.together) });
+      if (was) { it = was.it; it.again({ drawn, fail: wrong }); at = was.page; } else it = held(got, { drawn, fail: wrong, ask, together: Boolean(p.together) });
       open = it;
       // a lock brings the same collage back, not another one
       if (!p.id) { p.id = got.id; if (p.ids?.length) it.begin(); }
@@ -268,6 +294,7 @@ export const photoCollage = {
       strips.observe(strip);
       controls();
       buttons();
+      if (was) { drawn(); st.pick({ tile: was.tile }); }
       if (!p.ids?.length && !got.kept) add(page().id);
     }, (e) => { wrong(e); if (!over) back(); }).finally(() => { clearTimeout(late); waits.textContent = ""; });
     buttons();

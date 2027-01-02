@@ -67,6 +67,33 @@ fn a_collage_is_made_kept_shown_and_opened_again() {
     assert!(timeline(&d) == 5 && ask(&d, json!({ "do": "collages" })).as_array().unwrap().is_empty());
 }
 
+// what the photo editor made of a photo in it: in the collage alone
+#[test]
+fn a_photo_is_edited_in_it_and_stays_as_it_is_itself() {
+    let (_tmp, d, ids) = with(2);
+    let (_, c) = kept(&d, &ids, "");
+    let mut tile = c["pages"][0]["tiles"].as_array().unwrap().iter().find(|t| t["photo"] == ids[0]).unwrap().clone();
+    assert_eq!((tile["w"].as_u64(), tile["h"].as_u64()), (Some(640), Some(480)));
+    let own = ask(&d, json!({ "do": "edits", "id": ids[0] }));
+    tile["view"] = json!({ "x": 0.2, "y": 0.2, "zoom": 2.0 });
+    tile["edit"] = json!({ "turns": 1, "flip": false, "straighten": 0.0, "crop": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5 }, "brightness": 0.0, "contrast": 0.0, "warmth": 0.0, "saturation": 0.0, "filter": null, "trim": null, "markup": [] });
+    let got = ask(&d, json!({ "do": "collageEdited", "tile": tile }))["tile"].clone();
+    assert_eq!((got["w"].as_u64(), got["h"].as_u64()), (Some(480), Some(320)), "its shape as edited: {got}");
+    assert!(got["id"] == tile["id"] && got["edit"]["turns"] == 1 && got["view"].is_null() && got["color"].is_string(), "{got}");
+    assert_eq!(ask(&d, json!({ "do": "edits", "id": ids[0] })), own, "the photo's own edit");
+    // no edit: as it was taken
+    let mut none = got.clone();
+    none.as_object_mut().unwrap().remove("edit");
+    let none = ask(&d, json!({ "do": "collageEdited", "tile": none }))["tile"].clone();
+    assert_eq!((none["w"].as_u64(), none["h"].as_u64()), (Some(640), Some(480)));
+    // not one that is hidden, or gone, or an edit that can't be
+    let mut bad = got.clone();
+    bad["edit"]["crop"]["w"] = json!(9.0);
+    assert!(d.photos(&json!({ "do": "collageEdited", "tile": bad })).is_err());
+    ask(&d, json!({ "do": "hide", "id": ids[0], "on": true }));
+    assert!(d.photos(&json!({ "do": "collageEdited", "tile": got })).is_err());
+}
+
 #[test]
 fn a_collage_with_a_hidden_photo_is_nowhere_while_hidden_is_closed() {
     let (_tmp, d, ids) = with(4);
