@@ -1211,7 +1211,7 @@ impl PhotosExt for Device {
                 }
                 // [id, lat, lon, taken, month] each, for the map's clusters and
                 // the month a photo opened from it stands in
-                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t, lib.get(i, false).map(|x| commonty_photos_core::library::entry(x).month())])).collect::<Vec<_>>())),
+                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| { let x = lib.get(i, false); json!([hex::encode(i), lat, lon, t, x.map(|x| commonty_photos_core::library::entry(x).month()), x.and_then(shown_as)]) }).collect::<Vec<_>>())),
                 "album" => album_view(&lib, &album_id(action)?, shown),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| album_card(&lib, k, name, items, shown)).collect::<Vec<_>>())),
             };

@@ -25,6 +25,7 @@ crate: pub mod mp4
 crate: pub mod over
 crate: pub mod pack
 crate: pub mod portrait
+crate: pub mod portrait_looks
 crate: pub mod preset
 crate: pub mod put
 crate: pub mod raw
@@ -790,14 +791,21 @@ crate::pack: pub fn table_len(first: &[u8]) -> Result<usize, String>
 crate::pack: pub fn tiles(pack: &[u8]) -> Result<Tiles, String>
 crate::pack: pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>
 crate::pack: pub type Tiles = Vec<([u8; 32], Vec<u8>)>
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct How
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct How :: pub colour: Option<[u8; 3]>
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct How :: pub much: Much
+crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct How :: pub style: usize
 crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much
 crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much :: pub left: f32
 crate::portrait: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Much :: pub right: f32
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub colours: &'static[&'static str]
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub group: &'static str
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub low: f32
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub name: &'static str
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub own: bool
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub sides: bool
+crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Slider :: pub styles: &'static[&'static str]
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub r: f32
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub sure: f32
@@ -821,16 +829,23 @@ crate::portrait: impl Much :: pub fn side(&self, right: bool) -> f32
 crate::portrait: impl One
 crate::portrait: impl One :: pub fn any(&self, group: &str) -> bool
 crate::portrait: impl One :: pub fn at(&self, group: &str, name: &str) -> f32
+crate::portrait: impl One :: pub fn how(&self, group: &str, name: &str) -> How
 crate::portrait: impl One :: pub fn much(&self, group: &str, name: &str) -> Much
 crate::portrait: impl Portrait
 crate::portrait: impl Portrait :: pub fn of(t: &Tool) -> Result<Self, String>
+crate::portrait: impl Slider
+crate::portrait: impl Slider :: pub fn said(&self) -> Value
 crate::portrait: pub const SLIDERS: &[Slider]
 crate::portrait: pub fn auto(strength: f32) -> Map<String, Value>
 crate::portrait: pub fn check(t: &Tool) -> Result<(), String>
+crate::portrait: pub fn colour(v: &str) -> Option<[u8; 3]>
+crate::portrait: pub fn how(s: &Slider, v: &Value, was: How) -> Result<How, String>
 crate::portrait: pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<(), String>
-crate::portrait: pub fn much(s: &Slider, v: &Value) -> Result<Much, String>
 crate::portrait: pub fn set(one: &Map<String, Value>) -> bool
 crate::portrait: pub fn slider(group: &str, name: &str) -> Option<&'static Slider>
+crate::portrait_looks: pub fn all() -> impl Iterator<Item = (&'static str, Value)>
+crate::portrait_looks: pub fn given(name: &str) -> Option<(&'static str, Value)>
+crate::portrait_looks: pub fn made_of(one: &Map<String, Value>) -> Result<Value, String>
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset :: pub look: Look
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset :: pub missing: Vec<String>

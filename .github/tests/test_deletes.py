@@ -322,6 +322,8 @@ MAY = {
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/records/store/src/app.rs": {OWN: "save", "a person takes back a change that made the record; kept where another wrote in it since": "undo"},
     "core/records/store/src/files.rs": {OWN: "doubt"},
+    # read in the photos again: a month with no text left in it, and all of it once reading is switched off
+    "core/photos/store/src/words.rs": {OWN: "save", ASKED: "forget"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
         "a copy of it was set aside": "whole_or_aside",

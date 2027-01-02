@@ -49,6 +49,12 @@ pub struct Look {
     pub beard: bool,
     /// its hair's colour, in sRGB
     pub hair: [u8; 3],
+    /// hair: single ones beside the head, darker roots, a wide parting; and
+    /// fine hairs on the neck: each 0 to 1
+    pub strays: f32,
+    pub roots: f32,
+    pub parting: f32,
+    pub hairy: f32,
     /// straight lines behind: a door's frame, tiles, a horizon
     pub lined: bool,
 }
@@ -56,7 +62,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look { tone: 5, width: 640, height: 800, scale: 20.0, at: At { x: 0.5, y: 0.45 }, turn: 0.0, lean: 0.0, spots: 0.0, moles: 0.0, lines: 0.0, circles: 0.0, shine: 0.3, pores: 1.0, uneven: 0.0, open: 0.0, yellow: 0.0, veins: 0.0,
-            red: false, glasses: false, beard: false, hair: [46, 32, 24], lined: true }
+            red: false, glasses: false, beard: false, hair: [46, 32, 24], strays: 0.0, roots: 0.0, parting: 0.0, hairy: 0.0, lined: true }
     }
 }
 
@@ -168,6 +174,15 @@ impl Drawn {
 
 const IRIS: f32 = 0.59;
 
+// how far a place is from a short hair: where it begins, its way, its length
+fn off(x: f32, y: f32, at: (f32, f32), way: f32, long: f32) -> f32 {
+    let (c, s) = (way.cos(), way.sin());
+    let t = ((x - at.0) * c + (y - at.1) * s).clamp(0.0, long);
+    // a little bent
+    let bend = 0.10 * (t / long * 3.0).sin() * long;
+    (x - at.0 - t * c + bend * s).hypot(y - at.1 - t * s - bend * c)
+}
+
 /// Draws one.
 pub fn make(l: &Look) -> Made {
     const FINE: usize = 2;
@@ -215,6 +230,8 @@ pub fn make(l: &Look) -> Made {
     let (blood, brown) = ([0.10f32, 0.78, 0.62], [0.34f32, 0.55, 0.76]);
     let less = |c: [f32; 3], by: [f32; 3], much: f32| [0, 1, 2].map(|i| c[i] * (-by[i] * much).exp());
     let strand = |x: f32, y: f32| 0.75 + 0.35 * noise(x * 9.0 + noise(x, y * 0.4, 7) * 3.0, y * 0.5, 8) + 0.15 * noise(x * 25.0, y * 1.2, 9);
+    // what grew since it was dyed
+    let tinted = |v: f32| { let t = l.roots * rise(2.8, 4.2, v); hair.map(|c| c * (1.0 - 0.72 * t)) };
     let mut fine = vec![[0f32; 3]; w * h];
     let mut parts = vec![5u8; w * h];
     rows_of(&mut fine, &mut parts, w, |y, row, part| for (x, (o, which)) in row.iter_mut().zip(part).enumerate() {
@@ -237,9 +254,23 @@ pub fn make(l: &Look) -> Made {
         let neck = u.abs() < 4.3 + rise(-8.0, -14.0, v) * 2.0 && v < -2.0 && v > -16.5;
         let lit = |n: [f32; 3]| 0.30 + 0.75 * (n[0] * -0.35 + n[1] * -0.45 + n[2] * 0.82).max(0.0);
         if chest { c = [0.07, 0.12, 0.22].map(|v| v * (1.0 + 0.1 * noise(px * 0.9, py * 0.9, 4))); *which = 3; }
-        if neck { let s = lit([(u / 5.5).clamp(-0.9, 0.9), 0.0, (1.0 - (u / 5.5).powi(2)).max(0.1).sqrt()]) * (0.55 + 0.35 * rise(-8.5, -12.0, v)); c = skin.map(|v| v * s); *which = 1; }
+        if neck { let s = lit([(u / 5.5).clamp(-0.9, 0.9), 0.0, (1.0 - (u / 5.5).powi(2)).max(0.1).sqrt()]) * (0.55 + 0.35 * rise(-8.5, -12.0, v)); c = skin.map(|v| v * s); *which = 1;
+            if l.hairy > 0.0 { for i in 0..44 { let n = |k: u32| hash(i, 3, k); let d = off(u, v, (-4.0 + 8.0 * n(1), -9.0 - 6.5 * n(2)), 4.0 + 1.6 * n(3), 0.5 + 0.6 * n(4)); c = c.map(|v| v * (1.0 - 0.6 * l.hairy * rise(0.05, 0.015, d))); } }
+        }
         let back = (u / 8.6).powi(2) + ((v - 2.2) / 10.6).powi(2);
-        if back < 1.0 && v > -7.0 { let s = strand(u, v) * (1.1 - 0.5 * back); c = hair.map(|v| v * s.max(0.1)); *which = 0; }
+        if back < 1.0 && v > -7.0 { let s = strand(u, v) * (1.1 - 0.5 * back); c = tinted(v).map(|v| v * s.max(0.1)); *which = 0;
+            // the parting, from the crown to the forehead
+            if l.parting > 0.0 && v > 6.0 { let t = l.parting * rise(0.50, 0.30, (u - 0.4).abs()) * rise(6.0, 7.0, v); c = [0, 1, 2].map(|i| c[i] * (1.0 - t) + skin[i] * 0.75 * t); }
+        }
+        if l.strays > 0.0 && back > 0.9 && v > -5.0 {
+            for i in 0..22 {
+                let n = |k: u32| hash(i, 9, k);
+                let a = -0.25 + 3.64 * (i as f32 + n(1)) / 22.0;
+                let (x, y) = (8.45 * a.cos(), 2.2 + 10.4 * a.sin());
+                let t = l.strays * rise(0.055, 0.025, off(u, v, (x, y), a + 1.5 * (n(2) - 0.5), 0.7 + 0.8 * n(3)));
+                c = [0, 1, 2].map(|i| c[i] * (1.0 - t) + hair[i] * 0.8 * t);
+            }
+        }
         if let Some((p, n, _)) = face[y * w + x] {
             // the hair's edge over the forehead
             let edge = 7.0 - 0.045 * p[0] * p[0] + 0.25 * noise(p[0] * 2.0, 0.0, 5);
@@ -299,7 +330,7 @@ pub fn make(l: &Look) -> Made {
             }
             for b in &brows { let m = inside(p, b); if m > -0.1 { let t = rise(-0.1, 0.12, m) * (0.55 + 0.45 * noise(fx * 9.0 + fy * 5.0, fy * 2.0, 19)); c = [0, 1, 2].map(|i| c[i] * (1.0 - t) + hair[i] * s * t); } }
             if l.glasses { for e in 0..2 { let m = d.eye(e); let r = ((fx - m[0]) / 2.3).hypot((fy - m[1] + 0.1) / 1.7); if (r - 1.0).abs() < 0.07 { c = [0.02; 3]; *which = 4; } } if fx.abs() < 1.0 && (fy - 2.9).abs() < 0.12 { c = [0.02; 3]; *which = 4; } }
-            if fy > edge { let t = rise(edge, edge + 0.5, fy); let s = strand(fx, fy); c = [0, 1, 2].map(|i| c[i] * (1.0 - t) + hair[i] * s.max(0.1) * t); if t > 0.5 { *which = 0; } }
+            if fy > edge { let t = rise(edge, edge + 0.5, fy); let s = strand(fx, fy); c = [0, 1, 2].map(|i| c[i] * (1.0 - t) + tinted(fy)[i] * s.max(0.1) * t); if t > 0.5 { *which = 0; } }
         }
         *o = c.map(|v| (v * (1.0 + grain)).max(0.0));
     });

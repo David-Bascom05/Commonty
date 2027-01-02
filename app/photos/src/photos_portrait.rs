@@ -148,8 +148,9 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
         let mut said = state(device)?;
         #[cfg(test)]
         if device.this_sitting().and_then(|s| s.memory(|m: &mut Looked| m.finder.is_some())) == Some(true) { said["ready"] = true.into(); }
-        said["sliders"] = portrait::SLIDERS.iter().map(|s| json!({ "group": s.group, "name": s.name, "low": s.low, "sides": s.sides })).collect();
+        said["sliders"] = portrait::SLIDERS.iter().map(portrait::Slider::said).collect();
         said["auto"] = json!(portrait::auto(50.0));
+        said["looks"] = commonty_photos_core::portrait_looks::all().map(|(name, set)| json!({ "name": name, "set": set })).collect();
         Ok(said)
     })
 }

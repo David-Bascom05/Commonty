@@ -5,6 +5,7 @@ crate: pub use letters::letters
 crate: pub use mask::
 crate: pub use plain::Plain
 crate: pub use selection::
+crate: pub use texted::Texted
 crate::edge: pub fn soften_to(mask: &Mask, picture: &Picture, by: f32) -> Result<Mask, Why>
 crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found
 crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mask: Mask
@@ -100,3 +101,8 @@ crate::selection: impl Selection :: pub fn check(&self) -> Result<(), Why>
 crate::selection: impl Selection :: pub fn mask(&self, photo: &str) -> Result<&Mask, Why>
 crate::selection: impl Selection :: pub fn steps(&self) -> &[Step]
 crate::selection: pub struct Selecting
+crate::texted: impl Reading for Texted<'_>
+crate::texted: pub struct Texted<'a>
+crate::texted: pub struct Texted<'a> :: pub lines: &'a(dyn Fn() -> Result<Vec<[Point; 4]>, Why> + Sync)
+crate::texted: pub struct Texted<'a> :: pub picture: &'a Picture
+crate::texted: pub struct Texted<'a> :: pub reading: &'a dyn Reading

@@ -72,7 +72,9 @@ pub mod photos_clean;
 pub mod photos_compare;
 pub mod photos_crop;
 pub mod photos_dates;
+mod photos_dates_shared;
 pub mod photos_filters;
+pub mod streets;
 pub mod towns;
 pub mod photos_draft;
 #[cfg(not(target_os = "android"))]

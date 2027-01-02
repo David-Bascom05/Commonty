@@ -2,6 +2,8 @@
 //! albums as the index, the program requests of agent.md as actions.
 //! Hidden photos are never in the state or the index, and the Hidden view
 //! shares no photo, count or title (photos.md, Browsing).
+pub mod editor;
+
 use commonty_monty_api::phrasings::{p, Phrasing};
 use commonty_monty_api::rows::{action, control, item, place};
 use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
@@ -44,7 +46,7 @@ pub fn manifest() -> Manifest {
             control("photos.backup-panel", "photos.backup", "Backup"),
             control("photos.empty-trash", "photos.trash", "Empty Trash"),
         ],
-        actions: vec![
+        actions: [vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
             action("photos.text", "Read the words in a photo", "Read the words in one photo the member named or selected", vec![item("id", "photo")], Effect::Read, "photos.text", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
@@ -61,7 +63,7 @@ pub fn manifest() -> Manifest {
             action("photos.favourite", "Favourite photos", "Make the chosen photos favourites, or no longer", vec![ids()], Effect::Change, "photos.favourite", None, "photos"),
             action("photos.archive", "Archive photos", "Take the chosen photos out of the timeline, or put them back; they stay in their albums", vec![ids()], Effect::Change, "photos.archive", None, "photos"),
             action("photos.hide", "Hide photos", "Move the chosen photos to Hidden, which opens with the PIN", vec![ids()], Effect::Risky, "photos.hide", None, "photos"),
-        ],
+        ], editor::actions()].concat(),
         routines: vec![
             Routine {
                 id: "photos.tour".into(),
@@ -240,7 +242,8 @@ impl MontyApp for Photos {
 }
 
 pub fn phrasings() -> Vec<Phrasing> {
-    vec![
+    let mut all = editor::phrasings();
+    all.extend([
         p("photos.timeline", "open photos"), p("photos.timeline", "show my pictures"), p("photos.timeline", "go to my photos"),
         p("photos.timeline", "take me to the timeline"), p("photos.timeline", "photos"), p("photos.timeline", "my latest photos"),
         p("photos.favourites", "show my favourites"), p("photos.favourites", "the photos I starred"), p("photos.favourites", "favorites"),
@@ -290,5 +293,6 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.hide", "hide these photos"), p("photos.hide", "hide this picture"), p("photos.hide", "move these photos to hidden"), p("photos.hide", "put this photo in hidden"), p("photos.hide", "make these photos private in hidden"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
-    ]
+    ]);
+    all
 }

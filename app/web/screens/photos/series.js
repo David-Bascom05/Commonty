@@ -25,10 +25,11 @@ adopt("photos-series", `
 
 const ask = (action) => invoke("photos", { action });
 
+// what is told of a tile that stands for more than itself, after the photo's own words
+export const andSimilar = (e) => (e.of ? `, ${e.of.length} similar` : "");
 // For photos.js: a tile of the grid that stands for more than itself
 export function countOn(tile, e) {
   if (!e.of) return;
-  tile.ariaLabel += `, ${e.of.length} similar`;
   // (no icon: masked ones slow a fast scroll)
   tile.append(el("span", { className: "ph-of", ariaHidden: "true", text: String(e.of.length) }));
 }

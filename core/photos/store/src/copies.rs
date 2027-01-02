@@ -88,6 +88,9 @@ impl Photos {
 pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], now: i64) -> Result<bool, String> {
     let lib = p.read();
     let Some(was) = lib.get(id, true).cloned() else { return Ok(false) };
+    // from now on nothing of it shows that it was a copy: the mark that keeps it
+    // out of every family library is there first, or it stays a copy
+    crate::giving::gave(b, crate::giving::COPIES, &[*id])?;
     let edits = lib.edits(id)?;
     let Some(Drawn { file, .. }) = drawn_as(b, shelf, &was, &edits)? else {
         // as it was taken, or a video: the stored bytes are its own by now

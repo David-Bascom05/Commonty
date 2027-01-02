@@ -82,11 +82,18 @@ fn near(towns: &Towns, p: &Option<Place>) -> Value {
 /// the nearest large one.
 pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str> { towns.nearest(lat, lon).map(|t| &*t.name).or_else(|| crate::map::near(lat, lon)) }
 
-/// The towns that begin with what was typed, for choosing one.
+/// The towns that begin with what was typed, for choosing one; where none
+/// does, the address it may be ("12 Main Street, Springfield").
 pub fn towns(device: &Device, typed: &str) -> Value {
     const MOST: usize = 6;
     let all = crate::towns::towns(device);
-    all.find(typed, MOST).into_iter().map(|t| {
+    let found = all.find(typed, MOST);
+    if found.is_empty() {
+        return crate::streets::address(device, &all, typed, MOST).into_iter().map(|(f, of)| {
+            json!({ "name": f.number.map_or(f.name.clone(), |n| format!("{} {n}", f.name)), "of": of, "lat": f.place.lat, "lon": f.place.lon })
+        }).collect();
+    }
+    found.into_iter().map(|t| {
         let of: Vec<&str> = [&*t.region, &*t.country].into_iter().filter(|x| !x.is_empty()).collect();
         json!({ "name": t.name, "of": of.join(", "), "lat": t.place.lat, "lon": t.place.lon })
     }).collect()
@@ -153,6 +160,7 @@ pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: b
         }
     }
     let done = undo.len();
+    crate::photos_dates_shared::corrected(device, &undo.iter().map(|(id, ..)| *id).collect::<Vec<_>>());
     if let (0, Some(e)) = (done, &failed) { return Err(e.clone()); }
     let token = (done > 0).then(|| device.this_sitting().and_then(|s| s.memory(|u: &mut Undos| {
         u.1 += 1;
@@ -181,6 +189,7 @@ pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String> {
             back += 1;
         }
     }
+    crate::photos_dates_shared::corrected(device, &all.iter().map(|(id, ..)| *id).collect::<Vec<_>>());
     // only once it is back: an undo that failed can be tried again
     sitting.memory(|u: &mut Undos| u.0.retain(|(n, _)| *n != token));
     Ok(json!({ "back": back, "kept": kept }))

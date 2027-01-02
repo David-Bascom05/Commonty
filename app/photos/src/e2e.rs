@@ -340,6 +340,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let name = a_program_asks(&laptop, &asked, &may).unwrap().0["selection"].clone();
     let behind = |photo: &str| a_program_asks(&laptop, &serde_json::json!({ "do": "photos.edit", "id": id, "preview": true, "background": { "selection": name, "photo": photo } }), &may);
     assert!(behind(&id).is_ok() && behind(&secret).unwrap_err().contains("no such photo"));
+    // nor for the editor of a photo that is not hidden
+    let mine = ask(serde_json::json!({ "do": "select", "id": id, "ask": half })).unwrap()["selection"].clone();
+    let window_behind = |photo: &str| ask(serde_json::json!({ "do": "asked", "id": id, "recipe": null, "tools": { "background": { "selection": mine, "photo": photo } } }));
+    assert!(window_behind(&id).unwrap()["recipe"]["tools"]["background"]["photo"].is_string() && window_behind(&secret).unwrap_err().contains("no such photo"));
     assert!(ask(serde_json::json!({ "do": "selectCut", "id": secret, "selection": made })).unwrap_err().contains("Hidden"));
     laptop.photos_close_hidden().unwrap();
     assert!(on_hidden(Some(&made)).is_err());
@@ -1264,7 +1268,11 @@ fn a_program_selects(laptop: &Device, id: &str, secret: &str) {
     // the window's cut-out is a photo of its own
     let new = laptop.photos(&json!({ "do": "selectCut", "id": id, "selection": mine["selection"], "recipe": null })).unwrap();
     assert!(new["id"].as_str().unwrap() != id, "{new}");
+    // it can stand behind what is selected, until it is in Trash
+    let behind = || laptop.photos(&json!({ "do": "asked", "id": id, "recipe": null, "tools": { "background": { "selection": mine["selection"], "photo": new["id"] } } }));
+    assert!(behind().is_ok());
     laptop.photos(&json!({ "do": "trash", "id": new["id"] })).unwrap();
+    assert!(behind().unwrap_err().contains("no such photo"));
     assert_eq!(laptop.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 1);
     // kept as a sticker, to put on a photo: by who may add, and seen by who sees the photo
     let cut = |name: &Value, grant: &Grant| send(json!({ "do": "photos.cutout", "id": id, "selection": name, "outline": "#FFFFFF" }), grant);

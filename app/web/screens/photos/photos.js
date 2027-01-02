@@ -27,7 +27,7 @@ import { without } from "./leaves.js";
 import "./archive.js";
 import { lines, dayName, today } from "./days.js";
 import { rail } from "./rail.js";
-import { countOn } from "./series.js";
+import { andSimilar, countOn } from "./series.js";
 import { saver } from "./many.js";
 import "./corrections.js";
 import { photo } from "./viewer.js";
@@ -48,8 +48,11 @@ import { photoCompare, forgetChoices } from "./compare.js";
 import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
+import { elsewhere } from "../../one-search.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
-import { day, heading as monthName } from "./said.js";
+import { day, heading as monthName, told as inWords, under, SURE } from "./said.js";
+import { walks } from "./keys.js";
+import { trouble } from "./trouble.js";
 import "./manylooks.js";
 import "./manylike.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -434,10 +437,12 @@ const VIEWS = [
 // asked for here on the page, and locked again once the person leaves
 // Hidden and its photos
 let hiddenOpen = false;
-let inHidden = false;
+let inHidden = false, inTrash = false;
 // Hidden, and Hidden's own Trash
 export const hiddenView = (view) => view === "hidden" || view === "hiddenTrash";
-export function nowIn(hidden) { inHidden = hidden; }
+export function nowIn(hidden, trash = false) { inHidden = hidden; inTrash = trash; }
+// a photo in Hidden or Trash is no business of Monty's (lent.js)
+export const notMontys = () => inHidden || inTrash;
 export function leftHidden() {
   inHidden = false;
   setTimeout(() => {
@@ -567,6 +572,7 @@ export const photos = {
     if (view === "timeline") { head.querySelector(".grow").after(backup.el); backup.start(); }
     if (empty) { empty.before(trashDays()); head.classList.add("ph-two"); }
     const years = rail({ scroller, name: monthName });
+    const walk = walks({ scroller, layout: () => layout, row: (i) => rows.get(i), draw: () => draw() });
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : who.length ? "people" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, el("div", { className: "ph-box" }, scroller, years.bar)));
 
     let layout = []; // { top, height, kind: "head"|"days"|"row", month, label, days, start, n }
@@ -662,6 +668,7 @@ export const photos = {
       // back where it was left, or where the photo last looked at is when that
       // is off the screen
       if (p.see && scroller.clientHeight) {
+        walk.at(p.see.month, p.see.index);
         const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + x.n);
         if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
         p.see = null;
@@ -708,13 +715,14 @@ export const photos = {
         return e;
       });
     }
+    const townOf = (m, e) => (towns && !(e.sure > SURE.month) ? towns.get(`${m}/${new Date((e.taken + (e.offset ?? 0) * 60) * 1000).getUTCDate()}`) : undefined);
     // the days' towns, once the first screen has drawn: it waits for none
     const readTowns = () => {
       const of = view;
       invoke("photos", { action: { do: "dayTowns", view } }).then((all) => {
         if (left || of !== view) return;
         towns = new Map(all.map(([m, d, town]) => [`${m}/${d}`, town]));
-        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i]));
+        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i])); else for (const t of rowEl.children) if (t.entry) t.ariaLabel = inWords(t.entry, townOf(layout[i].month, t.entry)) + andSimilar(t.entry);
       }, (e) => console.info("photos: towns", e));
     };
     // the month at the top of the grid, in the head; the other views keep
@@ -732,9 +740,20 @@ export const photos = {
 
     // a tile, before it is known whose
     function place() {
-      const b = el("button", { type: "button", className: "ph-tile" });
+      const b = el("button", { type: "button", className: "ph-tile", tabIndex: -1 });
       b.style.width = b.style.height = `${tile}px`;
       return b;
+    }
+    // a month that could not be read says so, once, in the first of its rows
+    // that is drawn
+    function unread(rowEl, r, e) {
+      const of = [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row");
+      rowEl.replaceChildren();
+      if (of.some(([, x]) => x.querySelector(".ph-trouble"))) return;
+      rowEl.append(trouble(el("div", { className: "ph-trouble", role: "status" }), "These photos could not be read", e, () => {
+        for (const [i, x] of [...rows]) if (layout[i].kind === "row" && layout[i].month === r.month) { x.remove(); rows.delete(i); }
+        draw();
+      }));
     }
     // `rough`: a small picture first, from the screen's sheet (`sheets`), and
     // the tiles' own once that is there
@@ -750,13 +769,14 @@ export const photos = {
         }
         rowEl.append(...early);
       }
-      let entries;
-      try { entries = await month(view, r.month, r.count); } catch { return; }
+      let entries, wrong;
+      try { entries = await month(view, r.month, r.count); } catch (e) { wrong = e; }
       // a row taken out meanwhile (scrolled past, the grid built again or
       // left) fills nothing: a picture is one canvas, and it would take it
       // from the tile on screen
       const gone = () => left || rowEl.parentNode !== sizer;
       if (gone()) return;
+      if (wrong) { unread(rowEl, r, wrong); return; }
       const part = entries.slice(r.start, r.start + r.n);
       rowEl.tiles = part.map((e) => tileUrl(e.id));
       const own = [];
@@ -764,7 +784,7 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = `Photo, ${day(e)}`;
+        b.ariaLabel = inWords(e, townOf(r.month, e)) + andSimilar(e);
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
@@ -880,8 +900,9 @@ export const photos = {
       for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); if (r.tiles) dropTiles(r.tiles); }
       const rough = far && typeof createImageBitmap !== "undefined";
       if (!rough) sharpen();
+      let before = null; // the row over it: in the page they stand in order
       for (let i = from; i <= to; i++) {
-        if (rows.has(i)) continue;
+        if (rows.has(i)) { before = rows.get(i); continue; }
         const r = layout[i];
         const rowEl = el("div", { className: { head: "ph-month", days: "ph-dates", row: "ph-row" }[r.kind] });
         rowEl.style.top = `${r.top}px`;
@@ -889,7 +910,8 @@ export const photos = {
         if (r.kind === "head") { rowEl.textContent = r.label; rowEl.role = "heading"; rowEl.ariaLevel = "2"; }
         else if (r.kind === "days") rowEl.append(...dates(r));
         else rowEl.filled = fill(rowEl, r, rough);
-        sizer.append(rowEl);
+        if (before) before.after(rowEl); else sizer.prepend(rowEl);
+        before = rowEl;
         rows.set(i, rowEl);
       }
       if (rough) sheets([...rows.values()].filter((x) => x.filled));
@@ -992,7 +1014,7 @@ export const photos = {
       sel.button.hidden = !total;
       add.hidden = view !== "timeline" || !total;
       if (empty) empty.hidden = !total;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); heading.hidden = view === "timeline"; sizer.append(view === "timeline" ? firstRun(addSome) : el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : view === "favourites" ? "No favourites yet" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); heading.hidden = view === "timeline"; sizer.append(view === "timeline" ? firstRun(addSome) : el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : view === "favourites" ? "No favourites yet" : "No photos yet" }, elsewhere(typedIn(view), "photos"))); return; }
       heading.hidden = false;
       sizer.querySelector(".empty, .ph-first")?.remove();
       const first = !layout.length;
@@ -1023,7 +1045,7 @@ export const photos = {
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;
-        note.textContent = shown ? "Not up to date" : "Photos could not be read just now";
+        trouble(note, shown ? "Not up to date" : "Photos could not be read", e, () => { clearTimeout(again); open(); });
         console.info("photos: open", e);
         clearTimeout(again);
         again = setTimeout(open, 3000);
@@ -1077,7 +1099,7 @@ export const photos = {
           show(o);
           scroller.scrollTop = top;
           drawSoon();
-        }, (e) => console.info("photos: read again", e));
+        }, (e) => { console.info("photos: read again", e); open(); }); // which says so, and asks until it is answered
       }, 0);
     };
     // an import under way: its progress in the head, and the grid read
@@ -1094,7 +1116,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel.leave(); backup.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); walk.leave(); backup.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -1116,8 +1138,12 @@ function byMonth(entries) {
   // (a label is made once for each month: making one takes far longer than a date)
   let last = null;
   for (const e of entries) {
-    const d = new Date(e.taken * 1000), month = d.getFullYear() * 12 + d.getMonth();
-    if (month !== last) { last = month; out.push({ label: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }), entries: [] }); }
+    const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000), month = `${d.getUTCFullYear()} ${d.getUTCMonth()} ${e.sure ?? 0}`;
+    if (month !== last) {
+      last = month;
+      const label = under(e);
+      if (out.at(-1)?.label !== label) out.push({ label, entries: [] });
+    }
     out.at(-1).entries.push(e);
   }
   return out;
@@ -1192,7 +1218,7 @@ export const photoShared = {
       popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
     });
     const tile = (e, onclick) => {
-      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
+      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${e.sure ? day(e) : when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
       if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
       return b;
@@ -1508,6 +1534,7 @@ export const photoImport = {
         el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
       card("Commonty",
         row("Exported library", own, btn("Choose zips", () => pick("own")), btn("Choose folder", () => pick("ownFolder"))),
+        el("p", { text: "Photos others shared with you come in as your own copies." }),
         el("div", { className: "ph-tools" }, btn("Import from Commonty", () => start("own"), true))),
       runBox, last)));
   },

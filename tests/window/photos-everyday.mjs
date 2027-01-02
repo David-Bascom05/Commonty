@@ -3,7 +3,9 @@
 //   node photos-everyday.mjs <app/web> <chromium> [folder for pictures]
 // The app's own pages with a made-up device (photos-device.mjs); nothing is
 // asked of any network.
-import { mkdir, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browser, page, serve } from "./corner.mjs";
 import { DEVICE } from "./photos-device.mjs";
@@ -345,7 +347,7 @@ parts.one = async () => {
   await at(0, "told which photo is shown");
   await p.settles(`${names}.includes('People')`, "its details");
   await p.key("i");
-  await p.settles(`${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,Place,People,File' || ${names} === 'Taken,Camera,Lens,Exposure,Slow,Size,People,File'`, "each row in its place, the late ones too, a broken one left out");
+  await p.settles(`/^Taken,(Albums,)?People,(Place,)?Camera,Lens,Slow,Size,File$/.test(${names})`, "each row in its column and its place there, the late ones too, a broken one left out");
   hold(await p.run("document.querySelector('.ph-facts').textContent.includes(\"another's words\") && !document.querySelector('.ph-facts').textContent.includes('megapixels')"), "a row said again is the later one");
   await p.picture("one-facts");
   await p.press("Say who");
@@ -529,6 +531,14 @@ parts.whole = async () => {
       hold(await p.run(over) === all, "and they stay as long as it is");
       await p.run("document.activeElement.blur()");
       await p.settles(`${over} === 'false,false,false'`, "then go");
+      // one the mouse pressed is not the keyboard's, whatever key comes after
+      const plus = await p.run("(() => { const r = document.querySelector('.ph-zoom [aria-label=\"Zoom in\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+      await p.move(...plus);
+      for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: plus[0], y: plus[1], button: "left", clickCount: 1 });
+      await p.settles("document.querySelector('.ph-stage.zoomed')", "the mouse on + zooms");
+      await p.key("0");
+      await p.move(...middle);
+      await p.settles(`${over} === 'false,false,false'`, "pressed by the mouse they go all the same");
     }
     // the header is there again in the grid
     await p.key("Escape");
@@ -572,7 +582,8 @@ parts.hands = async () => {
   await p.settles("document.querySelector('.ph-viewer').scrollTop > 100 && document.querySelector('.ph-fact').getBoundingClientRect().top < innerHeight", "up brings the details");
   await wait(500);
   await p.picture("hands-details");
-  await p.finger([W / 2, 200], [W / 2, 420], { ms: 200 });
+  // (from the photo: what is seen of it ends above the details)
+  await p.finger([W / 2, 80], [W / 2, 300], { ms: 200 });
   await p.settles("document.querySelector('.ph-viewer')?.scrollTop === 0", "down brings the photo back");
   await p.key("i");
   await p.settles("document.querySelector('.ph-viewer').scrollTop > 100", "and a key does the same");
@@ -604,6 +615,10 @@ parts.hands = async () => {
   await p.run("window.__fly = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.className === 'ph-fly') window.__fly.push(n.getBoundingClientRect().width); }).observe(document.body, { childList: true }); 0");
   await p.finger([W / 2, 300], [W / 2, 560], { ms: 200 });
   await p.settles(`!document.querySelector('.ph-viewer') && !document.querySelector('.ph-fly') && window.__fly.length === 1 && [...document.querySelectorAll('.ph-tile')].some((t) => { const r = t.getBoundingClientRect(); return t.dataset.id === window.__dev.all[${shown[6]}].id && r.top >= 0 && r.bottom <= innerHeight; })`, "down closes, and its tile is there");
+  // pressed, it grows out of its tile
+  const tile = await p.run("(() => { const r = document.querySelectorAll('.ph-tile')[1].getBoundingClientRect(); const was = Element.prototype.animate; window.__grew = []; Element.prototype.animate = function (...a) { if (this.className === 'ph-pic') window.__grew.push(a[0][0].transform); return was.apply(this, a); }; return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+  await p.tap(...tile);
+  await p.settles("document.querySelector('.ph-pic img') && window.__grew.length === 1 && /scale\\(0\\.[1-9]/.test(window.__grew[0])", "pressed, a photo grows out of its tile");
   await p.close();
   // less movement asked for: the same is done, and nothing slides
   const q = await photos(PHONE, { photos: 60, years: 1 });
@@ -617,6 +632,292 @@ parts.hands = async () => {
   await q.finger([W / 2, 300], [W / 2, 560], { ms: 200 });
   await q.settles("!document.querySelector('.ph-viewer') && document.querySelector('.ph-tile') && !document.querySelector('.ph-fly')", "closed at once");
   await q.close();
+};
+
+// the one the strip is at, its details not read yet
+const HERE = "window.__dev.all.findIndex((e) => e.id === document.querySelector('.ph-when b')?.dataset.id)";
+// The small photos along the foot of an open one: the one shown in the middle,
+// a press goes to one, a drag and the wheel run along them, and none when the
+// bars are gone
+parts.strip = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 400, years: 1 }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
+    await p.run("document.querySelectorAll('.ph-tile')[4].click()");
+    const at = (n, why) => p.settles(`${AT} === ${shown[n]}`, `${why} (${size.width})`);
+    const middle = "(() => { const r = document.querySelector('.ph-small.on')?.getBoundingClientRect(); return Boolean(r) && Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1; })()";
+    await at(4, "a photo is open");
+    await p.settles(`${middle} && document.querySelectorAll('.ph-small img').length > 6`, "its small one is in the middle, with pictures beside it");
+    const y = await p.run("(() => { const r = document.querySelector('.ph-strip').getBoundingClientRect(); return r.top + r.height / 2; })()"), x = size.width / 2;
+    await p.picture("strip");
+    if (size.coarse) await p.tap(x + 88, y); else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: x + 88, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    await at(6, "a press goes to that one");
+    await p.settles(middle, "which is in the middle now");
+    if (size.coarse) {
+      await p.finger([x + 100, y], [x - 120, y], { ms: 500, hold: true });
+      await wait(150);
+      hold(await p.run(HERE) === shown[11], "dragged past five: five on, while the finger is down");
+      await wait(2600);
+      hold(await p.run("getComputedStyle(document.querySelector('.ph-strip')).opacity === '1'"), "it is there as long as the finger is");
+      await p.lift();
+      await at(11, "and it stays there");
+      await p.finger([x + 150, y], [x - 150, y], { ms: 80 });
+      await p.settles(`${AT} > ${shown[20]}`, "thrown it runs on");
+      await wait(1500);
+      hold(await p.run(`${middle} && document.querySelector('.ph-strip-row').style.transform === ''`), "and comes to rest on one");
+      // back to the first, as far as it goes; its bars are gone by now
+      await p.settles("!document.querySelector('.ph-left.awake')", "at rest the bars go");
+      await p.tap(x, 300);
+      await p.settles("document.querySelector('.ph-left.awake')", "a tap brings the strip");
+      for (let i = 0; i < 8; i++) { await p.finger([x - 150, y], [x + 150, y], { ms: 60 }); await wait(250); }
+      await at(0, "thrown back it ends at the first");
+    } else {
+      await p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 300 });
+      await at(9, "the wheel over it runs along");
+      hold(!await p.run("document.querySelector('.ph-stage.zoomed')"), "and zooms nothing");
+      await p.key("ArrowRight");
+      await at(10, "the arrow does the same");
+    }
+    await p.settles("document.querySelector('.ph-pic img, .ph-stage video, .ph-cannot') && document.querySelector('.ph-fact')", "what it stops at is shown, with its details");
+    hold(await p.run("document.querySelector('.ph-strip').getAttribute('aria-hidden') === 'true' && !document.querySelector('.ph-strip button, .ph-strip [tabindex]')"), "a screen reader has the arrows instead");
+    if (!size.coarse) await p.move(x, 300);
+    await p.settles("getComputedStyle(document.querySelector('.ph-strip')).opacity === '0'", "it goes with the bars");
+    await p.close();
+  }
+};
+
+// The grid by the keyboard and as a screen reader has it, and the right click
+parts.keys = async () => {
+  const p = await photos(WIDE, { photos: 800, years: 2 });
+  const tile = "document.activeElement?.closest('.ph-tile')", has = `window.__dev.all.findIndex((e) => e.id === ${tile}?.dataset.id)`;
+  const shown = await p.run("window.__dev.all.filter((e) => !e.trashed && !e.hidden).map((e) => window.__dev.all.indexOf(e))");
+  const at = (n, why) => p.settles(`${has} === ${shown.at(n)} && (() => { const r = ${tile}.getBoundingClientRect(), s = document.querySelector('.ph-scroll').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()`, why);
+  // the first thing after the grid's head is a photo, and the next Tab leaves it
+  hold(await p.run("document.querySelectorAll('.ph-scroll [tabindex=\"0\"], .ph-scroll button:not([tabindex=\"-1\"])').length") === 0, "one Tab stop, the grid");
+  await p.run("document.body.focus()");
+  await p.key("ArrowDown");
+  await at(0, "a key with nothing chosen: the first photo");
+  await p.picture("keys");
+  await p.key("ArrowRight"); await p.key("ArrowRight");
+  await at(2, "the arrow goes on");
+  hold(await p.run("document.querySelector('.ph-scroll').tabIndex") === -1, "Shift and Tab goes past the grid");
+  await p.key("ArrowRight");
+  await at(3, "and on");
+  const col = await p.run(`[...${tile}.parentNode.children].indexOf(${tile})`);
+  await p.key("ArrowDown");
+  await p.settles(`${has} > ${shown[3]} && [...${tile}.parentNode.children].indexOf(${tile}) === Math.min(${col}, ${tile}.parentNode.children.length - 1)`, "down keeps to its column");
+  await p.key("End");
+  await at(-1, "End: the last one, its month read and drawn");
+  await p.key("PageUp");
+  await p.settles(`${has} < ${shown.at(-1)} && ${has} > 0`, "a screen back");
+  await p.key("Home");
+  await at(0, "Home: the first");
+  // up and down the page the rows stand in order
+  for (const top of [3000, 1500, 200, 2600, 0]) { await p.run(`document.querySelector('.ph-scroll').scrollTop = ${top}`); await p.rest(); await p.rest(); }
+  hold(await p.run("(() => { const t = [...document.querySelectorAll('.ph-sizer > *')].map((r) => parseFloat(r.style.top)); return t.length > 5 && t.every((x, i) => !i || x >= t[i - 1]); })()"), "the rows stand in the page as on the screen");
+  // Space takes, Enter opens, Escape comes back to it
+  await p.key("ArrowRight");
+  await p.key(" ");
+  await p.settles("/^1 selected/.test(document.querySelector('.ph-many h2').textContent)", "Space takes it");
+  await p.key("Escape");
+  const was = await p.run(has);
+  await p.run(`${tile}.click()`);
+  await p.settles("document.querySelector('.ph-pic img')", "it opens");
+  await p.key("ArrowRight");
+  await p.settles(`${AT} !== ${was}`, "the next");
+  const seen = await p.run(AT);
+  await p.key("Escape");
+  await p.settles("document.querySelector('.ph-tile canvas, .ph-tile img')", "the grid");
+  await p.key("ArrowRight");
+  await p.settles(`${has} === ${shown[shown.indexOf(seen) + 1]}`, "the keys go on from the one last looked at");
+  // what a screen reader is told
+  await p.settles("[...document.querySelectorAll('.ph-tile')].some((t) => /^Photo, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d.*, Lisbon/.test(t.ariaLabel))", "a photo is called by its day, time and town");
+  const names = await p.run("[...document.querySelectorAll('.ph-tile')].map((t) => [t.ariaLabel, t.entry.media, t.entry.flags & 1])");
+  hold(names.every(([n, m, f]) => n.startsWith(m === 1 ? "Video, " : "Photo, ") && /, favourite$/.test(n) === Boolean(f)) && names.some(([, , f]) => f), `a video is called one, and a favourite: ${names[0][0]}`);
+  // the right click: what the bar offers, in words
+  const lines = "window.__menu().map((b) => b.textContent.trim()).join()";
+  const right = async (q, n) => { const [x, y] = await q.run(`(() => { const r = document.querySelectorAll(${JSON.stringify(n)})[0].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`); for (const type of ["mousePressed", "mouseReleased"]) await q.send("Input.dispatchMouseEvent", { type, x, y, button: "right", clickCount: 1 }); };
+  await right(p, ".ph-row .ph-tile");
+  await p.settles(`/^Open,Add to album,(Favourite|Take out of Favourites),Download,Hide,(.+,)?Move to Trash$/.test(${lines})`, "a right click has the photo's own menu");
+  await p.picture("keys-menu");
+  const gone = await p.run("document.querySelector('.ph-row .ph-tile').dataset.id");
+  await p.run("window.__menu().at(-1).click()");
+  await p.settles(`window.__dev.all.find((e) => e.id === ${JSON.stringify(gone)}).trashed`, "and does it");
+  await p.settles("document.querySelector('.ph-tile') && [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Undo')", "with its Undo");
+  // on one of several that are taken it is for them all
+  await p.settles(`document.querySelector('.ph-row .ph-tile').entry && document.querySelector('.ph-row .ph-tile').dataset.id !== ${JSON.stringify(gone)}`, "drawn again");
+  await p.run("(() => { const t = document.querySelectorAll('.ph-tile'); t[0].focus(); })()"); await p.key(" ");
+  await p.run("document.querySelectorAll('.ph-tile')[1].focus()"); await p.key(" ");
+  await p.settles("/^2 selected/.test(document.querySelector('.ph-many h2').textContent)", "two taken");
+  await right(p, ".ph-row .ph-tile");
+  await p.settles(`${lines}.startsWith('Add to album,')`, "no Open for two");
+  const trashed = await p.run("window.__dev.all.filter((e) => e.trashed).length");
+  await p.run("window.__menu().at(-1).click()");
+  await p.settles(`window.__dev.all.filter((e) => e.trashed).length === ${trashed + 2} && document.querySelector('.ph-many').hidden`, "both go, and selecting ends");
+  // on the open photo
+  await p.rest();
+  await p.run("document.querySelector('.ph-row .ph-tile').click()");
+  await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "open");
+  await right(p, ".ph-pic");
+  await p.settles(`/^(.+,)?(Favourite|Take out of Favourites),Edit,Download,.*Hide,Move to Trash$/.test(${lines})`, "a right click on the open photo too");
+  await p.close();
+};
+
+// The one bar of every video: a real one, made here, in the open photo's
+// place. This browser plays no MP4, so the way to it from the grid is the
+// walk's (VideoOpen)
+parts.film = async () => {
+  const file = join(tmpdir(), `film-${process.pid}.webm`), made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=12", "-f", "lavfi", "-i", "sine=frequency=300:duration=12", "-c:v", "libvpx", "-b:v", "200k", "-g", "10", "-c:a", "libvorbis", "-f", "webm", file]);
+  if (made.status) throw new Error(`ffmpeg: ${made.error ?? made.stderr}`);
+  const film = (await readFile(file)).toString("base64"); // (written to a file, it knows how long it is)
+  await rm(file);
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 60, years: 1 });
+    await p.run("document.querySelector('.ph-tile').click()");
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "a photo is open");
+    await p.run(`(async () => {
+      const { filmBar } = await import(new URL("./shared/photo/film.js", location.href).href);
+      const v = Object.assign(document.createElement("video"), { className: "ph-video", playsInline: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob("${film}"), (c) => c.charCodeAt(0))], { type: "video/webm" })) });
+      const stage = document.querySelector(".ph-stage"), bar = filmBar(v, document.querySelector(".ph-viewer"));
+      stage.replaceChildren(v); stage.after(bar.el); document.querySelector('.ph-zoom').hidden = true; window.__v = v; window.__bar = bar;
+    })()`);
+    await p.key(" "); // a browser lets none play that nobody asked for
+    await p.settles("window.__v.currentTime > 0.3 && !window.__v.controls", "it plays, without the window's own bar");
+    if (!size.coarse) await p.move(size.width / 2, 300); else if (!await p.run("Boolean(document.querySelector('.ph-left.awake'))")) await p.tap(size.width / 2, 120);
+    const bar = (label) => `document.querySelector('.ph-controls [aria-label="${label}"]')`;
+    await p.settles("getComputedStyle(document.querySelector('.ph-controls')).opacity === '1'", "its bar is there with the others");
+    hold(await p.run("(() => { const c = document.querySelector('.ph-controls').getBoundingClientRect(), all = ['.ph-strip', '.ph-acts'].map((q) => document.querySelector(q).getBoundingClientRect()), v = window.__v.getBoundingClientRect(); return c.left >= 0 && c.right <= innerWidth && v.bottom <= c.top + 1 && c.bottom <= innerHeight && all.every((r) => r.bottom <= c.top + 1 || r.top >= c.bottom - 1); })()"), `it lies over nothing (${size.width})`);
+    await p.picture("film");
+    await p.run(`${bar("Pause")}.click()`);
+    await p.settles(`window.__v.paused && ${bar("Play")}`, "it stops");
+    await p.run("(() => { const w = document.querySelector('.ph-seek'); w.value = 6; w.dispatchEvent(new Event('input')); })()");
+    await p.settles("Math.abs(window.__v.currentTime - 6) < 0.2 && /^0:06 \\/ 0:1[12]$/.test(document.querySelector('.ph-time').textContent)", "the way through it");
+    hold(await p.run("/^6 seconds of 1[12] seconds$/.test(document.querySelector('.ph-seek').getAttribute('aria-valuetext'))"), "said in words");
+    await p.run("document.querySelector('.ph-seek').focus()");
+    const was = await p.run(AT);
+    await p.key("ArrowRight");
+    await p.settles("Math.abs(window.__v.currentTime - 11) < 0.3", "an arrow on it: five seconds");
+    hold(await p.run(AT) === was, "and not the next photo");
+    await p.run("document.querySelector('.ph-seek').blur()");
+    await p.key("m");
+    await p.settles(`window.__v.muted && ${bar("Sound on")}`, "m takes the sound away");
+    await p.key("m");
+    await p.run("window.__v.currentTime = 1");
+    await p.key(" ");
+    await p.settles(`!window.__v.paused && !window.__v.muted && ${bar("Pause")}`, "Space plays it");
+    if (!size.coarse) {
+      for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: size.width / 2, y: 300, button: "left", clickCount: 1 });
+      await p.settles("window.__v.paused", "and so does a press on the picture");
+    }
+    // the end, as a stream left open there says it: it waits for more
+    await p.run("(async () => { const v = window.__v; window.__ends = 0; v.addEventListener('filmend', () => window.__ends++); v.currentTime = v.duration - 0.15; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); v.pause(); })()");
+    hold(await p.run("window.__ends === 0"), "stopped by hand near its end is no end");
+    await p.key(" ");
+    await p.settles("window.__v.currentTime < 3 && !window.__v.paused", "played again at its end it is from the start");
+    await p.run("(async () => { const v = window.__v; v.currentTime = v.duration - 0.25; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); v.dispatchEvent(new Event('waiting')); })()");
+    await p.settles(`window.__ends >= 1 && window.__v.paused && ${bar("Play")}`, "its end is told, and the button says Play");
+    await p.run("window.__bar.leave(); window.__v.pause()");
+    await p.key(" ");
+    hold(await p.run("window.__v.paused"), "gone, it hears no keys");
+    await p.close();
+  }
+};
+
+// The map: photos on it, a group's under it, and all of them again in a window
+// made narrow
+parts.map = async () => {
+  const p = await photos(WIDE, { photos: 400, years: 2 });
+  await p.run("import('./app.js').then((m) => m.go('photoMap'))");
+  const seen = "[...document.querySelectorAll('.ph-pin:not([hidden])')].filter((b) => { const r = b.getBoundingClientRect(), m = document.querySelector('.ph-map').getBoundingClientRect(); return r.left >= m.left && r.right <= m.right && r.top >= m.top && r.bottom <= m.bottom; })";
+  await p.settles(`${seen}.length >= 3 && ${seen}.every((b) => b.querySelector('img, canvas'))`, "photos on the map");
+  hold(await p.run(`${seen}.reduce((n, b) => n + Number(b.textContent || 1), 0) === window.__dev.all.filter((e) => e.town && !e.trashed && !e.hidden).length`), "as many as have a place");
+  const pin = JSON.parse(await p.run(`JSON.stringify(${seen}.map((b) => { const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20, n: Number(b.textContent || 1) }; }).find((b) => b.n > 1))`));
+  await p.picture("map");
+  await p.click(pin.x, pin.y);
+  await p.settles(`document.querySelector('.ph-group-head span')?.textContent === '${pin.n} photos' && document.querySelectorAll('.ph-group-tile :is(img, canvas)').length > 5`, "a press on a group: its photos under the map");
+  await p.picture("map-group");
+  const first = await p.run("window.__first = document.querySelector('.ph-group-tile').ariaLabel");
+  await p.run("document.querySelector('.ph-group-tile').click()");
+  await p.settles("document.querySelector('.ph-pic img')", "one of them opened");
+  const town = `window.__dev.all[${HERE}].town`;
+  const one = await p.run(town), id = await p.run(HERE);
+  for (let i = 0; i < 12; i++) { const was = await p.run(HERE); await p.key("ArrowRight"); await p.settles(`${HERE} !== '${was}'`, "on"); hold(await p.run(town) === one, "through those of the group alone"); }
+  hold(first && id, "the first");
+  await p.key("Escape");
+  await p.settles("document.querySelector('.ph-map canvas') && document.querySelectorAll('.ph-group-tile').length > 5", "back to the map, the group still there");
+  await p.run("document.querySelector('.ph-group-head button').click()");
+  await p.settles("!document.querySelector('.ph-group')", "closed");
+  await p.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await p.settles(`innerWidth === 390 && ${seen}.length >= 2 && ${seen}.every((b) => b.querySelector('img, canvas')) && ${seen}.reduce((n, b) => n + Number(b.textContent || 1), 0) === window.__dev.all.filter((e) => e.town && !e.trashed && !e.hidden).length`, "a narrow window has all of them again");
+  await p.picture("map-narrow");
+  // one edited elsewhere since the map read its places: it is not shown as it
+  // was before, here or in the grid
+  const now = await p.run(`import('./screens/photos/photos.js').then(({ noted, tileUrl }) => {
+    const all = window.__dev.all.map((e) => e.id);
+    noted(all.map((id) => ({ id, edit: 77 })));
+    return new Promise((done) => { import('./screens/photos/map.js').then((m) => m.lookAt({ center: [-72.5, 41.5], zoom: 6 })); setTimeout(() => done(all.every((id) => tileUrl(id).endsWith('.77'))), 1500); });
+  })`);
+  hold(now, "a later edit stays noted");
+  await p.close();
+};
+
+// The details: three columns, or one straight under the photo
+parts.facts = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 300, years: 1 });
+    await p.run(`(async () => { const d = window.__dev; d.albums.unshift({ id: "aa11", name: "On the hills", items: d.all.slice(0, 5).map((e) => e.id) }); d.byId.get(d.all[1].id).town ??= "Boston"; (await import("./app.js")).go("photo", { view: "timeline", month: d.all[1].month, id: d.all[1].id, entry: d.all[1], flags: 0 }); })()`);
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", "a photo is open");
+    await new Promise((r) => setTimeout(r, 300));
+    // half way up: the photo stands still, the details are at most at its foot
+    const foot = () => p.run("JSON.stringify([document.querySelector('.ph-pic').getBoundingClientRect().bottom, document.querySelector('.ph-info').getBoundingClientRect().top, document.querySelector('.ph-pic').getBoundingClientRect().top])").then(JSON.parse);
+    const [b0, , t0] = await foot();
+    const under = size.height - b0;
+    await p.run(`document.querySelector('.ph-viewer').scrollTop = ${Math.floor(under / 2)}`);
+    if (under > 20) hold(Math.abs((await foot())[2] - t0) < 1, "the photo stands still as they come");
+    await p.run("document.querySelector('.ph-viewer').scrollTop = 0");
+    await p.key("i");
+    await p.settles("document.querySelector('.ph-viewer').scrollTop > 100", "the details");
+    await new Promise((r) => setTimeout(r, 700));
+    const [b1, i1] = await foot();
+    hold(Math.abs(b1 - i1) <= 2, `nothing between the photo and its details: ${b1} and ${i1}`);
+    await p.settles("document.querySelector('.ph-facts').textContent.includes('NIKON Z 50, 35 mm, f/6.3, 1/125, ISO 400')", "the camera in one line");
+    await p.settles("[...document.querySelectorAll('.ph-in button')].map((b) => b.textContent).includes('On the hills')", "the albums it is in");
+    hold(await p.run("!/\\d\\.\\d{4}|Near /.test(document.querySelector('.ph-facts').textContent)"), "a place by its name");
+    const cols = await p.run("new Set([...document.querySelectorAll('.ph-facts-part')].map((c) => Math.round(c.getBoundingClientRect().left))).size");
+    hold(cols === (size.coarse ? 1 : 3), `${cols} columns`);
+    hold(await p.run("document.querySelector('.ph-viewer').scrollWidth <= innerWidth"), "as wide as the window");
+    await p.settles("document.querySelector('.ph-little[data-drawn] canvas')?.clientHeight > 100", "the small map has its room");
+    await p.picture("facts");
+    await p.run("[...document.querySelectorAll('.ph-in button')].find((b) => b.textContent === 'On the hills').click()");
+    await p.settles("!document.querySelector('.ph-viewer')", "to the album");
+    await p.close();
+  }
+};
+
+// What could not be read says so where it belongs, and can be tried again
+parts.trouble = async () => {
+  const p = await photos(WIDE, { photos: 800, years: 2 });
+  await p.run("window.__dev.fail = 'month'; const s = document.querySelector('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; 0");
+  const inView = "[...document.querySelectorAll('.ph-trouble')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })";
+  await p.settles(`${inView}.some((t) => t.firstChild.data === 'These photos could not be read' && t.querySelector('.c-again') && t.querySelector('.c-copy'))`, "a month that does not come says so");
+  hold(await p.run("(() => { const m = [...document.querySelectorAll('.ph-trouble')].map((t) => t.parentNode.style.top); return new Set(m).size === m.length; })()"), "once for each");
+  await p.picture("trouble");
+  await p.run("window.__dev.fail = null");
+  const n = await p.run("document.querySelectorAll('.ph-trouble').length");
+  await p.run(`${inView}[0].querySelector('.c-again').click()`);
+  await p.settles(`document.querySelectorAll('.ph-trouble').length < ${n} && document.querySelectorAll('.ph-tile canvas').length > 3`, "Try again reads it");
+  // the library itself
+  await p.run("window.__dev.fail = 'open'; dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['photos'] } }))");
+  await p.settles("document.querySelector('.ph-note').firstChild?.data === 'Not up to date' && document.querySelector('.ph-note .c-again')", "what is shown is old: said, with Try again");
+  await p.run("window.__dev.fail = null; document.querySelector('.ph-note .c-again').click()");
+  await p.settles("document.querySelector('.ph-note').textContent === ''", "and it goes");
+  await p.close();
+  const small = await photos(PHONE, { photos: 800, years: 2 });
+  await small.run("window.__dev.fail = 'open'; dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['photos'] } }))");
+  await small.settles("document.querySelector('.ph-note .c-again')", "on a phone too");
+  hold(await small.run("(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.ph-note').firstChild); const a = r.getBoundingClientRect(), b = document.querySelector('.ph-note .c-again').getBoundingClientRect(); return r.getClientRects().length === 1 && a.right <= b.left && b.right <= innerWidth; })()"), "the words and Try again beside each other");
+  await small.picture("trouble");
+  await small.close();
 };
 
 // sending photos to others: one list for the photo shown and for many, with

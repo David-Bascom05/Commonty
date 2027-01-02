@@ -81,7 +81,7 @@ pub fn towns(device: &Device) -> Arc<Towns> {
         s.memory(|k: &mut Kept| k.0.get_or_insert(read).clone()).unwrap_or_default()
     })
 }
-fn built_in() -> Towns { commonty_photos_store::pmtiles::gunzip(FILE, MOST).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| read(&t)).unwrap_or_default() }
+pub(crate) fn built_in() -> Towns { commonty_photos_store::pmtiles::gunzip(FILE, MOST).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| read(&t)).unwrap_or_default() }
 fn read(text: &str) -> Towns {
     let mut countries: HashMap<&str, Arc<str>> = HashMap::new();
     let mut regions: HashMap<(&str, &str), Arc<str>> = HashMap::new();

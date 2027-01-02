@@ -37,11 +37,20 @@ export function day(e) {
     default: return written(d, { day: "numeric", month: "long", year: "numeric" });
   }
 }
+// what it stands under where there is no heading's number of it (a shared album)
+export const under = (e) => (e.sure === SURE.about ? String(local(e).getUTCFullYear()) : (e.sure ?? 0) >= SURE.season ? day(e) : monthOf(local(e)));
 export const zone = (min) => `${min < 0 ? "-" : "+"}${String(Math.floor(Math.abs(min) / 60)).padStart(2, "0")}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
 // the same in little room, over the photo itself: "Mon, Nov 24, 2025, 16:12"
 export function brief(e) {
   if (!Number.isFinite(e?.taken)) return "";
   return e.sure ? day(e) : written(local(e), { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+// all that is told of a photo in one line, for who does not see it: "Video,
+// 42 seconds, Nov 24, 2025, 16:12, New York, favourite"
+export function told(e, town) {
+  const long = e.media === 1 && e.duration ? Math.max(1, Math.round(e.duration / 1000)) : 0, m = Math.floor(long / 60), s = long % 60;
+  return [e.media === 1 ? "Video" : "Photo", m && `${m} ${m === 1 ? "minute" : "minutes"}`, s && `${s} ${s === 1 ? "second" : "seconds"}`,
+    e.sure ? day(e) : written(local(e), { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }), town, e.flags & 1 ? "favourite" : ""].filter(Boolean).join(", ");
 }
 // and the time, with its zone where the clocks here showed another
 export function full(e) {

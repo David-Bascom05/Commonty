@@ -22,7 +22,7 @@ READS = ["Cargo.nix", "flake.lock", "core/rust.nix", ".github/nix-crates.py", ".
 
 
 def checks():
-    return [f"checks.x86_64-linux.{n}" for n in sorted(nixchecks.CHECKS)]
+    return [f"checks.x86_64-linux.{n}" for n in sorted([*nixchecks.CHECKS, "friends-whole"])]
 
 
 def key():

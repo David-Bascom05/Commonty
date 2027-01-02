@@ -34,6 +34,8 @@ pub enum Event {
     Guides(Vec<(String, String)>),
     /// the shell runs this through the agent edge
     Execute { action: String, args: Args },
+    /// done at once by the screen that is open, which saves nothing of it and can take it back
+    Now { ask_id: u64, action: String, args: Args },
     /// a hand-off for the router (ai.md's agent loop)
     HandOff { task: String, big: bool, tools: Vec<String> },
     /// no route can meet the budget: the lists that need no model
@@ -175,6 +177,20 @@ impl Session {
         ev
     }
 
+    /// A message whose meaning the app's own words settle: no model is asked.
+    /// What it does goes the one way all else does
+    pub fn heard(&mut self, text: &str, action: &str, args: Args, e: &Env) -> Vec<Event> {
+        let mid = self.chat.member_says(text, e.now);
+        self.last_message = text.to_string();
+        self.engine.interrupt(e.now);
+        // the member's words alone
+        self.tainted = false;
+        self.shown = None;
+        let mut ev = vec![Event::Working];
+        ev.extend(self.act(action, args, AnswerTo::message(mid), e));
+        ev
+    }
+
     fn title_of_place(reg: &Registry, id: &str) -> String {
         reg.place(id).map(|p| p.title.clone()).unwrap_or_else(|| id.to_string())
     }
@@ -296,6 +312,13 @@ impl Session {
                 vec![Event::Text("Your rules don't allow that.".into())]
             }
             Gate::Run => vec![Event::Execute { action: action.into(), args }],
+            Gate::Now => {
+                // the chat says what he was asked to do; that it was done, the window tells (`did`)
+                self.chat.answer(to, &a.title);
+                let ask_id = self.asks.number();
+                self.asked.extend(crate::does::did(action, &args).map(|d| (ask_id, d)));
+                vec![Event::Now { ask_id, action: action.into(), args }]
+            }
             Gate::Ask { why } => {
                 let c = self.asks.open(a, args.clone(), why);
                 self.chat.answer(to, &c.text);
@@ -431,6 +454,7 @@ impl Event {
             Event::Buttons(b) => json!({"t":"buttons","buttons":b.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()}),
             Event::Guides(g) => json!({"t":"guides","guides":g.iter().map(|(i,t)| json!({"id":i,"title":t})).collect::<Vec<_>>()}),
             Event::Execute { action, .. } => json!({"t":"execute","action":action}),
+            Event::Now { ask_id, action, args } => json!({"t":"now","id":ask_id,"action":action,"args":plain(args)}),
             Event::HandOff { big, tools, .. } => json!({"t":"hand","big":big,"tools":tools}),
             Event::RoutineAsk { ask_id, text, buttons } => {
                 json!({"t":"routine-ask","id":ask_id,"text":text,"buttons":buttons.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()})

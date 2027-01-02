@@ -32,6 +32,8 @@ A winter is called by the year it begins in. Summer is in December where most of
 
 On a phone, swipe sideways for the one beside it, down to close and up for the details. Tap twice to zoom in at that place, and twice again to see it whole.
 
+The small photos along the foot are the ones beside it. Drag them to go along quickly, or press one.
+
 The buttons go when nothing moves. Move the mouse, or tap the photo on a phone, to bring them back.
 
 A video plays when you open it.
@@ -49,7 +51,7 @@ The file is never changed. **Back to the file's date** shows its own date again.
 ## Correct a place
 
 1. Open the photo and its details, and click **Change** beside **Place**. For many, click **Select** in Photos, pick them and click **More**, then **Change place**.
-2. Type a town and choose it from the list. Add a comma and its region or country to find the right one: `Springfield, Illinois`. Or click the map where it was.
+2. Type a town and choose it from the list. Add a comma and its region or country to find the right one: `Springfield, Illinois`. With the detailed map, a street works too: `12 Main Street, Springfield`. Or click the map where it was.
 3. Click **Set place**. **Undo** in the message takes it back.
 
 **Take the place away** leaves the photo without one in Photos. The file is never changed. Towns are looked for on your device, without a network.

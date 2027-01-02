@@ -50,10 +50,12 @@
      text itself, a section's name, a popup's or a page's name, a big number */
   --t-xs: 12px; --t-sm: 14px; --t: 15px; --t-md: 17px; --t-lg: 20px; --t-xl: 26px;
   /* by what they are for, so a dark place can change them (.c-dark) */
-  --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--amber);
+  --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--navy);
 }
 /* a screen that has the whole window: no header over it (app.js) */
 :root.whole { --header: 0px; }
+/* navy itself, where the keyboard's ring has to be light */
+.c-dark, c-header, .c-toast, .ph-viewer, .fv, .locked, .cp-connect, .mv-hero, .mv-title { --focus: var(--amber); }
 
 /* on a picture, a film or navy: the same parts, light on dark */
 .c-dark {
@@ -68,8 +70,8 @@
 .c-dark c-button.quiet > button { color: var(--accent); }
 
 @media (prefers-contrast: more) {
-  :root { --line: #5B635E; --line-soft: #8A918C; --edge: #3B433E; --ink-3: #1A1F1C; --ink-4: #1A1F1C; --ink-5: #1A1F1C; --ink-off: #4A524D; --focus: var(--navy); }
-  .c-dark { --line: #C9D7E6; --line-soft: #AEB9C6; --edge: #FFFFFF; --ink-3: #FFFFFF; --ink-4: #FFFFFF; --ink-off: #C9D7E6; --focus: var(--amber); }
+  :root { --line: #5B635E; --line-soft: #8A918C; --edge: #3B433E; --ink-3: #1A1F1C; --ink-4: #1A1F1C; --ink-5: #1A1F1C; --ink-off: #4A524D; }
+  .c-dark { --line: #C9D7E6; --line-soft: #AEB9C6; --edge: #FFFFFF; --ink-3: #FFFFFF; --ink-4: #FFFFFF; --ink-off: #C9D7E6; }
 }
 /* the system's own colours: an icon is a mask, so it says which */
 @media (forced-colors: active) {
@@ -107,7 +109,8 @@ body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground)
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
-  outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm);
+  /* a line of the paper's colour inside it parts it from what it is round */
+  outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paper); border-radius: var(--r-sm);
 }
 /* a part of a long list (rows.js): laid out and painted near the view only,
    and there for finding text, the keyboard and screen readers all the same */
@@ -321,6 +324,12 @@ c-header .search { display: flex; align-items: center; gap: 10px; width: 420px; 
 c-header .search .icon { width: 16px; height: 16px; }
 c-header .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 15px var(--sans); color: #fff; }
 c-header .search input::placeholder { color: var(--head-ink); }
+c-header .search .chips { display: flex; gap: 6px; min-width: 0; max-width: 62%; overflow: hidden; }
+c-header .search .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 13px; background: rgba(255, 255, 255, .18); color: #fff; font: 600 13px var(--sans); cursor: pointer; }
+c-header .search .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-header .search .chip .icon { flex: none; width: 14px; height: 14px; }
+c-header .search .chip:hover { background: rgba(255, 255, 255, .28); }
+c-header .search .chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 c-header .search-open { display: none; }
 c-header .end { width: 300px; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; position: relative; }
 c-header .me { width: 36px; height: 36px; border-radius: 18px; border: 2px solid transparent; background: var(--green); color: #fff; font: 700 14px var(--sans); cursor: pointer; }
@@ -442,7 +451,10 @@ c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); 
   c-header.sub .home .back { display: inline-block; width: 22px; height: 22px; }
   c-header .mid { display: none; flex: 0; }
   c-header.searching .mid { display: flex; position: absolute; inset: 0 60px 0 16px; align-items: center; background: var(--navy); }
-  c-header.searching .search { width: 100%; }
+  c-header.searching .search, c-header.stays .search { width: 100%; }
+  c-header.stays .search-open { visibility: hidden; }
+  c-header.stays .mid { display: flex; position: absolute; inset: 0 60px 0 54px; align-items: center; background: var(--navy); }
+  c-header .search .chip { height: 32px; border-radius: 16px; }
   c-header .search-open { display: flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: 0; background: none; color: #fff; cursor: pointer; }
   c-header .search-open .icon { width: 22px; height: 22px; }
   c-header.no-search .search-open { display: flex; }

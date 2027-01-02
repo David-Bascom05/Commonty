@@ -3,6 +3,7 @@ crate: pub use behind::
 crate: pub use clear::
 crate: pub use fill::fill
 crate: pub use gone::Gone
+crate: pub use reflection::reflection
 crate: pub use shadow::shadow
 crate: pub use spot::spot
 crate::behind: impl Edge
@@ -25,5 +26,8 @@ crate::gone: impl Gone :: pub fn draw(&self, px: &mut[[f32; 3]], w: u32)
 crate::gone: impl Gone :: pub fn drawn(&self, p: &Picture) -> Picture
 crate::gone: impl Serialize for Gone
 crate::gone: impl<'de> Deserialize<'de> for Gone
+crate::reflection: impl Lies
+crate::reflection: impl Small
+crate::reflection: pub fn reflection(p: &Picture, mask: &Mask) -> Result<Option<Mask>, Why>
 crate::shadow: pub fn shadow(p: &Picture, mask: &Mask) -> Result<Option<Mask>, Why>
 crate::spot: pub fn spot(p: &Picture, at: Point) -> Result<Option<Mask>, Why>

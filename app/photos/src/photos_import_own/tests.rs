@@ -141,3 +141,25 @@ fn photos_an_export_s_moving_halves_come_back_with_their_photo_and_later_changes
     import(&d, vec![z]);
     assert_eq!(p.read().library().get(&[2; 32]).unwrap().caption.as_deref(), Some("mine"));
 }
+
+#[test]
+fn photos_stars_are_never_taken_for_a_favourite() {
+    let (t, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = open(t.path());
+    // rated five in another program, and one that is a favourite here and has no stars
+    let (rated, mut liked) = (photo(1, &jpeg(1)), photo(2, &jpeg(2)));
+    liked.favourite = true;
+    let stars = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#;
+    std::fs::create_dir(src.path().join("Photos")).unwrap();
+    for (p, n) in [(&rated, 1), (&liked, 2)] { std::fs::write(src.path().join(&p.file), jpeg(n)).unwrap(); }
+    for x in ["Photos/1.jpg.xmp", "Photos/1.xmp"] { std::fs::write(src.path().join(x), stars).unwrap(); }
+    let mut l = serde_json::to_value(Library { form: FORM.into(), version: VERSION, zip: 1, photos: vec![rated, liked], ..Library::default() }).unwrap();
+    // a list that does not say it at all
+    l["photos"][0].as_object_mut().unwrap().remove("favourite");
+    std::fs::write(src.path().join("library.json"), l.to_string()).unwrap();
+    let st = import(&d, vec![src.path().into()]);
+    assert_eq!((st["done"].as_u64(), st["failed"].as_u64()), (Some(2), Some(0)), "{st}");
+    let p = library_of(&d).unwrap();
+    let is = |n: u8| p.read().library().get(&[n; 32]).unwrap().favourite;
+    assert_eq!((is(1), is(2)), (false, true));
+}

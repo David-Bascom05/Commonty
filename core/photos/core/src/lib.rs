@@ -27,6 +27,7 @@ pub mod mp4;
 pub mod over;
 pub mod pack;
 pub mod portrait;
+pub mod portrait_looks;
 pub mod preset;
 pub mod put;
 pub mod raw;

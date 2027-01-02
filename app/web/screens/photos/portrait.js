@@ -9,17 +9,32 @@ import { invoke } from "../../app.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { decoded, screenUrl } from "./photos.js";
 import { fromSource, toSource } from "./frame.js";
-import { auto, autoOf, changed, faceOf, nearest, put, thinned, valueOf } from "./portrait_sums.js";
+import { colours } from "./portrait_colours.js";
+import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, nearest, put, thinned, valueOf, wear } from "./portrait_sums.js";
 
 // the sliders in the groups they are shown in; one the device has and this
 // list does not is shown under its own name, at the end of its group
 const GROUPS = [
-  ["Skin", "skin", { smooth: "Smooth", blemishes: "Blemishes", even: "Even", light: "Light", warmth: "Warmth", match: "Match body", detail: "Texture", shine: "Shine", glow: "Glow" }],
+  ["Skin", "skin", { smooth: "Smooth", blemishes: "Blemishes", even: "Even", light: "Light", warmth: "Warmth", match: "Match body", detail: "Texture", shine: "Shine", glow: "Glow", hairs: "Body hair" }],
   ["Lines", "skin", { forehead: "Forehead", frown: "Frown", crow: "Eye corners", folds: "Smile lines", lips: "Lips", neck: "Neck" }],
   ["Fuller", "plump", { cheeks: "Cheeks", forehead: "Forehead", trough: "Under eyes", socket: "Eye sockets", chin: "Chin", nose: "Beside nose", mouth: "Mouth corners" }],
-  ["Eyes", "eyes", { under: "Under eyes", whites: "Whites", iris: "Iris", light: "Catchlight", red: "Red eye" }],
+  ["Eyes", "eyes", { under: "Under eyes", whites: "Whites", iris: "Iris", light: "Catchlight", lens: "Lenses", red: "Red eye" }],
   ["Teeth", "teeth", { white: "Whiten", stains: "Stains" }],
+  ["Brows", "brows", { fill: "Fill", up: "Height", thick: "Thickness", arch: "Arch", tilt: "Tilt", apart: "Distance" }],
+  ["Hair", "hair", { colour: "Colour", strays: "Stray hairs", silky: "Silky", gloss: "Gloss", grease: "Less oily", roots: "Roots", fill: "Fill", beard: "Beard", volume: "Volume", crown: "Crown", line: "Hairline", frame: "Round the face" }],
+  ["Lipstick", "makeup", { lips: "Lips", lipline: "Outline" }],
+  ["Lids", "makeup", { shadow: "Shadow", liner: "Liner", lashes: "Lashes", crease: "Crease", aegyo: "Lower lid", glitter: "Glitter" }],
+  ["Makeup", "makeup", { foundation: "Foundation", blush: "Blush", contour: "Contour", highlight: "Highlight", nose: "Nose", freckles: "Freckles", mark: "Beauty spot", dimples: "Dimples", mend: "Mend", clear: "Remove" }],
+  ["Face", "face", { width: "Width", size: "Size", v: "V shape", short: "Shorter", cheekbones: "Cheekbones", temples: "Temples", smooth: "Smooth outline", even: "Both sides alike", head: "Head" }],
+  ["Chin", "face", { jaw: "Jaw", chin: "Length", point: "Point", under: "Under chin" }],
+  ["Heights", "face", { forehead: "Forehead", middle: "Middle", philtrum: "Upper lip", lower: "Lower face" }],
+  ["Eye shape", "eyes", { size: "Size", tall: "Height", wide: "Width", apart: "Distance", up: "Position", tilt: "Tilt", corner: "Inner corner", lid: "Upper lid", lower: "Lower lid", pupil: "Pupil" }],
+  ["Nose", "nose", { size: "Size", wings: "Wings", tip: "Tip", bridge: "Bridge", root: "Root", up: "Position", length: "Length" }],
+  ["Mouth", "mouth", { full: "Fullness", smile: "Smile", size: "Size", up: "Position", tilt: "Tilt", bow: "Upper lip's bow" }],
+  ["Pose", "face", { turn: "Turn", nod: "Nod", lean: "Lean" }],
 ];
+const STYLES = { apples: "Cheeks", lifted: "Lifted", nose: "Nose", under: "Under eyes", temples: "Temples", jaw: "Jaw", lip: "Lip", eye: "Eye", cheek: "Cheek", chin: "Chin", corner: "Corners", both: "Both lids", lower: "Lower lid", cheeks: "Cheeks" };
+const styled = (s) => STYLES[s] ?? s[0].toUpperCase() + s.slice(1);
 const BRUSHES = { Spot: "spots", Conceal: "conceal", Keep: "hold" };
 const SIDES = [["", "Both sides"], ["left", "Left"], ["right", "Right"]];
 const FACE = 40; // a face's picture, on the page
@@ -30,6 +45,7 @@ export function portrait(ed) {
   let who = 0; // the one who is set, 0 for everyone
   let part = "Skin", size = 20, side = "", begun = false, over = false, looking = false, line = null, ring = 0, picture = null;
   const at = {}; // the slider shown in each group
+  const paints = colours(ed);
   const set = () => ed.tool("portrait");
   const all = () => (who ? [who] : here.map((p) => p.person));
   const use = (to) => { if (to) { const { v, ...rest } = to; ed.use("portrait", rest, v ?? 1); } else ed.use("portrait", null); };
@@ -98,20 +114,31 @@ export function portrait(ed) {
     const words = list.map(([n, text]) => word(text, n === now, () => { at[label] = n; side = ""; again(); }, { value: n }));
     const dots = () => { for (const b of words) b.classList.toggle("set", isSet(key, [b.value])); };
     const where = spec.sides ? [el("c-select", { bare: true, size: "small", label: "Side", value: side, options: SIDES.map(([value, text]) => ({ value, label: text })), onchange: (e) => { side = e.detail; again(); } })] : [];
+    const is = dressOf(set(), all(), key, now), dressed = (how) => { change((p) => dress(p, key, now, how)); dots(); };
+    const styles = spec.styles?.length ? [el("c-select", { bare: true, size: "small", label: "Style", value: is.style ?? spec.styles[0], options: spec.styles.map((s) => ({ value: s, label: styled(s) })), onchange: (e) => { dressed({ style: e.detail === spec.styles[0] ? null : e.detail }); ed.done(); again(); } })] : [];
+    const inks = spec.colours?.length ? [paints.row({ offered: spec.colours, own: spec.own, colour: is.colour, pick(colour, done) { dressed({ colour }); if (done) { ed.done(); again(); } } })] : [];
     const slider = el("c-slider", { label: list.find(([n]) => n === now)[1], min: spec.low, max: 100, from: 0, reset: 0, value: valueOf(set(), all(), key, now, spec.sides && side || null),
       oninput: (e) => { change((p) => put(p, key, now, e.detail, spec.sides && side || null)); dots(); }, onchange: () => { ed.done(); groupDots(); } });
     dots();
-    return [el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: label }, ...words), where.length ? el("div", { className: "ph-sided" }, ...where, slider) : slider];
+    return [el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: label }, ...words), ...inks, where.length || styles.length ? el("div", { className: "ph-sided" }, ...styles, ...where, slider) : slider];
   }
   function tools() {
     if (part === "Auto") {
       return [el("c-slider", { label: "Strength", min: 0, max: 100, from: 0, reset: 0, value: autoOf(set(), all(), said.auto), oninput: (e) => { change((p) => auto(p, said.auto, e.detail)); groupDots(); }, onchange: () => ed.done() })];
     }
+    if (part === "Looks") {
+      const now = lookOf(set(), all()), names = said.looks.map((l) => l.name);
+      // (one that came with the photo's edit from elsewhere)
+      const looks = now && !names.includes(now.name) ? [...said.looks, { name: now.name, set: now.set }] : said.looks;
+      const put = (look) => { change((p) => wear(p, look)); ed.done(); again(); };
+      const row = el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Looks" }, word("None", !now, () => put(null), { value: "" }), ...looks.map((l) => word(l.name, l.name === now?.name, () => put(l), { value: l.name })));
+      return [row, ...(now ? [el("c-slider", { label: "Strength", min: 0, max: 100, from: 0, reset: 100, value: now.much ?? 100, oninput: (e) => change((p) => { if (p.look) p.look.much = e.detail; }), onchange: () => ed.done() })] : [])];
+    }
     if (part in BRUSHES) return [el("c-slider", { label: "Size", min: 1, max: 100, value: size, oninput: (e) => { size = e.detail; } })];
     return group(GROUPS.find(([label]) => label === part));
   }
   let heads = [];
-  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", Boolean(g) && isSet(g[1], Object.keys(g[2]))); b.disabled = b.value === "Keep" && !set(); } };
+  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", g ? isSet(g[1], Object.keys(g[2])) : b.value === "Looks" && Boolean(lookOf(set(), all()))); b.disabled = b.value === "Keep" && !set(); } };
   function open(name) {
     part = name;
     // pressed for someone with nothing set: at its usual strength, a step
@@ -127,7 +154,7 @@ export function portrait(ed) {
     }
     if (!here.length) return note("Nobody found in this photo");
     if (part === "Keep" && !set()) part = "Skin";
-    heads = ["Auto", ...GROUPS.map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
+    heads = ["Auto", "Looks", ...GROUPS.map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
     groupDots();
     const people = here.length > 1 ? [el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "People" }, word("Everyone", !who, () => pick(0)), ...here.map(face))] : [];
     return [...people, el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "Portrait" }, ...heads), ...tools()];
@@ -195,7 +222,7 @@ export function portrait(ed) {
       bar.replaceChildren(...parts());
       return [bar];
     },
-    let() { line = pressed = null; },
+    let() { line = pressed = null; paints.shut(); },
     draw(g, b) {
       if (!ed.src || !here.length) return;
       const on = ([x, y]) => { const p = fromSource({ x, y }, ed.src, ed.recipe); return [b.x + p.x * b.w, b.y + p.y * b.h]; }, k = scale(b), dpr = devicePixelRatio;
@@ -230,8 +257,9 @@ export function portrait(ed) {
     idle: () => !(part in BRUSHES),
     key(e) {
       if (e.key === "Escape" && line) { two(); return true; }
+      if (e.key === "Escape" && paints.shut()) return true;
       return false;
     },
-    leave() { over = true; clearTimeout(ring); for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
+    leave() { over = true; paints.shut(); clearTimeout(ring); for (const [type, f] of hears) ed.stage.removeEventListener(type, f); },
   };
 }

@@ -171,15 +171,102 @@ copied from a photo.
   lines by place, fuller places, eyes and teeth, a tap on a spot, the concealer
   brush, the brush that holds a place, and what Auto sets.
 
+- **Brows, lenses, makeup** (`core/photos/render/src/portrait/makeup.rs`): a colour
+  takes the place of the skin's own; the light on the face, pores and lines stay.
+  One darker than the skin darkens it fully, a lighter one in part, so that blush
+  is seen on dark skin and is not chalk there. Lashes and brow hairs are drawn one
+  by one, always the same for the same photo.
+- **Hair** (`core/photos/render/src/portrait/hair.rs`): where it is comes from the
+  model, its edge from its own colour. Strays go where they end near the head: one
+  that touches a line going on behind it stays, as that line does. A parting is
+  filled only between hair on two sides. The hairs on the neck, arms and legs go,
+  not a mole, and nothing on the face: brows, lashes and lines are there.
+- **Looks** (`core/photos/core/src/portrait_looks.rs`): ten whole looks, each with a
+  strength. The edit keeps the look whole, and a slider set by hand counts over it. A
+  look chosen takes the place of the makeup there was.
+- **The face's shape** (`core/photos/render/src/portrait/shape.rs`, what each tool
+  bends in `bends.rs`): face, eyes, brows, nose, mouth, and the hair's volume, crown,
+  line and frame. The person is a layer with an outline of their own; that layer
+  bends, the photo behind it does not. Where they were and are no more, the photo is
+  gone on with from beside it, lines first (`behind.rs`; the idea: Criminisi, Pérez
+  and Toyama, 2004). Plus is more of what a slider's name says. Everything set bends
+  at once, so nothing is drawn twice, and it is made less where it would fold over.
+  It comes after every other tool. Auto and looks never bend.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: brows, lips, hair, makeup; shape; video. Hairs on arms and legs, and
-mended makeup, come with hair and makeup. A person's own settings saved and used
-on other photos come with the makeup looks, as one list.
+Not yet: hair coloured by a brush; a person's own looks and one taken from a photo;
+the points of a face moved by hand; a puffy lid; the body's shape, ready shapes and
+the push brush; video.
+
+## Makeup, per skin tone
+
+On made-up faces of the ten tones of the Monk scale
+(`core/photos/render/tests/portrait_makeup.rs`). Nobody's real face was painted.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Lips, degrees of hue from the colour named | 1.3 | 1.2 | 1.2 | 1.1 | 0.9 | 0.7 | 0.5 | 0.5 | 0.2 | 0.2 |
+| Blush at 60, how far the cheek looks from before | 0.067 | 0.062 | 0.064 | 0.053 | 0.037 | 0.039 | 0.050 | 0.060 | 0.067 | 0.069 |
+| Eye shadow at 60, violet | 0.122 | 0.116 | 0.121 | 0.106 | 0.082 | 0.038 | 0.033 | 0.044 | 0.056 | 0.062 |
+| Contour at 60 | 0.059 | 0.058 | 0.059 | 0.056 | 0.058 | 0.073 | 0.070 | 0.057 | 0.046 | 0.038 |
+| Highlight at 60 | 0.047 | 0.049 | 0.047 | 0.049 | 0.050 | 0.063 | 0.060 | 0.048 | 0.040 | 0.033 |
+| Makeup taken off again, percent | 77 | 76 | 74 | 73 | 65 | 61 | 52 | 36 | 37 | 35 |
+
+How far is in Oklab, whose steps are as wide to the eye among dark colours as among
+light ones; 0.02 is just seen. Darker skin gets more pigment for the same strength:
+with the same amount, blush on tones 6 to 10 was 0.022 to 0.026. A shadow darker than
+the skin, as the Evening look's, still shows little on the darkest tones.
+
+By the spec's own rule taking makeup off is **not done**: it does less on dark
+skin. `makeup.mend` has no measure yet.
+
+## Hair, per skin tone
+
+How much of a flaw goes, in percent, on made-up people
+(`core/photos/render/tests/portrait_hair.rs`); each flaw beside its twin without it.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Stray hairs, dark | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 |
+| Stray hairs, fair | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 |
+| Grown-out roots | 62 | 62 | 62 | 62 | 62 | 62 | 62 | 61 | 61 | 61 |
+| A wide parting in dark hair | 67 | 67 | 67 | 67 | 67 | 68 | 69 | – | – | – |
+| Hairs on the neck | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 67 | 66 |
+
+A parting in dark hair on the three darkest tones was not measured: the skin there
+is nearly as dark as the hair. A hair colour is within 3 degrees of the hue named, on
+dark and on fair hair. Close curls and coils are not among the made-up people yet, so
+nothing is known of them.
+
+## Shape, and what is behind
+
+On made-up faces alone, before a wall with door frames, a rail and tiles
+(`core/photos/render/tests/portrait_shape.rs`). The same wall is drawn with nobody
+before it, so what is truly there is known. At full strength, of the pixels that were
+the person's and are the wall's now, those not as the wall is, in per cent:
+
+| Tool | 1 | 4 | 7 | 10 |
+| --- | --- | --- | --- | --- |
+| Width, -100 | 2.3 | 2.2 | 1.9 | 1.7 |
+| V shape, 100 | 8.6 | 8.8 | 8.8 | 7.8 |
+| Head, -100 | 1.3 | 1.3 | 1.3 | 1.1 |
+| Shorter, 100 | 3.6 | 3.7 | 3.5 | 3.0 |
+| Lean, 100 | 1.2 | 1.1 | 1.4 | 1.4 |
+
+- Ten pixels from the person and more, the wall is the same to the bit.
+- **Weakest beside the neck**, where the strip is narrow and a frame or a tile's line
+  runs along it: short pieces of a line can stand there. Where skin and wall have the
+  same colour the outline is the model's own, and softer.
+- Somebody else in the photo is never copied from if they are set too; one nobody set
+  anything for is not in the edit, and could be.
+- Both sides alike: a face with one eye and brow higher, 30 to 35 per cent of the
+  difference is left (tones 1, 5, 10).
+- Speed, on a slow computer of four cores: 0.25 seconds on the screen's picture, 0.5
+  to 0.8 on 11 megapixels.
 
 ## Finding, in the app
 
@@ -198,6 +285,8 @@ photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, skin?: { smooth
                spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }] }, { hold: [{ r, at }] }] }
 ```
 
+What is painted takes a colour and a style too: `makeup: { lips: { much: 40, colour:
+"#a8323e", style: "matt" } }`; on the command line `--makeup lips=40/#a8323e/matt`.
 People are numbered from the left. Places are fractions of the photo as taken;
 `r` of its width. What is not named stays; a slider at 0 or null is taken off; a
 list takes the place of the one there. The answer has what each person is set to,

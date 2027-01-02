@@ -8,6 +8,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
+import { day, full } from "./said.js";
 import { exposure, lens, measure } from "./facts.js";
 import { brief } from "./said.js";
 import { playIn } from "./viewer.js";
@@ -98,7 +99,7 @@ export const sharedPhoto = {
     function details(e) {
       const row = (k, v) => (v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       const facts = el("div", { className: "ph-facts" });
-      const draw = (d) => facts.replaceChildren(...[row("Added by", e.by), row("Taken", when(e.taken)), row("Camera", d.camera),
+      const draw = (d) => facts.replaceChildren(...[row("Added by", e.by), row("Taken", full(e)), row("Camera", d.camera),
         row("Lens", d.shot && lens(d.shot)), row("Exposure", d.shot && exposure(d.shot)), row("Size", measure({ width: e.width, height: e.height, media: e.media, ...d }, bytes))].filter(Boolean));
       draw({});
       // read from the original, so only once they are looked at

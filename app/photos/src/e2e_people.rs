@@ -138,6 +138,51 @@ fn photos_people_are_named_found_and_told_apart() {
     assert!(cards(&d).iter().any(|c| c.0 == "Bo"));
 }
 
+/// What is being worked out as a photo is hidden ends, and is begun again: what came in since is shown
+#[test]
+fn photos_hiding_one_loses_nothing_that_came_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    assert_eq!(cards(&d), [(String::new(), 3)]);
+    // looked at, and the working out that follows it was ended
+    let new = add(&d, &[&[RED], &[RED]], 3);
+    let (b, squares) = (Store(&d), Squares::new(1, 8).id);
+    let face = people::faces(&b, &squares).unwrap().into_values().next().unwrap();
+    for id in crate::photos_after::tests::ids(&new) {
+        let month = commonty_photos_core::library::entry(library_of(&d).unwrap().read().get(&id, false).unwrap()).month();
+        people::keep(&b, &squares, month, &[(hex::encode(id), face.clone())]).unwrap();
+    }
+    ask(&d, json!({ "do": "hide", "id": ids[0], "on": true }));
+    until("those that came in are there", || cards(&d) == [(String::new(), 4)]);
+}
+
+// Threat: a face that was blurred or drawn over is shown as it was taken, in a circle
+#[test]
+fn photos_a_face_that_was_covered_is_in_no_circle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    let turned = json!({ "turns": 1 });
+    ask(&d, json!({ "do": "edit", "id": ids[2], "recipe": turned }));
+    let cover = |id: &Value, over: &Value| ask(&d, json!({ "do": "edit", "id": id, "over": over, "recipe": { "markup": [{ "kind": "blur", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "size": 0.05 }] } }));
+    let her = ask(&d, json!({ "do": "personCover", "key": key(&d, 0), "id": ids[1] }))["key"].clone();
+    let circle = || ask(&d, json!({ "do": "person", "key": her }))["cover"]["photo"].clone();
+    assert_eq!(circle(), ids[1]);
+    cover(&ids[1], &Value::Null);
+    assert!(circle() == ids[0] || circle() == ids[2], "another photo's");
+    assert_ne!(ask(&d, json!({ "do": "peopleIn", "id": ids[1] }))[0]["cover"]["photo"], ids[1]);
+    assert!(d.photos(&json!({ "do": "personCover", "key": her, "id": ids[1] })).unwrap_err().contains("drawn"));
+    cover(&ids[0], &Value::Null);
+    assert_eq!(circle(), ids[2], "turned alone covers nothing");
+    // nor one whose edit a later version of the app saved: it may cover the face
+    let id = ids[2].as_str().unwrap();
+    crate::e2e_alone::edits(&d, id, Some("a later version's"));
+    assert!(circle().is_null(), "an edit that does not read");
+    crate::e2e_alone::edits(&d, id, Some(&turned.to_string()));
+    assert_eq!(circle(), ids[2]);
+    cover(&ids[2], &turned);
+    assert!(circle().is_null());
+}
+
 /// Anyone can be hidden: gone from People, search and each photo's details; the photos stay
 #[test]
 fn photos_a_hidden_person_is_named_nowhere_and_their_photos_stay() {

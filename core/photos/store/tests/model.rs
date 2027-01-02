@@ -409,6 +409,11 @@ impl World {
         let d = self.rng.below(self.devices.len() as u64) as usize;
         let fuse = (kill && self.rng.below(4) == 0).then(|| self.rng.below(40));
         let what = self.rng.below(100);
+        self.does(d, what, fuse);
+    }
+
+    /// What of everything a person or a device does, by its number below 100
+    fn does(&mut self, d: usize, what: u64, fuse: Option<u64>) {
         if what < 30 {
             for b in &self.boxes { self.rough |= b.fate(&mut self.rng, self.cfg.lies); }
             return self.sync(d, fuse);
@@ -628,4 +633,52 @@ fn killed_anywhere_with_all_of_it_at_once() {
         let c = histories(Config { lies: true, skew }, true);
         assert!(c.killed > 0 && c.landed > 0 && (skew || c.freed > 0), "{c:?}");
     }
+}
+
+/// The same short history again and again, and its last step killed at the
+/// first thing it writes or asks of a box, then at the second, and so on until
+/// it comes to its end; each time all of the library is there after it
+#[test]
+fn each_step_killed_at_every_write() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // two devices that did some of everything, a photo of their own each, and one more in Trash
+    let history = || {
+        let mut w = World::new(5, 2, Config::default());
+        for _ in 0..20 { w.step(false); }
+        for b in &w.boxes { b.mend(); }
+        for d in [0, 1, 0] { w.sync(d, None); }
+        for what in [87, 50, 50] { w.does(0, what, None); }
+        let id = w.devices[0].p.library().items.values().find(|i| i.trashed.is_none()).unwrap().id;
+        w.act(0, None, |p, b, now| p.change(b, &id, now, |l| l.trash(&id, now)).map(|()| vec![Did::Trash(id)]), vec![Did::Trash(id)]);
+        w
+    };
+    // how often the last step was killed before it came to its end
+    let killed = |name: &str, last: &dyn Fn(Option<u64>) -> World| {
+        for fuse in 0.. {
+            let mut w = last(Some(fuse));
+            let done = w.seen.killed == 0;
+            w.end();
+            if done { eprintln!("{name}: {fuse}"); return fuse; }
+        }
+        unreachable!()
+    };
+    for (name, what, least) in [
+        ("a sync", 0, 3), ("a day's work", 40, 3), ("a photo added", 50, 3), ("a favourite", 56, 1), ("hidden", 61, 1), ("a caption", 64, 1),
+        ("an edit", 68, 1), ("trash", 72, 1), ("trash emptied", 84, 1), ("an album", 86, 1), ("its name", 88, 1), ("an album deleted", 90, 1), ("a photo in an album", 95, 1),
+    ] {
+        let n = killed(name, &|fuse| { let mut w = history(); w.does(0, what, fuse); w });
+        assert!(n >= least, "{name} ends after {n} writes");
+    }
+    // the day on which an original goes
+    let days = |until: usize| {
+        let mut w = history();
+        w.does(0, 84, None);
+        for d in [0, 1] { w.sync(d, None); }
+        for _ in 0..until { w.now += DAY; w.daily(0, None); }
+        w
+    };
+    let mut w = days(0);
+    let day = (1..60).find(|_| { w.now += DAY; w.daily(0, None).is_some_and(|f| f.originals > 0) }).expect("an original goes");
+    let n = killed("the day an original goes", &|fuse| { let mut w = days(day - 1); w.now += DAY; w.daily(0, fuse); w });
+    assert!(n > 3, "{n}");
 }
