@@ -140,7 +140,7 @@ function linkRow(k, props) {
 // shut until asked for: a list nobody needs to look at each time
 function blockedPart(blocked) {
   const all = el("details", { className: "sect", open: Boolean(parts.blockedOpen), dataset: { part: "blocked" } },
-    el("summary", { className: "blocked-more", text: `Blocked (${blocked.length})` }),
+    el("summary", { className: "blocked-more", text: ["Blocked", `(${blocked.length})`].join(" ") }),
     el("div", { className: "card rows" }, ...blocked.map((p) => row(p, null, button("Unblock", () => act({ do: "unblock", person: p.id }, unblocked(p)))))));
   all.addEventListener("toggle", () => { parts.blockedOpen = all.open; });
   return all;

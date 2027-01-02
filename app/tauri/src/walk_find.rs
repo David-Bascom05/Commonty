@@ -3,7 +3,7 @@ use crate::walk::answer;
 use commonty_app_device::find::{Asked, Found, Hit, How, Line};
 use serde_json::{json, Value};
 
-pub(crate) const APPS: &[&str] = &["files", "mail", "photos", "pages"];
+pub(crate) const APPS: &[&str] = &["files", "mail", "photos", "pages", "people"];
 
 pub(crate) fn find(args: &Value) -> Result<Value, String> {
     let a: Asked = serde_json::from_value(args["asked"].clone()).map_err(|e| e.to_string())?;
@@ -43,6 +43,20 @@ pub(crate) fn find(args: &Value) -> Result<Value, String> {
             id: s(h, "id"), title: s(h, "title"), under: String::new(), at: None, how: if s(h, "title").to_lowercase().contains(&a.words.to_lowercase()) { How::Named } else { How::Said },
             line: Some(Line { line: s(h, "snippet"), ..Line::default() }).filter(|l| !l.line.is_empty()), picture: None, open: ("pages".into(), json!({ "page": h["id"] })),
         }).collect(),
+        "people" => {
+            let small = a.words.trim_start_matches('@').to_lowercase();
+            let friends = answer("people", &json!({ "action": { "do": "list" } }))?["friends"].as_array().cloned().unwrap_or_default();
+            let hit = |p: &Value, is: &str| {
+                let (name, shows) = (s(p, "name"), s(&p["face"], "name"));
+                let (title, under) = if shows.is_empty() { (name.clone(), is.to_string()) } else { (shows, format!("{name} · {is}")) };
+                Hit { id: s(p, "id"), title, under, at: None, how: How::Named, line: None, picture: None, open: ("friends".into(), json!({ "find": name })) }
+            };
+            let mut all: Vec<Hit> = friends.iter().filter(|p| format!("{} {}", s(&p["face"], "name"), s(p, "name")).to_lowercase().contains(&small)).map(|p| hit(p, "Your friend")).collect();
+            if let Some(p) = answer("people", &json!({ "action": { "do": "find", "name": small } })).ok().filter(|p| all.iter().all(|h| h.id != s(p, "id"))) {
+                all.push(hit(&p, "Add as a friend"));
+            }
+            all
+        }
         _ => return Err("nothing is found in this app".into()),
     };
     let n = hits.len();
