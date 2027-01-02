@@ -4,6 +4,16 @@
 :root { --corner: 80px; --corner-top: 84px; --corner-w: 0px; --corner-h: 0px; }
 :root.monty-hat { --corner-top: 104px; }
 :root.monty-out { --corner-w: var(--corner); --corner-h: calc(var(--corner-top) + env(safe-area-inset-bottom, 0px)); }
+/* the years beside the photos end above him */
+@media (min-width: 721px) { .ph-rail { bottom: var(--corner-h); } }
+/* a page has the foot of the window for something of its own */
+:root.monty-away { --corner-w: 0px; --corner-h: 0px; }
+:root:is(.monty-away, .whole) #monty > :is(.m-btn, .m-arrow) { display: none; }
+/* or is photos down to its foot, on a phone: he is in Photos' list there (photos.js) */
+@media (pointer: coarse) and (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+  :root:has(.ph-nav) { --corner-w: 0px; --corner-h: env(safe-area-inset-bottom, 0px); }
+  :root:has(.ph-nav) #monty > :is(.m-btn, .m-arrow) { display: none; }
+}
 
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
@@ -21,7 +31,7 @@
    or the box would always scroll. A board goes on to the window's end */
 .pj-listwrap:not(:has(> .pj-board:not(.away))) { box-sizing: border-box; border-bottom: var(--corner-h) solid transparent; }
 
-/* Import, and Backup and Trash fill the window: too low for their cards, they
+/* Import and Backup fill the window: too low for their cards, they
    scroll above him */
 .ph-full .ph-main { overflow-y: auto; }
 /* on a phone the menu is the page's beginning, or all of it. Photos' page
@@ -49,9 +59,7 @@
 .mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
 .ph-page .ph-shared-mid .ph-controls { padding-right: calc(16px + var(--corner-w)); }
-/* (the window's own bar is the video's lower edge) */
-.ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
-.ph-map-credit { right: calc(8px + var(--corner-w)); }
+.ph-map-wrap > .ph-map-credit { right: calc(8px + var(--corner-w)); }
 @media (max-width: 720px) {
   .mu-bar { padding-right: max(16px, var(--corner-w)); }
   .mu-bar .mu-ctls { --corner-x: var(--corner); }
