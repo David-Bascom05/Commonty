@@ -6,6 +6,7 @@
 // foot.
 "use strict";
 
+import { handheld } from "../../kit/handheld.js";
 import "../../kit/button.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { adopt } from "../../kit/style.js";
@@ -39,8 +40,8 @@ adopt("photos-select", `
 /* picked: the photo a little smaller in its place */
 .ph-selecting .ph-tile.picked { background: var(--picked); }
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
-@media (max-width: 720px) {
-  .ph-many { margin-right: 0; }
+@media (max-width: 720px) { .ph-main .ph-many.ph-head { margin-right: 0; flex-wrap: wrap; } }
+@media (max-width: 720px) and (pointer: coarse) {
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 60px; } /* the page itself ends above the safe area */
 }
@@ -88,7 +89,7 @@ export function selecting({ scroller, head, view, months, save }) {
   }
   // `less`: our own that are under More too
   function others(less = []) {
-    const all = actsFor(view()), own = all.filter((a) => a.bar && innerWidth > 720), rest = all.filter((a) => !own.includes(a));
+    const all = actsFor(view()), own = all.filter((a) => a.bar && !handheld()), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
     if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
@@ -104,7 +105,7 @@ export function selecting({ scroller, head, view, months, save }) {
     const saves = onPhone() ? [] : [act("Download", "download", async () => { if (await save(ids())) start(false); })];
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
-    const narrow = innerWidth <= 720; // no room for them all
+    const narrow = handheld(); // no room for them all
     const add = () => chooseAlbum(ids(), () => start(false)), these = () => ({ ids: ids(), entries: [...chosen.values()] });
     return [narrow ? act("Add to album", "plus", add) : el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: add }),
       ...(shares(these()) ? [act("Share", "invite", () => share(these(), () => start(false)))] : []),
@@ -195,7 +196,7 @@ export function selecting({ scroller, head, view, months, save }) {
       head.hidden = on;
       bar.hidden = !on;
       // the foot is theirs on a phone
-      document.documentElement.classList.toggle("monty-away", on && innerWidth <= 720);
+      document.documentElement.classList.toggle("monty-away", on && handheld());
     }
     draw();
   }

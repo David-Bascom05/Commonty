@@ -150,6 +150,9 @@ with 20,000 made-up photos.
 - An empty library is three buttons: on a phone Back up this phone, Import
   from Google Photos, Add photos; on a computer Add photos, Import from Google
   Photos, Back up a folder.
+- A phone is a narrow screen used by a finger, said in one place
+  (`kit/handheld.js`, and the same words in the style sheets). Its layouts are
+  for it alone: a computer's window has the computer's pages at any width.
 - On a phone the list of sections opens over the whole screen, from the button
   left of the app's name (the kit's header). No bar of sections under the
   header and none at the foot: the photos go down to the window's end. Monty is

@@ -3,6 +3,7 @@
 // from photos.js, which this file is only loaded by.
 "use strict";
 
+import { handheld } from "../../kit/handheld.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
@@ -209,7 +210,7 @@ export const photo = {
     const does = (a) => Promise.resolve().then(() => a.has(one()) && a.does({ ids: [line.now.id], entries: [line.now], view, at: photos.lastScroll, one: one() })).catch(fail);
     // a phone: what is done stands along the foot, with words, Favourite and
     // More at the top, and what others add is under More
-    const narrow = innerWidth <= 720;
+    const narrow = handheld();
     const own = adds.filter((a) => (narrow ? a.foot : a.bar)), rest = adds.filter((a) => !own.includes(a));
     const sends = !p.readOnly && !hidden && !trashed && shares({ ids: [p.id], entries: [first] }) ? () => share({ ids: [line.now.id], entries: [line.now] }) : null;
     const hides = () => away("hide", !hidden);

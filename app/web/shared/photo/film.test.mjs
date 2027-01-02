@@ -1,7 +1,11 @@
 // The time as a video's bar writes it (film.js)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clock } from "./film.js";
+
+// the kit its bar is made of wants a page
+globalThis.HTMLElement = class {};
+globalThis.customElements = { define() {} };
+const { clock } = await import("./film.js");
 
 test("minutes, and hours only where there are any", () => {
   assert.equal(clock(0), "0:00");

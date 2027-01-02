@@ -4,6 +4,7 @@
 // It reads nothing from the page while the grid scrolls.
 "use strict";
 
+import { handheld } from "../../kit/handheld.js";
 import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 
@@ -16,8 +17,9 @@ adopt("photos-rail", `
 .ph-years span { position: absolute; right: 12px; translate: 0 -50%; color: var(--ink-4); font: 11px/1 var(--mono); }
 .ph-hand { position: absolute; top: 0; right: 2px; width: 4px; height: 32px; border-radius: 2px; background: var(--navy-2); will-change: transform; }
 .ph-rail-says { position: absolute; top: 0; right: 52px; padding: 6px 10px; margin-top: -14px; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-size: var(--t-sm); font-weight: 600; line-height: 16px; white-space: nowrap; pointer-events: none; }
-@media (max-width: 720px) {
-  .ph-rail { bottom: 0; width: 44px; pointer-events: none; opacity: 0; transition: opacity .2s; }
+@media (max-width: 720px) { .ph-rail { bottom: 0; } }
+@media (max-width: 720px) and (pointer: coarse) {
+  .ph-rail { width: 44px; pointer-events: none; opacity: 0; transition: opacity .2s; }
   .ph-rail.on { opacity: 1; }
   .ph-rail.on .ph-hand { pointer-events: auto; }
   .ph-hand { right: -4px; width: 32px; height: 44px; border-radius: 22px 0 0 22px; background: linear-gradient(#fff, #fff) 11px 18px / 12px 2px no-repeat, linear-gradient(#fff, #fff) 11px 24px / 12px 2px no-repeat, var(--navy); }
@@ -38,7 +40,7 @@ export function rail({ scroller, name }) {
   let months = [], h = -1, tall = 0, stood = 0, range = 0, track = 0, size = 32, now = -1, held = null, quiet = 0;
   const monthAt = (top) => { let lo = 0, hi = months.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (months[mid].top <= top) lo = mid; else hi = mid - 1; } return lo; };
   function lay() {
-    size = innerWidth <= 720 ? 44 : 32;
+    size = handheld() ? 44 : 32;
     // with what the scroller has below the grid (Monty's room); read here, once
     range = Math.max(0, scroller.scrollHeight - h);
     // no bar where there is next to nothing to scroll

@@ -942,6 +942,29 @@ parts.page = async () => {
   }
 };
 
+// A computer's window, however narrow, has the computer's pages: the menu, the
+// buttons in the head, the photo's bar at the top, details under the photo.
+// The phone's are for a narrow screen and a finger
+parts.mouse = async () => {
+  for (const width of [1280, 900, 760, 600]) {
+    const p = await photos({ width, height: 800 }, { photos: 300, years: 1, org: true }), at = `with a mouse at ${width}`;
+    hold(await p.run("[...document.querySelectorAll('.ph-nav button')].filter((b) => b.checkVisibility()).map((b) => b.querySelector('.label').textContent).join()") === "Photos,Albums,Favourites,Map,Hidden,Trash,Import,Backup", `the menu ${at}`);
+    hold(await p.run("document.querySelector('.ph-add .ph-btn').checkVisibility() && !document.querySelector('.ph-add c-iconbutton').checkVisibility()"), `Add photos in words ${at}`);
+    hold(await p.run("Boolean(document.querySelector('#monty .m-btn')?.checkVisibility())"), `Monty in his corner ${at}`);
+    await p.picture("mouse");
+    await p.run("[...document.querySelectorAll('button, c-button')].find((b) => b.textContent.trim() === 'Select' && b.checkVisibility())?.click(); document.querySelector('.ph-tile').click()");
+    await p.settles("document.querySelector('.ph-many:not([hidden])')", `selecting ${at}`);
+    hold(await p.run("(() => { const bar = document.querySelector('.ph-many').getBoundingClientRect(), all = [...document.querySelectorAll('.ph-many button')].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect()); return bar.top < 200 && all.length > 5 && all.every((r) => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom + 1); })()"), `what can be done is in the head, all of it ${at}`);
+    await p.picture("mouse-many");
+    const e = JSON.parse(await p.run("JSON.stringify(window.__dev.all.find((e) => e.w > e.h && !e.video && !e.trashed && !e.hidden))"));
+    await go(p, "photo", { id: e.id, view: "timeline", month: e.month });
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", `a photo ${at}`);
+    hold(await p.run("document.querySelector('.ph-acts').getBoundingClientRect().bottom < 100 && !document.querySelector('.ph-acts .words') && [...document.querySelectorAll('.ph-acts button')].map((b) => b.ariaLabel).join() === 'Share,Favourite,Edit,Details,Move to Trash,More' && [...document.querySelectorAll('.ph-acts button')].every((b) => b.getBoundingClientRect().right <= innerWidth)"), `its buttons are at the top ${at}`);
+    hold(await p.run("getComputedStyle(document.querySelector('.ph-viewer')).backgroundColor !== 'rgb(0, 0, 0)' && getComputedStyle(document.querySelector('.ph-info')).borderTopLeftRadius === '0px'"), `no phone's ground nor sheet ${at}`);
+    await p.close();
+  }
+};
+
 // What could not be read says so where it belongs, and can be tried again
 parts.trouble = async () => {
   const p = await photos(WIDE, { photos: 800, years: 2 });
@@ -997,9 +1020,12 @@ parts.share = async () => {
     await p.press("Undo");
     await p.settles("window.__dev.shared[0].entries.length === 0", "and taken back");
     // one for an album of one's own
-    await p.press("More");
-    await p.settles("window.__menu()[0]", "More opens");
-    await p.run("window.__menu().find((b) => b.textContent.includes('Add to album')).click()");
+    if (size === PHONE) await p.press("Add to album"); // at its foot
+    else {
+      await p.press("More");
+      await p.settles("window.__menu()[0]", "More opens");
+      await p.run("window.__menu().find((b) => b.textContent.includes('Add to album')).click()");
+    }
     await p.settles(`${names}.includes('Iceland')`, "Add to album has one's own");
     await p.key("Escape");
     await p.settles("!document.querySelector('.c-popup')", "closed");
@@ -1056,7 +1082,7 @@ parts.out = async () => {
   const q = await photos(PHONE, { photos: 300, years: 1, phone: true });
   hold(await q.run("![...document.querySelectorAll('.ph-nav, .ph-nav button')].some((b) => b.checkVisibility())"), "no bar of sections");
   hold(await q.run("(() => { const s = document.querySelector('.ph-scroll').getBoundingClientRect(), t = Math.min(...[...document.querySelectorAll('.ph-tile')].map((x) => x.getBoundingClientRect().top)); return Math.abs(s.bottom - innerHeight) <= 1 && t <= 145; })()"), "the photos go down to the window's end, and begin high");
-  hold(await q.run("!document.querySelector('#monty .m-btn')?.offsetParent"), "Monty is not on the photos");
+  hold(await q.run("!document.querySelector('#monty .m-btn')?.checkVisibility()"), "Monty is not on the photos");
   await q.picture("out-phone");
   hold(await q.run("document.querySelector('.ph-nav').tabs.map((t) => t.label).join()") === "Photos,Albums,Favourites,Map,Hidden,Trash,Import,Backup,Ask Monty", "the whole list, and Monty in it");
   // a line of it picked, as the list does it

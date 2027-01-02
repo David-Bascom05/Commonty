@@ -118,8 +118,8 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
     hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
     // on a phone no bar of sections takes from the photos: the list opens from the header
-    if (width > 720) hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
-    if (width <= 720) hold(seen.menu === 0 && seen.end >= height - 130, `${where}: ${seen.menu} sections on the page, the photos end at ${Math.round(seen.end)}`);
+    if (width >= 500) hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
+    if (width < 500) hold(seen.menu === 0 && seen.end >= height - 130, `${where}: ${seen.menu} sections on the page, the photos end at ${Math.round(seen.end)}`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${view}-${width}.png`), await p.shot()); }
     if (!seen.n) continue;
     await p.run("document.querySelector('.ph-scroll').scrollTop = 6000");
@@ -145,7 +145,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
 // the last album scrolls clear of Monty's corner, where he is: the page is as high as what
 // is on it, never squeezed into the window with its cards over its own end
 for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
-  const p = await page(b, { width, height, script: APP });
+  const p = await page(b, { width, height, coarse: width < 500, script: APP });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
   await go(p, "photoAlbums", {});
@@ -157,7 +157,7 @@ for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
     const view = document.querySelector("#view");
     view.scrollTop = view.scrollHeight;
     // on a phone he is in the list
-    return [grid.getBoundingClientRect().bottom, innerWidth > 720 ? innerHeight - 84 : innerHeight];
+    return [grid.getBoundingClientRect().bottom, matchMedia("(pointer: coarse)").matches ? innerHeight : innerHeight - 84];
   })()`);
   hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, what lies over the page begins at ${clear}`);
   await p.close();

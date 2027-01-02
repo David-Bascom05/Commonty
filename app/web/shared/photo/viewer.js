@@ -4,6 +4,7 @@
 // what it shows and what it may do.
 "use strict";
 
+import { handheld } from "../../kit/handheld.js";
 import { el } from "../../kit/dom.js";
 import { iconButton, arrows } from "./parts.js";
 import { follow } from "./follow.js";
@@ -31,7 +32,7 @@ export function viewer({ title = null, above = [], actions, step, close, again, 
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
   // the details are under the photo: scrolled to, or by the button and "i"
   // on a phone a sheet over the lower part, the photo in sight above it
-  const far = () => Math.min(info.offsetHeight, Math.round(left.offsetHeight * (innerWidth <= 720 ? 0.6 : 1)));
+  const far = () => Math.min(info.offsetHeight, Math.round(left.offsetHeight * (handheld() ? 0.6 : 1)));
   const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : far(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const ours = (a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a);
   const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),

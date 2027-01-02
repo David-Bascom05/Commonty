@@ -6,6 +6,7 @@
 // what opens already decoded. Nothing on screen waits on the network.
 "use strict";
 
+import { handheld } from "../../kit/handheld.js";
 import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
@@ -469,7 +470,7 @@ export function side(at) {
   // the rest is the person's own
   nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
   // on a phone his corner is the photos', and he is in the list (corner.css)
-  if (innerWidth <= 720) nav.tabs = [...nav.tabs, { key: "monty", label: "Ask Monty", icon: "comments", apart: true }];
+  if (handheld()) nav.tabs = [...nav.tabs, { key: "monty", label: "Ask Monty", icon: "comments", apart: true }];
   nav.active = at;
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
@@ -480,6 +481,8 @@ export function side(at) {
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
   });
+  // in a narrow window the menu is a row wider than the window
+  requestAnimationFrame(() => { const b = nav.querySelector('[aria-selected="true"]'); if (b) nav.scrollLeft = b.offsetLeft - nav.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2; });
   // a page with a grid gets the map ready once its photos are (photos.render)
   if (["albums", "import", "settings"].includes(at)) { clearTimeout(mapIn); mapIn = setTimeout(readyMap, 1000); }
   if (at !== "map") for (const on of ["pointerover", "focusin"]) nav.addEventListener(on, (e) => { if (e.target.closest("button")?.textContent.trim() === "Map") mapSoon(); });
