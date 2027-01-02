@@ -277,7 +277,7 @@ window.__hands = (() => {
       const leave = async () => { await click([...document.querySelectorAll(".ph-edit button")].find((b) => [b.textContent.trim(), b.ariaLabel].includes("Cancel"))); if (await until(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Discard"), 1000)) await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Discard")); if (!await until(() => viewer() && picture())) throw new Error("not back at the photo"); await wait(300); };
       await enter();
       const tabs = [...document.querySelectorAll(".ph-ed-parts button")];
-      must(tabs.map((b) => b.textContent.trim()).join() === "Crop,Adjust,Filters,Markup" && tabs.every((b) => b.querySelector(".icon") && top(b)), "the tabs and their symbols");
+      must(tabs.map((b) => b.textContent.trim()).join() === "Crop,Adjust,Filters,Remove,Markup" && tabs.every((b) => b.querySelector(".icon") && top(b)), "the tabs and their symbols");
       for (const n of ["Crop", "Adjust", "Markup"]) {
         await tab(n);
         for (const b of document.querySelectorAll(".ph-ed-strip .ph-act")) must(b.title && b.querySelector(".icon, .ph-shape") && b.getBoundingClientRect().width >= 24, `${n}: ${b.ariaLabel} has no symbol or name`);

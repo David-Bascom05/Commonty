@@ -49,10 +49,11 @@ export function remove(ed) {
     clearTimeout(late);
     ed.waits("", says);
     busy = false;
-    if (shown()) { bar.replaceChildren(...parts()); ed.paint(); }
+    if (shown()) again();
     return ok;
   }
 
+  // read at each tap, so kept out of the GPU, whose canvas Android's web view may leave unpainted
   async function canvas(mask, edged) {
     const on = el("canvas", { width: mask.w, height: mask.h });
     penOf(on).putImageData(new ImageData(tinted(mask, await unpacked(mask), edged), mask.w, mask.h), 0, 0);
@@ -178,7 +179,7 @@ export function remove(ed) {
   async function looked(get = null) {
     try { model = await ask({ do: get ? "selectGet" : "selectModel", ...get }); } catch (e) { if (shown()) ed.wrong(e); return; }
     if (!shown()) return;
-    if (!busy) bar.replaceChildren(...parts());
+    if (!busy) again();
     if (menu?.querySelector(".ph-getting, .ph-find > span")) { shut(); find(); }
     if (model.getting || model.words?.getting) setTimeout(() => shown() && looked(), 1000);
   }
@@ -234,7 +235,8 @@ export function remove(ed) {
   const bar = el("div", { className: "ph-remove" });
   // whether this tab is the one in the strip
   const shown = () => !over && bar.isConnected;
-  const again = () => { bar.replaceChildren(...parts()); ed.paint(); };
+  // (a strip of more rows leaves the photo less room: it is fitted to that)
+  const again = () => { bar.replaceChildren(...parts()); ed.room(); ed.paint(); };
 
   const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1;
   function down(e) {
