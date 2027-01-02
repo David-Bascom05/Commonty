@@ -1430,9 +1430,14 @@ only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
 
-A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
-(`.github/test-rustc.sh`): it was over half of their build, and they run as
+A crate's `tests/*.rs` are compiled without optimisation on every system
+(`.github/test-rustc.rs`): it was over half of their build, and they run as
 long as before, their time being that of the code under test.
+
+In tests the crates under `app/` are not optimised either, those under `core/` are:
+the app and its tests build in 6 minutes instead of 11 on four processors, and
+the 2,256 tests take as long as before (338 s, 326 s before). With `core/` not
+optimised too, tests that hold the app to a time go red.
 
 ## Merge queue of this repository
 
