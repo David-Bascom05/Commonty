@@ -1452,8 +1452,7 @@ export const photoSettings = {
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup" })),
       el("div", { className: "ph-cards backup" }, backup,
-        onDevice,
-        ...(onPhone() ? [] : [card("Export", el("p", { text: "Your photos as ordinary files, in zips." }), el("div", { className: "ph-tools" }, el("c-button", { label: "Export", variant: "secondary", onclick: () => go("photoExport") })))]))));
+        onDevice)));
   },
 };
 
@@ -1472,7 +1471,7 @@ export const photoExport = {
       cards.append(...e.parts);
       e.start();
     }).catch(fail);
-    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full ph-grows" }, side(""), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Export" })), cards));
   },
 };
