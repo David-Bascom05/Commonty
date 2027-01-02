@@ -57,7 +57,7 @@ const GREEN = "#1D5C42";
 // MapLibre's stylesheet weighs on every page's styling while it applies:
 // only the map's own page lets it
 let sheet = null;
-function styles(on) {
+export function styles(on) {
   sheet ??= document.head.appendChild(el("link", { rel: "stylesheet", href: `${VENDOR}maplibre/maplibre-gl.css`, media: "not all" }));
   sheet.media = on ? "all" : "not all";
 }
@@ -68,8 +68,8 @@ let parts = null;
 const phases = (window.__mapPhases = {});
 const phase = (k) => { phases[k] ??= Math.round(performance.now()); };
 const places = () => ready().then(() => invoke("photos", { action: { do: "places" } }));
-const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
-function load() {
+export const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
+export function load() {
   phase("asked");
   parts ??= Promise.all([maplibre().then((m) => { phase("library"); m.prewarm(); return m; }), style(lang()).then((s) => { phase("style"); return s; })]).catch((e) => { parts = null; throw e; });
   return parts;
@@ -159,6 +159,8 @@ export function mapSoon() {
     letGoLater();
   }).catch(() => {}); // opening the map asks again, and says why it cannot
 }
+// the next look at the map is there: { center, zoom }
+export function lookAt(at) { last = at; made?.map?.jumpTo(at); }
 // after a lock nothing of where the person looked is left either
 export function forgetMap() { letMapGo(); warming?.remove(); last = null; planet = false; sheet?.remove(); sheet = null; }
 
@@ -374,12 +376,10 @@ export const photoMap = {
       made.show(holder, first);
     }).catch(fail);
     // only what needs someone: a map the weekly check could not repair
-    const sign = el("span", { className: "ph-map-sign" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }), sign);
+    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count);
     status().then((st) => {
       planet = Boolean(st.planet);
       if (made) toPlanet(made, planet);
-      if (page.isConnected) sign.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
     }, () => {});
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address
     const osm = el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap",
