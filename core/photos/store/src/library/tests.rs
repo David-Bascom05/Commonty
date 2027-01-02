@@ -1306,3 +1306,34 @@ fn live_photos_an_earlier_version_kept_as_two_are_joined() {
     assert_eq!(asked, [got[1], got[0]], "the film, then its picture, and no other");
     assert_eq!((p.listed(View::Timeline, false).len(), p.library().parts(&got[0])), (2, vec![got[1]]));
 }
+
+#[test]
+fn a_pictures_film_is_read_beside_it_or_out_of_it_and_never_under_an_edit() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let f = film(MARK, false);
+    // one as an iPhone has it, and one with its film inside, as older Pixels do
+    let said = format!("http://ns.adobe.com/xap/1.0/\0<rdf:Description GCamera:MicroVideoOffset=\"{}\"/>", f.len());
+    let j = jpeg(6);
+    let pixel = [&j[..2], &[0xff, 0xe1], &(said.len() as u16 + 2).to_be_bytes(), said.as_bytes(), &j[2..], &f].concat();
+    let a = ids(&p.add(&b, vec![up("IMG_1.JPG", picture(MARK), T), up("IMG_1.MOV", f.clone(), T), up("MVIMG_2.jpg", pixel.clone(), T + 500), up("c.jpg", jpeg(7), T + 900)], T).unwrap());
+    let whole = |p: &Photos, id: &[u8; 32]| p.film_range(&b, id, false, 0, 1 << 20).map(|(x, total)| { assert_eq!(x.len() as u64, total); x });
+    // the same film, its index first or as it was
+    let same = |x: Vec<u8>| { let (mut x, mut f) = (x, f.clone()); x.sort(); f.sort(); x == f };
+    assert!(same(whole(&p, &a[0]).unwrap()) && same(whole(&p, &a[2]).unwrap()));
+    assert_eq!(p.film_range(&b, &a[2], false, 5, 7).unwrap().0, whole(&p, &a[2]).unwrap()[5..12]);
+    assert!(p.film_range(&b, &a[2], false, f.len() as u64, 7).is_err() && whole(&p, &a[3]).is_err());
+    assert_eq!(p.library().moving().into_iter().collect::<BTreeSet<_>>(), [a[0], a[2]].into());
+    assert_eq!(p.original(&b, &a[2], false).unwrap(), pixel);
+    // covered or cut: the film shows what that hides, so it is not given
+    for id in [&a[0], &a[2]] {
+        p.change(&b, id, T + 1, |l| { l.items.get_mut(&hex::encode(id)).unwrap().edits = Some(Default::default()); Ok(()) }).unwrap();
+        assert!(whole(&p, id).is_err());
+    }
+    // hidden with its picture, also where it was read before
+    p.change(&b, &a[2], T + 2, |l| { l.items.get_mut(&hex::encode(a[2])).unwrap().edits = None; l.hide(&a[2], true) }).unwrap();
+    assert!(whole(&p, &a[2]).is_err());
+}

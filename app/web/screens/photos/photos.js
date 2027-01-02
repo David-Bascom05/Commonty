@@ -32,6 +32,7 @@ import { andSimilar, countOn } from "./series.js";
 import { columns, photoAt, rowOf, zooms } from "./sizes.js";
 import { saver } from "./many.js";
 import "./corrections.js";
+import { underMouse } from "./moment.js";
 import { photo } from "./viewer.js";
 import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
@@ -591,6 +592,7 @@ export const photos = {
       return { done() { moving--; }, back() { moving++; next.back(); draws(was.summary); } };
     };
     const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save, leave });
+    underMouse(scroller);
     head.querySelector(".grow").after(sel.button);
     page.append(saving.box);
     queueMicrotask(saving.follow); // one begun before this page was opened
@@ -842,7 +844,9 @@ export const photos = {
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
+          if (e.film) b.append(el("span", { className: "ph-film", ariaHidden: "true" }));
         }));
+        if (e.film) b.dataset.film = ""; else delete b.dataset.film;
       }
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();

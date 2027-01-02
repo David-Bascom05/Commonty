@@ -32,4 +32,18 @@ so whichever of the two files comes last makes them one. Nobody has to call anyt
   would fetch the whole library from a box. So a Samsung's picture that was in the library
   before is not found: nothing but its file says that it has a film.
 
-**Open:** playing, another moment as the photo, effects, saving and sharing.
+## Playing
+
+`app/web/screens/photos/moment.js`. The page asks for the film of a picture at the picture's own
+address (`/m/<id>`), and `Photos::film_range` gives it from the film beside it or out of the
+picture's file, its index moved first so that it plays from its first bytes.
+
+- In the grid under the mouse; a finger held there selects. The open photo plays while it is
+  held, and with Play. Sound is a button of its own, off each time the app starts.
+- By itself only while the switch `live` is on, and not where the system asks for less motion.
+- **A picture shown with edits does not play.** The film would show what a cover hides or a crop
+  left out. `film_range` refuses it, so no address gives it, until edits hold for the film too.
+- A film that can't be played is taken away, and the picture stays as it was.
+
+**Open:** another moment as the photo, effects, edits that hold for the film, saving and sharing,
+shared albums, collages and the TV.

@@ -32,7 +32,7 @@ pub const SWITCHES: &[Switch] = &[
     part("memories", "thenAndNow", "Then and now", true),
     line("looks", "Search by what is in photos", false),
     line("people", "People", true),
-    line("live", "Live Photos play by themselves", false),
+    line("live", "Live Photos play by themselves", true),
     line("dates", "Check dates", true),
     line("similar", "Similar photos as one", true),
 ];

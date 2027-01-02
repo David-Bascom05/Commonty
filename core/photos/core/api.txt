@@ -768,6 +768,7 @@ crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :
 crate::live: impl Library
 crate::live: impl Library :: pub fn join(&mut self, film: &[u8; 32], picture: &[u8; 32]) -> Result<(), String>
 crate::live: impl Library :: pub fn moments(&self, of: &[[u8; 32]]) -> Vec<([u8; 32], [u8; 32])>
+crate::live: impl Library :: pub fn moving(&self) -> BTreeSet<[u8; 32]>
 crate::live: impl Library :: pub fn unasked(&self) -> Vec<[u8; 32]>
 crate::live: pub fn belongs(film: &One, pictures: &[One]) -> Option<[u8; 32]>
 crate::live: pub fn film_in(file: &[u8]) -> Option<Range<usize>>

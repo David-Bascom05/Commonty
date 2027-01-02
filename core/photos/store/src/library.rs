@@ -1560,6 +1560,38 @@ impl Photos {
         Ok((b.get_range(&original(&item.content), at + start, len)?, total))
     }
 
+    /// Part of the film of a picture, as `video_range` gives a video's: of the
+    /// one that came beside it, or of the one inside its own file. None for a
+    /// picture shown with edits (`Library::moving`).
+    pub fn film_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        let item = self.get(id, open).ok_or("no such photo")?;
+        if item.media == 1 { return self.video_range(b, id, open, start, len); }
+        if item.edits.is_some() { return Err("its film would show what the edits leave out".into()); }
+        if let Some(film) = self.lib.parts(id).first() { return self.video_range(b, film, open, start, len); }
+        let (at, n) = item.inside().ok_or("it has no film")?;
+        let name = head_name(id);
+        let film = match self.heads.get(&name) {
+            Some(f) => f,
+            None => {
+                let one = self.one_fetch(&name);
+                let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+                match self.heads.get(&name) { Some(f) => f, None => {
+                    let file = self.original(b, id, open)?;
+                    let range = usize::try_from(at).ok().zip(at.checked_add(n).and_then(|e| usize::try_from(e).ok())).and_then(|(a, e)| file.get(a..e)).ok_or("its film is not there")?;
+                    let kept = kept::keep_streamable(range, &mp4::Faststart);
+                    let from = kept::HEAD + mp4::playable_at(kept::head(&kept)?.0) as usize;
+                    let f = Arc::new(kept.get(from..).ok_or("its film is not there")?.to_vec());
+                    if !item.hidden { self.keeping(&name, || { self.heads.put(&name, f.clone()); }); }
+                    f
+                } }
+            }
+        };
+        let total = film.len() as u64;
+        if start >= total { return Err("past the film's end".into()); }
+        let end = start + len.min(MOST_READ).min(total - start);
+        Ok((film[start as usize..end as usize].to_vec(), total))
+    }
+
     pub fn prefetch(&self, b: &dyn Blobs, size: Size, month: u32) {
         for name in self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default() {
             let _ = self.pack_bytes(b, &name);

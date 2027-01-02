@@ -1182,6 +1182,13 @@ in
     cat log
     mv log $out
   '';
+  # Live Photos in a real Chromium: played under the mouse, held, and with their
+  # button (tests/window/photos-live.mjs)
+  photos-live-window = inBrowser "photos-live-window" [ ] ''
+    node ${./window}/photos-live.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # comparing photos in a real Chromium, with made-up ones: looked at in the same
   # place, kept or not by a key, a press and a swipe, and nothing in Trash but
   # what the last page showed (tests/window/compare.mjs)

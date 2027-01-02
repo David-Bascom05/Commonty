@@ -180,6 +180,13 @@ impl Library {
         }).collect()
     }
 
+    /// The pictures whose film plays over them: not one shown with edits, as
+    /// the film would show what they leave out or cover.
+    pub fn moving(&self) -> BTreeSet<[u8; 32]> {
+        let plays = |p: &Item| p.media != 1 && p.edits.is_none();
+        self.items.values().filter(|i| !i.other.is_empty()).filter_map(|i| match i.inside() { Some(_) => Some(i), None => self.lead(i) }).filter(|p| plays(p)).map(|p| p.id).collect()
+    }
+
     /// The film goes with the picture from now on, and is where that is.
     pub fn join(&mut self, film: &[u8; 32], picture: &[u8; 32]) -> Result<(), String> {
         let (hidden, trashed) = self.get(picture).map(|p| (p.hidden, p.trashed)).ok_or("no such photo")?;
@@ -246,6 +253,9 @@ mod tests {
             assert_eq!(l.moments(&[[order[1]; 32]]), [([2; 32], [1; 32])]);
             l.join(&[2; 32], &[1; 32]).unwrap();
             assert_eq!(l.parts(&[1; 32]), [[2; 32]]);
+            assert_eq!(l.moving().into_iter().collect::<Vec<_>>(), [[1; 32]]);
+            l.items.get_mut(&hex::encode([1; 32])).unwrap().edits = Some(Default::default());
+            assert!(l.moving().is_empty(), "what an edit covers is not shown by the film");
             // asked again there is nothing more to join, and a second film of the mark stays one of its own
             assert!(l.moments(&[[1; 32], [2; 32], [3; 32]]).is_empty());
             put(&mut l, 4, "IMG_1.MOV", T, true, a);

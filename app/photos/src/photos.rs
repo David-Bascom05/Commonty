@@ -570,6 +570,11 @@ fn in_view(lib: &Photos, v: View, e: &index::Entry) -> Value {
     if let Some(of) = (v == View::Timeline).then(|| lib.shows_for(&e.id)).flatten() { one["of"] = json!(of.iter().map(hex::encode).collect::<Vec<_>>()); }
     one
 }
+// `film`: one that plays (photos_mend.rs joins it, moment.js plays it)
+fn entries<'a>(lib: &Photos, v: Option<View>, of: impl Iterator<Item = &'a index::Entry>) -> Vec<Value> {
+    let moving = lib.library().moving();
+    of.map(|e| { let mut one = v.map_or_else(|| entry(lib, e), |v| in_view(lib, v, e)); if moving.contains(&e.id) { one["film"] = json!(true); } one }).collect()
+}
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
 // saved so: the record beside the entry has it whole
@@ -1136,8 +1141,8 @@ impl PhotosExt for Device {
             let found = if somebody.is_some() { (crate::photos_people::found(self, typed)?, Vec::new()) } else { found(self, &p, typed, action["today"].as_i64(), what == "open")? };
             let lib = p.read();
             // one hidden or put in Trash since is not shown
-            let month = |m: u32| found.0.iter().filter(|(of, _)| of.0 == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
-                .map(|i| entry(&lib, &commonty_photos_core::library::entry(i))).collect::<Vec<_>>();
+            let month = |m: u32| entries(&lib, None, found.0.iter().filter(|(of, _)| of.0 == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
+                .map(commonty_photos_core::library::entry).collect::<Vec<_>>().iter());
             if what == "month" {
                 return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
             }
@@ -1167,7 +1172,7 @@ impl PhotosExt for Device {
                 "open" => {
                     let v = view(action)?;
                     let months = days::of(&lib, v, shown).1;
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": days::month(&lib, v, m.month, shown).iter().map(|e| in_view(&lib, v, e)).collect::<Vec<_>>() }));
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": entries(&lib, Some(v), days::month(&lib, v, m.month, shown).iter()) }));
                     let answer = json!({ "token": opened(self)?.token,
                         "summary": months_of(&lib, v, &months), "first": first });
                     settle(self, &lib);
@@ -1177,7 +1182,7 @@ impl PhotosExt for Device {
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    Ok(json!(days::month(&lib, v, month, shown).iter().map(|e| in_view(&lib, v, e)).collect::<Vec<_>>()))
+                    Ok(json!(entries(&lib, Some(v), days::month(&lib, v, month, shown).iter())))
                 }
                 // for Files: every photo of the timeline by a name a person
                 // reads, never a hidden one, whether Hidden is open or not
@@ -1450,7 +1455,7 @@ impl PhotosExt for Device {
         let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such video")?;
         let shown = self.hidden_open();
         let lib = o.lib.read();
-        let (bytes, total) = lib.video_range(&Store(self), &i, shown, start, len)?;
+        let (bytes, total) = lib.film_range(&Store(self), &i, shown, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
         Ok(Played { bytes, start, total })
     }
