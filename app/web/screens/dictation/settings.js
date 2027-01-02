@@ -28,9 +28,13 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
   const a = s.account;
   const d = s.device;
   const v = s.vocabulary;
-  const saveAccount = (change) => { Object.assign(a, change); ask({ do: "setAccount", account: a }).catch(fail); };
-  const saveDevice = (change) => { Object.assign(d, change); ask({ do: "setDevice", device: d }).catch(fail); };
-  const saveVocab = () => ask({ do: "setVocabulary", vocabulary: v }).catch(fail);
+  // each save sends the whole: one after the other, or an earlier one that
+  // ends last takes the newer choice back
+  let last = Promise.resolve();
+  const save = (what) => { last = last.then(() => ask(what)).catch(fail); return last; };
+  const saveAccount = (change) => { Object.assign(a, change); save({ do: "setAccount", account: a }); };
+  const saveDevice = (change) => { Object.assign(d, change); save({ do: "setDevice", device: d }); };
+  const saveVocab = () => save({ do: "setVocabulary", vocabulary: v });
   const now = () => Math.floor(Date.now() / 1000);
 
   // is the shortcut held, and if not why (the page asks again while it is open)
