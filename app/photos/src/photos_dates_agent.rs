@@ -173,7 +173,9 @@ mod tests {
         assert!(ask("a", &grant(true, Some(vec!["a".repeat(32)])), wedding.clone()).is_err());
         let mut both = wedding.clone(); both["adjust"] = json!({ "exposure": 1 });
         assert!(ask("a", &whole, both).is_err());
-        assert!(ask("a", &whole, json!({ "ids": hex[..2], "adjust": { "exposure": 1 } })).is_err());
+        // (many photos may have one look since #2558, but never with a date)
+        let mut like = wedding.clone(); like["like"] = json!(hex[3]);
+        assert!(ask("a", &whole, like).is_err());
         assert!(ask("a", &whole, json!({ "id": hex[0], "ids": hex[1..2], "date": { "at": "1968" } })).is_err());
         assert!(ask("a", &whole, json!({ "id": hex[0], "date": { "at": "1968", "when": 1 } })).is_err());
         assert!(ask("a", &whole, json!({ "id": hex[0], "place": "Obertr" })).unwrap_err().contains("Obertraun"));
