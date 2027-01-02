@@ -127,6 +127,8 @@ crate::library: impl Photos :: pub fn has_tile(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn held(&self, size: Size, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn is_empty(&self) -> bool
+crate::library: impl Photos :: pub fn keep_index(&self, b: &dyn Blobs) -> Result<(), String>
+crate::library: impl Photos :: pub fn lacks(&self, b: &dyn Blobs) -> Result<usize, String>
 crate::library: impl Photos :: pub fn library(&self) -> &Library
 crate::library: impl Photos :: pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])>
 crate::library: impl Photos :: pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String>
@@ -168,6 +170,7 @@ crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
 crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
+crate::library: impl Photos :: pub fn was_read(&self) -> bool
 crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
 crate::library: impl Ready
 crate::library: impl Ready :: pub fn may_match(&self, m: &Made) -> bool

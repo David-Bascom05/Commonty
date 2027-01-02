@@ -3439,6 +3439,14 @@ impl Client {
         self.register(place, &format!("mem:{place}"), region, home, name, store);
     }
 
+    /// A box of the catalog where reads find it, nothing asked of it: it is
+    /// attached, and taught the account, where the network may be waited on
+    pub fn hold(&mut self, place: u64, store: Arc<dyn PieceStore>) {
+        if self.cat.boxes.iter().any(|b| b.place == place) {
+            self.stores.insert(place, store);
+        }
+    }
+
     /// One more disk of a box already attached: a place of its own, in the
     /// same region, home and box. Disk 0 is the box's own place
     pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64> {

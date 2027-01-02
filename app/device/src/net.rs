@@ -379,6 +379,7 @@ impl State {
             Ok(_) => *s = (None, 0),
             Err(e) if !answered_only || unanswered(e) => {
                 let wait = next_wait(s.1);
+                eprintln!("a box is left alone for {wait} s: {e}");
                 *s = (Some(Instant::now() + Duration::from_secs(wait)), wait);
             }
             Err(_) => *s = (None, 0),
@@ -557,6 +558,8 @@ pub struct Net {
     pinned: Mutex<Vec<commonty_transport::RelaySpec>>,
     // each box's place and transport address, for the live change feed
     feed_boxes: Mutex<BTreeMap<u64, commonty_transport::NodeAddr>>,
+    // boxes an unlock only held (`hold`), to attach at the next connect
+    held: Mutex<BTreeSet<u64>>,
 }
 
 #[derive(Default)]
@@ -954,6 +957,16 @@ impl Net {
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
         self.tell(c);
+        self.boxes_to(c, true)
+    }
+
+    /// The boxes of the catalog where `c`'s reads find them, nothing asked
+    /// of the network: what an unlock does, the device's state held
+    pub fn hold(&self, c: &mut Client) {
+        self.boxes_to(c, false);
+    }
+
+    fn boxes_to(&self, c: &mut Client, ask: bool) -> usize {
         let access = c.access();
         self.show_chain(access.account.as_deref());
         let me = access.signer.public();
@@ -961,6 +974,7 @@ impl Net {
         if reached.0 != Some(me) {
             *reached = (Some(me), BTreeMap::new());
         }
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
         // the feed's boxes, made anew from the catalog each time: a box taken
         // off it is followed no more
@@ -981,7 +995,8 @@ impl Net {
                 }
             }
             if let Some(r) = reached.1.get(&b.place) {
-                if c.store(b.place).is_none() {
+                // one only held is attached now, and learns the account
+                if c.store(b.place).is_none() || (ask && held.remove(&b.place)) {
                     c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
                 }
                 continue;
@@ -990,7 +1005,7 @@ impl Net {
             if let Some(via) = self.via() {
                 with_relays(&mut routes, &key, &via);
             }
-            let mut remote = RemoteStore::new(key, access.signer.clone(), routes);
+            let mut remote = RemoteStore::new(key, access.signer.clone(), routes).keeping_room();
             if let Some((link, boxes)) = self.link() {
                 boxes.set(NodeKey(key), Peer { kind: Kind::Box, name: b.name.clone(), owner: String::new() });
                 remote = remote.with_link(link);
@@ -1002,7 +1017,12 @@ impl Net {
             };
             let reach = Arc::new(Reach::new(store));
             reached.1.insert(b.place, reach.clone());
-            c.attach(b.place, &b.region, &b.home, &b.name, reach);
+            if ask {
+                c.attach(b.place, &b.region, &b.home, &b.name, reach);
+            } else {
+                c.hold(b.place, reach);
+                held.insert(b.place);
+            }
         }
         c.ranker = self.nearest.clone();
         // the private networks reach a box carrying a node where the feed does
@@ -1263,6 +1283,35 @@ mod tests {
             name: "box".into(),
         });
         c.save().unwrap();
+    }
+
+    // An unlock holds the device's state while it gives the boxes to the
+    // reads, so it asks them nothing (away from home each question took
+    // seconds, and the whole app waited); the next connect does, and the box
+    // then knows the account
+    #[test]
+    fn held_boxes_are_asked_nothing_until_the_next_connect() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut laptop, _) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let key = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
+        add(&mut laptop, &spec(&key, &[Route::Direct(format!("http://{}", silent.local_addr().unwrap()))]));
+        Net::default().hold(&mut laptop);
+        assert!(laptop.store(place_id(&key)).is_some());
+        assert!(silent.accept().is_err(), "the box was asked something");
+
+        let (mut laptop, _) = Client::init(&tmp.path().join("other"), "laptop").unwrap();
+        let direct = serve(&rt, &tmp.path().join("box"), laptop.owner());
+        add(&mut laptop, &direct);
+        let net = Net::default();
+        net.hold(&mut laptop);
+        let place = laptop.cat.boxes[0].place;
+        assert!(laptop.store(place).unwrap().get("account").is_err(), "not taught yet");
+        assert_eq!(net.connect(&mut laptop), 1);
+        assert!(laptop.store(place).unwrap().get("account").is_ok());
+        assert!(net.held.lock().unwrap().is_empty());
     }
 
     // A Worker that refuses, drops or is away when a new account is first
