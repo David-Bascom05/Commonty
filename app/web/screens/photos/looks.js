@@ -14,19 +14,28 @@ export const SIDE = 56; // a look's small picture, on the page
 const ACROSS = 16; // and how many stand side by side on the device's sheet
 // The sheet the device answers (photos_filters.rs), to draw from
 export const readSheet = (jpeg) => createImageBitmap(new Blob([Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
-// One button a look: none, one the edit has that is in no list (`at`), the
-// person's own, the app's. `sheet` has them `of` pixels a side, or is not there yet
+// none, one the edit has that is in no list (`at`), the person's own, the app's
+const inRow = (said) => [{ name: "" }, ...(said.at ? [{ name: said.at }] : []), ...said.own, ...said.looks];
+// (kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page)
+const paint = (at, i, sheet, of, px) => { if (sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(sheet, (i % ACROSS) * of, Math.floor(i / ACROSS) * of, of, of, 0, 0, px, px); };
+// One button a look. `sheet` has them `of` pixels a side, or is not there yet
 export function lookTiles(said, sheet, of, px, pick) {
-  return [{ name: "" }, ...(said.at ? [{ name: said.at }] : []), ...said.own, ...said.looks].map((l, i) => {
+  return inRow(said).map((l, i) => {
     const at = el("canvas", { width: px, height: px });
-    // kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page
-    if (sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(sheet, (i % ACROSS) * of, Math.floor(i / ACROSS) * of, of, of, 0, 0, px, px);
+    paint(at, i, sheet, of, px);
     const b = iconButton(l.name || "No look", "photos", () => pick(l.name, b), { className: "ph-look" });
     b.value = l.name;
     b.disabled = l.draws === false;
     b.replaceChildren(at, el("span", { text: l.name || "None" }));
     return b;
   });
+}
+// the pictures into the buttons there are; false where they are of other looks
+export function paintTiles(tiles, said, sheet, of, px) {
+  const all = inRow(said);
+  if (tiles.length !== all.length || !all.every((l, i) => tiles[i].value === l.name)) return false;
+  all.forEach((l, i) => { tiles[i].disabled = l.draws === false; paint(tiles[i].firstChild, i, sheet, of, px); });
+  return true;
 }
 
 const LONGEST = 60; // photos-core, looks.rs
