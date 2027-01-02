@@ -115,12 +115,12 @@ pub fn fill(app: tauri::AppHandle) {
     let Some(home) = std::env::var_os("COMMONTY_PREVIEW_HOME").map(PathBuf::from) else { return };
     std::thread::spawn(move || {
         let world = home.join("world");
-        let list: Vec<Value> = std::fs::read(world.join("world.json")).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(|e| e.to_string())).unwrap_or_else(|e| { eprintln!("{FLAG}: no made-up photos in {}: {e}", world.display()); Vec::new() });
+        let list: Vec<Value> = commonty_storage::kept::read(&world.join("world.json")).map_err(|e| e.to_string()).and_then(|b| b.ok_or("no list".to_string())).and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(|e| e.to_string())).unwrap_or_else(|e| { eprintln!("{FLAG}: no made-up photos in {}: {e}", world.display()); Vec::new() });
         let (device, at) = (app.state::<Device>(), home.join("filled"));
         // Ada's, which are in no library of the other's
         let (hers, list): (Vec<_>, Vec<_>) = list.into_iter().enumerate().partition(|(n, _)| n % 400 == 7);
         let [mut hers, list] = [hers, list].map(|l| l.into_iter().map(|(_, v)| v).collect::<Vec<Value>>());
-        let from: usize = std::fs::read_to_string(&at).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        let from: usize = commonty_storage::kept::read(&at).unwrap_or_else(|e| { eprintln!("{FLAG}: how far it was cannot be read: {e}"); None }).and_then(|b| String::from_utf8_lossy(&b).trim().parse().ok()).unwrap_or(0);
         for (n, some) in list.chunks(AT_ONCE).enumerate().skip(from / AT_ONCE) {
             while device.this_sitting().is_none() { std::thread::sleep(std::time::Duration::from_secs(1)); }
             let ids = match put(&device, &world, some) { Ok(ids) => ids, Err(e) => { eprintln!("{FLAG}: {e}"); std::thread::sleep(std::time::Duration::from_secs(1)); continue; } };
@@ -177,7 +177,7 @@ fn put(device: &Device, world: &Path, some: &[Value]) -> Result<Vec<String>, Str
 
 // names, bytes and times, as the library takes them
 fn files_of(world: &Path, some: &[Value]) -> Vec<(String, Vec<u8>, i64)> {
-    some.iter().filter_map(|v| { let f = v["file"].as_str().filter(|f| !f.contains('/'))?; Some((f.to_string(), std::fs::read(world.join(f)).ok()?, v["taken"].as_i64()?)) }).collect()
+    some.iter().filter_map(|v| { let f = v["file"].as_str().filter(|f| !f.contains('/'))?; Some((f.to_string(), commonty_storage::kept::read(&world.join(f)).unwrap_or_else(|e| { eprintln!("{FLAG}: {f}: {e}"); None })?, v["taken"].as_i64()?)) }).collect()
 }
 
 #[cfg(test)]

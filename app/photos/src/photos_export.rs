@@ -168,7 +168,7 @@ fn begin(device: &Device, ask: Ask, pin: &Option<zeroize::Zeroizing<String>>) ->
     if !ask.to.is_absolute() || !ask.to.is_dir() { return Err("choose a folder".into()); }
     if ask.hidden { device.ask_again(pin)?; }
     let made = now() as i64;
-    let mut plan = Plan { name: free(&ask, made), made, ..Plan::default() };
+    let mut plan = Plan { name: free(&ask, made)?, made, ..Plan::default() };
     let whole = ask.album.is_none() && ask.ids.is_empty();
     let theirs = if whole { shared_albums(device) } else { Vec::new() };
     let (p, mut told) = (library_of(device)?, names::Names::default());
@@ -209,12 +209,12 @@ fn begin(device: &Device, ask: Ask, pin: &Option<zeroize::Zeroizing<String>>) ->
 }
 
 // a name none of whose files is there yet
-fn free(ask: &Ask, made: i64) -> String {
+fn free(ask: &Ask, made: i64) -> Result<String, String> {
     let day = form::when(made, 0);
     let base = format!("Commonty Photos {}", &day[..10]);
-    let there: Vec<String> = std::fs::read_dir(&ask.to).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
-    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") })
-        .find(|n| { let n = n.to_lowercase(); !there.iter().any(|t| t.strip_prefix(&n).is_some_and(|r| r.starts_with('.') || r.starts_with('-'))) }).unwrap_or(base)
+    let there = std::fs::read_dir(&ask.to).and_then(|all| all.map(|e| e.map(|e| e.file_name().to_string_lossy().to_lowercase())).collect::<std::io::Result<Vec<_>>>()).map_err(|e| format!("the folder cannot be read: {e}"))?;
+    Ok((1..).map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") })
+        .find(|n| { let n = n.to_lowercase(); !there.iter().any(|t| t.strip_prefix(&n).is_some_and(|r| r.starts_with('.') || r.starts_with('-'))) }).unwrap_or(base))
 }
 
 /// The albums others share with this account, as this device last saw them,

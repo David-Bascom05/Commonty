@@ -330,15 +330,24 @@ pub fn run(app: tauri::AppHandle) {
     });
 }
 
+// what is in a folder; none there is none in it
+fn listed(dir: &Path) -> Vec<PathBuf> {
+    match std::fs::read_dir(dir) {
+        Ok(all) => all.map(|e| e.unwrap_or_else(|e| fail(e.to_string())).path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => fail(format!("{}: {e}", dir.display())),
+    }
+}
+
 // The photo leaves as it came: as a zip by the command, asked about with its
 // folder's name, and by the Export page with a folder from the system's dialog
 fn exports_photos(t: &T) {
-    let photo = std::fs::read(t.work.join("pic.jpg")).unwrap_or_else(|e| fail(e.to_string()));
+    let photo = commonty_storage::kept::read(&t.work.join("pic.jpg")).unwrap_or_else(|e| fail(e.to_string())).unwrap_or_else(|| fail("no picture to look for".into()));
     // files are stored in a zip, not pressed: the photo lies in it byte for byte
     let holds = |dir: &Path| {
-        let all: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let all: Vec<PathBuf> = listed(dir);
         let zips: Vec<&PathBuf> = all.iter().filter(|p| p.extension().is_some_and(|e| e == "zip")).collect();
-        let whole = |z: &Path| std::fs::read(z).is_ok_and(|b| [&photo[..], b"library.json", b".xmp", b"photos.csv"].iter().all(|w| b.windows(w.len()).any(|x| x == *w)));
+        let whole = |z: &Path| commonty_storage::kept::read(z).unwrap_or_else(|e| fail(e.to_string())).is_some_and(|b| [&photo[..], b"library.json", b".xmp", b"photos.csv"].iter().all(|w| b.windows(w.len()).any(|x| x == *w)));
         zips.len() == 1 && whole(zips[0]) && !all.iter().any(|p| p.extension().is_some_and(|e| e == "part"))
     };
     let to = t.work.join("zips");
@@ -347,7 +356,7 @@ fn exports_photos(t: &T) {
     let no = t.sh("commonty photos export --all --to zips");
     t.answer(&words, false);
     t.finish("the photos exported by a program that was told no", no, false);
-    if std::fs::read_dir(&to).into_iter().flatten().count() != 0 {
+    if !listed(&to).is_empty() {
         fail("an export that was refused wrote something".into());
     }
     let yes = t.sh("commonty photos export --all --to zips");

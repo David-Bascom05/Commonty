@@ -8,7 +8,7 @@
 use crate::prelude::*;
 use crate::photos_collage_film as film;
 use crate::photos_collage_together::{self as together, Its};
-use crate::photos::{library_of, save_new, whole_edit, Sending, Store, WRITERS};
+use crate::photos::{library_of, whole_edit, Sending, Store, WRITERS};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::OfSitting;
@@ -529,7 +529,7 @@ pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize
     let kind = kind(a)?;
     for n in 1..=c.pages.len() {
         d.photos_unlocked()?;
-        save_new(folder, &format!("{} {n}.{kind}", title(&c)), &made_from(d, &c, kind, Some(n as u64), &from)?)?;
+        crate::photos::save_new(folder, &format!("{} {n}.{kind}", title(&c)), &made_from(d, &c, kind, Some(n as u64), &from)?)?;
     }
     Ok(c.pages.len())
 }

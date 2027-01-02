@@ -42,6 +42,7 @@ crate: pub mod photos_people_model
 crate: pub mod photos_phone
 crate: pub mod photos_portrait
 crate: pub mod photos_portrait_film
+crate: pub mod photos_reader
 crate: pub mod photos_search
 crate: pub mod photos_select
 crate: pub mod photos_similar
@@ -598,6 +599,16 @@ crate::photos_portrait_film: pub const LONGEST_MS: u32
 crate::photos_portrait_film: pub fn first(d: &Device, id: &[u8; 32], open: bool) -> Result<RgbImage, String>
 crate::photos_portrait_film: pub fn preview(d: &Device, id: &[u8; 32], open: bool, set: &Value, others: &dyn Seen) -> Result<(Vec<u8>, Value), String>
 crate::photos_portrait_film: pub fn save(d: &Device, id: &[u8; 32], open: bool, set: &Value, others: &dyn Seen, may: &(dyn Fn(u32, u32) -> Result<(), String> + Sync)) -> Result<Value, String>
+crate::photos_reader: impl Step
+crate::photos_reader: impl Step :: pub fn begin(device: &Device) -> Result<Option<Step>, String>
+crate::photos_reader: impl Step :: pub fn keep(&mut self, device: &Device) -> Result<(), String>
+crate::photos_reader: impl Step :: pub fn look(&mut self, device: &Device, item: Item, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<bool, String>
+crate::photos_reader: impl Step :: pub fn wants(&self, device: &Device) -> Result<Vec<Id>, String>
+crate::photos_reader: pub fn lines(device: &Device, rgb: &commonty_photos_render::RgbImage) -> Result<Vec<[Point; 4]>, String>
+crate::photos_reader: pub fn reads(device: &Device) -> bool
+crate::photos_reader: pub struct Step
+crate::photos_reader: pub struct Step :: pub model: String
+crate::photos_reader: pub use commonty_app_reading::Blind
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
@@ -622,6 +633,7 @@ crate::photos_select: pub fn model_get(device: &Device, words: bool) -> Result<(
 crate::photos_select: pub fn model_state(device: &Device) -> Value
 crate::photos_select: pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask, Option<Mask>), String>
 crate::photos_select: pub fn selected(device: &Device, by: &By, photo: &Key, id: &str) -> Result<Mask, String>
+crate::photos_select::model: pub fn choose(_: &Device, _: &str) -> Result<(), String>
 crate::photos_select::model: pub fn choose(d: &Device, name: &str) -> Result<(), String>
 crate::photos_select::model: pub fn get(_: &Device, _: bool) -> Result<(), String>
 crate::photos_select::model: pub fn get(d: &Device, words: bool) -> Result<(), String>
@@ -657,7 +669,8 @@ crate::photos_undo: impl OfSitting for Lately
 crate::photos_words: #[derive(Default)] pub struct Held
 crate::photos_words: impl Held
 crate::photos_words: impl Held :: pub fn read(&self) -> RwLockReadGuard<'_, Option<Words>>
-crate::photos_words: impl crate::photos_parts::Part for Held
+crate::photos_words: impl Part for Held
+crate::photos_words: pub const KEY: &str
 crate::photos_words: pub fn again(device: &Device)
 crate::photos_words: pub fn follow(device: &Device)
 crate::photos_words: pub fn for_program(device: &Device, item: &Item) -> Value
@@ -667,6 +680,7 @@ crate::photos_words: pub fn line(w: &RwLockReadGuard<'_, Option<Words>>, i: &Ite
 crate::photos_words: pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value
 crate::photos_words: pub fn open(device: &Device) -> Arc<Held>
 crate::photos_words: pub fn picture(device: &Device, id: &Id) -> Result<Option<Picture>, String>
+crate::photos_words: pub fn said(device: &Device, p: &Shared, ids: &[Id], typed: &str) -> Value
 crate::photos_words: pub fn says(w: &RwLockReadGuard<'_, Option<Words>>, i: &Item, word: &str) -> bool
 crate::photos_words: pub fn wanting(device: &Device, by: &str) -> Result<Vec<Id>, String>
 crate::photos_words: pub struct Picture

@@ -111,9 +111,6 @@ impl Words {
     /// Whether this model has read the photo as it is shown now
     pub fn has(&self, i: &Item, by: &str) -> bool { self.all.get(&i.id).is_some_and(|o| o.kept.by == by && o.kept.of == shown(i)) }
 
-    /// Whether anything read in that photo is held, however it stands now
-    pub fn holds(&self, id: &Id) -> bool { self.all.contains_key(id) }
-
     /// What was read in it, as it is shown now. None: not read yet, or not to be
     pub fn text(&self, i: &Item) -> Option<Text> {
         let o = self.all.get(&i.id).filter(|o| readable(i) && o.kept.of == shown(i))?;

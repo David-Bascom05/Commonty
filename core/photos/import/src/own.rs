@@ -103,20 +103,23 @@ impl Source {
         }
     }
     // library.json, library-2.json ..
-    fn lists(&self) -> Vec<String> {
+    fn lists(&self) -> std::io::Result<Vec<String>> {
         let list = |n: &str| n.strip_prefix("library").and_then(|n| n.strip_suffix(".json")).is_some_and(|n| n.is_empty() || n.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
         let mut all: Vec<String> = match self {
             Source::Zip(_, files) => files.keys().filter(|n| list(n)).cloned().collect(),
-            Source::Folder(dir) => std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| list(n)).collect(),
+            Source::Folder(dir) => {
+                let all = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+                all.into_iter().filter_map(|e| e.file_name().into_string().ok()).filter(|n| list(n)).collect()
+            }
         };
         all.sort_by_key(|n| (n.len(), n.clone()));
-        all
+        Ok(all)
     }
 }
 
 /// Whether this is an export of ours: a folder one was unpacked in, or one
 /// with its zips.
-pub fn is_one(dir: &Path) -> bool { !Source::Folder(dir.into()).lists().is_empty() }
+pub fn is_one(dir: &Path) -> bool { Source::Folder(dir.into()).lists().is_ok_and(|l| !l.is_empty()) }
 
 /// Everything in these zips and folders. `going` is asked between files;
 /// false ends it.
@@ -125,7 +128,7 @@ pub fn read(paths: &[PathBuf], going: &dyn Fn() -> bool) -> Result<Found, String
     for p in paths {
         if !p.is_dir() { sources.push(Source::zip(p, going, &mut out.refused)?); continue; }
         let f = Source::Folder(p.clone());
-        if !f.lists().is_empty() { sources.push(f); continue; }
+        if !f.lists().map_err(|e| format!("{}: {e}", p.display()))?.is_empty() { sources.push(f); continue; }
         // a folder with the zips in it
         let mut zips: Vec<PathBuf> = std::fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))?.flatten().map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))).collect();
@@ -134,7 +137,7 @@ pub fn read(paths: &[PathBuf], going: &dyn Fn() -> bool) -> Result<Found, String
     }
     let (mut seen, mut lists) = (BTreeSet::new(), 0);
     for s in &sources {
-        for name in s.lists() {
+        for name in s.lists().map_err(|e| format!("not read: {e}"))? {
             let b = s.find(&name)?;
             if b.len > MOST_JSON { return Err(format!("{name} is too large to be a library's")); }
             let mut text = Vec::new();

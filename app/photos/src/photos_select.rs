@@ -390,4 +390,5 @@ mod model {
     pub fn open(_: &Device) -> Option<Arc<dyn Finder>> { None }
     pub fn state(_: &Device) -> Value { json!({ "offered": false, "ready": false, "words": { "offered": false, "ready": false } }) }
     pub fn get(_: &Device, _: bool) -> Result<(), String> { Err("this device cannot run it yet".into()) }
+    pub fn choose(_: &Device, _: &str) -> Result<(), String> { Err("this device cannot run it yet".into()) }
 }

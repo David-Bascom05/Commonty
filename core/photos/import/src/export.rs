@@ -128,7 +128,7 @@ pub fn read(picked: &[PathBuf], choose: Choose, parts: &Parts, here: &dyn Fn(i64
         if !going() { return Err("stopped".into()); }
         let m = match std::fs::metadata(&path) { Ok(m) => m, Err(e) => { unread.push((name(&rel).into(), e.to_string())); continue; } };
         let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-        let json = if rel.to_lowercase().ends_with(".json") && m.len() < 4 << 20 { std::fs::read(&path).ok() } else { None };
+        let json = if rel.to_lowercase().ends_with(".json") && m.len() < 4 << 20 { match std::fs::read(&path) { Ok(b) => Some(b), Err(e) => { unread.push((name(&rel).into(), e.to_string())); continue; } } } else { None };
         let details = crate::packed::picture(&rel).then(|| { let mut h = Vec::new(); File::open(&path).ok()?.take(HEAD as u64).read_to_end(&mut h).ok()?; Some(exif::read(&h)) }).flatten();
         all.push(One { export: export(&None), rel, path, inside: None, size: m.len(), modified, hash: None, json, details });
     }

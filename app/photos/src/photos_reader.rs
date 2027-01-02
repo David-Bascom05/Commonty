@@ -106,7 +106,7 @@ pub(crate) fn turn(s: &Sitting) -> Result<(), String> {
         let Ok(Some(p)) = picture(d, &id) else { continue };
         // it gives way at once when the window asks for a picture, or the lock ends it
         let quiet = parts(d)?.of::<Glances>();
-        let read = step.look(d, p.item, p.width as usize, p.height as usize, &p.rgb, &|| s.now() && quiet.quiet(QUIET));
+        let read = step.look(d, p.item, p.width as usize, p.height as usize, &p.rgb, &|| s.now() && quiet.quiet_for(QUIET));
         if !s.now() { return Ok(()); }
         if let Err(e) = read { told = Err(e); }
         breathe(s, at.elapsed());
