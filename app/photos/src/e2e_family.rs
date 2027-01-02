@@ -32,7 +32,10 @@ fn learned(d: &Device) -> usize { shelf::of::<Pictures>(d).map_or(0, |s| (0..s.p
 #[test]
 fn photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else() {
     crate::register();
-    let rt = runtime();
+    // (a test that fails does not wait for the boxes' last callers)
+    struct Boxes<T>(Option<T>, fn(T));
+    impl<T> Drop for Boxes<T> { fn drop(&mut self) { if let Some(rt) = self.0.take() { (self.1)(rt); } } }
+    let rt = Boxes(Some(runtime()), |rt| rt.shutdown_background());
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
     let (admin, admin_public) = ssh_key(tmp.path());
@@ -66,7 +69,7 @@ fn photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else
         let key = SigningKey::from_bytes(&[20 + n; 32]);
         let public = key.verifying_key().to_bytes();
         let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        let path = serve_box(rt.0.as_ref().unwrap(), &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
         BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
     }).collect();
     // a box takes nothing signed in the second it started

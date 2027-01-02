@@ -168,7 +168,10 @@ pub(crate) fn remove(d: &Device) { shelf::remove::<Pictures>(d); }
 /// Which libraries there are and what is in each, so that one nobody opened here is searched too
 fn ask_boxes(s: &Sitting, dear: &mut Dear) -> Result<(), String> {
     let d = s.device();
-    if s.memory(|r: &mut Read| r.asked.is_some_and(|t| t.elapsed() < AGAIN)).ok_or("locked")? || dear.now() { return Ok(()); }
+    // (a device that stands alone has no family)
+    if d.account_key().is_err() || d.users().is_err() || dear.now() { return Ok(()); }
+    // said before it is done: without a network it is not tried at every turn
+    if s.memory(|r: &mut Read| { let soon = r.asked.is_some_and(|t| t.elapsed() < AGAIN); if !soon { r.asked = Some(Instant::now()); } soon }).ok_or("locked")? { return Ok(()); }
     let orgs = d.org(&Org::List)?;
     let before = families(d).unwrap_or_default();
     let now: Vec<String> = orgs.as_array().into_iter().flatten().filter_map(|o| {
@@ -180,6 +183,5 @@ fn ask_boxes(s: &Sitting, dear: &mut Dear) -> Result<(), String> {
     if now != before || families(d).is_none() { d.shared_cache_put(FAMILIES, &json!(now))?; }
     let mut told = Ok(());
     for f in &now { if let Err(e) = d.shared_family(f) { told = Err(e); } }
-    s.memory(|r: &mut Read| r.asked = Some(Instant::now())).ok_or("locked")?;
     told
 }
