@@ -10,9 +10,10 @@
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
-import { ask, x, again, bar, chooser, loading, crossNote } from "./extras.js";
+import { ask, x, again, bar, chooser, issueChoice, loading, crossNote, slimNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";
-import { field, note } from "./parts.js";
+import { field } from "./parts.js";
+import { statusMark } from "./symbols.js";
 
 const ROW = 36;
 
@@ -51,9 +52,9 @@ export function draw(p, ans) {
   const keyOf = new Map(ans.rows.map((r) => [r.id, r.key]));
   const late = new Set([...ans.warnings.map((w) => w.issue), ...ans.cross.filter((c) => !c.hidden).map((c) => c.issue)]);
   const notes = el("div", { className: "pj-gt-notes" },
-    ...ans.warnings.map((w) => note(`${keyOf.get(w.issue) ?? ""} starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes`)),
-    ...ans.cross.map((c) => crossNote(c, c.issue, () => again(p), `${keyOf.get(c.issue) ?? ""}: `)),
-    ...ans.relations.filter((r) => r.aside).map((r) => note(`${keyOf.get(r.from) ?? ""} follows ${keyOf.get(r.to) ?? ""}: this dependency makes a loop and is set aside`)));
+    ...ans.warnings.map((w) => slimNote(`${keyOf.get(w.issue) ?? ""} starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes`)),
+    ...ans.cross.map((c) => crossNote(c, c.issue, () => again(p), `${keyOf.get(c.issue) ?? ""}: `, true)),
+    ...ans.relations.filter((r) => r.aside).map((r) => slimNote(`${keyOf.get(r.from) ?? ""} follows ${keyOf.get(r.to) ?? ""}: this dependency makes a loop and is set aside`)));
   box.append(el("div", { className: "pj-legend" },
     el("span", { className: "pj-key auto", text: "Automatic: follows what it depends on" }), el("span", { className: "pj-key manual", text: "Manual dates" }),
     el("span", { className: "pj-key late", text: "Late or too early" }), el("span", { className: "pj-key span", text: "Spans its sub-issues" })),
@@ -77,9 +78,8 @@ async function send(p, r, change, paint) {
 }
 
 function addFollows(p, ans) {
-  const opts = () => ans.rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}` }));
-  const from = el("select", { ariaLabel: "This issue" }, ...opts());
-  const to = el("select", { ariaLabel: "Follows" }, ...opts());
+  const from = issueChoice("This issue", ans.rows);
+  const to = issueChoice("Follows", ans.rows);
   const lag = field("Lag in working days", { type: "number", value: "0" });
   const pp = popup({ title: "Add dependency", className: "small",
     body: el("div", { className: "pj-form" }, from, el("span", { className: "pj-hint", text: "starts after" }), to, lag),
@@ -108,8 +108,8 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
   const y = new Map();
   rows.forEach((r, n) => {
     y.set(r.id, n * ROW + ROW / 2);
-    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, onclick: () => on.open(r) },
-      el("span", { className: "key", text: r.key }), el("span", { className: "t", text: r.title })));
+    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, dataset: { id: r.id }, onclick: () => on.open(r) },
+      el("span", { className: "key", text: r.key }), statusMark(r.kind), el("span", { className: "t", text: r.title })));
     const row = el("div", { className: "pj-tl-row" });
     if (r.start && r.finish) {
       const s = toDays(r.start);

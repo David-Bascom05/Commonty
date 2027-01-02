@@ -50,6 +50,12 @@ pub fn set(value: &Value) {
         lists.0.push(json!({ "id": "long", "name": "Long evening", "tracks": (0..60).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null }));
         *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = vec![0, 1];
     }
+    // a playlist of as many songs as said, none with 0
+    if let Some(n) = value["musicMany"].as_u64() {
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.0.retain(|p| p["id"] != "many");
+        if n > 0 { lists.0.push(json!({ "id": "many", "name": "Everything", "tracks": (0..n as usize).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null })); }
+    }
     // a record saved on another device
     if let Some(i) = value["musicElsewhere"].as_u64() {
         SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(i as usize);
@@ -185,6 +191,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
         "refresh" => Ok(json!({ "ok": true })),
+        "named" => Ok(json!([("s4", "01 First light.flac", 31_000_000u64), ("s5", "02 Small hours.flac", 999_960)].map(|(id, n, size)| json!({ "id": id, "album": "a2",
+            "name": format!("Music/Theo Brandt Trio/Small Hours/{n}"), "size": size, "time": 1_764_000_000 })))),
         "remove" | "restore" => {
             let id = action["track"].as_str().ok_or("no track")?.to_string();
             let mut gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());

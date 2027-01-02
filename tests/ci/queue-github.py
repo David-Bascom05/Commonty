@@ -311,7 +311,9 @@ def ci(s):
         wf = os.path.basename(r["path"])
         ok = f"fail-{wf.removesuffix('.yml')}" not in files or r["id"] in s.get("force", [])
         ran = {"runner_name": "GitHub Actions 7", "steps": [{"name": "Set up job", "started_at": stamp()}]}
-        jobs = [dict(ran, name=GATES[wf], conclusion="success" if ok else "failure")]
+        # a gate job of its own is skipped where all passed; cargo-deny is the test itself
+        passed = "success" if wf == "deps.yml" else "skipped"
+        jobs = [dict(ran, name=GATES[wf], conclusion=passed if ok else "failure")]
         # no_machine: wf -> attempts GitHub gives one of its jobs no machine
         # (cancelled unstarted, as "not acquired by Runner"); cut_short: wf ->
         # a job that got a machine and was cancelled (a timeout)
@@ -330,7 +332,7 @@ def ci(s):
                                                          "runner_name": "", "steps": []}]
         r.update(status="completed", conclusion="success" if ok else "failure", updated_at=stamp())
         s["checks"].append({"id": len(s["checks"]) + 1, "name": GATES[wf], "head_sha": r["head_sha"],
-                            "status": "completed", "conclusion": r["conclusion"], "app": "github-actions",
+                            "status": "completed", "conclusion": passed if ok else r["conclusion"], "app": "github-actions",
                             "check_suite": {"id": r["check_suite_id"]}})
 
 

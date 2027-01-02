@@ -255,7 +255,8 @@ impl Registry {
         let account = key(&claim.record.account)?;
         let member = key(&claim.record.device)? == *device
             && state.access(&account, Purpose::FleetParticipation, now)
-            && claim.record.check_current(state, count, fleet, &box_key).is_ok();
+            && claim.record.check_current(state, count, fleet, &box_key).is_ok()
+            && crate::authority::current(state, &account, device).is_ok();
         if !commonty_control_core::pair_claim_allowed(code_matches, unexpired, unclaimed, member) {
             return Err("this code does not add that box".into());
         }
@@ -354,6 +355,7 @@ impl Registry {
     /// An admin's moderation key, signed by the admin's device.
     pub fn publish_admin_key(&mut self, k: &AdminKey, state: &State, fleet: &Key) -> Result<(), String> {
         k.check(state, fleet)?;
+        crate::authority::current(state, &key(&k.account)?, &key(&k.device)?)?;
         if self.admin_keys.get(&k.account).is_some_and(|old| old.at >= k.at) { return Err("not newer than the admin's key held".into()); }
         if self.admin_keys.len() >= 256 && !self.admin_keys.contains_key(&k.account) { return Err("admin key capacity".into()); }
         self.admin_keys.insert(k.account.clone(), k.clone());

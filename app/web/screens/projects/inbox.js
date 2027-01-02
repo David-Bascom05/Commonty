@@ -6,8 +6,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { nearDay } from "./symbols.js";
 import { when } from "../../app.js";
-import { act, addLine, seg } from "./parts.js";
+import { act, addLine, choice, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
 
@@ -129,7 +130,7 @@ function noteRow(n) {
 function dueRow(a) {
   return el("div", { className: `pj-note-row pj-due-row${a.overdue ? " late" : ""}${a.issue === ctx.open() ? " on" : ""}`, role: "row", title: `${a.key} ${a.title}: ${a.overdue ? "overdue since" : "due"} ${a.due}`, onclick: () => ctx.openIssue(a.issue) },
     el("span", { className: "dot" }), icon("clock", 16), el("span", { className: "title" }, el("span", { className: "key", text: a.key }), el("span", { className: "ttl", text: a.title })),
-    el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: a.due }));
+    el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: nearDay(a.due) }));
 }
 
 function drawInbox() {
@@ -172,7 +173,7 @@ const KIND_WORD = {
   subIssues: "New sub-issues", dates: "Dates moved by scheduling", blocker: "A blocking issue closed", updates: "Project updates",
   triage: "Guests' issues in triage", due: "Due dates",
 };
-const REACH = [["off", "Off"], ["inbox", "Inbox"], ["popup", "Inbox and pop-up"]];
+const REACH = [["off", "Off", "minus"], ["inbox", "Inbox", "inbox"], ["popup", "Inbox and pop-up", "bell"]];
 
 async function settingsDo(a, paint) {
   if (settingsAns && paint) { paint(settingsAns); ctx.draw(); }
@@ -202,8 +203,7 @@ export function settingsBody() {
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
-      el("select", { ariaLabel: KIND_WORD[k.kind], onchange: (e) => { const reach = e.target.value; settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; }); } },
-        ...REACH.map(([v, t]) => el("option", { value: v, text: t, selected: k.reach === v }))))));
+      choice(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));
   const off = [
     ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
     ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),

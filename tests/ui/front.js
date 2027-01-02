@@ -23,7 +23,7 @@ async function page(answers = {}, href = to.repo("ann", "garden")) {
       return typeof a === "function" ? a(...args) : structuredClone(a ?? null);
     },
   });
-  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: () => {}, fail: () => {} };
+  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: (t) => asked.push(["toast", t]), fail: (e) => asked.push(["fail", e]) };
   box.replaceChildren(render(href, host));
   await settle(80);
   return { asked: (name) => asked.filter((a) => a[0] === name) };
@@ -33,6 +33,14 @@ const must = (ok, what) => { if (!ok) throw new Error(what); };
 const run = (job, conclusion, started, more = {}) => ({ run: `${job}-${started}`, commit: id, workflow: ".commonty/workflows/test.yml", job, conclusion, started, finished: started + 1, outputs: [], ...more });
 const live = (conclusion) => ({ commit: id, workflow: ".commonty/workflows/test.yml", job: "", conclusion, live: true });
 const checks = () => box.querySelector("a[aria-label^='Checks']")?.ariaLabel.replace("Checks: ", "");
+
+// what the calendar says with the mouse on the day so many days ago
+const dayTip = (ago) => {
+  const grid = box.querySelector("c-year .grid"), at = grid.getBoundingClientRect(), day = Math.floor(Date.now() / 86400000) - ago;
+  const first = Math.floor(Date.now() / 86400000), saturday = first + 6 - ((first + 4) % 7), week = 52 - Math.floor((saturday - day) / 7);
+  grid.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: at.left + 7 + week * 13, clientY: at.top + 25 + ((day + 4) % 7) * 13 }));
+  return grid.querySelector("i").dataset.tip;
+};
 
 const TESTS = {
   async "a job that failed and passed when run again says Passed"() {
@@ -84,15 +92,18 @@ const TESTS = {
       issues: (o, r, kind, state) => ({ open: 1, closed: 1, items: [thread(state === "open" ? now : now - 500 * 86400)] }) }, to.activity("ann", "garden"));
     const said = box.querySelector(".year-top").textContent;
     must(said === "6 commits in the last year3 in the last 30 days", said);
-    const days = [...box.querySelectorAll("c-year .grid i")];
-    must(days.length > 364 && days.length <= 371, `${days.length} days`);
-    must(days.at(-1).dataset.tip.startsWith("1 commit, ") && days.at(-3).dataset.tip.startsWith("2 commits, "), days.at(-3).dataset.tip);
+    const squares = (which) => [...box.querySelectorAll(`c-year .grid .days${which}`)].reduce((n, d) => n + getComputedStyle(d).clipPath.split("M").length - 1, 0);
+    must(squares("") > 364 && squares("") <= 371, `${squares("")} days`);
+    must(dayTip(0).startsWith("1 commit, ") && dayTip(2).startsWith("2 commits, ") && dayTip(1).startsWith("No commits, "), dayTip(2));
+    must(box.querySelectorAll("c-year .grid i").length === 1, "more than the day under the mouse has an element");
+    box.querySelector("c-year .grid").dispatchEvent(new PointerEvent("pointerleave"));
+    must(!box.querySelector("c-year .grid i"), "a day stays when the mouse has gone");
     for (const b of box.querySelectorAll("c-year .grid b")) {
       const text = document.createRange();
       text.selectNodeContents(b);
       must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
     }
-    must(days.filter((d) => d.className).length === 3, "the days with commits do not stand out");
+    must(squares(":not(.l0)") === 3, "the days with commits do not stand out");
     must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
     must(box.textContent.includes("56 commits"), "no contributors");
     must(p.asked("activity").length === 1, "asked again though it is counted");
@@ -103,7 +114,7 @@ const TESTS = {
     await page({ userRepos: [], accountActivity: all }, to.profile("ann"));
     const card = box.querySelector(".year-card");
     must(card.querySelector("b").textContent === "6 commits in the last year", card.textContent);
-    must(card.querySelector("c-year .grid i:last-child").dataset.tip.startsWith("5 commits"), "a day is not the sum");
+    must(dayTip(0).startsWith("5 commits"), "a day is not the sum");
     must([...card.querySelectorAll("a")].map((a) => a.getAttribute("href")).join() === "/ann/shed/activity,/ann/garden/activity", "not the most first");
     must(card.textContent.includes("1 repository not on this device yet is not counted"), card.textContent);
     const p = await page({ userRepos: [], accountActivity: (o) => (o === "ann" ? all : { repos: [], elsewhere: 0 }) }, to.profile("bo"));
@@ -123,6 +134,35 @@ const TESTS = {
     const links = [...box.querySelectorAll(".commit-card h1 a, .commit-card pre a")].map((a) => a.getAttribute("href"));
     must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
     must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
+  },
+  async "a star is given, taken back, and put back when it was refused"() {
+    let refuse = false;
+    let alone = false;
+    const star = (o, r, on) => { if (refuse) throw "locked"; if (alone) return { starred: on, stars: 1, whole: false }; return { starred: on ?? false, stars: on ? 3 : 2 }; };
+    const p = await page({ star });
+    const button = box.querySelector("button.star");
+    const says = () => `${button.textContent} ${button.ariaPressed}`;
+    must(says() === "Star2 false", says());
+    button.click(); await settle();
+    must(says() === "Starred3 true" && p.asked("star").at(-1).join() === "star,ann,garden,true", says());
+    button.click(); await settle();
+    must(says() === "Star2 false", says());
+    // the others' could not be read this time: the count shown stays
+    alone = true;
+    button.click(); await settle();
+    must(says() === "Starred3 true", says());
+    alone = false;
+    button.click(); await settle();
+    refuse = true;
+    button.click(); await settle();
+    must(says() === "Star2 false" && p.asked("fail").length === 1 && !button.disabled, says());
+  },
+  async "one's own page lists what they starred, and hides the list"() {
+    const stars = (set) => ({ shown: set?.show ?? true, tell: false, left: set ? 1 : 0, repos: [{ owner: "bo", name: "shed" }] });
+    const p = await page({ stars, userStars: [], userRepos: [], accountActivity: { repos: [], elsewhere: 0 } }, to.profile("ann"));
+    must(box.querySelector(".starred .repo-row a")?.getAttribute("href") === to.repo("bo", "shed"), "the list");
+    box.querySelector(".starred c-check input").click(); await settle();
+    must(p.asked("stars").at(-1)[1].show === false && p.asked("toast").at(-1)[1] === "Hidden from your page soon", JSON.stringify(p.asked("toast")));
   },
   async "another member's year is their public repositories', the newest 20, and says what is left out"() {
     const now = Math.floor(Date.now() / 86400000), asked = [];

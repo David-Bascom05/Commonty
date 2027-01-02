@@ -17,6 +17,12 @@
   networking.hostName = lib.mkForce "";
   services.openssh.enable = lib.mkForce false;
   # /home before local-fs.target, so the guest's folders are made on it
-  # (tmpfiles) before the runner starts: a game server always has the disk
-  fileSystems."/home".options = lib.mkForce [ "x-systemd.device-timeout=30s" ];
+  # (tmpfiles) before the runner starts: a game server always has the disk.
+  # The whole list, as it replaces computer.nix's: made the first time, grown
+  # with its disk, and no `nofail`
+  fileSystems."/home".options = lib.mkForce [
+    "x-systemd.makefs"
+    "x-systemd.growfs"
+    "x-systemd.device-timeout=30s"
+  ];
 }

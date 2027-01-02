@@ -119,7 +119,11 @@ impl Config {
         // the emulator test's made-up fleet, a debuggable build alone
         #[cfg(target_os = "android")]
         if let Some(test) = crate::android::test_fleet() {
-            return Config::from_json(serde_json::from_str(&test).unwrap_or_default());
+            let test: serde_json::Value = serde_json::from_str(&test).unwrap_or_default();
+            // its boxes too: no storage service of the test's names them
+            let boxes = serde_json::from_value::<Vec<(u64, String, String, String, String)>>(test["testBoxes"].clone()).unwrap_or_default();
+            let boxes = boxes.into_iter().map(|(place, path, region, home, name)| commonty_storage::catalog::BoxRec { place, path, region, home, name }).collect();
+            return Config { boxes, ..Config::from_json(test) };
         }
         Config::from_json(fleet())
     }

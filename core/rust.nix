@@ -46,9 +46,33 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # what a member's build needs beside its source: crate name -> attributes
+  needs = {
+    # the ggml engine builds its vendored source with CMake, which configures
+    # nothing by itself (core/ai/engine/build.rs)
+    commonty-ai-engine = {
+      nativeBuildInputs = [ pkgs.cmake ];
+      dontUseCmakeConfigure = true;
+    };
+    # the app's version, and the fleet it is built for
+    commonty-app-device = {
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../app/device/Cargo.toml
+          ../app/device/build.rs
+          ../app/device/src
+          ../app/tauri/Cargo.toml
+          ../fleet/fleet.json
+        ];
+      };
+      workspace_member = "app/device";
+    };
+  };
   # what os/ installs on a box
   shipped = [
     "commonty"
+    "commonty-ai-box"
     "commonty-ci-executor"
     "commonty-compute-program"
     "commonty-control-agent"
@@ -142,6 +166,11 @@ in
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.tpm2-tss ];
           };
+          # security keys over USB (app/authn)
+          hidapi = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.udev ];
+          };
         }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary
         # dependencies but uses it only in its own tests: a shipped binary
@@ -159,6 +188,7 @@ in
           // lib.optionalAttrs (lib.hasSuffix "-worker" name) {
             features = lib.remove "library" (attrs.features or [ ]);
           }
+          // needs.${name} or { }
         ) dirs;
       cargo = import ../Cargo.nix {
         inherit pkgs rootFeatures;

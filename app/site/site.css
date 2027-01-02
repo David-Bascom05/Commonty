@@ -22,6 +22,7 @@ body.frame-app #view { overflow: visible; }
 .chosen > .card { grid-column: 1 / -1; }
 .chosen .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .chosen .all { font-weight: 600; color: var(--link); }
+.chosen .card + .head { margin-top: 28px; }
 .few { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
 .few article { min-width: 0; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
 .few article:nth-child(odd) { border-right: 1px solid var(--line-soft); }

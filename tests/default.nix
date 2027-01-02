@@ -399,17 +399,15 @@ in
   # over runs run again and a count still going (tests/ui/front.js), and a pull
   # request's files with comments on their lines (tests/ui/pull.js), and each tab
   # of a repository pressed for the first time (tests/ui/tabs.js)
+  # A part that is red lets the others run; every red one is named at the end
   ui-crawl = inBrowser "ui-crawl" [ pkgs.python3 pkgs.curl ] ''
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" crawl ${../app/site} > log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" settings ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" front ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" pull ${../app/site} >> log || { cat log; exit 1; }
-    rm -rf served home
-    bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" tabs ${../app/site} >> log || { cat log; exit 1; }
+    red=""
+    for part in crawl settings front pull tabs; do
+      rm -rf served home
+      bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" $part ${../app/site} >> log || red="$red $part"
+    done
     cat log
+    [ -z "$red" ] || { echo "ui-crawl: red:$red"; exit 1; }
     mv log $out
   '';
 
@@ -561,6 +559,42 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
+  # AI on a box is off until its owner turns it on in the app: nothing a
+  # release sets starts it (os/services/ai)
+  ai-config =
+    let
+      box = storageOf {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersUrl = "https://users.invalid";
+      } {
+        storage = {
+          region = "us-east";
+          home = "house";
+        };
+        cpus = 24;
+        memory = 32 * 1024 * 1024 * 1024;
+      } null;
+      mark = box.commonty.storage.ai.on;
+      units = [ "commonty-ai" "commonty-ai-files" ];
+      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
+    in
+    assert box.commonty.ai.enable;
+    assert builtins.all (
+      n:
+      let
+        s = box.systemd.services.${n};
+      in
+      s.wantedBy == [ ]
+      && s.requiredBy == [ ]
+      && s.unitConfig.ConditionPathExists == mark
+      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
+    ) units;
+    assert made == [ ];
+    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -738,7 +772,8 @@ in
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
     pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images-pinned.serviceConfig.ExecStart);
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
@@ -767,6 +802,30 @@ in
       if MEMINFO=mem room 4; then exit 1; fi
       systemctl() { return 3; }
       MEMINFO=mem room 40
+      # an image of another revision, or of none noted, is taken away; the
+      # pinned one stays, whatever a release gone back to put there between
+      cat > pinned.sh <<'EOS'
+      ${import ../os/services/compute/pinned.nix}
+      EOS
+      . ./pinned.sh
+      dir=$TMPDIR/images; mkdir $dir; touch v1 v2
+      rev=aaaa
+      if unpinned games; then exit 1; fi
+      ln -s $PWD/v1 $dir/games.qcow2
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
+      [ -e v1 ]
+      ln -s $PWD/v1 $dir/games.qcow2
+      built games
+      if unpinned games; then exit 1; fi
+      [ -e $dir/games.qcow2 ]
+      ln -sfn $PWD/v2 $dir/games.qcow2
+      unpinned games
+      ln -s $PWD/v2 $dir/games.qcow2
+      built games
+      rev=bbbb
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
       touch $out
     '';
 
@@ -804,9 +863,13 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -819,7 +882,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -836,6 +899,7 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
+        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -896,6 +960,17 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
+
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -920,6 +995,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -927,6 +1013,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -983,8 +1073,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -1001,6 +1096,14 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
+  # and whole, over two made-up members, the real users Worker and a made-up clock
+  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1056,12 +1159,46 @@ in
     cat log
     mv log $out
   '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
+    cat log
+    mv log $out
+  '';
   # the text editor every app has, the whole of it in a real Chromium (its
   # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
   editor-window = inBrowser "editor-window" [ ] ''
     node ${./window}/editor.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
+  '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
   '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -1148,6 +1285,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then
@@ -1275,6 +1413,10 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt on this one: all of it there, cut short too
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 1800; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

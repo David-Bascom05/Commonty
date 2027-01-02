@@ -4,7 +4,9 @@
 # it could not), and the compute service (os/services/compute) starts two
 # computers on their owner's network through it. One reaches the other's
 # SSH by its .internal name; then one is purged and its disks and user are
-# freed; what a computer is doing now is asked as the network service asks.
+# freed; what a computer is doing now is asked as the network service asks,
+# idle and under a known load; and a new game server, on the games image,
+# comes up and its runner answers.
 # The records come from the private network's test tool (`privnet
 # issue`, the users log, chains and the controller's placements under its
 # test keys), told to the storage service's feed socket as the control
@@ -139,10 +141,21 @@ in
       commonty.compute = {
         enable = true;
         inherit pins;
-        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs; }}";
+        images = "${pkgs.symlinkJoin {
+          name = "compute-images";
+          paths = [
+            (pkgs.callPackage ../../core/compute/images { inherit inputs; })
+            # a game server's, as a box builds it, less what its games run on
+            (pkgs.callPackage ../../core/compute/images {
+              inherit inputs;
+              os = "games";
+              extraModules = [ { commonty.gameGuest.runtimes = false; } ];
+            })
+          ];
+        }}";
         # two 1 GiB computers and their QEMUs
         capacity = { cpuMillis = 2000; memory = 2818572288; };
       };
-      environment.systemPackages = [ sign guest privnet pkgs.openssh pkgs.jq ];
+      environment.systemPackages = [ sign guest privnet pkgs.openssh pkgs.jq pkgs.socat ];
     };
 }

@@ -15,6 +15,7 @@ import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 import { hub } from "./hub.js";
 import { confirmPopup } from "../../kit/popup.js";
+import * as device from "../../here.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -160,7 +161,11 @@ let queued = {};
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 // the library's songs, and those of the catalogues that are in playlists
-const songs = () => byId([...lib.songs, ...(lib.free ?? [])]);
+let every = { of: null, free: null, by: null };
+const songs = () => {
+  if (every.of !== lib.songs || every.free !== lib.free) every = { of: lib.songs, free: lib.free, by: byId([...lib.songs, ...(lib.free ?? [])]) };
+  return every.by;
+};
 // a song of a record as a playlist draws it and names it
 const freeOf = (r, x) => ({ id: `${r.source}/${r.id}/${x.id}`, title: x.title, artist: x.by || r.by, album: r.title, ms: x.seconds ? x.seconds * 1000 : null, art: r.art, song: x.id, record: r });
 // the picture of a list of songs: the first there is among them
@@ -215,7 +220,7 @@ export const music = {
     readMenu().catch(fail);
     view = params.view ?? view;
     page = el("div", { className: "mu-page c-dark" },
-      el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
+      el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main", tabIndex: -1, onscroll: (e) => nearRows(e.currentTarget) })),
       el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
       el("footer", { className: "mu-bar", onpointerdown: holdBar }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
@@ -658,6 +663,7 @@ function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
   }
   main.__body.__again?.(l);
   if (lib?.import) drawNote();
+  nearRows(main);
   markNow();
 }
 
@@ -806,7 +812,13 @@ function kept(action, draw, wrong) {
   const here = () => view === mine && page?.isConnected;
   let drawn = false;
   const step = (k) => ask({ ...action, kept: k }).then((r) => { if (here()) drawn = draw(r) || drawn; return r; });
-  step(true).then((r) => (r.old ? step(false) : r)).catch((e) => { if (here() && !drawn) wrong(e); });
+  step(true).then((r) => (r.old ? step(false) : r)).catch((e) => {
+    if (!here() || drawn) return;
+    wrong(e);
+    // its source did not answer: it is asked again while the page stands there, so nobody has to
+    const again = (e, rest) => { if (/ just now$/.test(String(e))) setTimeout(() => { if (here()) step(false).catch((e) => again(e, Math.min(rest * 2, 12000))); }, rest); };
+    again(e, 1500);
+  });
 }
 
 function recordView() {
@@ -878,10 +890,14 @@ function table(rows) {
     el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
 }
 function fillRows(t, rows) {
+  t.__rows = rows;
   const times = new Map(); // a song may stand twice in a playlist
-  const body = fill(t.tBodies[0], rows.map((s) => {
-    times.set(s.key, (times.get(s.key) ?? 0) + 1);
-    return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
+  const names = rows.map((s) => { times.set(s.key, (times.get(s.key) ?? 0) + 1); return `${s.key}\n${times.get(s.key)}`; });
+  const [from, to] = t.__near = near(t), long = rows.length > LONG;
+  const rest = (name, n) => long && { name, draw: () => el("tr", { className: "mu-rest", ariaHidden: "true" }, el("td", { colSpan: 3 })), again: (r) => { r.firstChild.style.height = `${n * (t.__high ?? ROW)}px`; } };
+  if (long) t.ariaRowCount = String(rows.length + 1); else t.removeAttribute("aria-rowcount");
+  const body = fill(t.tBodies[0], [rest("above", from), ...rows.slice(from, to).map((s, i) => {
+    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
       const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
@@ -890,14 +906,43 @@ function fillRows(t, rows) {
           s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
       return tr;
     } };
-  }));
-  rows.forEach((s, i) => {
-    const tr = body.children[i], num = tr.querySelector(".num");
+  }), rest("below", rows.length - to)]);
+  rows.slice(from, to).forEach((s, i) => {
+    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1;
     tr.__song = s;
-    if (num.textContent !== String(i + 1)) num.textContent = String(i + 1);
+    if (long) tr.ariaRowIndex = String(n + 1); else tr.removeAttribute("aria-rowindex");
+    if (num.textContent !== String(n)) num.textContent = String(n);
   });
   return t;
 }
+// Of a long list only the rows near the window are drawn, and room is kept for the rest: with
+// thousands on the page every press, every look at the pointer and every sync waits for them all
+const LONG = 200, ROW = 56, AROUND = 40;
+function near(t) {
+  const n = t.__rows.length, main = t.closest(".mu-main");
+  if (n <= LONG) return [0, n];
+  const row = main && t.querySelector("tbody tr[data-id]");
+  if (row?.offsetHeight) t.__high = row.getBoundingClientRect().height;
+  const high = t.__high ?? ROW;
+  const first = main ? Math.floor((main.getBoundingClientRect().top - t.tBodies[0].getBoundingClientRect().top) / high) : 0;
+  const many = Math.ceil((main?.clientHeight || innerHeight) / high);
+  // by steps of twenty: a scroll within them draws nothing
+  const step = (i) => Math.max(0, Math.min(n, Math.round(i / 20) * 20));
+  return [step(first - AROUND), Math.max(step(first + many + AROUND), 20)];
+}
+function nearRows(main) {
+  for (const t of main.querySelectorAll(".mu-table")) {
+    if (!(t.__rows?.length > LONG)) continue;
+    const high = t.__high, [from, to] = near(t);
+    if (from === t.__near[0] && to === t.__near[1] && high === t.__high) continue;
+    const stood = t.contains(document.activeElement);
+    fillRows(t, t.__rows);
+    // the row the keyboard stood on went out of the window: it goes on from the list, not from the page's top
+    if (stood && !t.contains(document.activeElement)) main.focus({ preventScroll: true });
+    markNow();
+  }
+}
+addEventListener("resize", () => { const main = page?.isConnected && page.querySelector(".mu-main"); if (main) nearRows(main); });
 
 // a gradient header, a play button and a track table, for an album, a playlist or an artist, as
 // `of(library)` says it is; what it says when the thing is gone is `gone`
@@ -906,7 +951,7 @@ function listing(of, gone) {
   body.__again = (l) => { const x = of(l); fill(body, x ? listed(x) : [{ name: "gone", draw: () => el("p", { className: "mu-empty", text: gone }) }]); };
   return body;
 }
-function listed({ kind, title, by, facts, art_, ids, list }) {
+function listed({ kind, title, by, facts, art_, ids, list, keep: kept }) {
   const to = view, here_ = () => ({ name: title, to }); // this page
   const all = songs();
   // each with its place in a playlist, where a song may stand twice or be gone
@@ -920,13 +965,15 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
       head.style.setProperty("--h", hue(title));
       return head;
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
-    { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
+    { name: "actions", of: [title, kind, rows.length > 0, kept && rows.some((r) => !r.record)], draw: () => {
       const n = el("div", { className: "mu-actions" },
         el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
         !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
-        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null);
+        rows.length ? radioButton(() => radioOf(oneOf(n.__here.here))) : null,
+        // a catalogue's songs are not in storage: only the person's own are kept
+        kept && rows.some((r) => !r.record) ? device.button([{ app: "music", id: kept, title }]) : null);
       return n;
     }, again: press },
     tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i, here_()), soon: s.record ? () => warmRecord(s.record, { id: s.song }) : null, more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
@@ -1142,12 +1189,12 @@ function podcastFollow() {
 function albumView() {
   const { id } = view;
   return listing((l) => { const a = l.albums.find((x) => x.id === id);
-    return a && { kind: "Album", title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
+    return a && { kind: "Album", keep: `a/${a.id}`, title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
 }
 function playlistView() {
   const { id } = view;
   return listing((l) => { const p = l.playlists.find((x) => x.id === id);
-    return p && { kind: "Playlist", title: p.name, art_: artOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
+    return p && { kind: "Playlist", keep: `p/${p.id}`, title: p.name, art_: artOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
 }
 function artistView() {
   const { id } = view;
@@ -1157,7 +1204,7 @@ function artistView() {
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
 function songsView() {
-  return listing((l) => ({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
+  return listing((l) => ({ kind: "Library", keep: "all", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.
