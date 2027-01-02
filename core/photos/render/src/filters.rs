@@ -65,8 +65,6 @@ pub fn looks_sheet(picture: &RgbImage, whole: (u32, u32), recipe: &Recipe, looks
     let small = Photo::of(&crate::resize(picture, to(picture.width()), to(picture.height()), None)?, whole);
     let one = |l: &Option<Look>| -> Result<RgbImage, String> {
         let mut r = Recipe { markup: Vec::new(), ..recipe.clone() };
-        // (an older edit's filter is what a look is now)
-        if l.is_some() { r.filter = None; }
         r.set(LOOK, l.as_ref().map(Look::tool));
         let mut img = crate::warp::placed(if crate::stages::any(&r) { small.draw(&r)? } else { small.draw(&Recipe::default())? }, &r);
         crate::edit::adjust(&mut img, &r);

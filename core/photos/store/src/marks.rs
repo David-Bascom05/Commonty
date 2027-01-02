@@ -2,8 +2,8 @@
 //! Editing). One small record a photo, `photos/marks/<id>`, beside its entry:
 //! versions that know no opacity rewrite entries, and never open this. A mark
 //! is found by its own content, so marks they leave alone stay as they were.
-//! Versions that know no filter leave it out of an entry they write for any
-//! reason (a favourite, a caption): the whole edit here still has it.
+//! Versions that know no tools leave them out of an entry they write for any
+//! reason (a favourite, a caption): the whole edit here still has them.
 use crate::Blobs;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::recipe::{Mark, Recipe};
@@ -45,10 +45,10 @@ struct Record {
 }
 
 /// Whether an entry with `edits` holds the whole edit `made`: as it was
-/// written, or by a version since that knows no filter.
+/// written, or by a version since that knows no tools.
 fn held(made: &Recipe, edits: &Recipe) -> bool {
     let solid = made.clone().solid();
-    *edits == solid || (edits.filter.is_none() && solid.filter.is_some() && *edits == Recipe { filter: None, ..solid })
+    *edits == solid || (edits.tools.is_empty() && !solid.tools.is_empty() && *edits == Recipe { tools: BTreeMap::new(), ..solid })
 }
 
 impl Record {

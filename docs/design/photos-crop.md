@@ -87,4 +87,3 @@ colours.
 
 - The comparison on 50 real photos. Four of scikit-image's sample pictures were looked at
   with every look: skin, fur and an evening sky stay whole.
-- Today's nine filters are still drawn for an edit that has one, and are not offered.

@@ -101,7 +101,6 @@ fn many(device: &Device, action: &Value, shown: bool) -> Result<Value, String> {
         let one = || -> Result<Option<[u8; 32]>, String> {
             let Some(item) = p.read().get(&i, shown).filter(|i| i.media != 1).cloned() else { return Ok(None) };
             let mut r = commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default();
-            r.filter = None;
             r.set(LOOK, others.tool(LOOK).cloned());
             let whole = json!({ "look": { "strength": action["look"]["strength"] } });
             ask(&mut r, whole.as_object().ok_or("no look")?, &Looked::new((item.width, item.height), || Err("not looked at".into())))?;
@@ -160,7 +159,7 @@ pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl F
     }
     let seen = Window { own, others };
     Ok(match ask(&mut r, action["ask"].as_object().filter(|a| a.keys().all(|k| k == "look" || k == "match")).ok_or("say what to do")?, &seen) {
-        Ok(_) => { r.filter = None; json!({ "recipe": r }) }
+        Ok(_) => json!({ "recipe": r }),
         Err(e) => json!({ "refused": e.split_once(": ").map_or(e.as_str(), |(_, e)| e) }),
     })
 }

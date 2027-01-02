@@ -121,9 +121,9 @@ struct Local {
     #[serde(default)]
     form: u32,
 }
-// 1: an edit's filter. One more with each field an older version would leave
+// 2: an edit's tools. One more with each field an older version would leave
 // out, and `Local::doubted` names the entries that may have had it
-const FORM: u32 = 1;
+const FORM: u32 = 2;
 
 /// One of the library's parts, handed out in a moment to be read or written
 /// down while the library goes on: changed meanwhile, it is copied first.

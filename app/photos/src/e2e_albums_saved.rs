@@ -233,7 +233,7 @@ fn photos_a_download_holds_nothing_up_and_says_what_it_did_not_save() {
 fn photos_an_album_is_downloaded_with_its_edits() {
     use commonty_photos_store::Blobs as _;
     let (w, laptop, _, ids) = laptop_with_photos();
-    let recipe = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5 }, "filter": { "name": "Mono", "strength": 1.0 } });
+    let recipe = json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5 }, "tools": { "saturation": { "v": 1, "amount": -100 } } });
     laptop.photos(&json!({ "do": "edit", "id": ids[1], "recipe": recipe })).unwrap();
     let save = |to: &str| {
         let into = w.tmp.path().join(to);
