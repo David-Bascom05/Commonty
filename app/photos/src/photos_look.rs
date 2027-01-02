@@ -33,7 +33,11 @@ const AT: &str = "photos/l";
 const WHO: &str = "photos/looking";
 
 /// How often it is asked whether there is a new photo
-const EVERY: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
+const EVERY: Duration = Duration::from_secs(20);
+#[cfg(not(test))]
+fn every() -> Duration { EVERY }
+#[cfg(test)]
+fn every() -> Duration { if crate::e2e_look::AS_IN_THE_APP.load(Ordering::SeqCst) { EVERY } else { Duration::from_millis(50) } }
 /// What was learned is kept at least this often
 const KEPT: Duration = Duration::from_secs(20);
 /// The window asked for no picture for so long: the person looks at none come in
@@ -84,7 +88,9 @@ fn on(device: &Device) -> bool { crate::photos_switches::on(device, KEY) }
 fn state_of(i: &Item) -> u64 { shown_as(i).map_or(0, |t| t as u64) }
 fn seen(index: &Index, i: &Item) -> bool { index.has(&i.id, state_of(i)) || (i.media == 1 && index.has(&i.id, THROUGH)) }
 /// What may be looked at: never what is hidden or in Trash, and only what has a picture
-fn may(lib: &Photos) -> Vec<&Item> { lib.timeline().into_iter().filter(|i| !i.hidden && lib.has_tile(&i.id)).collect() }
+fn may(lib: &Photos) -> Vec<&Item> { of_these(lib, |_| true) }
+// (whether there is a picture is asked last: it is the slow one, and most were looked at long ago)
+fn of_these(lib: &Photos, which: impl Fn(&Item) -> bool) -> Vec<&Item> { lib.timeline().into_iter().filter(|i| !i.hidden && which(i) && lib.has_tile(&i.id)).collect() }
 
 fn newest(mut all: Vec<&Item>) -> Vec<Item> {
     all.sort_unstable_by_key(|i| std::cmp::Reverse((i.taken, i.id)));
@@ -108,7 +114,7 @@ pub fn watch(device: &Device) {
                 Ok(true) => { said.clear(); continue; }
                 Ok(false) => said.clear(),
             }
-            rest(s, EVERY);
+            rest(s, every());
         }
         mine.going.store(false, Ordering::SeqCst);
     });
@@ -330,7 +336,7 @@ fn photos(s: &Sitting, here: &Here) -> Result<bool, String> {
     let d = s.device();
     let wanted = || -> Result<Vec<Item>, String> {
         let (lib, index) = (library_of(d)?.read(), here.index().ok_or("locked")?);
-        Ok(newest(may(&lib).into_iter().filter(|i| !seen(&index, i)).collect()))
+        Ok(newest(of_these(&lib, |i| !seen(&index, i))))
     };
     let all = wanted()?;
     if all.is_empty() { return Ok(false); }
@@ -350,7 +356,7 @@ fn photos(s: &Sitting, here: &Here) -> Result<bool, String> {
         if then.is_some_and(|t| all.len() < t) { learned.keep()?; return Ok(true); }
         if let Err(e) = calm(s, &mut heat) { learned.keep()?; return Err(e); }
         // what came in meanwhile goes first. And the others are told that this device still looks
-        if since.elapsed() > EVERY {
+        if since.elapsed() > every() {
             learned.keep()?;
             if !on(d) || !mine(d)? { return Ok(false); }
             all.push_front(i);
@@ -400,7 +406,7 @@ fn videos(s: &Sitting, here: &Here) -> Result<(), String> {
     let d = s.device();
     let all = {
         let (lib, index) = (library_of(d)?.read(), here.index().ok_or("locked")?);
-        newest(may(&lib).into_iter().filter(|i| i.media == 1 && i.duration_ms >= 2_000 && !index.has(&i.id, THROUGH)).collect())
+        newest(of_these(&lib, |i| i.media == 1 && i.duration_ms >= 2_000 && !index.has(&i.id, THROUGH)))
     };
     if all.is_empty() || !still::available() || !looks::here(d) || !Heat::default().plugged() || Dear::default().now() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
     let Some(eyes) = looks::eyes(s)? else { return Ok(()) };

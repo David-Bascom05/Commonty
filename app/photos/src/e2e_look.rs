@@ -20,6 +20,8 @@ const RED: [u8; 3] = [230, 20, 20];
 const GREEN: [u8; 3] = [20, 220, 30];
 const BLUE: [u8; 3] = [20, 30, 230];
 
+/// The look comes again as seldom as in the app, not as often as the tests want it
+pub(crate) static AS_IN_THE_APP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const ENGINE: &str = "e2e_look::the_engine";
 /// Not a test by itself: the engine's process of the others
 #[test]
@@ -343,6 +345,8 @@ fn how_long_a_search_takes() {
     for rows in all.chunks(512) { at.write(&Store(&d), rows).unwrap(); }
     photos_look::watch(&d);
     until("the index read", || seen(&d).0 == json!(many));
+    AS_IN_THE_APP.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(2));
     let began = Instant::now();
     looks::ready(&d);
     until("the words read", || looks::words(&d.this_sitting().unwrap(), "a first line").is_ok_and(|v| v.is_some()));
