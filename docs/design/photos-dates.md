@@ -5,7 +5,7 @@ What is built of "Dates and places: the spec" in [photos.md](photos.md), and how
 **Built:** correcting dates, time zones and places (a town or a press on the map), one or
 many, with undo, from the viewer and from photos selected in the grid
 (`app/web/screens/photos/dates.js`, `places.js`; `corrections.js` offers them there).
-**Open:** looking for an address, Check dates, the corrected copy, places in shared albums, agents.
+**Open:** Check dates, the corrected copy, albums, agents.
 
 ## How it is kept
 
@@ -25,16 +25,6 @@ many, with undo, from the viewer and from photos selected in the grid
 - A version that keeps no field it does not know (0.49 and before) still shows the corrected
   date; if it writes the entry again, how sure it was is gone.
 
-## Shared albums
-
-- An album's entry says when its photo was taken and, where that is not known to the minute,
-  how sure it is (`album.rs`, `Shared::sure`), so others see "About 1974" too. An app that
-  does not know `sure` shows the day the time begins with.
-- A correction, and its undo, reads the albums that have the photo again
-  (`app/photos/src/photos_dates_shared.rs`). Each time an album is read, this account's
-  entries are compared with its library and written anew where the date differs: what could
-  not be reached at the correction is mended then.
-
 ## Towns
 
 A list built into the app (`app/photos/src/towns.rs`, made by `app/photos/map/towns.py`):
@@ -42,3 +32,11 @@ GeoNames' 227,000 places of more than 500 people or that govern others, 3.7 MB, 
 No box and no network learns where a photo was taken. A photo's details and the search know
 the small towns too. A few villages are not in GeoNames' list (Hallstatt, Austria): a press
 on the map names the nearest one it has.
+
+## An address
+
+Looked for where no town begins with what was typed (`app/photos/src/streets.rs`): the town
+in the built-in list, then the street by its name (St, Ave, Str. written out) and the house
+number in the map's own tiles, up to 4 km round the town. No service is asked. The
+boxes learn what they learn when somebody looks at the map there. Without the detailed map
+only towns are found. A number the map hasn't gives the street, and none is said.

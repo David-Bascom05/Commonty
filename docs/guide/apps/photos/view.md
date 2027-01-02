@@ -51,7 +51,7 @@ The file is never changed. **Back to the file's date** shows its own date again.
 ## Correct a place
 
 1. Open the photo and its details, and click **Change** beside **Place**. For many, click **Select** in Photos, pick them and click **More**, then **Change place**.
-2. Type a town and choose it from the list. Add a comma and its region or country to find the right one: `Springfield, Illinois`. Or click the map where it was.
+2. Type a town and choose it from the list. Add a comma and its region or country to find the right one: `Springfield, Illinois`. With the detailed map, a street works too: `12 Main Street, Springfield`. Or click the map where it was.
 3. Click **Set place**. **Undo** in the message takes it back.
 
 **Take the place away** leaves the photo without one in Photos. The file is never changed. Towns are looked for on your device, without a network.

@@ -37,7 +37,7 @@ pub fn held(device: &Device) -> u64 {
     std::fs::read_dir(device.dir.join("map").join(CACHE_DIR)).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
-struct Src(Arc<Reader>);
+pub(crate) struct Src(Arc<Reader>);
 
 impl Source for Src {
     fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.0.read(offset, len) }
@@ -148,6 +148,15 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
 pub fn recap(device: &Device) {
     if let Some(s) = device.this_sitting() { s.memory(|o: &mut Opened| *o = Opened::default()); }
     public::trim(&device.dir.join("map").join(CACHE_DIR), cap(device));
+}
+
+/// The detailed map, while there is one, and its deepest zoom: for the streets
+/// round a town (streets.rs).
+pub(crate) fn deepest(device: &Device) -> Option<(Arc<PmTiles<Src>>, u8)> {
+    if !planet(device) { return None; }
+    let t = tiles(device).ok()?;
+    let z = t.header.max_zoom;
+    Some((t, z))
 }
 
 fn zxy(path: &str) -> Result<(u8, u32, u32), String> {
@@ -349,9 +358,10 @@ fn all_towns() -> &'static [(f64, f64, String)] {
         all
     })
 }
-// where a town in a tile is
-fn town_at(x: u32, y: u32, px: f64, py: f64) -> (f64, f64) {
-    let n = f64::from(1u32 << WORLD_ZOOM);
+fn town_at(x: u32, y: u32, px: f64, py: f64) -> (f64, f64) { place_at(WORLD_ZOOM, x, y, px, py) }
+/// Where a point of a tile is, `px` and `py` from 0 to 1 in it
+pub(crate) fn place_at(z: u8, x: u32, y: u32, px: f64, py: f64) -> (f64, f64) {
+    let n = f64::from(1u32 << z);
     ((std::f64::consts::PI * (1.0 - 2.0 * (f64::from(y) + py) / n)).sinh().atan().to_degrees(), (f64::from(x) + px) / n * 360.0 - 180.0)
 }
 
@@ -384,9 +394,13 @@ fn fields(mut b: &[u8]) -> impl Iterator<Item = (u64, Value<'_>)> {
     })
 }
 
-// a vector tile's towns: where in the tile (0 to 1), and the name, the
-// English one where it has one
-fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
+/// One thing in a vector tile: what is said of it in words, and its drawing
+pub(crate) struct Feature { tags: Vec<(String, String)>, pub drawn: Vec<u64>, pub extent: f64 }
+impl Feature { pub fn of(&self, key: &str) -> Option<&str> { self.tags.iter().find(|(k, _)| k == key).map(|(_, v)| &**v) } }
+pub(crate) fn zigzag(n: u64) -> f64 { ((n >> 1) as i64 ^ -((n & 1) as i64)) as f64 }
+
+/// What a vector tile has in the layer of that name.
+pub(crate) fn layer(tile: &[u8], named: &str) -> Vec<Feature> {
     let text = |b: &[u8]| std::str::from_utf8(b).ok().map(String::from);
     let mut out = Vec::new();
     for layer in fields(tile).filter_map(|f| match f { (3, Value::Bytes(b)) => Some(b), _ => None }) {
@@ -401,23 +415,29 @@ fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
                 _ => {}
             }
         }
-        if name.as_deref() != Some("places") { continue; }
+        if name.as_deref() != Some(named) { continue; }
         for f in features {
-            let (mut tags, mut at) = (Vec::new(), Vec::new());
+            let (mut tags, mut drawn) = (Vec::new(), Vec::new());
             for (k, v) in fields(f) {
                 let Value::Bytes(mut b) = v else { continue };
-                let into = match k { 2 => &mut tags, 4 => &mut at, _ => continue };
+                let into = match k { 2 => &mut tags, 4 => &mut drawn, _ => continue };
                 while let Some(n) = varint(&mut b) { into.push(n); }
             }
-            let of = |key: &str| tags.as_chunks::<2>().0.iter().find(|t| usize::try_from(t[0]).ok().and_then(|k| keys.get(k)).is_some_and(|k| k == key))
-                .and_then(|t| values.get(usize::try_from(t[1]).ok()?)?.clone());
-            // a point: one move, then x and y
-            let ([_, x, y, ..], Some("locality")) = (&at[..], of("kind").as_deref()) else { continue };
-            let zigzag = |n: u64| ((n >> 1) as i64 ^ -((n & 1) as i64)) as f64 / extent as f64;
-            if let Some(name) = of("name:en").or_else(|| of("name")) { out.push((zigzag(*x), zigzag(*y), name)); }
+            let tags = tags.as_chunks::<2>().0.iter().filter_map(|t| Some((keys.get(usize::try_from(t[0]).ok()?)?.clone(), values.get(usize::try_from(t[1]).ok()?)?.clone()?))).collect();
+            out.push(Feature { tags, drawn, extent: extent as f64 });
         }
     }
     out
+}
+
+// a vector tile's towns: where in the tile (0 to 1), and the name, the
+// English one where it has one
+fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
+    layer(tile, "places").iter().filter_map(|f| {
+        // a point: one move, then x and y
+        let ([_, x, y, ..], Some("locality")) = (&f.drawn[..], f.of("kind")) else { return None };
+        Some((zigzag(*x) / f.extent, zigzag(*y) / f.extent, f.of("name:en").or_else(|| f.of("name"))?.to_string()))
+    }).collect()
 }
 
 #[cfg(test)]

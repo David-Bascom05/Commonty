@@ -45,8 +45,11 @@ crate: pub mod photos_towns
 crate: pub mod photos_words
 crate: pub mod photos_zoom
 crate: pub mod prelude
+crate: pub mod streets
 crate: pub mod towns
 crate: pub mod when
+crate::map: impl Feature
+crate::map: impl Feature :: pub fn of(&self, key: &str) -> Option<&str>
 crate::map: impl OfSitting for Opened
 crate::map: impl Opened
 crate::map: impl Source for Src
@@ -581,6 +584,17 @@ crate::prelude: pub use crate::photos_locked::PhotosLockedExt
 crate::prelude: pub use crate::photos_mend::PhotosMendExt
 crate::prelude: pub use crate::photos_phone::PhotosPhoneExt
 crate::prelude: pub use crate::photos_talk::PhotosTalkExt
+crate::streets: #[derive(Clone, Debug, PartialEq)] pub struct Found
+crate::streets: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub name: String
+crate::streets: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub number: Option<String>
+crate::streets: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub place: Place
+crate::streets: pub fn address(device: &Device, towns: &Towns, typed: &str, most: usize) -> Vec<(Found, String)>
+crate::streets: pub fn asked<'a>(towns: &'a Towns, typed: &str) -> Option<Asked<'a>>
+crate::streets: pub fn find(a: &Asked, z: u8, most: usize, tile: &dyn Fn(u32, u32) -> Option<Vec<u8>>) -> Vec<(Found, String)>
+crate::streets: pub struct Asked<'a>
+crate::streets: pub struct Asked<'a> :: pub number: Option<String>
+crate::streets: pub struct Asked<'a> :: pub street: String
+crate::streets: pub struct Asked<'a> :: pub towns: Vec<&'a Town>
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub country: Arc<str>
 crate::towns: #[derive(Clone, Debug, PartialEq)] pub struct Town :: pub name: Box<str>
