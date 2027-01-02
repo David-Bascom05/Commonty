@@ -6,6 +6,7 @@
 // are the line. Every exchange has a deadline, after which the pipe is
 // killed, so a guest cannot hold the box's work up.
 
+use crate::host::own_uid;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -32,14 +33,26 @@ impl Drop for Line {
     }
 }
 
+/// `c` to run as the computer's user, or not at all: never as root, and as
+/// anyone else only where the kernel lets it. A service that is that user
+/// itself (a test's) changes nothing: naming its uid as its group is refused
+/// where its group is another
+fn run_as(c: &mut Command, uid: u32) -> Result<&mut Command, String> {
+    if uid == 0 {
+        return Err("nothing talks to a VM as root".into());
+    }
+    if uid != own_uid() {
+        c.uid(uid).gid(uid);
+    }
+    Ok(c)
+}
+
 /// `pipe` to `socket`, as `uid`, killed after `limit` whatever it is doing
 pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
     c.env_clear().arg("pipe").arg(socket);
-    let mut child = c
-        .uid(uid)
-        .gid(uid)
+    let mut child = run_as(&mut c, uid)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -141,6 +154,33 @@ pub fn b64(bytes: &[u8]) -> String {
     out
 }
 
+/// The bytes of such base64, None for what is not
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let s = s.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        if chunk.len() == 1 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
+    }
+    Some(out)
+}
+
 /// A file written in the guest through its agent: opened, written whole,
 /// closed (closed even when the write fails)
 pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -151,6 +191,16 @@ pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(),
     let closed = line.ask(&json!({"execute": "guest-file-close", "arguments": {"handle": h}}).to_string());
     wrote?;
     closed.map(|_| ())
+}
+
+/// A small file read in the guest through its agent, its first 4 KiB;
+/// closed even when the read fails
+pub fn read_guest_file(line: &mut Line, path: &str) -> Result<Vec<u8>, String> {
+    let h = line.ask(&json!({"execute": "guest-file-open", "arguments": {"path": path, "mode": "r"}}).to_string())?;
+    let h = h.as_i64().ok_or("the guest agent gave no handle")?;
+    let read = line.ask(&json!({"execute": "guest-file-read", "arguments": {"handle": h, "count": 4096}}).to_string());
+    let _ = line.ask(&json!({"execute": "guest-file-close", "arguments": {"handle": h}}).to_string());
+    read?["buf-b64"].as_str().and_then(b64_decode).ok_or_else(|| "the guest agent gave no bytes".into())
 }
 
 /// QEMU's monitor, past its greeting and capabilities handshake
@@ -267,9 +317,7 @@ pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>
             Ok(())
         });
     }
-    let mut child = c
-        .uid(uid)
-        .gid(uid)
+    let mut child = run_as(&mut c, uid)?
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -362,6 +410,37 @@ fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod run_as_tests {
+    use super::*;
+
+    // the user, the group and the other groups a program asked to run as
+    // `uid` runs with, or None when it does not run
+    fn ran(uid: u32) -> Option<(Vec<u32>, Vec<u32>, Vec<u32>)> {
+        let cat = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("cat")).find(|p| p.is_file())?;
+        let mut c = Command::new(cat);
+        c.arg("/proc/self/status");
+        let out = run_as(&mut c, uid).ok()?.output().ok()?;
+        let text = String::from_utf8(out.stdout).unwrap();
+        let line = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)).unwrap().split_whitespace().map(|n| n.parse().unwrap()).collect();
+        Some((line("Uid:"), line("Gid:"), line("Groups:")))
+    }
+
+    #[test]
+    fn as_the_computers_user_or_not_at_all() {
+        let own = own_uid();
+        assert_eq!(ran(0), None, "never as root, whoever asks");
+        let other = own + 100;
+        if own == 0 {
+            // a box: the user, its group, and none of root's
+            assert_eq!(ran(other), Some((vec![other; 4], vec![other; 4], vec![])));
+        } else {
+            assert_eq!(ran(own).unwrap().0, [own; 4]);
+            assert_eq!(ran(other), None, "refused, and not run as this one instead");
+        }
+    }
 }
 
 #[cfg(test)]

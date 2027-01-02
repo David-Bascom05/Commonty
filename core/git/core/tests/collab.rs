@@ -306,6 +306,33 @@ fn repository_settings_need_manage() {
     assert_eq!(f.labels.len(), 1);
 }
 
+// one star for an account however many devices or batches say so, taken back
+// by its own writer alone, none for someone blocked or who may not read
+#[test]
+fn a_star_is_one_for_each_account() {
+    let star = |seq, v: u8| set(0, Field::Star, b"", seq, &[v]);
+    let mut recs = vec![
+        rec(7, at(1, 0), 10, star(1, 1)),
+        // the same member's other device, not having seen the first
+        rec(7, at(2, 0), 11, star(1, 1)),
+        rec(8, at(3, 0), 12, star(1, 2)),
+        rec(6, at(4, 0), 13, star(1, 1)),
+        rec(1, at(5, 0), 13, set(0, Field::Block, &[6; 32], 1, &[1])),
+    ];
+    let who = |f: &Fold| f.stars.iter().map(|s| (s.who[0], s.listed)).collect::<Vec<_>>();
+    assert_eq!(who(&fold(&public(), &recs)), [(7, true), (8, false)]);
+    // someone else's write, even the owner's, takes nothing back
+    recs.push(rec(1, at(6, 0), 14, star(2, 0)));
+    assert_eq!(who(&fold(&public(), &recs)), [(7, true), (8, false)]);
+    recs.push(rec(7, at(7, 0), 15, star(2, 0)));
+    assert_eq!(who(&fold(&public(), &recs)), [(8, false)]);
+    // a private repository's: only of those who may read it
+    let private = Access { public: false, rungs: vec![(key(1), Rung::Owner), (key(8), Rung::Read)], ..Default::default() };
+    assert_eq!(who(&fold(&private, &recs[..3])), [(8, false)]);
+    assert!(!Body::Set(Set { thread: 1, field: Field::Star, key: vec![], seq: 1, value: vec![1] }).shape_ok());
+    assert!(!star(1, 3).shape_ok());
+}
+
 fn arb_rec() -> impl Strategy<Value = Rec> {
     let body = prop_oneof![
         (1u64..4).prop_map(|n| open(n, "t")),

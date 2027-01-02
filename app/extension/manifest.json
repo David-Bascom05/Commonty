@@ -4,7 +4,16 @@
   "version": "0.1.0",
   "description": "Fills your logins from the Commonty app on this computer",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu9GATsWE4ZrSiJuqpLnxigq5yNoJiMCebo+YeZGVcsdqg71FMmicNbZNcG4GgeHTJA9MjGVpYA2Qtq6pnj7wKY3RWZ6qLsm/tRRtAdjmBm+eyf7/83Ss4sR2O1s1KfPlsdF3x+rrDqZDFIReLZRNE98GJJ+Gaz2qh99Hpyn7pAFLsf81adua1PCIvZKVS8cawUf9ItpxHV9E5AuVjh/IrKKtPwYsKJsc05rDEF226e8cPhyPuewPfFcoSIwnG70HVMU8+pHUA61hpjV60qMsOO/ODypqtaaPhtBvV3F6CKRoBmJA3hEznusrOY51S7aLO2hiKMV/gkBqnPjdSFsmHQIDAQAB",
-  "minimum_chrome_version": "120",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "passwords@commonty.org",
+      "strict_min_version": "153.0",
+      "data_collection_permissions": {
+        "required": ["authenticationInfo", "browsingActivity"]
+      }
+    }
+  },
   "icons": {
     "32": "icons/32.png",
     "128": "icons/128.png"
@@ -12,14 +21,16 @@
   "permissions": [
     "contextMenus",
     "nativeMessaging",
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "host_permissions": [
     "http://*/*",
     "https://*/*"
   ],
   "background": {
-    "service_worker": "worker.js"
+    "service_worker": "worker.js",
+    "scripts": ["settings.js", "suffixes.js", "ownframe.js", "worker.js"]
   },
   "action": {
     "default_title": "Commonty Passwords",
@@ -40,6 +51,27 @@
         "https://*/*"
       ],
       "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "passkeys.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
         "watch.js"
       ],
       "all_frames": true,
@@ -50,7 +82,8 @@
     {
       "resources": [
         "menu.html",
-        "keep.html"
+        "keep.html",
+        "passkey.html"
       ],
       "matches": [
         "http://*/*",

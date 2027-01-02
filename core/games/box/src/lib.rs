@@ -107,6 +107,9 @@ pub struct Games {
     running: Arc<Mutex<usize>>,
     // servers whose status failed: how many times, and when to look again
     failing: Mutex<BTreeMap<String, (u32, Instant)>>,
+    // why a server's last rebuild failed, until the next one or a restart of
+    // this service
+    not_rebuilt: Mutex<BTreeMap<String, String>>,
 }
 
 impl Default for Games {
@@ -118,6 +121,7 @@ impl Default for Games {
             queued: Default::default(),
             running: Default::default(),
             failing: Default::default(),
+            not_rebuilt: Default::default(),
         }
     }
 }
@@ -172,6 +176,19 @@ impl Games {
         let held = self.channels.take(id, wait).ok_or("the server is busy")?;
         let slot = self.slot().ok_or("the box is busy")?;
         Ok((queued, held, slot))
+    }
+
+    /// A rebuild's end, or its beginning (`None`)
+    fn rebuilt(&self, id: &str, failed: Option<&str>) {
+        let mut n = self.not_rebuilt.lock().unwrap_or_else(|p| p.into_inner());
+        match failed {
+            Some(why) => n.insert(id.into(), why.into()),
+            None => n.remove(id),
+        };
+    }
+
+    fn not_rebuilt(&self, id: &str) -> Option<String> {
+        self.not_rebuilt.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned()
     }
 
     /// Whether a server's status is due a look now
@@ -265,7 +282,7 @@ pub fn deadline(req: &Value) -> Duration {
     Duration::from_secs(match req["do"].as_str() {
         // a stop is the game's minute, then the world copied
         Some("stop" | "save" | "rollback" | "restore" | "whitelist" | "backup-read" | "backup-write") => 180,
-        Some("mod-install") => 120,
+        Some("mod-install" | "mod-write") => 120,
         _ => 30,
     })
 }
@@ -356,30 +373,61 @@ pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Re
     pick(|| line.read_capped(cap), id)
 }
 
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
+/// The runner's backups without the empty ones, which a runner of before
+/// called complete; `failed` says why the last one was not made
+fn with_worlds(list: &Value) -> Value {
+    let all = list["backups"].as_array().cloned().unwrap_or_default();
+    let empty = |b: &Value| b["files"] == 0;
+    let failed = match all.last() {
+        Some(b) if empty(b) => json!("no world found"),
+        _ => list["failed"].clone(),
     };
-    let s = s.trim_end_matches('=').as_bytes();
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    for chunk in s.chunks(4) {
-        if chunk.len() == 1 {
-            return None;
+    json!({"backups": all.into_iter().filter(|b| !empty(b)).collect::<Vec<_>>(), "failed": failed})
+}
+
+/// Whether save `n` is one of the empty ones: put back, it would only take
+/// the world away
+fn is_empty_save(list: &Value, n: &Value) -> bool {
+    list["backups"].as_array().is_some_and(|l| l.iter().any(|b| b["save"] == *n && b["files"] == 0))
+}
+
+/// A runner's request, answered; none by which a world would be lost, or a
+/// backup without one called good, whatever runner the server has
+fn with_a_world(req: &Value, plays: impl FnOnce() -> Result<Option<String>, String>, mut ask: impl FnMut(&Value) -> Result<Value, String>) -> Result<Value, String> {
+    if req["do"] == "rollback" || req["do"] == "restore" {
+        let list = ask(&json!({"do": "backups"}))?;
+        if is_empty_save(&list, &req["save"]) {
+            return Err("that backup has no world in it".into());
         }
-        let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= val(c)? << (18 - 6 * i);
+        // a runner of before does not look, nor say so in its list, and
+        // plays the world of the name it was given, there or not
+        if let Some(world) = if list.get("failed").is_none() { plays()? } else { None } {
+            if !names_in(&world, &req["save"], &mut ask)? {
+                return Err("that backup does not hold the world this server plays; a new server of the game can take it".into());
+            }
         }
-        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
     }
-    Some(out)
+    let v = ask(req)?;
+    if req["do"] == "save" && v["files"] == 0 {
+        return Err("no world found".into());
+    }
+    Ok(v)
+}
+
+/// Whether save `n`'s archive names a file in `folder`: its first file is in
+/// its first piece, and the list of them all is at its end
+fn names_in(folder: &str, n: &Value, ask: &mut impl FnMut(&Value) -> Result<Value, String>) -> Result<bool, String> {
+    let mut piece = |offset: u64| -> Result<(bool, u64), String> {
+        let p = ask(&json!({"do": "backup-read", "save": n, "offset": offset}))?;
+        let bytes = p["bytes_b64"].as_str().and_then(qmp::b64_decode).ok_or("a piece of the backup did not read")?;
+        let here = bytes.windows(folder.len()).any(|w| w == folder.as_bytes());
+        Ok((here, p["total"].as_u64().ok_or("the backup's size was not said")?))
+    };
+    let (here, total) = piece(0)?;
+    if here || total <= PIECE {
+        return Ok(here);
+    }
+    Ok(piece(total - PIECE)?.0)
 }
 
 /// The newest backup copied out of the VM into its state directory, a piece
@@ -389,10 +437,40 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
 fn copy_out(c: &Config, r: &Record) -> Result<(), String> {
     let until = Instant::now() + COPY_TIME;
     let id = &r.settings.id;
-    let list = ask(c, r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX)?;
-    let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
-    let key = sealing_key(c, id)?;
-    take_out(&key, id, newest, &host::dirs(c, id).disks, until, |req, limit| ask(c, r, req, limit, LINE_MAX))
+    let list = with_worlds(&ask(c, r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX)?);
+    let took = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out".to_string()).and_then(|newest| {
+        let key = sealing_key(c, id)?;
+        take_out(&key, id, newest, &host::dirs(c, id).disks, until, |req, limit| ask(c, r, req, limit, LINE_MAX))
+    });
+    keep_failed(&host::dirs(c, id).disks, &list["failed"])?;
+    took
+}
+
+/// Why the last backup failed, kept beside the copy while the server sleeps
+fn keep_failed(dir: &std::path::Path, failed: &Value) -> Result<(), String> {
+    let path = dir.join(ASLEEP_META);
+    // one that does not read is not written over: it says which copy is here
+    let mut meta: Value = match fs::read(&path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("the copy's record: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(format!("the copy's record: {e}")),
+    };
+    if !meta.is_object() {
+        return Err("the copy's record is not one".into());
+    }
+    if meta["failed"] == *failed {
+        return Ok(());
+    }
+    meta["failed"] = failed.clone();
+    host::replace_file(&path, meta.to_string().as_bytes(), host::own_uid(), 0o600)
+}
+
+/// What a sleeping server's backups are: the copy, if there is one with a
+/// world in it
+fn asleep_backups(meta: Option<Value>) -> Value {
+    let mut meta = meta.unwrap_or(json!({}));
+    let failed = meta.as_object_mut().and_then(|m| m.remove("failed")).unwrap_or(Value::Null);
+    with_worlds(&json!({"backups": if meta["save"].is_u64() { vec![meta] } else { vec![] }, "failed": failed}))
 }
 
 /// The copy of `newest` taken into `dir` through `fetch` (a request and how
@@ -417,7 +495,7 @@ pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(V
     if *total.get_or_insert(t) != t {
         return Err("the backup changed while it was taken out".into());
     }
-    let bytes = p["bytes_b64"].as_str().and_then(b64_decode).ok_or("an odd piece of the backup")?;
+    let bytes = p["bytes_b64"].as_str().and_then(qmp::b64_decode).ok_or("an odd piece of the backup")?;
     let last = offset + bytes.len() as u64 == t;
     if p["end"] != json!(last) || bytes.len() as u64 > PIECE || (!last && bytes.len() as u64 != PIECE) {
         return Err("an odd piece of the backup".into());
@@ -461,7 +539,10 @@ fn copy_pieces(
         if last {
             f.sync_all().map_err(|e| e.to_string())?;
             fs::rename(part, dir.join(ASLEEP_COPY)).map_err(|e| e.to_string())?;
-            let meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": offset, "files": newest["files"].as_u64(), "copy": true});
+            let mut meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": offset, "files": newest["files"].as_u64(), "copy": true});
+            if newest["without_mods"] == true {
+                meta["without_mods"] = json!(true);
+            }
             return host::replace_file(&dir.join(ASLEEP_META), meta.to_string().as_bytes(), host::own_uid(), 0o600);
         }
     }
@@ -626,6 +707,9 @@ pub enum Verb {
     Backups,
     BackupGet { save: u64, offset: u64 },
     BackupPut { offset: u64, bytes_b64: String, end: bool },
+    /// a new system disk from the box's games image, with its runner; the
+    /// game, its world, its backups and its settings stay
+    Rebuild,
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -654,7 +738,7 @@ pub fn parse(line: &str) -> Result<Ask, String> {
 }
 
 /// One ask on `game.sock`, answered
-pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
+pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
     let r = parse(line).and_then(|a| {
         let (c, r, busy) = {
             let h = host::lock(host);
@@ -681,8 +765,8 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             (Some(Verb::Settings), _) => {
                 numbered(spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?)?, kept_number(&c, &id)?.unwrap_or(0))
             }
-            (Some(Verb::Backups), _) if up => ask(&c, &r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX),
-            (Some(Verb::Backups), _) => Ok(json!({"backups": asleep_meta(&c, &id).into_iter().collect::<Vec<_>>()})),
+            (Some(Verb::Backups), _) if up => ask(&c, &r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX).map(|l| with_worlds(&l)),
+            (Some(Verb::Backups), _) => Ok(asleep_backups(asleep_meta(&c, &id))),
             (Some(Verb::BackupGet { save, offset }), _) if up => {
                 let req = json!({"do": "backup-read", "save": save, "offset": offset});
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
@@ -693,19 +777,44 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
+            (Some(Verb::Rebuild), _) if busy => Err("the server is busy with an order".into()),
+            (Some(Verb::Rebuild), _) if !host::behind(&c.images, &r) => Err("this server's system is its box's newest already".into()),
+            (Some(Verb::Rebuild), _) => {
+                let (host, games, id) = (host.clone(), games.clone(), id.clone());
+                games.rebuilt(&id, None);
+                // its VM is shut down first, which takes longer than an ask may
+                std::thread::spawn(move || {
+                    let Err(e) = host::work_as(&host, None, |h| h.begin(Order::Rebuild { id: id.clone(), os: None, wipe: false })) else { return };
+                    eprintln!("game server {id}: not rebuilt: {e}");
+                    games.rebuilt(&id, Some(&e));
+                    // the app had its game save and stop for this. In a VM that
+                    // never went off it runs again; one brought up again runs it
+                    // by itself
+                    if host::running(&c, &id) {
+                        let _place = games.channels.take(&id, QUEUE_WAIT);
+                        if let Err(e) = ask(&c, &r, &json!({"do": "start"}), STATUS_WAIT, STATUS_CAP) {
+                            eprintln!("game server {id}: its game not started again: {e}");
+                        }
+                    }
+                });
+                Ok(json!({"rebuilding": true}))
+            }
             (None, Some(req)) if up => {
-                let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
+                let plays = || Ok(kept(&c, &id)?.and_then(|k| spec::world_played(&k)));
+                let v = with_a_world(&req, plays, |req| ask(&c, &r, req, deadline(req), LINE_MAX))?;
                 if req["do"] == "status" {
                     let k = kept(&c, &id)?;
                     let waiting = v["spec"] == false && k.is_none();
                     let mut v = told(v, waiting)?;
                     v["game"] = game_of(k.as_ref());
+                    v["renew"] = json!(host::behind(&c.images, &r));
+                    v["rebuildFailed"] = json!(games.not_rebuilt(&id));
                     return Ok(v);
                 }
                 Ok(v)
             }
             (None, Some(req)) if req["do"] == "status" => {
-                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref())}))
+                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref()), "renew": host::behind(&c.images, &r), "rebuildFailed": games.not_rebuilt(&id)}))
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
@@ -764,6 +873,100 @@ mod tests {
             asleep: true,
             closing_start: None,
         }
+    }
+
+    // a runner of before calls a save with nothing in it complete
+    #[test]
+    fn an_empty_backup_is_a_failed_one() {
+        let list = json!({"backups": [{"save": 1, "files": 3}, {"save": 2, "files": 0}]});
+        assert_eq!(with_worlds(&list), json!({"backups": [{"save": 1, "files": 3}], "failed": "no world found"}));
+        assert!(is_empty_save(&list, &json!(2)) && !is_empty_save(&list, &json!(1)));
+        let list = json!({"backups": [{"save": 2, "files": 0}, {"save": 3, "files": 4}], "failed": null});
+        assert_eq!(with_worlds(&list), json!({"backups": [{"save": 3, "files": 4}], "failed": null}));
+        let said = json!({"backups": [{"save": 1, "files": 3}], "failed": "no world found in x"});
+        assert_eq!(with_worlds(&said), said);
+    }
+
+    #[test]
+    fn no_request_loses_a_world_to_a_backup_without_it() {
+        let world = ".cache/Saves/Multiplayer/Knox/".to_string();
+        // (what it lists, the archive of its save) -> what was asked, the answer
+        let run = |req: Value, list: Value, zip: Vec<u8>| {
+            let mut asked = vec![];
+            let r = with_a_world(&req, || Ok(Some(world.clone())), |q| {
+                asked.push(q["do"].as_str().unwrap().to_string());
+                Ok(match q["do"].as_str().unwrap() {
+                    "backups" => list.clone(),
+                    "backup-read" => {
+                        let at = q["offset"].as_u64().unwrap() as usize;
+                        let piece = &zip[at..zip.len().min(at + PIECE as usize)];
+                        json!({"total": zip.len(), "bytes_b64": qmp::b64(piece)})
+                    }
+                    "save" => json!({"save": 9, "files": 0}),
+                    _ => json!({"files": 1}),
+                })
+            });
+            (asked, r)
+        };
+        let files = |names: &[&str], filler: usize| {
+            let mut z = names[0].as_bytes().to_vec();
+            z.resize(z.len() + filler, 0);
+            names.iter().for_each(|n| z.extend(n.as_bytes()));
+            z
+        };
+        for word in ["rollback", "restore"] {
+            let back = json!({"do": word, "save": 1});
+            let of = |files: u64, new: bool| {
+                let mut l = json!({"backups": [{"save": 1, "files": files}]});
+                if new {
+                    l["failed"] = Value::Null;
+                }
+                l
+            };
+            let (asked, r) = run(back.clone(), of(0, true), vec![]);
+            assert!(r.is_err() && asked == ["backups"], "{asked:?}");
+            // a runner of now looks for itself
+            assert_eq!(run(back.clone(), of(3, true), vec![]).0, ["backups", word]);
+            // one of before: rules alone, or a world this server does not play
+            for other in [".cache/Server/Knox.ini", ".cache/Saves/Multiplayer/Pelican/map.bin"] {
+                for filler in [0, 9 << 20] {
+                    let (asked, r) = run(back.clone(), of(3, false), files(&[other], filler));
+                    assert!(r.is_err() && !asked.contains(&word.to_string()), "{asked:?}");
+                }
+            }
+            // its own, the first or named only in the list at the end
+            for names in [&[".cache/Saves/Multiplayer/Knox/map.bin"][..], &[".cache/Saves/Multiplayer/Aaa/map.bin", ".cache/Saves/Multiplayer/Knox/map.bin"]] {
+                let (asked, r) = run(back.clone(), of(3, false), files(names, 9 << 20));
+                assert!(r.is_ok() && asked.last().unwrap() == word, "{asked:?}");
+            }
+        }
+        let (asked, r) = run(json!({"do": "save"}), json!({}), vec![]);
+        assert_eq!((asked, r), (vec!["save".to_string()], Err("no world found".into())));
+        assert!(run(json!({"do": "players"}), json!({}), vec![]).1.is_ok());
+    }
+
+    #[test]
+    fn a_failed_backup_is_still_told_while_the_server_sleeps() {
+        let dir = std::env::temp_dir().join(format!("compute-games-failed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let meta = || serde_json::from_slice::<Value>(&fs::read(dir.join(ASLEEP_META)).ok()?).ok();
+        assert_eq!(asleep_backups(meta()), json!({"backups": [], "failed": null}));
+        keep_failed(&dir, &json!("no world found")).unwrap();
+        assert_eq!(asleep_backups(meta()), json!({"backups": [], "failed": "no world found"}));
+        // beside a copy, which stays as it is
+        let copy = json!({"save": 4, "at": 9, "bytes": 5, "files": 2, "copy": true});
+        fs::write(dir.join(ASLEEP_META), copy.to_string()).unwrap();
+        keep_failed(&dir, &json!("no world found")).unwrap();
+        assert_eq!(asleep_backups(meta()), json!({"backups": [copy], "failed": "no world found"}));
+        keep_failed(&dir, &Value::Null).unwrap();
+        assert_eq!(asleep_backups(meta()), json!({"backups": [copy], "failed": null}));
+        // a record that does not read is left as it is
+        fs::write(dir.join(ASLEEP_META), "{").unwrap();
+        assert!(keep_failed(&dir, &json!("no world found")).is_err());
+        assert_eq!(fs::read_to_string(dir.join(ASLEEP_META)).unwrap(), "{");
+        // the empty copy a box of before took out
+        assert_eq!(asleep_backups(Some(json!({"save": 5, "bytes": 22, "files": 0, "copy": true}))), json!({"backups": [], "failed": "no world found"}));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -868,8 +1071,8 @@ mod tests {
         assert_eq!(memory_mib(&r), 4096 - 512);
         let small = Record { settings: Computer { memory: GIB, ..r.settings.clone() }, ..r };
         assert_eq!(memory_mib(&small), 1024 - 256);
-        assert_eq!(b64_decode(&qmp::b64(b"hello, world")).unwrap(), b"hello, world");
-        assert!(b64_decode("a").is_none());
+        assert_eq!(qmp::b64_decode(&qmp::b64(b"hello, world")).unwrap(), b"hello, world");
+        assert!(qmp::b64_decode("a").is_none());
     }
 
     #[test]
@@ -921,10 +1124,10 @@ mod tests {
         fs::write(disks.join(ASLEEP_COPY), &file).unwrap();
         fs::write(disks.join(ASLEEP_META), json!({"save": 4, "bytes": PIECE + 10}).to_string()).unwrap();
         let a = asleep_piece(&cfg, id, 4, 0).unwrap();
-        assert_eq!((a["end"].clone(), b64_decode(a["bytes_b64"].as_str().unwrap()).unwrap().len() as u64), (json!(false), PIECE));
+        assert_eq!((a["end"].clone(), qmp::b64_decode(a["bytes_b64"].as_str().unwrap()).unwrap().len() as u64), (json!(false), PIECE));
         let b = asleep_piece(&cfg, id, 4, PIECE).unwrap();
         assert_eq!(b["end"], true);
-        assert_eq!(b64_decode(b["bytes_b64"].as_str().unwrap()).unwrap(), &zip[PIECE as usize..]);
+        assert_eq!(qmp::b64_decode(b["bytes_b64"].as_str().unwrap()).unwrap(), &zip[PIECE as usize..]);
         assert!(asleep_piece(&cfg, id, 4, 3).is_err(), "a piece at a time");
         assert!(asleep_piece(&cfg, id, 5, 0).is_err(), "another save is in the server");
         // pieces swapped do not open
@@ -1105,7 +1308,7 @@ mod tests {
             let end = (at + PIECE as usize).min(zip.len());
             Ok(json!({"total": zip.len(), "end": end == zip.len(), "bytes_b64": qmp::b64(&zip[at..end])}))
         };
-        let newest = json!({"save": 4, "at": 9, "files": 2});
+        let newest = json!({"save": 4, "at": 9, "files": 2, "without_mods": true});
         let mut asked = 0;
         take_out(&key, id, &newest, &dir, Instant::now() + Duration::from_secs(60), |req, _| {
             asked += 1;
@@ -1113,13 +1316,14 @@ mod tests {
         })
         .unwrap();
         assert_eq!(asked, 3);
+        assert_eq!(asleep_backups(asleep_meta(&cfg, id))["backups"][0]["without_mods"], true);
         let raw = fs::read(dir.join(ASLEEP_COPY)).unwrap();
         assert!(!raw.windows(18).any(|w| w == b"a world of blocks "), "sealed at rest");
         assert!(!dir.join("asleep.zip.part").exists());
         let mut back = vec![];
         for i in 0..3 {
             let p = asleep_piece(&cfg, id, 4, i * PIECE).unwrap();
-            back.extend(b64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
+            back.extend(qmp::b64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
         }
         assert!(back == zip, "served back whole");
         // within its time: every ask is given no more than what is left,
@@ -1167,9 +1371,52 @@ mod tests {
         r.asleep = false;
         h.state.computers.insert(id.into(), r);
         let job = h.begin(Order::Rebuild { id: id.into(), os: None, wipe: true }).unwrap();
-        let e = job.run().err().unwrap();
+        let e = job.run(&|_| Ok(())).err().unwrap();
         assert!(e.contains(ASLEEP_COPY), "{e}");
         assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // the box tells of a newer games image, and only then puts a server on it,
+    // its /home never touched
+    #[test]
+    fn a_server_is_rebuilt_only_when_its_box_has_a_newer_system() {
+        let cfg = scratch_config("rebuild");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("root.qcow2"), b"root").unwrap();
+        fs::write(dir.join("home.qcow2"), b"home").unwrap();
+        fs::write(cfg.images.join("games-2.qcow2"), b"image").unwrap();
+        std::os::unix::fs::symlink(cfg.images.join("games-2.qcow2"), cfg.images.join("games.qcow2")).unwrap();
+        let newest = format!("games-{}.qcow2", host::image_tag(&cfg.images, Os::Games).unwrap());
+        let host = Arc::new(Mutex::new(Host::open(cfg.clone()).unwrap()));
+        let games = Arc::new(Games::default());
+        let made_from = |image: &str| {
+            let mut r = record(id, Os::Games, "craft.dana");
+            (r.running, r.asleep, r.backing) = (false, false, image.into());
+            host::lock(&host).state.computers.insert(id.into(), r);
+        };
+        let ask = |line: &str| game(&host, &games, line);
+        let (status, rebuild) = (r#"{"node":"craft.dana","req":{"do":"status"}}"#, r#"{"node":"craft.dana","box":{"do":"rebuild"}}"#);
+        made_from(&newest);
+        assert_eq!(ask(status)["ok"]["renew"], false);
+        assert!(ask(rebuild)["error"].as_str().unwrap().contains("newest already"));
+        made_from("games-0.qcow2");
+        assert_eq!(ask(status)["ok"]["renew"], true);
+        assert_eq!(ask(rebuild)["ok"]["rebuilding"], true);
+        // there is no qemu-img here: it fails, and the server is as it was
+        let until = Instant::now() + Duration::from_secs(20);
+        while !cfg.state.join("images").join(&newest).exists() || host::lock(&host).is_busy(id) || !dir.join("root.qcow2").exists() {
+            assert!(Instant::now() < until, "still at it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        // its owner is told why
+        while ask(status)["ok"]["rebuildFailed"].is_null() {
+            assert!(Instant::now() < until, "never said");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 }

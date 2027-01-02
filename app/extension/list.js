@@ -2,7 +2,7 @@
 // are none to show, from the app's words alone
 const COLOURS = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
 export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; };
-const tile = (name) => {
+export const tile = (name) => {
   const s = el("span", { className: "tile", textContent: (name.trim()[0] ?? "?").toUpperCase(), ariaHidden: "true" });
   s.style.backgroundColor = COLOURS[[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 0) % COLOURS.length];
   return s;
@@ -15,38 +15,75 @@ export const STATES = {
   locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
   closed: ["Passwords is closed", "Open", { do: "open" }],
   away: ["The Commonty app is not running"],
+  quiet: ["Turned off in the settings of this extension"],
 };
 
-/** The app's answer drawn into `at`; `pressed(event, message)` sends what a person pressed */
-export function draw(at, v, pressed) {
+// the way to be left alone on this site; taken back in the popup's settings
+export const never = (onclick) => el("div", { className: "more" }, el("button", { textContent: "Not on this site", onclick }));
+
+// beside a login in the popup: its parts to copy, for where filling is no help
+const copying = (l, row, pressed) => {
+  const part = (words, what) => el("button", { className: "quiet", textContent: words, onclick: (e) => pressed(e, { do: "copy", what, id: l.id, user: l.user }) });
+  // a login that asks for the PIN: Commonty's window takes it, and this one closes then
+  const parts = el("div", { className: "parts", hidden: true }, l.user && part("User name", "user"),
+    ...(l.asks ? [el("button", { className: "quiet", textContent: "Password in Commonty", onclick: (e) => pressed(e, { do: "open" }) })]
+      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code")] : []));
+  if (!parts.children.length) return row;
+  const more = el("button", { className: "quiet copies", textContent: "Copy", ariaLabel: `Copy from ${l.name}`, ariaExpanded: "false" });
+  more.onclick = () => { parts.hidden = !parts.hidden; more.ariaExpanded = String(!parts.hidden); };
+  return el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+};
+
+/** The app's answer drawn into `at`; `pressed(event, message)` sends what a
+ *  person pressed; `copies`: with each login's parts to copy */
+export function draw(at, v, pressed, copies = false) {
   if (v.ok?.password) {
     const another = (symbols) => (e) => pressed(e, { do: "another", symbols });
     const plain = !/[^A-Za-z0-9]/.test(v.ok.password);
     return at.replaceChildren(
-      el("button", { className: "row", onclick: (e) => pressed(e, { do: "use" }) }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
+      el("button", { className: "row", onclick: (e) => { if (!v.frame || e.detail) pressed(e, { do: "use" }); } }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
       el("div", { className: "more" }, el("button", { textContent: "Another", onclick: another(!plain) }), el("button", { textContent: plain ? "With symbols" : "Without symbols", onclick: another(plain) })));
   }
+  // cards or addresses: the first, and the others after a press, so that
+  // the page, which sees how high the menu is, cannot tell how many there are
+  if (v.ok?.details) {
+    const row = (d) => {
+      const sub = el("span", { className: "sub", textContent: d.about });
+      return el("button", { className: "row", onclick: (e) => { sub.textContent = d.asks ? "Enter your PIN in Commonty" : "Answer in Commonty"; pressed(e, { do: "detail", id: d.id }); } },
+        tile(d.name), el("span", { className: "words" }, el("span", { className: "name", textContent: d.name }), sub));
+    };
+    return at.replaceChildren(...(v.all ? v.ok.details : v.ok.details.slice(0, 1)).map(row));
+  }
   if (v.ok) {
-    if (!v.ok.logins.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
-    return at.replaceChildren(...v.ok.logins.map((l) => {
+    const keys = (v.ok.passkeys ?? []).map((l) => {
+      const sub = el("span", { className: "sub", textContent: ["Passkey", l.user, l.asks && "Asks for your PIN"].filter(Boolean).join(" · ") });
+      return el("button", { className: "row", onclick: (e) => { if (l.asks) sub.textContent = "Enter your PIN in Commonty"; pressed(e, { do: "sign", i: l.i }); } },
+        tile(l.name), el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), sub));
+    });
+    if (!v.ok.logins.length && !keys.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
+    return at.replaceChildren(...keys, ...v.ok.logins.map((l) => {
+      const whole = (row) => copies ? copying(l, row, pressed) : row;
       // one of another site, from a search: that site is opened, nothing is filled here
       if (l.other) {
         const where = l.site ? new URL(l.site).host.replace(/^www\./, "") : "No website";
-        return el("button", { className: "row", onclick: (e) => pressed(e, { do: "go", id: l.id }) }, tile(l.name),
+        return whole(el("button", { className: "row", onclick: (e) => pressed(e, { do: "go", id: l.id }) }, tile(l.name),
           el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), el("span", { className: "sub", textContent: [l.user, where].filter(Boolean).join(" · ") })),
-          el("span", { className: "does", textContent: l.site ? "Open site" : "Open app" }));
+          el("span", { className: "does", textContent: !l.site ? "Open app" : l.site.startsWith("https:") ? "Open and fill" : "Open site" })));
       }
-      // what is said before a second press: another host of the site, or a site without encryption
-      const twice = [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
-      const sub = el("span", { className: "sub", textContent: twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });
+      // what is said before a second press: another host of the site, or a site without encryption.
+      // In a frame of another address than the page's, that address, whole: the page's own says nothing of it
+      const twice = l.frame ? `This part of the page belongs to ${l.frame}` : [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
+      const sub = el("span", { className: l.frame ? "sub whole" : "sub", textContent: l.frame ? [l.user, twice].filter(Boolean).join(" · ") : twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });
       const row = el("button", { className: "row" }, tile(l.name), el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), sub));
       row.onclick = (e) => {
+        // there no key fills, neither the field's nor the menu's: a click has a count, a key none
+        if (l.frame && !e.detail) { sub.textContent = `Click to fill. ${twice}`; return; }
         if (twice && !row.dataset.sure) { row.dataset.sure = "1"; sub.textContent = `Press again. ${twice}`; return; }
         // asked for in Commonty's own window, never here
         if (l.asks) sub.textContent = "Enter your PIN in Commonty";
-        pressed(e, { do: "fill", id: l.id, near: Boolean(twice) });
+        pressed(e, { do: "fill", id: l.id, near: Boolean(l.near || l.open), code: l.code === true });
       };
-      return row;
+      return whole(row);
     }));
   }
   const say = STATES[v.why] ?? [v.error ?? "Something went wrong"];

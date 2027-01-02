@@ -544,3 +544,76 @@ fn a_rule_made_after_a_merge_leaves_the_merge_standing() {
     w.push_file("garden", "beans", "docs/after.md", "After the rule.\n").unwrap();
     assert_eq!(main_tip(&w), merged);
 }
+
+// A new name, or private again: the issues and pull requests are there as they
+// were, and those from before it was public are there again when it is not
+#[test]
+fn issues_and_pull_requests_stay_with_their_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let n = pull(&w, "beans");
+    ask(&w, json!({ "do": "comment", "repo": "garden", "number": n, "text": "Before frost" }));
+    let issue = |repo: &str, title: &str| ask(&w, json!({ "do": "newIssue", "repo": repo, "title": title, "body": "" }));
+    issue("garden", "Which beans");
+    let see = |repo: &str| ["issue", "pull"].map(|kind| ask(&w, json!({ "do": "issues", "repo": repo, "kind": kind }))["items"].clone());
+    let titles = |repo: &str| {
+        let mut t: Vec<String> = see(repo).iter().flat_map(|k| k.as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string())).collect();
+        t.sort();
+        t
+    };
+    let before = see("garden");
+    assert_eq!(titles("garden"), ["Which beans", "beans"]);
+    ask(&w, json!({ "do": "rename", "repo": "garden", "to": "orchard" }));
+    assert_eq!(see("orchard"), before);
+    let all = ask(&w, json!({ "do": "issue", "repo": "orchard", "number": n }));
+    assert!(all.to_string().contains("Before frost"), "{all}");
+
+    // public: what was written in private stays private, through a new name too
+    ask(&w, json!({ "do": "visibility", "repo": "orchard", "public": true }));
+    assert_eq!(titles("orchard"), [""; 0]);
+    issue("orchard", "Which apples");
+    ask(&w, json!({ "do": "rename", "repo": "orchard", "to": "meadow" }));
+    assert_eq!(titles("meadow"), ["Which apples"]);
+    ask(&w, json!({ "do": "visibility", "repo": "meadow", "public": false }));
+    assert_eq!(titles("meadow"), ["Which apples", "Which beans", "beans"]);
+}
+
+// a box cannot fetch another private repository of the account, so a job that
+// uses its action is told so at once
+#[test]
+fn a_job_with_another_private_repositorys_action_is_told_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    ask(&w, json!({ "do": "create", "repo": "kit", "public": false }));
+    w.push_file("garden", "main", "tools/setup/action.yml", "runs: {using: composite, steps: [{uses: ./tools/deep}]}\n").unwrap();
+    w.push_file("garden", "main", "tools/deep/action.yaml", "runs: {using: composite, steps: [{uses: David/Kit/sub@v1}]}\n").unwrap();
+    let text = "on: push\njobs:\n  plain:\n    runs-on: nixos\n    steps: [{run: make}]\n  through:\n    runs-on: nixos\n    steps: [{uses: ./tools/setup}]\n";
+    w.push_file("garden", "main", WORKFLOW, text).unwrap();
+    let tip = main_tip(&w);
+    let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    local.names_key = Some(w.names_key());
+    commonty_git::queue::again(&mut Client::open(&w.storage()).unwrap(), &local, "garden", &tip, true).unwrap();
+    let why = |job: &str, change: &dyn Fn(&mut commonty_git::dispatch::JobSpec)| {
+        let mut c = Client::open(&w.storage()).unwrap();
+        local.mirror(&mut c, "garden").unwrap();
+        let queue = commonty_git::dispatch::Queue::at(&tmp.path().join("git"));
+        let mut spec = queue.list().into_iter().find(|s| s.commit == tip && s.job_name == job).unwrap();
+        change(&mut spec);
+        crate::ci::out_of_reach(&mut c, &local, &local.bare("garden"), &spec).unwrap()
+    };
+    assert_eq!(why("plain", &|_| {}), None);
+    let told = why("through", &|_| {}).unwrap();
+    assert!(told.contains("David/Kit is private"), "{told}");
+    // the same name copied from GitHub is public there already
+    let copied = why("through", &|spec| {
+        use commonty_ci_workflow::actions::{Lock, Pin, Source};
+        let pin = Pin { owner: "David".into(), repo: "Kit".into(), reference: "v1".into(), source: Source::GitHub { copy: "david/github--david--kit".into() }, commit: "a".repeat(40), replaces: None };
+        spec.actions = Some(Lock::empty([1; 32], "garden").with(false, pin).unwrap());
+    });
+    assert_eq!(copied, None);
+    // one that is public is fetched as anybody's
+    ask(&w, json!({ "do": "visibility", "repo": "kit", "public": true }));
+    assert_eq!(why("through", &|_| {}), None);
+}

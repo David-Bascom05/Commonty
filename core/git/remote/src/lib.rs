@@ -16,6 +16,8 @@ pub mod collabapp;
 pub mod ci;
 pub mod device;
 pub mod early;
+pub mod front;
+mod whole;
 pub mod dispatch;
 pub mod pulls;
 pub mod queue;
@@ -23,6 +25,7 @@ pub mod gitcli;
 pub mod gixops;
 pub mod images;
 pub mod helper;
+mod left_out;
 pub mod lfs;
 pub mod manual;
 pub mod mirrors;
@@ -42,6 +45,7 @@ pub mod schedules;
 pub mod serve;
 pub mod talk;
 
+pub mod stars;
 pub mod storage;
 pub mod shared;
 

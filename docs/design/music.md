@@ -677,11 +677,28 @@ As Movies' TMDB, from the device only:
 
 ## Downloads and the smart cache
 
-- Download on an album, a playlist or a podcast: kept on the device, sealed
-  under its own cache key, in 4 MiB parts, as Movies. Original on a
-  computer; on a phone, the person's choice (the small copy by default).
-- A size cap per device (default a tenth of the free space); Settings,
-  Music shows what each download takes.
+- Download on an album, a playlist, all songs or one song: "Keep on this
+  device", the shared piece (storage.md, Kept on this device). Music only says
+  which stored files a thing is (`app/music/src/music_here.rs`,
+  `Music::files_of`): each song's original and its small copy (either may be
+  what plays), its cover and its words. By ids: `a/<album>`, `p/<playlist>`,
+  `t/<track>`, `all`. A song added to an album or a playlist later comes by
+  itself, after a sync too, with Music not opened. An album's id is made of its
+  artist and title (`AlbumKey`): a change of those tags is another album, and
+  is not followed; the app has no way to change them yet.
+- What is kept plays with no box, read through storage as ever; the queue that
+  plays while locked is still the smart cache's (Playing while locked), filled
+  from what is kept.
+- A catalogue's song is not in the person's storage and is not kept. A podcast
+  is not yet.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+  | A song in Trash, or taken from a list, stays on the disk | it is no file of what is kept | `a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of` |
+  | An id reaches another app's files | an id is a kind and one word; files come from the library's own entries | `a_kept_playlist_is_its_songs_and_one_in_trash_is_let_go_of` |
+- No cap of Music's own: the shared piece leaves room on the disk, and
+  Storage in Settings shows what each thing kept takes.
 - The smart cache, inside its own cap (default 2 GB on a phone): the
   queue's next tracks, the most played of the last month, the newest
   additions to playlists the person plays, and the next episodes of
@@ -760,8 +777,11 @@ Titles are cleaned of the label's number and the maker's name.
 **Search** sends a source the words typed, after a pause of 250 ms and only
 if no letter was typed since. Each search carries a number that grows; an
 answer a newer one overtook says so and carries nothing. The last word may
-be half typed, and a word of four letters or more may have one wrong. The
-order is how well a record matches, then how popular it is. With "Your
+be half typed, and a word of four letters or more may have one wrong; where
+that finds nothing, a word of seven or more is asked for once more with two.
+The order is how well a record matches, then how popular it is. Where the
+source has nothing, the records this device has seen that nearly match are
+shown: what the suggestions name is found below them too. With "Your
 music" chosen in place of "Everything" (on the search's page, and before a
 letter is typed) no source is asked and the words stay on the device; the
 choice is kept on the device.
@@ -791,6 +811,18 @@ Next plays what was opened. A record's songs are asked for once, however many
 wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
+While the last 64 KB in hand plays, the next 256 KB are asked for, and each 64 KB
+of them too is used as it lands: a song plays on where the line is not much faster
+than the song. The starts of the songs that follow come one after another, behind
+what the song that plays needs. A press has the line to itself: what is on its way for the songs asked ahead
+and for the song left stops there, and is asked for anew when it is wanted.
+
+With the network away a song is not passed over. What was fetched plays on;
+then it is silent, and goes on where it was, by itself, within a few seconds
+of the network's return. A read that found nobody counts as that only while
+the users service does not answer either (asked then, with nothing of the
+person's in it); with the network there it is the file's own fault, and the
+next song plays. A record opened or pressed meanwhile comes when it is back.
 
 **Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
 there are and no other. A radio begins with the song pressed (a song's menu,
@@ -958,7 +990,7 @@ only typed is not.
 - One output picker in the player: this device, Commonty devices nearby,
   Cast devices and groups, UPnP renderers, Sonos rooms and groups, and
   (later) Sendspin and Snapcast speakers.
-- Cast: Movies' verified path (`movies_cast_auth.rs`), loading the
+- Cast: the shared verified path ([casting.md](casting.md)), loading the
   device's LAN URL; Cast plays Opus, FLAC, AAC and MP3, so the copy being
   played is sent as it is. A Cast group is one output, synced by Google.
 - UPnP and Sonos: found by SSDP, controlled by SOAP (`SetAVTransportURI`,
@@ -1315,12 +1347,10 @@ speaker.
 
 Not yet, and what each waits for:
 
-- **Google Cast** reuses Movies' verified path (`movies_cast.rs`: discovery,
-  `device_auth`, `cast_play`, the pinned roots). Those live in the Movies
-  crate; Music reaching into it would make Music depend on Movies, against
-  the unit rules. The way is to move the Cast protocol (discovery, framing,
-  the device check, `cast_play`) into a crate of its own that both use. That
-  moves Movies' code and is Movies' owner's call, so it is not done here.
+- **Google Cast**: the verified path is shared now, `app/shared/cast`
+  ([casting.md](casting.md)): finding receivers, the proof of what one is,
+  and playing. Music has yet to use it (its `Plays`, and its own end at a
+  lock).
 - **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
   last two need David's OK on libraries.
 - **Media controls** need a library each way (MPRIS over D-Bus, SMTC,

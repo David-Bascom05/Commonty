@@ -70,6 +70,7 @@ function uptime(since) {
 
 // how old the numbers shown are, said once they are not of now
 const AGED = 60;
+const SECOND = 2000;
 const aged = (c, now) => (c.state === "running" && now?.running && Date.now() / 1000 - now.at >= AGED ? `${uptime(now.at)} ago` : "");
 
 // a share in words: a little is never told as none
@@ -202,11 +203,21 @@ export async function load() {
   return known;
 }
 
+// A look that fails at once found no connection, as while the app has only
+// just started: asked again every moment for a while, not at the page's next
+// turn. Any other failure leaves the last look, with its age: the box may be away
+const AT_ONCE = 200, AGAIN = 250, FOR = 5000;
 export function look(c) {
   if (!looking.has(c.id)) {
-    looking.set(c.id, ask({ do: "now", id: c.id })
-      .then((now) => { nows.set(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
-      .finally(() => looking.delete(c.id)));
+    const began = Date.now(), asked = sitting;
+    const once = () => {
+      const at = Date.now();
+      return ask({ do: "now", id: c.id }).then((now) => { nows.set(c.id, now); }, () => {
+        if (Date.now() - at >= AT_ONCE || Date.now() - began >= FOR) return null;
+        return new Promise((then) => setTimeout(() => { if (asked === sitting) then(once()); }, AGAIN));
+      });
+    };
+    looking.set(c.id, once().finally(() => looking.delete(c.id)));
   }
   return looking.get(c.id);
 }
@@ -421,7 +432,18 @@ export const computers = {
       put(at.querySelector(".cp-spec"), parts.spec);
       put(at.querySelector(".cp-bars"), parts.bars);
     };
-    const looks = () => { for (const c of known ?? []) if (c.state === "running") look(c).then(() => seen(c.id)); };
+    // a box not asked for a minute has only a moment of the CPU to tell of at
+    // first: it is asked again soon, for what the computer did since
+    const looks = () => {
+      for (const c of known ?? []) {
+        if (c.state !== "running") continue;
+        const had = nows.get(c.id)?.at ?? 0;
+        look(c).then(() => {
+          seen(c.id);
+          if ((nows.get(c.id)?.at ?? 0) - had >= AGED) setTimeout(() => { if (page.isConnected) look(c).then(() => seen(c.id)); }, SECOND);
+        });
+      }
+    };
     const again = () => load().then((l) => { draw(l); looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },

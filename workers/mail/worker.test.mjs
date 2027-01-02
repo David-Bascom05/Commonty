@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import {
@@ -8,7 +8,7 @@ import {
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, encodeHead, MOST, MOST_FROM_ONE, MOST_LISTED, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
@@ -332,9 +332,44 @@ test('unknown addresses, switched-off aliases, other domains and large messages 
   const liar = incoming('ann@commonty.org', bytes(MOST + 10), { rawSize: 100, chunk: 4 * 1024 * 1024 });
   await worker.email(liar, env);
   assert.match(liar.rejected, /too large/);
-  // an account with no mail key yet takes nothing
-  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [bobPhone], null)]));
-  assert.equal(await bounced('ann@commonty.org'), 'No such address here');
+  // an account with no mail key yet takes nothing for now; a removed one, no device left, for good
+  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [], null)]));
+  await assert.rejects(bounced('ann@commonty.org'), /no mail key yet/);
+  assert.equal(await bounced('bob@commonty.org'), 'No such address here');
+  await publish(env, ANN_AND_BOB(3));
+  assert.equal(await bounced('ann@commonty.org'), null);
+});
+
+test('while the names table is old mail is to come again later, and only what stays true bounces', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.off' });
+  await call(env, annPhone, 'alias-switch', { account: ANN, name: 'shop.off', on: false });
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.on' });
+  const sent = async (to) => {
+    const m = incoming(`${to}@commonty.org`, bytes(10));
+    try {
+      await worker.email(m, env);
+    } catch (e) {
+      assert.equal(m.rejected, null);
+      return e.message;
+    }
+    return m.rejected;
+  };
+  later(900);
+  assert.equal(await sent('ann'), null);
+  later(1);
+  const old = 'the names table is old';
+  // a name may be newer than the table
+  assert.deepEqual([await sent('ann'), await sent('shop.on'), await sent('carol')], [old, old, old]);
+  assert.deepEqual([await sent('shop.off'), await sent('shop.none')], ['No such address here', 'No such address here']);
+  // a ban it states is one, however old
+  assert.equal((await publish(env, withPolicy(2, { state: 'export', deadline: now() + 300 })))[0], 200);
+  later(901);
+  assert.match(await sent('ann'), /not accepting/);
+  assert.equal(await sent('bob'), old);
+  assert.equal((await publish(env, ANN_AND_BOB(3)))[0], 200);
+  assert.deepEqual([await sent('ann'), await sent('carol')], [null, 'No such address here']);
 });
 
 test('a guest\'s name takes no mail, sends none and runs no hold', async () => {
@@ -881,6 +916,158 @@ test('a device leaves its push address signed; only the account\'s own devices m
   assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
 });
 
+test('a subject cut in the middle of a character stays one the app can read', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const m = incoming('ann@commonty.org', encoder.encode(`From: a@b.cc\r\nSubject: ${'x'.repeat(997)}\u{1F600}yy\r\n\r\nhi`));
+  await worker.email(m, env);
+  const [, [{ id }]] = await call(env, annPhone, 'list', { account: ANN });
+  const o = await messageOf(env, ANN, id);
+  const { subject } = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+  assert.equal(subject, `${'x'.repeat(997)}\uFFFD`);
+});
+
+test('a list holds the oldest messages, and a box comes to the newer ones while no device takes any', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: annBox.pub, at: now(), removed: false }] });
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  const store = env.HOLD.get(ANN);
+  const [first] = [...store.kept.entries()].filter(([k]) => k.startsWith('m:')).map(([, m]) => m);
+  store.kept.delete(`m:${first.id}`);
+  // ids in no order of time, sizes and generations as long as they get
+  const id = (n) => hex(createHash('sha256').update(String(n)).digest()).slice(0, 32);
+  const all = MOST_LISTED * 2 + 10;
+  for (let n = 0; n < all; n += 1) store.kept.set(`m:${id(n)}`, { ...first, id: id(n), at: first.at + n, gen: Number.MAX_SAFE_INTEGER, size: MOST, from: 'member', acks: [] });
+  const ask = async (who) => (await call(env, who, 'list', { account: ANN }))[1];
+  const ids = (from, to) => Array.from({ length: to - from }, (_, i) => id(from + i));
+  let listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(0, MOST_LISTED));
+  assert.ok(JSON.stringify(listed).length < 1024 * 1024, 'what a box takes of a list');
+  // the box keeps them and says so; nobody opens the app
+  const keep = (l) => l.forEach((m) => store.kept.get(`m:${m.id}`).acks.push(annBox.pub));
+  assert.equal((await call(env, annBox, 'ack', { account: ANN, id: listed[0].id }))[0], 200);
+  keep(listed.slice(1));
+  listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(MOST_LISTED, 2 * MOST_LISTED));
+  keep(listed);
+  // the last ten, then what it has already, the oldest first
+  assert.deepEqual((await ask(annBox)).map((m) => m.id), [...ids(all - 10, all), ...ids(0, MOST_LISTED - 10)]);
+  // one who has said nothing still gets the oldest
+  assert.deepEqual((await ask(annPhone)).map((m) => m.id), ids(0, MOST_LISTED));
+});
+
+// a member's app may send any bytes, sealed or only in that form
+const sealedOf = (summary, pieces) => encodeSealed(encodeHead({
+  id: crypto.getRandomValues(new Uint8Array(16)), gen: 2, enc: new Uint8Array(32), summary: new Uint8Array(summary),
+}), pieces.map((n) => new Uint8Array(n)));
+async function delivered(env, who, sealed) {
+  const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', sealed)));
+  const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: digest });
+  const signed = JSON.stringify({ key: who.pub, message, sig: hex(who.sign(encoder.encode(CONTEXT + message))) });
+  return (await worker.fetch(new Request('https://mail/mail/deliver', { method: 'POST', body: sealed, headers: { 'x-commonty-signed': signed, 'content-length': String(sealed.length) } }), env)).status;
+}
+
+// the same table as core/mail/box/tests/round.rs; CI puts the file beside this one
+const limits = JSON.parse(readFileSync(['./limits.json', '../../core/mail/box/tests/limits.json']
+  .map((p) => new URL(p, import.meta.url)).find(existsSync)));
+test('what no box takes is not let in, and all that a box takes is', async () => {
+  for (const { what, summary, pieces, taken } of limits) {
+    const { env } = service();
+    await publish(env, ANN_AND_BOB());
+    const status = await delivered(env, bobPhone, sealedOf(summary, pieces.flatMap(([n, size]) => Array(n).fill(size))));
+    assert.equal(status === 200, taken, `${what}: ${status}`);
+    assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, Number(taken), what);
+    if (!taken) assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => /^[hmp]:|^from:/.test(k)), [], what);
+  }
+});
+
+test('messages a box refuses each time hide none that it would take', async () => {
+  for (const pieces of [26, 0]) {
+    const { env } = service();
+    await publish(env, ANN_AND_BOB());
+    const store = env.HOLD.get(ANN);
+    // let in before there was a check: older than the good one, and as many again after it
+    const bad = (n, at) => {
+      const id = hex(createHash('sha256').update(`bad ${n}`).digest()).slice(0, 32);
+      store.kept.set(`m:${id}`, { id, gen: 2, size: MOST, pieces, at, complete: true, acks: [], took: false, from: 'member' });
+    };
+    await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: annBox.pub, at: now(), removed: false }] });
+    for (let n = 0; n < 6000; n += 1) bad(n, now());
+    later(1);
+    await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+    later(1);
+    let rounds = 0;
+    for (let got = false; !got; rounds += 1) {
+      assert.ok(rounds < 3, 'the good one never came');
+      for (let n = 0; n < 1000; n += 1) bad(6000 + rounds * 1000 + n, now());
+      const [, listed] = await call(env, annBox, 'list', { account: ANN });
+      assert.equal(listed.length, MOST_LISTED);
+      const good = listed.find((m) => m.from === 'outside');
+      if (good) got = (await call(env, annBox, 'ack', { account: ANN, id: good.id }))[0] === 200;
+    }
+    assert.equal(rounds, pieces ? 2 : 1);
+    assert.equal([...store.kept.keys()].filter((k) => k.startsWith('m:')).length, 6001 + rounds * 1000, 'nothing is deleted for it');
+  }
+});
+
+test('one member has so many messages waiting here and no more, until a device takes some', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  for (let n = 0; n < MOST_FROM_ONE; n += 1) {
+    later(1);
+    assert.equal(await delivered(env, bobPhone, sealedOf(0, [16])), 200);
+    if (n % 200 === 0) await publish(env, ANN_AND_BOB(2 + n));
+  }
+  assert.equal(await delivered(env, bobPhone, sealedOf(0, [16])), 429);
+  // another's still come, from inside and from outside
+  assert.equal(await delivered(env, annPhone, sealedOf(0, [16])), 200);
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  const [, listed] = await call(env, annPhone, 'list', { account: ANN });
+  assert.equal(listed.length, MOST_FROM_ONE + 2);
+  assert.deepEqual((await call(env, annPhone, 'ack', { account: ANN, id: listed[0].id }))[1], { dropped: true });
+  assert.deepEqual([await delivered(env, bobPhone, sealedOf(0, [16])), await delivered(env, bobPhone, sealedOf(0, [16]))], [200, 429]);
+  // all taken: nothing is left of the count
+  for (const m of (await call(env, annPhone, 'list', { account: ANN }))[1]) {
+    later(1);
+    if (now() % 500 === 0) await publish(env, ANN_AND_BOB(now()));
+    await call(env, annPhone, 'ack', { account: ANN, id: m.id });
+  }
+  assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => /^[hmp]:|^from:/.test(k)), []);
+});
+
+test('no message is kept whose head a box or a device would not take', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  // a member's: up to the limit, not a byte over it
+  const deliverOf = async (summary) => {
+    const s = await StreamSealer.start({ recipient: unhex(annMail.public), gen: 2, summary: new Uint8Array(summary) });
+    const sealed = encodeSealed(s.head, [await s.finish()]);
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', sealed)));
+    const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: digest });
+    const signed = JSON.stringify({ key: bobPhone.pub, message, sig: hex(bobPhone.sign(encoder.encode(CONTEXT + message))) });
+    const answer = await worker.fetch(new Request('https://mail/mail/deliver', { method: 'POST', body: sealed, headers: { 'x-commonty-signed': signed, 'content-length': String(sealed.length) } }), env);
+    return [s.head.length, answer.status];
+  };
+  const [small] = await deliverOf(0);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small), [MOST_SEALED_HEAD, 200]);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small + 1), [MOST_SEALED_HEAD + 1, 413]);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, 2);
+  // from outside: a sender address of any length, and every field at its worst
+  const control = '\u0001'.repeat(5000);
+  for (const head of [`From: a@${'b.'.repeat(30_000)}cc\r\nSubject: x\r\n\r\n`, `From: "${control}" <${control}@b.cc>\r\nSubject: ${control}\r\nDate: ${control}\r\n\r\n`]) {
+    const before = new Set((await call(env, annPhone, 'list', { account: ANN }))[1].map((m) => m.id));
+    const m = incoming('ann@commonty.org', encoder.encode(`${head}hi`), { from: `${'c'.repeat(5000)}@b.cc` });
+    await worker.email(m, env);
+    assert.equal(m.rejected, null);
+    const { id } = (await call(env, annPhone, 'list', { account: ANN }))[1].find((x) => !before.has(x.id));
+    const o = await messageOf(env, ANN, id);
+    assert.ok(o.head.length <= MOST_SEALED_HEAD, `${o.head.length}`);
+    const said = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+    assert.equal(said.from_address, '');
+  }
+});
+
 test('mail arriving wakes the member\'s devices with the same few bytes, whatever the mail', async () => {
   const vapidKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const jwk = await crypto.subtle.exportKey('jwk', vapidKey.privateKey);
@@ -963,6 +1150,8 @@ test('a phone with a notify key is told the checked sender and the subject, seal
   assert.equal(note.service, 'mail');
   assert.equal(note.who, 'shop@example.net', 'the address the checks passed for, not a name');
   assert.equal(note.text, 'Your order');
+  assert.match(note.id, /^[0-9a-f]{32}$/, 'the message, for the notice to archive it');
+  assert.equal(note.reply, false, 'no mail to people outside: nothing to answer with');
   assert.ok(!contains(plain, 'secret body') && !contains(plain, 'Your order'), 'nothing readable without the notify key');
   // a claimed name the checks did not pass: "mail" alone
   later(WAKE_EVERY);
@@ -1070,6 +1259,8 @@ test('at most one wake a minute per device, and one failing again and again is f
   sent = fakePush((u) => (sent.length % 2 ? 500 : 201));
   for (let i = 0; i < WAKE_FAILURES * 2; i += 1) {
     later(WAKE_EVERY);
+    // or the names table grows old and no mail comes in
+    await publish(env, ANN_AND_BOB(2 + i));
     await worker.email(incoming('ann@commonty.org', bytes(10)), env);
   }
   assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`));
@@ -1199,8 +1390,8 @@ test('a table older than its limit allows reading only, until a fresh one comes'
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'stale.address' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('new'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.equal((await publish(env, ANN_AND_BOB(2)))[0], 200);
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 200);
 });
@@ -1228,8 +1419,8 @@ test('a table without its issue time allows reading only', async () => {
   assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'no.issued' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('x'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.ok(t.issued);
 });
 

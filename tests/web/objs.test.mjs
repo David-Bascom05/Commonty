@@ -7,6 +7,7 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { obj } from "../../app/web/shared/preview/read/obj.js";
 import { gathered } from "../../app/web/shared/preview/read/mesh.js";
 import * as made from "./preview/objs.mjs";
+import { worked } from "./preview/soon.mjs";
 
 const text = (s) => new TextEncoder().encode(s);
 const read = (b, files = {}, asked = []) => obj(typeof b === "string" ? text(b) : new Uint8Array(b), "cad/a.obj", async (paths) => { asked.push(...paths); const p = paths.find((x) => Object.hasOwn(files, x)); return p ? new Uint8Array(files[p]) : null; });
@@ -75,9 +76,9 @@ test("damaged and hostile files are refused, soon", async () => {
     "a face that crosses itself": ring(2000) + `f ${Array.from({ length: 2000 }, (_, i) => ((i * 7) % 2000) + 1).join(" ")}\n`.repeat(20),
     "lines that never end": `${v}f 1 2 3 ${"\\\n".repeat(200_000)}`,
   })) {
-    const began = performance.now();
+    const ms = worked();
     try { gathered(await read(s)); } catch (e) { assert.ok(e instanceof Bad, `${name}: ${e.stack}`); }
-    assert.ok(performance.now() - began < 8000, `${name}: ${performance.now() - began}`);
+    assert.ok(ms() < 8000, `${name}: ${ms()}`);
   }
 });
 

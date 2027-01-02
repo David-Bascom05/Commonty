@@ -254,12 +254,61 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     Ok(rid)
 }
 
+/// What a move that stopped for want of comments says at its end: the app
+/// offers to go on without them where it reads this
+pub const WITHOUT: &str = "or go on without what is missing";
+
+// Every batch of an area as it is, for moving the repository (going private,
+// a new name): they are signed for its id, which it keeps, and one without an
+// id has none. What they were read from is cleared after it, so a box that
+// does not say what it holds, or a batch no box gives back, stops the move,
+// unless `lose_missing`: the owner said to go on without them. `had` are
+// those read before
+pub fn for_move(area: &mut dyn Area, rid: Option<[u8; 16]>, lose_missing: bool, had: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = had;
+    if rid.is_none() {
+        return Ok(out);
+    }
+    let (names, silent) = area.names_and_silent(DIR);
+    let mut missing = 0;
+    for n in names {
+        let Some(id) = unhex32(&n) else { continue };
+        let name = format!("{DIR}/{n}");
+        if out.iter().any(|(o, _)| *o == name) {
+            continue;
+        }
+        match area.get(&name) {
+            Ok(b) if id_of(&b) == id => out.push((name, b)),
+            _ => missing += 1,
+        }
+    }
+    if lose_missing || (missing == 0 && silent == 0) {
+        if missing + silent > 0 {
+            eprintln!("commonty: moved without {missing} batches of comments no box gives back, {silent} boxes not answering");
+        }
+        return Ok(out);
+    }
+    let mut why = Vec::new();
+    if silent > 0 {
+        why.push(format!("{silent} of your boxes {} not answer and may hold comments no other box has", if silent == 1 { "does" } else { "do" }));
+    }
+    if missing > 0 {
+        why.push(format!("{missing} of the comments your boxes list cannot be read from any of them"));
+    }
+    Err(format!("stopped before anything was cleared: {}. Try again when every box answers, {WITHOUT}", why.join(", and ")))
+}
+
 // Where a batch goes: the owner's own repository (private: their storage;
 // public: every box, in their space), or someone else's public one (every
 // box, in the writer's own space, where it counts against the writer)
 pub enum Place {
     Own { public: bool },
     Theirs { owner: Key },
+}
+
+// where a member keeps their batches for `owner`'s repository, in their space
+pub fn theirs(owner: &Key, repo: &str) -> String {
+    format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo))
 }
 
 pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String> {
@@ -281,7 +330,7 @@ fn store_in(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, byte
         }
         Place::Theirs { owner } => {
             let stores = crate::area::Public::of(c, repo).stores;
-            let mut a = crate::area::Public::at(stores, &format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo)));
+            let mut a = crate::area::Public::at(stores, &theirs(owner, repo));
             let id = put(&mut a, bytes)?;
             if a.missed == a.stores.len() {
                 return Err("no box took it".into());
@@ -304,7 +353,7 @@ pub fn load(
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
     let mut recs = Vec::new();
-    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     for (_, b) in batches(area) {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
@@ -319,6 +368,12 @@ pub fn load(
         }
     }
     recs
+}
+
+// whether a batch is the owner's own, for this repository
+pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
+    let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
+    open(b, rid, owner, &own).is_ok_and(|o| o.author == *owner)
 }
 
 fn recs_of(o: &Opened, rid: &[u8; 16], b: &[u8], names_key: Option<&Key>) -> Vec<Rec> {

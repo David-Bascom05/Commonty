@@ -49,12 +49,33 @@ pub trait Names {
     fn name_of(&self, key: &Key) -> Option<String>;
 }
 
+/// The most the app reads of one of the site's answers
+pub const MOST_ANSWER: usize = 1 << 20;
+
 pub fn site_get(site: &str, path: &str) -> Result<Value, String> {
+    match site_ask(site, path)? {
+        (200..=299, Some(v)) => Ok(v),
+        (200..=299, None) => Err("the site answered something else".into()),
+        (status, _) => Err(format!("http status: {status}")),
+    }
+}
+
+/// What the site answered, whatever it was: its status, and its words when
+/// they are the site's own (JSON) and not those of something in between
+pub fn site_ask(site: &str, path: &str) -> Result<(u16, Option<Value>), String> {
     let url = format!("{site}/api/v1/{path}");
     crate::may_reach(&url)?;
-    let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
-    let body = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())
+    let mut r = ureq::get(&url).config().http_status_as_error(false).build().call().map_err(|e| e.to_string())?;
+    let body = r.body_mut().with_config().limit(MOST_ANSWER as u64).read_to_vec().map_err(|e| e.to_string())?;
+    Ok((r.status().as_u16(), serde_json::from_slice(&body).ok()))
+}
+
+/// Whether the site itself says there is no such public repository. Before
+/// its first look a box knows of none, which is no word on any: it is asked
+/// whether it is ready first
+pub fn gone(site: &str, owner: &str, repo: &str) -> bool {
+    let ready = matches!(site_ask(site, "health"), Ok((200, Some(v))) if v["ready"] == true);
+    ready && matches!(site_ask(site, &format!("repos/{owner}/{repo}")), Ok((404, Some(v))) if v["error"].is_string())
 }
 
 // The records of `owner`/`repo`; `create` makes a repository id for the
@@ -102,7 +123,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
     // as no one's. The Owner rung only once the repository checked out
     let owner_key = named.unwrap_or([0; 32]);
     let served = talk::fetch_with_owner(site, owner, repo, &owner_key)?;
-    let none = Signers { owner: [0; 32], root: None, devices: vec![] };
+    let none = Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() };
     let mut empty = crate::area::Public::at(vec![], "none/");
     let recs = talk::load(&mut empty, &owner_key, &rid, &none, &served, local.names_key.as_ref());
     let acc = if verified { talk::access(&owner_key, true) } else { collab::Access { public: true, ..Default::default() } };

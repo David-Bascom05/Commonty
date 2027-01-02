@@ -18,11 +18,25 @@ DROPS = re.compile(r"ok|unwrap_or(_default|_else)?|is_ok(_and)?|map_or(_else)?|i
 OK = re.compile(r"\blet\s+(?:Some|Ok)\s*\((?:[^()]|\([^()]*\))*\)\s*=\s*(?:std::)?$")
 
 
+LETTER = re.compile(r"'(?:\\[^']+|\\'|[^\\'])'")
+RAW = re.compile(r'(?<!\w)b?r(#*)"')
+
+
 def closes(s, at):
     """Past the bracket that closes the one at s[at]"""
     depth, i = 0, at
     while i < len(s):
         c = s[i]
+        apart = LETTER.match(s, i) if c == "'" else RAW.match(s, i) if c in "br" else None
+        if apart and c != "'":
+            i = s.find('"' + apart[1], apart.end())
+            if i < 0:
+                break
+            i += 1 + len(apart[1])
+            continue
+        if apart:
+            i = apart.end()
+            continue
         if c == '"':
             i += 1
             while i < len(s) and s[i] != '"':
@@ -56,7 +70,7 @@ def found(text):
     text, lines = ships(text), []
     for m in READ.finditer(text):
         end = closes(text, m.end() - 1)
-        if re.match(r'\s*(?:&?format!\()?"/(?:proc|sys)/', text[m.end():end]):
+        if re.match(r'\s*(?:&?format!\()?"/(?:proc|sys)[/"]', text[m.end():end]):
             continue
         drops = bool(OK.search(text[max(0, m.start() - 160):m.start()]))
         while not drops:
@@ -70,8 +84,8 @@ def found(text):
     return lines
 
 
-def now(root=ROOT):
-    """{file: its lines}, of core/ and app/"""
+def each(look, root=ROOT):
+    """{file: what look finds in it}, of the Rust that ships in core/ and app/"""
     names = subprocess.run(["git", "ls-files", "--", "core/*.rs", "app/*.rs"], cwd=root, check=True, capture_output=True, text=True).stdout.split()
     out = {}
     for n in names:
@@ -79,10 +93,15 @@ def now(root=ROOT):
         if {"tests", "benches", "examples", "testing"} & set(parts) or re.search(r"(^|_)tests?\.rs$|^e2e", parts[-1]):
             continue
         with open(os.path.join(root, n), encoding="utf-8") as f:
-            lines = found(f.read())
-        if lines:
-            out[n] = lines
+            got = look(f.read())
+        if got:
+            out[n] = got
     return out
+
+
+def now(root=ROOT):
+    """{file: its lines}, of core/ and app/"""
+    return each(found, root)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/
 import { fg, named, solid, words } from "../../app/web/shared/preview/read/fg.js";
 import * as avif from "./preview/avif.mjs";
 import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
+import { worked } from "./preview/soon.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
 const refused = (f, why, what) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; }, what);
@@ -154,7 +155,7 @@ test("a drawing that repeats itself into billions is refused, however it says so
     "growing entities": Buffer.from('<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><svg>&b;</svg>'), "an unknown entity": svgOf("<text>&b;</text>"),
     "an attribute twice": svgOf('<use href="#a" href="#b"/>'), "a picture of an element": svgOf('<filter id="f"><feImage href="#f"/></filter>'), "a page inside": svgOf("<foreignObject/>"),
   };
-  for (const [what, b] of Object.entries(hostile)) { const from = performance.now(); assert.throws(() => svg(b), (e) => e instanceof Bad || assert.fail(`${what}: ${e.stack}`), what); assert.ok(performance.now() - from < 5000, what); }
+  for (const [what, b] of Object.entries(hostile)) { const ms = worked(); assert.throws(() => svg(b), (e) => e instanceof Bad || assert.fail(`${what}: ${e.stack}`), what); assert.ok(ms() < 5000, what); }
   // an animation could put a name there; none is in the new drawing
   assert.ok(!/animate|<set/.test(svg(svgOf('<g id="b"/><use><set attributeName="href" to="#b"/><animate values="#b"/></use>')).slices.join("")));
   // what real drawings do
@@ -176,6 +177,12 @@ test("spoiled drawings and pictures are read or refused, nothing else", () => {
 });
 
 const sheet = (s, kind = "csv") => new Sheet(new Uint8Array(Buffer.from(s)), kind);
+
+test("a line of the file is in its row: notes, empty lines and cells of many lines counted", () => {
+  const t = sheet('# one\n# two\nname,said\n\na,"x\ny\nz"\r\nb,2');
+  assert.deepEqual([1, 2, 3, 5, 6, 7, 8, 9].map((l) => t.on(l)), [-1, -1, 0, 1, 1, 1, 2, -1]);
+  assert.equal(sheet("#a,b\n1,2").on(2), 1);
+});
 const all = (t) => Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.row[r + 1] - t.row[r] }, (_, c) => t.cell(r, c)));
 
 test("CSV: quotes, line ends, what parts the cells", () => {
@@ -271,9 +278,9 @@ test("CSV: what is called the same is, whatever the tables", () => {
 test("CSV: a table made so that every quick number is the same is still quick", () => {
   // 2^17 rows of 17 cells, each one of two that are alike by their number
   const [p, q] = ALIKE[0], make = (flip) => sheet(`${Array.from({ length: 17 }, (_, c) => `c${c}`).join()}\n${Array.from({ length: 1 << 17 }, (_, r) => Array.from({ length: 17 }, (_, c) => (((r ^ flip) >> c) & 1 ? p : q)).join()).join("\n")}`);
-  const a = make(0), b = make(5), at = performance.now(), { rows, said, differs } = compared(a, b);
+  const a = make(0), b = make(5), ms = worked(), { rows, said, differs } = compared(a, b);
   for (const r of rows) if (r[0] >= 0 && r[1] >= 0) assert.equal(said(r) === "changed", r[0] !== 0 && ((r[0] - 1) ^ 5) !== r[1] - 1);
-  assert.ok(performance.now() - at < 10_000, `${performance.now() - at} ms`);
+  assert.ok(ms() < 10_000, `${ms()} ms`);
   assert.equal(typeof differs(rows[1], 0), "boolean");
 });
 
@@ -283,9 +290,9 @@ test("two lists side by side: pairs hold the same, in order, and a large one is 
     const make = () => Array.from({ length: roll() * 40 }, () => Math.floor(roll() * 6)), a = make(), b = make(), p = same(a, b);
     p.forEach(([x, y], k) => { assert.equal(a[x], b[y]); if (k) assert.ok(x > p[k - 1][0] && y > p[k - 1][1]); });
   }
-  const a = Array.from({ length: 400_000 }, (_, i) => i), b = a.filter((i) => i % 1000).map((i) => (i % 777 ? i : -i - 1)), at = performance.now(), p = same(a, b);
+  const a = Array.from({ length: 400_000 }, (_, i) => i), b = a.filter((i) => i % 1000).map((i) => (i % 777 ? i : -i - 1)), ms = worked(), p = same(a, b);
   assert.equal(p.length, a.filter((i) => i % 1000 && i % 777).length);
-  assert.ok(performance.now() - at < 5000);
+  assert.ok(ms() < 5000);
   // nothing alike, and all alike
   same(a, a.map((i) => -i - 1));
   same(new Array(400_000).fill(1), new Array(399_000).fill(1));

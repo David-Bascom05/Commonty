@@ -116,7 +116,7 @@ fn a_piece_keeps_another_out_until_it_is_let_go() {
     assert!(sends(&w, 0, 0, 2).is_ok());
     assert!(sends(&w, 1, 0, 3).is_err(), "it waits for its record");
     let lease = Lease::of(Keys::from_master([7; 32]).owner(), &st, 2).unwrap();
-    assert!(arbiter.claim(&lease, from, to, 0, now()));
+    assert!(arbiter.claim(&lease, from, to, 0, now()).granted());
     let receipt = arbiter.commit(&lease, from, now()).unwrap();
     st.holders.push(Holder { piece: 2, place: to, gen: receipt.gen });
     w.send(0, 3, &stripe_name(&st.bundle, 2, 2), &st.encode(), &much).unwrap();

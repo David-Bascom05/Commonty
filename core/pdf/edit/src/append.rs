@@ -2,7 +2,7 @@
 //! cross-reference section and a trailer, after every byte of the file.
 use crate::{write, Refused};
 use commonty_pdf::crypt::md5;
-use commonty_pdf::{Cancel, Dict, Document, Lexer, Location, Name, Object, Parser, PdfString, RevisionKind, Stream, StreamData, Token, TokenKind};
+use commonty_pdf::{Cancel, Dict, Document, Lexer, Location, Name, ObjId, Object, Parser, PdfString, RevisionKind, Stream, StreamData, Token, TokenKind};
 use std::collections::{BTreeMap, HashMap};
 
 /// The highest object number readers take (ISO 32000-1, Annex C)
@@ -15,9 +15,15 @@ pub const OF_ITS_SECTION: [&str; 14] = [
 /// Whether adding to this file is safe: everything in it was found where the
 /// file said, back to its first revision
 pub fn may_append(doc: &Document) -> Result<(), Refused> {
-    if doc.trailer().contains_key(&Name::new("Encrypt")) {
+    // what is written gets the file's own lock
+    if !doc.may_seal() {
         return Err(Refused::Encrypted);
     }
+    may_read(doc)
+}
+
+/// The same of what is written anew: whether the file reads without guessing
+pub fn may_read(doc: &Document) -> Result<(), Refused> {
     let revs = doc.revisions();
     let Some(first) = revs.first() else { return Err(Refused::Damaged("no cross-reference data")) };
     if revs.iter().any(|r| r.kind == RevisionKind::Repaired) {
@@ -92,7 +98,7 @@ fn open_stream(doc: &Document, num: u32, cancel: &Cancel) -> Option<Opened> {
 
 /// The file with `changed` laid over it: its own bytes, then the update.
 /// Numbers from `Document::size` on are new objects; their streams are `Owned`
-pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8> {
+pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Result<Vec<u8>, Refused> {
     let original = doc.data();
     let mut out = Vec::with_capacity(original.len() + 1024 + changed.len() * 512);
     out.extend_from_slice(original);
@@ -104,6 +110,7 @@ pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8> {
     for (num, o) in changed {
         let gen = doc.locate(*num).map_or(0, |l| l.id.gen);
         at.insert(*num, (out.len(), gen));
+        let o = &*doc.sealed(ObjId::new(*num, gen), o).ok_or(Refused::ReadBack("its lock"))?;
         out.extend_from_slice(format!("{num} {gen} obj\n").as_bytes());
         write::object(&mut out, o);
         if let Object::Stream(Stream { data: StreamData::Owned(data), .. }) = o {
@@ -163,7 +170,13 @@ pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8> {
         out.push(b'\n');
     }
     out.extend_from_slice(format!("startxref\n{xref}\n%%EOF\n").as_bytes());
-    out
+    Ok(out)
+}
+
+/// Whether two streams' dictionaries say the same; of a locked file but for the length, as a lock makes them longer
+pub fn alike(doc: &Document, a: &Dict, b: &Dict) -> bool {
+    let but = |d: &Dict| -> Dict { d.iter().filter(|(k, _)| **k != *"Length").map(|(k, v)| (k.clone(), v.clone())).collect() };
+    a == b || (doc.has_lock() && but(a) == but(b))
 }
 
 // numbers that follow one another, as a cross-reference subsection holds them
@@ -181,7 +194,7 @@ fn runs(at: &BTreeMap<u32, (usize, u16)>) -> Vec<(u32, Vec<(usize, u16)>)> {
 /// Whether `new` is `old` with one update after it that changes `changed` alone
 pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Object>) -> Result<(), Refused> {
     let as_asked = |id, o: &Object| new.get(id).is_ok_and(|got| match (&*got, o) {
-        (Object::Stream(a), Object::Stream(Stream { dict, data: StreamData::Owned(b) })) => a.dict == *dict && new.stream_raw(&got) == Some(b),
+        (Object::Stream(a), Object::Stream(Stream { dict, data: StreamData::Owned(b) })) => alike(new, &a.dict, dict) && new.stream_opened(&got).as_deref() == Some(b),
         (a, b) => a == b,
     });
     let own = old.data();

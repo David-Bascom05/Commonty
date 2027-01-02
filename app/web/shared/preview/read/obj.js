@@ -87,7 +87,10 @@ function cut(at, face, work, out) {
   // the two axes it is widest in, so that it turns to the left
   let [u, v, s] = az >= ax && az >= ay ? [0, 1, z] : ax >= ay ? [1, 2, x] : [2, 0, y];
   if (s < 0) [u, v] = [v, u];
-  const side = (a, b, c) => (p(b, u) - p(a, u)) * (p(c, v) - p(a, v)) - (p(b, v) - p(a, v)) * (p(c, u) - p(a, u));
+  // seen along it, once for all: each corner is looked at a great many times
+  const X = new Float64Array(n), Y = new Float64Array(n);
+  for (let i = 0; i < n; i++) { X[i] = p(i, u); Y[i] = p(i, v); }
+  const side = (a, b, c) => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
   const left = Array.from({ length: n }, (_, i) => i);
   let i = 0, idle = 0;
   if (left.every((_, k) => side(left[(k + n - 1) % n], k, (k + 1) % n) >= 0)) idle = n;

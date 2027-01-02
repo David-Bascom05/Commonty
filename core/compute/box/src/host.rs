@@ -264,6 +264,12 @@ impl Host {
         }
         root_dir(&config.state.join("keys"), 0o700)?;
         root_dir(&config.run, 0o711)?;
+        // image copies a power cut left half made: no job is making one now
+        for e in fs::read_dir(config.state.join("images")).map_err(|e| e.to_string())?.flatten() {
+            if e.path().extension().is_some_and(|x| x.to_string_lossy().starts_with("part")) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
         let state = match fs::read(config.state.join("state.json")) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("state.json: {e}"))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
@@ -281,6 +287,19 @@ impl Host {
     fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
         replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)
+    }
+
+    /// A computer's record as a job has made it so far, on the disk when this
+    /// returns: what the job does next may count on it after a power cut
+    pub fn keep(&mut self, r: Record) -> Result<(), String> {
+        let id = r.settings.id.clone();
+        let old = self.state.computers.insert(id.clone(), r);
+        let kept = self.save().and_then(|_| synced(&self.config.state));
+        if let (Err(_), Some(old)) = (&kept, old) {
+            self.state.computers.insert(id, old);
+            let _ = self.save();
+        }
+        kept
     }
 
     /// An envelope from the controller, taken once: its sequence is kept
@@ -498,7 +517,7 @@ pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin:
     let job = begin(&mut lock(host))?;
     let id = job.order.id().to_string();
     let what = what.or_else(|| crate::now::event_of(job.order.verb()));
-    let done = job.run();
+    let done = job.run(&|r| lock(host).keep(r));
     lock(host).finish(&id, what, done)
 }
 
@@ -559,7 +578,9 @@ impl Job {
         commonty_storage::time_evidence::verify(&policy, &nonce, &e).map_err(|e| format!("signed time does not check: {e}"))
     }
 
-    pub fn run(&self) -> Result<(Change, Value), String> {
+    /// The work, outside the record's lock; `keep` writes the record down
+    /// midway (`Host::keep`)
+    pub fn run(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
         match &self.order {
             Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
             Order::Start { .. } => self.start(self.known()?),
@@ -573,7 +594,7 @@ impl Job {
             }
             Order::SaveNow { .. } => self.save_now(self.known()?),
             Order::Resize { settings } => self.resize(self.known()?, settings),
-            Order::Rebuild { os, wipe, .. } => self.rebuild(self.known()?, *os, *wipe),
+            Order::Rebuild { os, wipe, .. } => self.rebuild(self.known()?, *os, *wipe, keep),
             Order::Delete { closing, .. } => {
                 let mut r = self.known()?;
                 // a close: its start by signed time first, or nothing moves
@@ -629,9 +650,21 @@ impl Job {
         if fs::symlink_metadata(&to).is_err() {
             let tmp = to.with_extension(format!("part{}", self.id()));
             let _ = fs::remove_file(&tmp);
-            fs::copy(&real, &tmp).map_err(|e| format!("copying the {} image: {e}", os.label()))?;
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444)).map_err(|e| e.to_string())?;
-            fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
+            let need = fs::metadata(&real).map_err(|e| e.to_string())?.len();
+            if free(&self.config.state)? < need.saturating_add(ROOM_LEFT) {
+                return Err(format!("this box has no room for the {} image: it needs {} MiB", os.label(), (need + ROOM_LEFT) >> 20));
+            }
+            // whole on the disk before it has its name: every system disk made
+            // from it reads it for as long as it lives
+            let copied = fs::copy(&real, &tmp)
+                .and_then(|_| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444)))
+                .and_then(|_| fs::File::open(&tmp)?.sync_all())
+                .and_then(|_| fs::rename(&tmp, &to));
+            if let Err(e) = copied {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("copying the {} image: {e}", os.label()));
+            }
+            synced(&self.config.state.join("images"))?;
         }
         Ok(to)
     }
@@ -662,14 +695,25 @@ impl Job {
 
     /// The run directory made afresh, every unit of the computer stopped
     /// first: root's, with the disk key readable by the computer's user
-    /// only, and `vm`, the one directory that user owns
-    fn stage(&self, uid: u32) -> Result<Dirs, String> {
+    /// only, and `vm`, the one directory that user owns. `generation`: the
+    /// record's, which says which system disk is the computer's
+    fn stage(&self, uid: u32, generation: u64) -> Result<Dirs, String> {
         self.halt();
         let d = self.dirs();
-        // still set aside: a rebuild that never ended, whose new system disk
-        // may be half written. The one set aside is the computer's
-        if fs::symlink_metadata(set_aside(&d)).is_ok() {
-            fs::rename(set_aside(&d), d.root()).map_err(|e| e.to_string())?;
+        // still set aside: a rebuild that never ended. Before its record was
+        // written the new system disk may be half made, and the one set aside
+        // is the computer's; after it the new one is, and the old one goes.
+        // One without a generation is a release's that wrote the record last
+        for g in std::iter::once(None).chain(aside(&d)?.into_iter().map(Some)) {
+            let old = set_aside(&d, g);
+            if fs::symlink_metadata(&old).is_err() {
+                continue;
+            }
+            if g.is_some_and(|g| g < generation) {
+                fs::remove_file(&old).map_err(|e| e.to_string())?;
+            } else {
+                fs::rename(&old, d.root()).map_err(|e| e.to_string())?;
+            }
         }
         root_dir(&d.run, 0o711)?;
         let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
@@ -713,9 +757,9 @@ impl Job {
         fs::File::open("/dev/urandom")
             .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut key))
             .map_err(|e| format!("random: {e}"))?;
-        replace_file(&self.key(), hex::encode(key).as_bytes(), 0, 0o600)?;
+        replace_file(&self.key(), hex::encode(key).as_bytes(), own_uid(), 0o600)?;
         let made = (|| {
-            let d = self.stage(uid)?;
+            let d = self.stage(uid, 1)?;
             root_dir(&d.disks, 0o711)?;
             self.make_root(c, &backing, &d, uid)?;
             self.make_home(c, &d, uid)
@@ -749,7 +793,7 @@ impl Job {
         let tmp = d.run.join("seed.tmp");
         root_dir(&tmp, 0o700)?;
         for (name, text) in [("meta-data", &s.meta_data), ("user-data", &s.user_data), ("network-config", &s.network_config)] {
-            create_file(&tmp.join(name), text.as_bytes(), 0, 0o600)?;
+            create_file(&tmp.join(name), text.as_bytes(), own_uid(), 0o600)?;
         }
         let img = tmp.join("seed.img");
         let mut mk = Command::new(&self.config.mkfs_fat);
@@ -773,7 +817,7 @@ impl Job {
             return Ok((Change::Set(r), json!({"running": self.id(), "already": true})));
         }
         let started = (|| {
-            let d = self.stage(r.uid)?;
+            let d = self.stage(r.uid, r.generation)?;
             self.check(r.uid, &r, &d)?;
             // its place on each private network, from the box's network
             // service: the settings go in the seed, the links into QEMU
@@ -849,7 +893,7 @@ impl Job {
                 }
             }
         } else {
-            let d = self.stage(r.uid)?;
+            let d = self.stage(r.uid, r.generation)?;
             let grown = self.check(r.uid, &r, &d).and_then(|_| {
                 self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
             });
@@ -860,44 +904,63 @@ impl Job {
         Ok((Change::Set(r), json!({"resized": to.id})))
     }
 
-    fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
+    /// The new system disk made, the record written down with it, and only
+    /// then the old one gone and the computer started: cut short anywhere,
+    /// the record names a disk that is there whole (`stage`). What fails
+    /// before the record leaves the computer as it was, running if it ran
+    fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String> {
+        let before = r.clone();
         // an asleep game server stays asleep, on its new system disk
         let was = r.running && !r.asleep;
         if let Some(os) = os {
             r.settings.os = os;
         }
-        let backing = self.backing(r.settings.os)?;
-        self.shut_down(&r, 90);
-        // what the box kept of a game server goes with a wipe, or when it
-        // is a game server no more: first, so a removal that fails leaves
-        // the computer as it was
-        if wipe || r.settings.os != Os::Games {
-            crate::games::forget(&self.dirs().disks)?;
+        // the image first: no room for it, and nothing was touched
+        r.backing = self.backing(r.settings.os)?;
+        r.generation += 1;
+        if r.settings.os != Os::Games {
+            r.asleep = false;
         }
-        let d = self.stage(r.uid)?;
+        // its owner's word, kept over a start that fails or a power cut
+        r.running = was || r.asleep;
+        self.shut_down(&before, 90);
         let made = (|| {
-            let old = set_aside(&d);
+            // what the box kept of a game server goes with a wipe, or when it
+            // is a game server no more: first, so a removal that fails leaves
+            // the computer as it was
+            if wipe || r.settings.os != Os::Games {
+                crate::games::forget(&self.dirs().disks)?;
+            }
+            let d = self.stage(before.uid, before.generation)?;
+            let old = set_aside(&d, Some(before.generation));
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
-            if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
+            let kept = self.make_root(&r.settings, &r.backing, &d, r.uid).and_then(|_| synced(&d.root())).and_then(|_| synced(&d.disks)).and_then(|_| keep(r.clone()));
+            if let Err(e) = kept {
                 let _ = fs::remove_file(d.root());
                 let _ = fs::rename(&old, d.root());
                 return Err(e);
             }
-            fs::remove_file(&old).map_err(|e| e.to_string())?;
+            Ok((d, old))
+        })();
+        let (d, old) = match made {
+            Ok(made) => made,
+            Err(e) => {
+                self.halt();
+                if was {
+                    self.start(before).map_err(|again| format!("{e}; and not started again: {again}"))?;
+                }
+                return Err(e);
+            }
+        };
+        let ended = gone(fs::remove_file(&old)).and_then(|_| {
             if wipe {
                 gone(fs::remove_file(d.home()))?;
                 self.make_home(&r.settings, &d, r.uid)?;
             }
             Ok(())
-        })();
+        });
         self.halt();
-        made?;
-        if r.settings.os != Os::Games {
-            r.asleep = false;
-        }
-        r.generation += 1;
-        r.backing = backing;
-        r.running = r.asleep;
+        ended?;
         let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
         if was {
             return self.start(r).map(|(c, _)| (c, answer));
@@ -906,9 +969,42 @@ impl Job {
     }
 }
 
-/// The system disk while a rebuild makes a new one
-fn set_aside(d: &Dirs) -> PathBuf {
-    d.disks.join("root.qcow2.old")
+/// Left free on the box's disk beside an image copied to it: the disks of
+/// every computer here grow on it
+const ROOM_LEFT: u64 = 1 << 30;
+
+/// What is free on the disk `path` is on
+fn free(path: &Path) -> Result<u64, String> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: a path that ends in a zero, and a struct of plain numbers the
+    // call fills in
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut v) } != 0 {
+        return Err(format!("{}: {}", path.display(), std::io::Error::last_os_error()));
+    }
+    Ok((v.f_bavail as u64).saturating_mul(v.f_frsize as u64))
+}
+
+/// A file's bytes, or a folder's names, on the disk and not only in memory
+fn synced(path: &Path) -> Result<(), String> {
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+const SET_ASIDE: &str = "root.qcow2.old";
+
+/// The system disk while a rebuild makes a new one, by the generation of
+/// the record it belongs to
+fn set_aside(d: &Dirs, generation: Option<u64>) -> PathBuf {
+    d.disks.join(generation.map_or(SET_ASIDE.to_string(), |g| format!("{SET_ASIDE}-{g}")))
+}
+
+/// The generations of the system disks set aside
+fn aside(d: &Dirs) -> Result<Vec<u64>, String> {
+    match fs::read_dir(&d.disks) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.to_string()),
+        Ok(all) => Ok(all.flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix(SET_ASIDE)?.strip_prefix('-')?.parse().ok()).collect()),
+    }
 }
 
 /// A computer's disks moved: done already is done
@@ -1039,21 +1135,21 @@ mod tests {
         fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
         let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
         // no signed time: the close is not noted, and the controller asks again
-        assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run().is_err());
+        assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run(&|_| Ok(())).is_err());
         signed.store(1_000_000, Ordering::SeqCst);
-        let (Change::Set(noted), _) = job(Order::Delete { id: id.into(), closing: true }, &r).run().unwrap() else { panic!("set") };
+        let (Change::Set(noted), _) = job(Order::Delete { id: id.into(), closing: true }, &r).run(&|_| Ok(())).unwrap() else { panic!("set") };
         assert_eq!(noted.closing_start, Some(1_000_001));
         r = noted;
         // a closed purge before the 90 days, or with none noted: refused
         signed.store(1_000_001 + CLOSE_SECONDS - 1, Ordering::SeqCst);
-        assert!(job(Order::Purge { id: id.into(), closed: true }, &r).run().is_err());
+        assert!(job(Order::Purge { id: id.into(), closed: true }, &r).run(&|_| Ok(())).is_err());
         let unnoted = Record { closing_start: None, ..r.clone() };
         signed.store(u64::MAX / 2, Ordering::SeqCst);
-        assert!(job(Order::Purge { id: id.into(), closed: true }, &unnoted).run().is_err());
+        assert!(job(Order::Purge { id: id.into(), closed: true }, &unnoted).run(&|_| Ok(())).is_err());
         assert!(d.join("state/trash").join(id).exists());
         // past them: freed
         signed.store(1_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        job(Order::Purge { id: id.into(), closed: true }, &r).run().unwrap();
+        job(Order::Purge { id: id.into(), closed: true }, &r).run(&|_| Ok(())).unwrap();
         assert!(!d.join("state/trash").join(id).exists());
         fs::remove_dir_all(&d).unwrap();
     }

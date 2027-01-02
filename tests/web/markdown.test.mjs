@@ -5,6 +5,7 @@
 //   node --test tests/web/markdown.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { worked } from "./preview/soon.mjs";
 
 // every element made, with each property set on it
 const made = [];
@@ -66,10 +67,10 @@ const SHAPES = {
 
 test("a long text of any shape is drawn quickly", () => {
   for (const [shape, text] of Object.entries(SHAPES)) {
-    const began = performance.now();
+    const ms = worked();
     markdown(text);
     // well under a tenth of a second each; room for a slow machine
-    const took = performance.now() - began;
+    const took = ms();
     assert.ok(took < 5000, `${shape}: ${Math.round(took)} ms`);
   }
 });
@@ -97,8 +98,8 @@ test("typed words keep their lines and tags, and a web address is a link", () =>
   reads("https://x.example/a_(b)", "P(A<https://x.example/a_(b)>(https://x.example/a_(b)))");
   reads("[here](https://x.example) `https://x.example` xhttps://x.example", "P(A<https://x.example>(here), ,CODE(https://x.example), xhttps://x.example)");
   for (const text of [...Object.values(SHAPES), "https://" + ".".repeat(200000), "https://a ".repeat(20000)]) {
-    const began = performance.now();
+    const ms = worked();
     markdown(text, { typed: true });
-    assert.ok(performance.now() - began < 5000, text.slice(0, 20));
+    assert.ok(ms() < 5000, text.slice(0, 20));
   }
 });
