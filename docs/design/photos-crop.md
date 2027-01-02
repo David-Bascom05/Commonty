@@ -83,7 +83,4 @@ colours.
   edit of each; the app has no such step yet.
 - The comparison on 50 real photos. Four of scikit-image's sample pictures were looked at
   with every look: skin, fur and an evening sky stay whole.
-- Curves of red, green and blue are drawn before Saturation, so a black and white photo
-  cannot be toned by them. Sepia keeps a little colour for that, and a preset's toned
-  black and white comes in grey.
 - Today's nine filters are still drawn for an edit that has one, and are not offered.

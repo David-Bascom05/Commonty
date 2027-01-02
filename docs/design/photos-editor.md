@@ -39,13 +39,15 @@ about. Tools draw on the library as it stood: however long one takes, nothing wa
 Code: `core/photos/core/src/adjust.rs` (what they take), `core/photos/render/src/adjust/` (how they
 draw). All of them are drawn in one pass, in this order: haze; temperature, tint and exposure;
 highlights, shadows and clarity by a place's surroundings; contrast, whites, blacks and the
-curves; the mixer, vibrance and saturation in OKLab.
+curve of light; the mixer, vibrance and saturation in OKLab; the curves of red, green and blue,
+last so that a photo in grey can be toned.
 
 - **Surroundings** are measured on the whole photo at 512 pixels. Each place takes the mean of
   the nine windows that hold it, the calm ones counting most, so beside an edge only its own
   side counts (the idea of Yin, Gong and Qiu's side window filter, 2019).
 - **Dehaze** takes one amount for the whole photo. One for each place made light edges up to 27
-  levels high round what is near.
+  levels high round what is near. A photo without haze changes less the darker a place is, and no
+  shadow goes to black.
 
 ## Saving an edit
 
@@ -57,6 +59,20 @@ Code: `core/photos/core/src/copies.rs` (which photo it is a copy of),
 `core/photos/store/src/copies.rs` (the copy, what is shared of it, the write-out),
 `app/photos/src/photos_saved.rs`.
 
+A copy whose original is deleted for good becomes a file of its own (`write_out`), without what
+its edit cut away or covered:
+- The library is read again from storage first, and the original's entry looked for there by name.
+  Where anything could not be read, nothing is written out until the next time.
+- What was edited meanwhile on another device is what is drawn. Where it changes while the file is
+  made, the file is let go of and the copy stays as it was, its pictures too.
+- The new file is marked to be freed until an entry names it, so one cut off half way goes with
+  the next freeing passes.
+- An edit belongs to the file it was drawn on. Two devices that left an entry with different files
+  are joined with the file, its size and its edit from the later one. The other file is named in
+  the entry (`fileInstead`) until it is seen that the first is stored: then it is freed. If the
+  first is not stored any more, the photo is shown from the other.
+- A file brought in again while only its edited copy is left gets an entry of its own.
+
 `photos.edit` takes two more: `to` ("library", or "album:<id>", which needs the right to add to
 it) and `another`, one more copy of a copy. It answers the copy's `id` and its `edit`.
 
@@ -64,3 +80,8 @@ Built: the copy, its write-out, the picture to share, the save menu for the libr
 albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
 timeline, many photos at once.
 
+## What an edited photo's file carries
+
+A download, an export and what a program is given keep the date, the place, the camera and the
+caption (`exif::with_details`). What others are given keeps the date alone, so that a shared
+photo never tells where it was taken.

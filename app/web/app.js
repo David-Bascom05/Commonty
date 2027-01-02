@@ -504,13 +504,13 @@ function photoScope(albums) {
     ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
   // a permission of its own beside either (photos.md, photos.edit)
-  const edits = el("input", { type: "checkbox" });
+  const edits = el("c-check", { label: "Edit photos" });
   const where = choice("photos-where", [["all", "Whole library"], ["albums", "These albums"]]);
   const list = el("div", { className: "ask-albums", hidden: true },
     ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, el("div", { className: "ask-choice" }, el("label", {}, edits, el("span", { text: "Edit photos" }))), where, list);
+  const node = el("div", { className: "ask-scope" }, how, edits, where, list);
   return {
     node,
     value() {
