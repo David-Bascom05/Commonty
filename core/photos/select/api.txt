@@ -1,0 +1,113 @@
+# commonty-photos-select: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub use edge::soften_to
+crate: pub use find::
+crate: pub use letters::letters
+crate: pub use mask::
+crate: pub use plain::Plain
+crate: pub use selection::
+crate: pub use spot::spot
+crate: pub use texted::Texted
+crate: pub use wire::wire
+crate::edge: pub fn soften_to(mask: &Mask, picture: &Picture, by: f32) -> Result<Mask, Why>
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mask: Mask
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub name: String
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub sure: f32
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Picture
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub h: u32
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub rgb: Vec<[f32; 3]>
+crate::find: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub w: u32
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Why
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Why :: Bad(&'static str)
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Why :: Failed(String)
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Why :: NeedsModel
+crate::find: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Why :: OtherPhoto
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Box(Rect)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Brush { line: Vec<Point>, size: f32 }
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Circle(Vec<Point>)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Outline(Vec<Point>)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Point(Point)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Ready(Ready)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ask :: Words(String)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Background
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Behind
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Others(Vec<Point>)
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: People
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Sky
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Subject
+crate::find: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ready :: Text
+crate::find: impl Ask
+crate::find: impl Ask :: pub fn check(&self) -> Result<(), Why>
+crate::find: impl Picture
+crate::find: impl Picture :: pub fn from_srgb(w: u32, h: u32, bytes: &[u8]) -> Result<Picture, Why>
+crate::find: impl Picture :: pub fn new(w: u32, h: u32, rgb: Vec<[f32; 3]>) -> Result<Picture, Why>
+crate::find: impl fmt::Display for Why
+crate::find: impl std::error::Error for Why
+crate::find: pub trait Finder: Send + Sync
+crate::find: pub trait Finder: Send + Sync :: fn read(&self, picture: &Picture) -> Result<Box<dyn Reading>, Why>
+crate::find: pub trait Reading: Send + Sync
+crate::find: pub trait Reading: Send + Sync :: fn ahead(&self)
+crate::find: pub trait Reading: Send + Sync :: fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why>
+crate::find: pub trait Reading: Send + Sync :: fn mend(&self, now: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why>
+crate::letters: pub fn letters(p: &Picture, line: &[Point; 4]) -> Result<Mask, Why>
+crate::mask: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mask
+crate::mask: impl Mask
+crate::mask: impl Mask :: pub fn add(&mut self, other: &Mask) -> Result<(), Why>
+crate::mask: impl Mask :: pub fn at(&self, x: f32, y: f32) -> f32
+crate::mask: impl Mask :: pub fn bounds(&self) -> Option<(u32, u32, u32, u32)>
+crate::mask: impl Mask :: pub fn cover(&self) -> &[u8]
+crate::mask: impl Mask :: pub fn grow(&mut self, by: f32)
+crate::mask: impl Mask :: pub fn invert(&mut self)
+crate::mask: impl Mask :: pub fn is_empty(&self) -> bool
+crate::mask: impl Mask :: pub fn new(w: u32, h: u32, cover: Vec<u8>) -> Result<Mask, Why>
+crate::mask: impl Mask :: pub fn none(w: u32, h: u32) -> Result<Mask, Why>
+crate::mask: impl Mask :: pub fn outline(w: u32, h: u32, line: &[Point]) -> Result<Mask, Why>
+crate::mask: impl Mask :: pub fn overlap(&self, other: &Mask) -> Result<f32, Why>
+crate::mask: impl Mask :: pub fn part(&self) -> f32
+crate::mask: impl Mask :: pub fn size(&self) -> (u32, u32)
+crate::mask: impl Mask :: pub fn soften(&mut self, by: f32)
+crate::mask: impl Mask :: pub fn stroke(w: u32, h: u32, line: &[Point], size: f32) -> Result<Mask, Why>
+crate::mask: impl Mask :: pub fn take(&mut self, other: &Mask) -> Result<(), Why>
+crate::mask: impl Serialize for Mask
+crate::mask: impl<'de> Deserialize<'de> for Mask
+crate::mask: pub const MOST_SIDE: u32
+crate::plain: impl Finder for Plain
+crate::plain: impl Read
+crate::plain: impl Reading for Read
+crate::plain: pub struct Plain
+crate::selection: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How
+crate::selection: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Add
+crate::selection: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: New
+crate::selection: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum How :: Take
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Step
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Step :: Ask { ask: Ask, how: How }
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Step :: Grow(f32)
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Step :: Invert
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Step :: Soften(f32)
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Selection
+crate::selection: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Selection :: pub v: u32
+crate::selection: impl Selecting
+crate::selection: impl Selecting :: pub fn again(kept: &Selection, photo: &str, picture: Picture) -> Result<Selecting, Why>
+crate::selection: impl Selecting :: pub fn ask(&mut self, reading: &dyn Reading, ask: Ask, how: How) -> Result<usize, Why>
+crate::selection: impl Selecting :: pub fn done(&self) -> Selection
+crate::selection: impl Selecting :: pub fn grow(&mut self, by: f32) -> Result<(), Why>
+crate::selection: impl Selecting :: pub fn invert(&mut self) -> Result<(), Why>
+crate::selection: impl Selecting :: pub fn mask(&self) -> &Mask
+crate::selection: impl Selecting :: pub fn new(photo: &str, picture: Picture) -> Result<Selecting, Why>
+crate::selection: impl Selecting :: pub fn soften(&mut self, by: f32) -> Result<(), Why>
+crate::selection: impl Selecting :: pub fn undo(&mut self) -> bool
+crate::selection: impl Selection
+crate::selection: impl Selection :: pub fn check(&self) -> Result<(), Why>
+crate::selection: impl Selection :: pub fn mask(&self, photo: &str) -> Result<&Mask, Why>
+crate::selection: impl Selection :: pub fn steps(&self) -> &[Step]
+crate::selection: pub struct Selecting
+crate::spot: pub fn spot(p: &Picture, at: Point) -> Result<Option<Mask>, Why>
+crate::texted: impl Reading for Texted<'_>
+crate::texted: pub struct Texted<'a>
+crate::texted: pub struct Texted<'a> :: pub lines: &'a(dyn Fn() -> Result<Vec<[Point; 4]>, Why> + Sync)
+crate::texted: pub struct Texted<'a> :: pub picture: &'a Picture
+crate::texted: pub struct Texted<'a> :: pub reading: &'a dyn Reading
+crate::wire: impl Look<'_>
+crate::wire: pub fn wire(p: &Picture, at: Point) -> Result<Option<Mask>, Why>

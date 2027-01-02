@@ -25,6 +25,7 @@ import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
+import { selectModel } from "./selectmodel.js";
 import { photoEdit } from "./editor.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
@@ -68,6 +69,8 @@ export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 // with its edits, those named; as it was taken for the editor
 export const deepUrl = (id, level, c, r, edit) => `${base}d/${level}/${c}-${r}/${id}${edit ? `.${edit}` : ""}`;
+// the editor's photo through its tools, the one drawn last (looked.js)
+export const lookUrl = (id, n) => `${base}l/${n}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -398,10 +401,12 @@ const VIEWS = [
 // asked for here on the page, and locked again once the person leaves
 // Hidden and its photos
 let hiddenOpen = false;
-let inHidden = false;
+let inHidden = false, inTrash = false;
 // Hidden, and Hidden's own Trash
 export const hiddenView = (view) => view === "hidden" || view === "hiddenTrash";
-export function nowIn(hidden) { inHidden = hidden; }
+export function nowIn(hidden, trash = false) { inHidden = hidden; inTrash = trash; }
+// a photo in Hidden or Trash is no business of Monty's (lent.js)
+export const notMontys = () => inHidden || inTrash;
 export function leftHidden() {
   inHidden = false;
   setTimeout(() => {
@@ -1206,13 +1211,15 @@ export const photoSettings = {
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
+    const selecting = selectModel({ card, fail, ask: (action) => invoke("photos", { action }) });
+    ready().then(selecting.read);
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
-        card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
+        card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })), selecting.card)));
   },
 };
 

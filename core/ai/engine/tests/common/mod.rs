@@ -16,7 +16,7 @@ pub fn sha_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
+pub fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
     if let Ok(given) = std::env::var(env) {
         let path = PathBuf::from(given);
         assert_eq!(sha_hex(&std::fs::read(&path).unwrap()), sha, "the given model is not the pinned file");
@@ -47,6 +47,26 @@ pub const VAD_SHA: &str = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28
 
 pub fn vad_model() -> PathBuf {
     pinned("COMMONTY_TEST_VAD_MODEL", "ggml-silero-v5.1.2.bin", VAD_URL, VAD_SHA)
+}
+
+pub fn sam_model() -> PathBuf {
+    use commonty_ai_engine::sam;
+    pinned("COMMONTY_TEST_SAM_MODEL", "sam2.1_hiera_tiny.pt", sam::SIZES[0].url, sam::SIZES[0].sha256)
+}
+/// the size above it
+pub fn sam_base_model() -> PathBuf {
+    use commonty_ai_engine::sam;
+    pinned("COMMONTY_TEST_SAM_BASE_MODEL", "sam2.1_hiera_base_plus.pt", sam::SIZES[1].url, sam::SIZES[1].sha256)
+}
+
+pub fn owl_model() -> PathBuf {
+    use commonty_ai_engine::owl;
+    pinned("COMMONTY_TEST_OWL_MODEL", "owlv2-base-patch16-ensemble.safetensors", owl::URL, owl::SHA256)
+}
+
+pub fn owl_pieces() -> PathBuf {
+    use commonty_ai_engine::owl;
+    pinned("COMMONTY_TEST_OWL_PIECES", "owlv2-merges.txt", owl::PIECES_URL, owl::PIECES_SHA256)
 }
 
 pub fn whisper_model() -> PathBuf {

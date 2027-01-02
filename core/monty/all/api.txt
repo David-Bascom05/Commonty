@@ -8,3 +8,4 @@ crate: pub fn requests() -> RequestSet
 crate: pub fn space() -> SpaceView
 crate: pub fn space_without<S: AsRef<str>>(off: &[S]) -> SpaceView
 crate: pub use commonty_monty_api as api
+crate: pub use commonty_photos_monty::editor::

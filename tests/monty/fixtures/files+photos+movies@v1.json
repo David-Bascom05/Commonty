@@ -331,6 +331,73 @@
      "kind": "photo"
     }
    ]
+  },
+  {
+   "id": "photos.select-in",
+   "title": "Select in the photo",
+   "description": "Select things in the open photo by what they are, and show them",
+   "effect": "read",
+   "params": [
+    {
+     "name": "what",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "photos.take-out",
+   "title": "Take out of the photo",
+   "description": "Select things in the open photo to take them out; they are shown first, and go at the person's own press",
+   "effect": "change",
+   "params": [
+    {
+     "name": "what",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "photos.background",
+   "title": "Change the background",
+   "description": "Blur what is behind the subject of the open photo, make it white or black, or put its own back",
+   "effect": "change",
+   "params": [
+    {
+     "name": "how",
+     "type": "enum",
+     "values": [
+      "blur",
+      "white",
+      "black",
+      "own"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "photos.sharper",
+   "title": "Make the photo clearer",
+   "description": "Make the open photo clearer where it is blurred",
+   "effect": "change",
+   "params": []
+  },
+  {
+   "id": "photos.light",
+   "title": "Make the photo lighter or darker",
+   "description": "Make the open photo a little lighter or darker",
+   "effect": "change",
+   "params": [
+    {
+     "name": "how",
+     "type": "enum",
+     "values": [
+      "lighter",
+      "darker"
+     ]
+    }
+   ]
   }
  ],
  "items": [
@@ -557,6 +624,12 @@
      "title": "IMG_0414.jpg"
     }
    ]
+  },
+  "w5-photo-open": {
+   "app": "photos",
+   "place": "photos.timeline",
+   "title": "Photos",
+   "summary": "Photos, one photo open in the editor"
   },
   "w5-movies": {
    "app": "movies",
