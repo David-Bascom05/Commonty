@@ -102,6 +102,7 @@ mod photos_news;
 mod photos_saved;
 pub mod photos_people;
 pub mod photos_people_look;
+pub mod photos_people_model;
 pub mod photos_portrait;
 pub mod photos_search;
 mod photos_series;

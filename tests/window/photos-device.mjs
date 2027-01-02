@@ -42,7 +42,9 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const who = people ? ["Ada", "", "Bo", "", "Cy", "", ""].map((name, n) => ({ key: hex(700 + n, 32), name, n, hidden: false, photos: all.filter((e, k) => !e.media && (k + n * 3) % (4 + n) === 0).map((e) => e.id) })) : [];
   const placed = (id, p) => { const k = parseInt(id.slice(0, 16), 16), at = who.filter((x) => x.photos.includes(id)).indexOf(p); return { x: 0.08 + at * 0.2 + (k % 5) * 0.01, y: 0.3 + (k % 3) * 0.06, w: 0.12, h: 0.16 }; };
   let pairs = people ? [[0, 5], [1, 6], [2, 3]].map((p) => p.map((n) => who[n].key)) : [];
-  const dev = (window.__dev = { who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
+  const model = { on: people, looks: !phone, chosen: "a1", here: false, seen: 0, of: 3000, getting: { got: 120e6, size: 268e6 }, wifi: false, failed: null,
+    models: [{ id: "a1", name: "AuraFace", size: 260694151 }, { id: "b2", name: "SFace", size: 38696353 }] };
+  const dev = (window.__dev = { model, who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + (e.sure === 6 ? 50 : e.sure > 3 ? 0 : d.getUTCMonth() + 1); };
   const dayOf = (e) => e.sure > 1 ? 0 : new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
@@ -81,6 +83,9 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const shown = (p) => ({ key: p.key, name: p.name, count: p.photos.length, cover: { photo: p.cover ?? p.photos[0], place: placed(p.cover ?? p.photos[0], p) }, hidden: p.hidden });
   const joins = new Map();
   const answers = {
+    peopleModel: () => model,
+    peopleModelChoose: (a) => Object.assign(model, { chosen: a.model, here: true, getting: null, seen: 1200 }),
+    peopleModelGive: () => { model.models.push({ id: "c3", name: "my faces.onnx", own: true }); return Object.assign(model, { chosen: "c3", here: true, getting: null, seen: 3000 }); },
     switches: () => [{ key: "people", name: "People", on: people }],
     people: (a) => ({ people: who.filter((p) => p.photos.length && p.hidden === Boolean(a.hidden)).sort((x, y) => Boolean(y.name) - Boolean(x.name) || y.photos.length - x.photos.length).map(shown), questions: answers.peopleSame().length, hidden: who.filter((p) => p.hidden).length }),
     person: (a) => { const p = person(a.key); if (!p?.photos.length) throw new Error("nobody is here any more"); return shown(p); },

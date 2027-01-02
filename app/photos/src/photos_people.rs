@@ -366,7 +366,7 @@ pub fn ask(device: &Device, what: &str, a: &Value) -> Result<Value, String> {
             for id in a["was"].as_array().into_iter().flatten().filter_map(Value::as_str) { said.unjoin(id, now())?; }
             Ok(json!({ "ok": true }))
         }),
-        _ => Err("no such question of People".into()),
+        _ => crate::photos_people_model::ask(device, what, a),
     }
 }
 
@@ -416,6 +416,7 @@ pub(crate) fn sweep(device: &Device) -> Result<(), String> {
 
 /// The switch is off (photos_switches.rs): every number goes, here and in storage. What the person said stays
 pub(crate) fn forget(device: &Device) -> Result<(), String> {
+    crate::photos_people_model::forget(device)?;
     parts(device)?.of::<Held>().put(None);
     people::clear(&Store(device))
 }

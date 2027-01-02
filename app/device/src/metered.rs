@@ -1,10 +1,10 @@
-//! Whether the system counts what goes over the network now (music.md,
-//! Quality): NetworkManager on Linux, the connection's cost on Windows,
+//! Whether the system counts what goes over the network now: an app's own
+//! downloads wait, or play smaller, meanwhile. NetworkManager on Linux, the connection's cost on Windows,
 //! `ConnectivityManager` on Android. What cannot be
 //! asked is not metered, but on a phone it is.
 
 #[cfg(target_os = "linux")]
-pub(crate) fn metered() -> bool {
+pub fn metered() -> bool {
     // NMMetered: 1 yes, 3 guessed yes (a phone's hotspot)
     let ask = || -> zbus::Result<u32> {
         let bus = zbus::blocking::Connection::system()?;
@@ -14,14 +14,14 @@ pub(crate) fn metered() -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) fn metered() -> bool {
+pub fn metered() -> bool {
     use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
     let ask = || NetworkInformation::GetInternetConnectionProfile()?.GetConnectionCost()?.NetworkCostType();
     ask().is_ok_and(|c| c == NetworkCostType::Fixed || c == NetworkCostType::Variable)
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn metered() -> bool { commonty_app_device::android::metered() }
+pub fn metered() -> bool { crate::android::metered() }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
-pub(crate) fn metered() -> bool { false }
+pub fn metered() -> bool { false }

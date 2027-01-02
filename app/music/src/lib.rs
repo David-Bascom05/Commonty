@@ -14,7 +14,6 @@ mod music_history;
 mod music_keys;
 mod music_lookup;
 mod music_named;
-mod music_network;
 // the phone's own controls: a computer has none
 #[cfg(any(test, target_os = "android"))]
 mod music_phone;

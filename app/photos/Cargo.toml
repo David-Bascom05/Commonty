@@ -20,6 +20,7 @@ commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-ai-reading = { path = "../../core/ai/reading" }
 commonty-ai-faces = { path = "../../core/ai/faces" }
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-people = { path = "../../core/photos/people" }
 commonty-feed = { path = "../../core/feed" }
 commonty-shared-notify = { path = "../shared/notify" }
@@ -51,6 +52,10 @@ zeroize = { version = "1", features = ["serde"] }
 commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-look = { path = "../../core/photos/look" }
 
+# People's model in a process of its own: Linux first
+[target.'cfg(target_os = "linux")'.dependencies]
+commonty-ai-device = { path = "../../core/ai/device" }
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
@@ -59,3 +64,9 @@ tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 commonty-photos-testing = { path = "../../core/photos/testing" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the pinned test models and the process they run in (core/ai/engine/tests/common)
+commonty-ai-device = { path = "../../core/ai/device", features = ["testing"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

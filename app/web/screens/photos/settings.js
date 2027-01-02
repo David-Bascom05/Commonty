@@ -7,13 +7,16 @@ import { fail, invoke, refresh, settingsWrite, status } from "../../app.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
 import { appSettings, block, section } from "../appsettings.js";
 import { awayList } from "./memories.js";
+import { peopleModel } from "./peoplemodel.js";
 import { switches } from "./switches.js";
 
 export const photosSettings = appSettings({ app: "photos", label: "Photos", load: async () => {
-  const by = switches({ fail, ask: (action) => invoke("photos", { action }) });
+  const ask = (action) => invoke("photos", { action });
+  const faces = peopleModel({ card: section, ask, fail });
+  const by = switches({ fail, ask: (action) => ask(action).finally(faces.read) });
   const away = awayList();
-  await Promise.all([by.start(), away.start()]);
-  return [by.body.children.length ? section("Done by itself", by.body) : null, away.body.children.length ? block(null, away.body) : null,
+  await Promise.all([by.start(), away.start()]); // (the switches ask for the model too)
+  return [by.body.children.length ? section("Done by itself", by.body) : null, faces.card, away.body.children.length ? block(null, away.body) : null,
     block("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {},
       set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) }))];
 } });

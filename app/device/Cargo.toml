@@ -52,6 +52,14 @@ tempfile = { version = "3", optional = true }
 # crash reports' signal handlers (crash.rs), and what time it is here (second.rs)
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# NetworkManager: whether the network is metered (metered.rs)
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+# the connection's cost (metered.rs)
+windows = { version = "0.62", features = ["Foundation", "Networking_Connectivity"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # the phone's screens and services, through app/android's Kotlin (android.rs)
 jni = "0.21"

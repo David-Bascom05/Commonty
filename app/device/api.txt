@@ -30,6 +30,7 @@ crate: pub mod here
 crate: pub mod hooks
 crate: pub mod invites
 crate: pub mod kept
+crate: pub mod metered
 crate: pub mod net
 crate: pub mod notes
 crate: pub mod notify
@@ -836,6 +837,10 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::metered: #[cfg(not(any(target_os = "linux", windows, target_os = "android")))] pub fn metered() -> bool
+crate::metered: #[cfg(target_os = "android")] pub fn metered() -> bool
+crate::metered: #[cfg(target_os = "linux")] pub fn metered() -> bool
+crate::metered: #[cfg(windows)] pub fn metered() -> bool
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64

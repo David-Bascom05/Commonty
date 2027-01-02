@@ -95,6 +95,19 @@ for (const size of sizes) {
   await go(p, "photoPeople", { hidden: true });
   await settles(`document.querySelector('.ph-person[data-key="${key}"]')`, "among the hidden");
   await picture("hidden");
+
+  // the model that tells faces apart, in Settings
+  const says = (words) => `[...document.querySelectorAll('c-settings .sect p')].some((x) => x.offsetParent && x.textContent.includes(${JSON.stringify(words)}))`;
+  const choose = (v) => p.run(`(() => { const s = document.querySelector('c-settings .sect c-select[data-of=faces] select'); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await go(p, "photosSettings", {});
+  await settles(says("Downloading, 44 %"), "how far the download is");
+  await p.run("document.querySelector('c-settings .sect c-select[data-of=faces]').scrollIntoView({ block: 'center' })");
+  await picture("model");
+  await choose("b2");
+  await settles(`${says("1,200 of 3,000 photos looked at")} && ${last("peopleModelChoose")}.model === 'b2'`, "another is chosen, and looks");
+  await choose("own");
+  await settles(`document.querySelector('c-settings .sect c-select[data-of=faces] select').selectedOptions[0].text === 'my faces.onnx' && !${says("looked at")}`, "a file of one's own, and nothing said once all is done");
+  await picture("model-own");
   await p.close();
 
   const q = await page(b, { ...size, script: DEVICE({ photos: 20, years: 1 }) });
