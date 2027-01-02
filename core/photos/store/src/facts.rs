@@ -680,9 +680,6 @@ impl Facts {
         Ok(wrote)
     }
 
-    /// The edits as the record has them, to see whether another came since
-    pub(crate) fn edits_as_kept(&self, id: &Id) -> Result<Vec<String>, String> { self.read(|db| db.kept(&ENTRIES, record(id), EDITS)) }
-
     /// The copies that became a file and show an edit of another, made by a
     /// device that did not know of it: to be drawn too
     pub(crate) fn redrawn(&self) -> Result<Vec<Id>, String> {
@@ -789,11 +786,16 @@ impl Edits {
 fn aside_id(photo: RecordId, text: &str) -> RecordId { commonty_records::hash(&[&photo[..], text.as_bytes()].concat())[..16].try_into().expect("half of a hash") }
 
 impl Facts {
-    pub(crate) fn edits(&self, id: &Id) -> Result<Edits, String> {
+    pub(crate) fn edits(&self, id: &Id) -> Result<Edits, String> { self.edits_as_kept(id).map(|e| e.0) }
+
+    /// The same, and as the record has them, to see whether another came since:
+    /// of one moment, or one saved between the two would be written over
+    pub(crate) fn edits_as_kept(&self, id: &Id) -> Result<(Edits, Vec<String>), String> {
         let r = record(id);
         self.read(|db| {
             file_in(db, r).ok_or(NO_READ)?;
-            Edits::of(db.kept(&ENTRIES, r, EDITS), asides(db, r).into_iter().map(|a| a.1).collect())
+            let kept = db.kept(&ENTRIES, r, EDITS);
+            Ok((Edits::of(kept.clone(), asides(db, r).into_iter().map(|a| a.1).collect())?, kept))
         })?
     }
 
@@ -805,12 +807,12 @@ impl Facts {
     pub(crate) fn save_edit(&self, id: &Id, to: Option<&Recipe>, over: Option<Option<&Recipe>>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Edits>, String> {
         let r = record(id);
         let text = to.map(text_of).transpose()?.unwrap_or_default();
-        let has = self.edits(id)?;
+        let (has, kept) = self.edits_as_kept(id)?;
         // of the file it is now: one of the first file says nothing of it
-        let (kept, on) = self.read(|db| {
+        let on = self.read(|db| {
             let now = file_in(db, r).and_then(|f| original_in(&r, &f));
             let first = db.bytes(&ENTRIES, r, FILE).and_then(|f| original_in(&r, &f));
-            (db.kept(&ENTRIES, r, EDITS), now.filter(|n| Some(n) != first.as_ref()))
+            now.filter(|n| Some(n) != first.as_ref())
         })?;
         let asks = |has: &Edits| over.is_some_and(|over| !has.unseen(seen).is_empty() || (has.edits.as_ref() != over && has.edits.as_ref() != to));
         if asks(&has) { return Ok(Some(has)); }

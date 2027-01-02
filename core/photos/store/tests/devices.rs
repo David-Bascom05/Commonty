@@ -384,6 +384,35 @@ fn an_edit_over_another_devices_is_asked_about() {
     }
 }
 
+// two saves on one device at the same moment, each over the same edit: one is
+// saved and the other is asked about, never both as if they had been
+#[test]
+fn of_two_edits_saved_at_once_one_is_asked_about() {
+    use commonty_photos_core::recipe::Recipe;
+    let w = world();
+    let (id, dir) = (w.id, w.dir(0));
+    let edit = |n: u32| Some(Recipe { straighten: n as f32 / 100.0, ..Default::default() });
+    let (b, mut one, mut two) = (&w.devices[0].0, open(&w.records, &dir), open(&w.records, &dir));
+    for p in [&mut one, &mut two] { p.refresh(b).unwrap(); }
+    let mut was = None;
+    for n in 0..200 {
+        let (at, over) = (std::sync::Barrier::new(2), &was);
+        let save = |p: &mut Photos, to: Option<Recipe>| { at.wait(); p.edit_over(b, &id, T, to, over.clone(), &[], &[]).unwrap() };
+        let (x, y) = std::thread::scope(|s| {
+            let x = s.spawn(|| save(&mut one, edit(2 * n + 1)));
+            let y = save(&mut two, edit(2 * n + 2));
+            (x.join().unwrap(), y)
+        });
+        let now = one.edits(&id).unwrap().edits;
+        match (x, y) {
+            (None, Some(asked)) => assert!(now == edit(2 * n + 1) && asked.there == now),
+            (Some(asked), None) => assert!(now == edit(2 * n + 2) && asked.there == now),
+            (x, y) => panic!("round {n}: {x:?} {y:?}"),
+        }
+        was = now;
+    }
+}
+
 // the editor is open here on the photo without edits; other devices save, one
 // after the other, before Save here. Each of theirs is asked about once and
 // kept, whichever of them the join shows

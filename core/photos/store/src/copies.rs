@@ -104,7 +104,7 @@ pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], no
             if !stored(b, &was.content)? { return Ok(false); }
         }
     }
-    let (edits, kept) = (lib.edits(id)?, lib.facts.edits_as_kept(id)?);
+    let (edits, kept) = lib.facts.edits_as_kept(id)?;
     // from now on nothing of it shows that it was a copy: the mark that keeps it
     // out of every family library is there first, or it stays a copy
     crate::giving::gave(b, crate::giving::COPIES, &[*id])?;
