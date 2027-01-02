@@ -17,6 +17,7 @@ use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
 use std::path::PathBuf;
+use commonty_app_device::reads::while_unlocked;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_store::Shared;
 use std::sync::atomic::Ordering::SeqCst;
@@ -49,8 +50,8 @@ struct Opened {
     rests: Arc<std::sync::atomic::AtomicBool>,
     // why the last of them brought nothing, until the next begins
     failed: Arc<Mutex<Option<String>>>,
-    // when the first of them began
-    since: Arc<std::sync::OnceLock<std::time::Instant>>,
+    // since when the boxes have had their chance to answer
+    since: Arc<Mutex<Option<std::time::Instant>>>,
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -323,7 +324,10 @@ impl FirstRead<'_> {
 }
 
 impl Blobs for FirstRead<'_> {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.view()?.get(name).map_err(|e| e.to_string()) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let (view, name) = (self.view()?, name.to_string());
+        while_unlocked(&self.sitting, move || view.get(&name).map_err(|e| e.to_string()))
+    }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.store.put(name, bytes) }
     fn delete(&self, name: &str) -> Result<(), String> { self.store.delete(name) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.store.update(name, join, change) }
@@ -331,9 +335,19 @@ impl Blobs for FirstRead<'_> {
         Ok(self.view()?.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { self.store.put_reader(name, r) }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.view()?; self.store.get_range(name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        self.view()?;
+        let (device, name) = (self.store.0.clone(), name.to_string());
+        while_unlocked(&self.sitting, move || Store(&device).get_range(&name, offset, len))
+    }
     fn age(&self) -> Option<i64> { self.store.age() }
 }
+
+// the seconds until the relay takes this device's requests again, when the
+// minute's are used up
+fn spent() -> Option<u64> { commonty_storage_net::relay_budget::global().spent(commonty_app_device::device::now()) }
+// the clock minute, and how many requests were refused here so far
+fn refused() -> (u64, u64) { (commonty_app_device::device::now() / 60, commonty_storage_net::relay_budget::global().counts().1) }
 
 /// Whether the library is still being read (`on`), nothing of it here yet
 /// (`none`), and how much is missing, as far as this device knows; `rests`
@@ -364,27 +378,42 @@ fn first_read(device: &Device, o: &Opened) -> Result<Reading, String> {
         return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(Reading::default()) };
     }
     if !o.reading.swap(true, SeqCst) {
-        // one that never comes is asked for ever more seldom
-        let again = AGAIN * if o.readings.fetch_add(1, SeqCst) < 20 { 1 } else { 20 };
+        // soon while there is nothing to show, and one that never comes ever
+        // more seldom
+        let nth = o.readings.fetch_add(1, SeqCst);
+        let again = move |none| if none && nth < 3 { std::time::Duration::from_secs(2 << nth) } else { AGAIN * if nth < 20 { 1 } else { 20 } };
         *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (device, o) = (device.clone(), o.clone());
         std::thread::spawn(move || {
-            let began = std::time::Instant::now();
+            let (began, before) = (std::time::Instant::now(), refused());
             let read = o.lib.refresh(&FirstRead { store: Store(&device), sitting: sitting.clone() });
             eprintln!("photos: read for the first time here in {} ms, {} not read{}", began.elapsed().as_millis(), o.lib.read().unread(), read.as_ref().err().map_or(String::new(), |e| format!(": {e}")));
             let stopped = (read.is_err() || o.lib.read().unread() > 0) && sitting.now();
-            if nothing(&o.lib.read()) { *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(read.err().unwrap_or("not read yet".into())); }
-            // nothing of the library is held while it waits: a lock lets go of it
-            let (reading, rests) = (o.reading.clone(), o.rests.clone());
+            // the minute's requests at the relay used up, which says nothing of
+            // the boxes: asked again as it turns, and no failure
+            let after = refused();
+            let full = stopped && after.1 > before.1 && (spent().is_some() || after.0 > before.0);
+            let none = nothing(&o.lib.read());
+            if full { eprintln!("photos: this minute's requests at the relay are used up, the reading goes on in {} s", spent().unwrap_or(0)); }
+            else if none { *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(read.err().unwrap_or("not read yet".into())); }
+            // nothing of the library is held while it waits, and a lock, which
+            // lets go of it, ends that
+            let (reading, rests, open) = (o.reading.clone(), o.rests.clone(), Arc::downgrade(&o.lib));
             drop((o, device, sitting));
-            // out of reach, or the minute's requests used up: asked again then
             rests.store(stopped, SeqCst);
-            if stopped { std::thread::sleep(again); }
+            let began = std::time::Instant::now();
+            while stopped && open.strong_count() > 0 && if full { spent().is_some() } else { began.elapsed() < again(none) } {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             rests.store(false, SeqCst);
             reading.store(false, SeqCst);
         });
     }
-    let since = *o.since.get_or_init(std::time::Instant::now);
+    let since = {
+        let mut since = o.since.lock().unwrap_or_else(|e| e.into_inner());
+        if spent().is_some() { *since = None; }
+        *since.get_or_insert_with(std::time::Instant::now)
+    };
     // the first of it, or why not
     let from = std::time::Instant::now();
     while nothing(&o.lib.read()) {

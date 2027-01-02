@@ -159,6 +159,12 @@ impl RelayBudget {
         if self.caps == BOX { BOOK } else { Caps { minute: 0, day: 0 } }
     }
 
+    /// The seconds until the minute turns, when its requests are used up
+    pub fn spent(&self, now: u64) -> Option<u64> {
+        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        (st.minute == now / 60 && st.in_minute >= self.caps.minute).then(|| 60 - now % 60)
+    }
+
     // the frames background work still has today
     pub fn left(&self, now: u64) -> u32 {
         let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
@@ -353,6 +359,17 @@ mod tests {
     use super::*;
 
     const T: u64 = 1_800_000_000 / 86_400 * 86_400 + 3_600;
+
+    #[test]
+    fn a_minute_used_up_says_when_it_turns() {
+        let b = RelayBudget::new(Caps { minute: 3, day: 100 });
+        for left in (0..3).rev() {
+            assert_eq!(b.spent(130), None);
+            b.take(Urgency::Urgent, 130).unwrap();
+            assert_eq!(b.spent(130).is_some(), left == 0);
+        }
+        assert_eq!((b.spent(130), b.spent(179), b.spent(180)), (Some(50), Some(1), None));
+    }
 
     #[test]
     fn a_device_s_requests_are_urgent_whatever_its_caps() {

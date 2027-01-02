@@ -214,6 +214,11 @@ pub(crate) const INDEX: &str = "photos/i/1";
 pub(crate) const LATER: &str = "left for the next portion";
 // fewer entries are read as fast one by one
 const INDEX_FROM: usize = 50;
+pub(crate) const NO_INDEX: &str = "the library's index has not come yet";
+// what `take_index` took of INDEX as it stands in storage now: all (or there
+// is none), nothing as it did not come, nothing as it does not read
+#[derive(PartialEq)]
+enum Took { All, Nothing, Damaged }
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
@@ -584,16 +589,20 @@ impl Photos {
 
     // the entries and packs to read for this device to have the library, once
     // it has what INDEX holds
-    pub(crate) fn wanted(&self, b: &dyn Blobs) -> Result<Vec<String>, String> {
+    // (`anyway`, without INDEX when it does not come)
+    pub(crate) fn wanted(&self, b: &dyn Blobs, anyway: bool) -> Result<Vec<String>, String> {
         let mut with = self.clone();
-        if self.lacks(b)? >= INDEX_FROM { with.take_index(b); }
+        // one file that did not come is asked for again, never a thousand instead
+        if self.lacks(b)? >= INDEX_FROM && with.take_index(b) == Took::Nothing && !anyway { return Err(NO_INDEX.into()); }
         let mut names: Vec<String> = b.list("photos/e/")?.into_iter().filter(|(n, s)| with.stamps.get(n) != Some(s)).map(|(n, _)| n).collect();
         names.extend(b.list("photos/p/")?.into_iter().filter(|(n, s)| with.packs.stamps.get(n) != Some(s)).map(|(n, _)| n));
         Ok(names)
     }
 
-    // what INDEX holds as it stands in storage now, where this device is behind
-    // false when there is one and it did not come
+    pub(crate) fn an_unread(&self, b: &dyn Blobs) -> Option<String> {
+        b.list("photos/e/").ok()?.into_iter().find(|(n, s)| self.stamps.get(n) != Some(s)).map(|(n, _)| n)
+    }
+
     /// The month of each photo (its id in hex) whose pack's table is here:
     /// known from before, or among what `read` has
     pub(crate) fn months_told(&self, read: &crate::shared::Read<'_>) -> Result<BTreeMap<String, u32>, String> {
@@ -608,13 +617,15 @@ impl Photos {
         Ok(months)
     }
 
-    fn take_index(&mut self, b: &dyn Blobs) -> bool {
-        let i: Index = match b.list(INDEX).map(|l| !l.is_empty()) {
-            Ok(true) => match read_json(b, INDEX) {
-                Ok(i) => i,
-                Err(e) => { eprintln!("photos: the library's index not read: {e}"); return false; }
-            },
-            _ => return true,
+    fn take_index(&mut self, b: &dyn Blobs) -> Took {
+        if !b.list(INDEX).is_ok_and(|l| !l.is_empty()) { return Took::All; }
+        let bytes = match b.get(INDEX) {
+            Ok(bytes) => bytes,
+            Err(e) => { eprintln!("photos: the library's index not read: {e}"); return Took::Nothing; }
+        };
+        let i: Index = match serde_json::from_slice(&bytes) {
+            Ok(i) => i,
+            Err(e) => { eprintln!("photos: the library's index is damaged: {e}"); return Took::Damaged; }
         };
         for (name, stamp) in b.list("photos/e/").unwrap_or_default() {
             if self.stamps.get(&name) == Some(&stamp) || i.stamps.get(&name) != Some(&stamp) { continue; }
@@ -628,7 +639,7 @@ impl Photos {
             if !self.packs.stamps.contains_key(&name) { self.packs.at.insert(at, name); }
         }
         for (name, stamp) in i.packs.stamps { self.packs.stamps.entry(name).or_insert(stamp); }
-        true
+        Took::All
     }
 
     /// Keep INDEX near the library: written by a device that has read it whole,
@@ -680,7 +691,7 @@ impl Photos {
     pub(crate) fn take_in(&mut self, b: &dyn Blobs) -> Result<(), String> {
         // much of it not here: from one file, then only what changed since
         // (each entry is a file of its own, asked of a box one by one)
-        let index = self.lacks(b)? < INDEX_FROM || self.take_index(b);
+        let index = self.lacks(b)? < INDEX_FROM || self.take_index(b) == Took::All;
         let mut read = 0;
         let mut unread = 0;
         let mut failed = 0;

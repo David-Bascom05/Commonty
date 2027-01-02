@@ -151,6 +151,31 @@ impl Views {
     }
 }
 
+/// `f` on another thread, waited for while `sitting` stands: whoever holds keys
+/// or what was read lets go of them at the lock, not as a box answers
+pub fn while_unlocked<T: Send + 'static>(sitting: &crate::sitting::Sitting, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let quick = commonty_storage::boxes::quick();
+    std::thread::Builder::new()
+        .name("storage-read".into())
+        .spawn(move || {
+            let _ = tx.send(commonty_storage::boxes::quickly(quick, f));
+        })
+        .map_err(|e| e.to_string())?;
+    loop {
+        let got = rx.recv_timeout(Duration::from_millis(50));
+        if !sitting.now() {
+            return Err("locked".into());
+        }
+        match got {
+            Ok(r) => return r,
+            Err(Timeout) => {}
+            Err(Disconnected) => return Err("the read stopped".into()),
+        }
+    }
+}
+
 /// `f` on another thread, waited for at most `deadline`: past it the window
 /// is told the boxes did not answer, and the read finishes on its own (it
 /// holds only its copy of the client, nothing the device waits on)

@@ -4,6 +4,7 @@ use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::{Added, Blobs, Given, Photos, Shared};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -321,4 +322,104 @@ fn what_the_quick_tries_do_not_bring_comes_last() {
         assert_eq!(asked.len(), 20, "one was read twice");
         if b.moved.len() == 3 { assert!(asked[17..].iter().all(|n| b.moved.contains(n)), "the others waited"); }
     }
+}
+
+// storage whose INDEX fails to come the next `fails` times, and while `away`
+// nothing comes; what was asked for
+struct NoIndex<'a> { mem: &'a Mem, fails: AtomicUsize, away: AtomicBool, asked: Mutex<Vec<String>> }
+impl NoIndex<'_> {
+    fn new(mem: &Mem, fails: usize) -> NoIndex<'_> { NoIndex { mem, fails: fails.into(), away: false.into(), asked: Mutex::default() } }
+    fn entries(&self) -> usize { self.asked.lock().unwrap().iter().filter(|n| n.starts_with("photos/e/")).count() }
+}
+impl Blobs for NoIndex<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        self.asked.lock().unwrap().push(n.into());
+        let fails = self.away.load(Relaxed) || n == INDEX && self.fails.load(Relaxed) > 0 && self.fails.fetch_sub(1, Relaxed) > 0;
+        if fails { Err("only 0 pieces could be read, 2 are needed".into()) } else { self.mem.get(n) }
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+const INDEX: &str = "photos/i/1";
+
+// 60 photos and the one file with all of them
+fn indexed(dir: &std::path::Path) -> Mem {
+    let mem = Mem::default();
+    let mut p = Photos::open(dir, [1; 32], [2; 32]).unwrap();
+    let up = |n: u8| Upload { name: format!("{n}.jpg"), bytes: commonty_photos_render::sample(64, 48, n), from: None, modified: T, given: Given::default() };
+    p.add(&mem, (0..60).map(|n| up(n * 4)).collect(), T).unwrap();
+    assert_eq!(p.library().items.len(), 60);
+    p.refresh(&mem).unwrap();
+    p.keep_index(&mem).unwrap();
+    assert_eq!(mem.list(INDEX).unwrap().len(), 1);
+    mem
+}
+fn phone() -> (tempfile::TempDir, Shared) {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
+    (dir, lib)
+}
+fn whole(lib: &Shared) -> bool { (lib.read().library().items.len(), lib.read().unread()) == (60, 0) }
+
+// One file that did not come is asked for again: read entry by entry, a new
+// phone spent its minute at the relay on a thousand of them. One is asked for
+// each time, to tell a box that is away from an INDEX that is of no use
+#[test]
+fn an_index_that_does_not_come_is_asked_for_again_not_the_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mem = indexed(dir.path());
+    let (_kept, lib) = phone();
+    let b = NoIndex::new(&mem, 2);
+    for _ in 0..2 { assert!(lib.refresh(&b).is_err() && lib.read().is_empty()); }
+    lib.refresh(&b).unwrap();
+    assert!(whole(&lib));
+    assert_eq!(b.entries(), 2);
+}
+
+// However long no box is in reach: INDEX is what is asked for after it
+#[test]
+fn boxes_out_of_reach_do_not_count_against_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let mem = indexed(dir.path());
+    let (_kept, lib) = phone();
+    let b = NoIndex::new(&mem, 0);
+    b.away.store(true, Relaxed);
+    for _ in 0..20 { assert!(lib.refresh(&b).is_err()); }
+    b.away.store(false, Relaxed);
+    let tried = b.entries();
+    lib.refresh(&b).unwrap();
+    assert!(whole(&lib));
+    assert_eq!(b.entries(), tried, "read entry by entry");
+}
+
+// Nor does a library stay unread for an INDEX that never comes, or is damaged;
+// one written since is taken instead
+#[test]
+fn a_library_whose_index_is_of_no_use_is_read_entry_by_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mem = indexed(dir.path());
+    // (a stamp here is a length)
+    let newer = [mem.get(INDEX).unwrap(), b" ".to_vec()].concat();
+    let (_kept, lib) = phone();
+    let b = NoIndex::new(&mem, usize::MAX);
+    for _ in 0..6 { assert!(lib.refresh(&b).is_err()); }
+    lib.refresh(&b).unwrap();
+    assert!(whole(&lib));
+    assert!(b.entries() >= 60);
+
+    let (_kept, lib) = phone();
+    let b = NoIndex::new(&mem, 7);
+    for _ in 0..6 { assert!(lib.refresh(&b).is_err()); }
+    mem.put(INDEX, &newer).unwrap();
+    assert!(lib.refresh(&b).is_err(), "the newer one has its own tries");
+    lib.refresh(&b).unwrap();
+    assert!(whole(&lib));
+    assert_eq!(b.entries(), 7, "the newer one not taken");
+
+    mem.put(INDEX, b"{").unwrap();
+    let (_kept, lib) = phone();
+    lib.refresh(&mem).unwrap();
+    assert!(whole(&lib));
 }
