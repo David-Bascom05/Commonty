@@ -3,7 +3,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 
-// items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
+// items: { label, icon, run, danger }, a function that gives one as it is when the menu opens (null: not now),
 // { note, icon } for a line that only says something (`note` a function: as it is when the menu opens), "-" for a rule. With `on()` a line is on
 // or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
 // now(), pick(value) }: one of a few, side by side
@@ -23,7 +23,7 @@ export function pageMenu(items) {
     if (i === "-") return el("hr", {});
     if (typeof i === "function") {
       const b = item({ className: "pmenu-item" }, () => i().run());
-      looks.push(() => { const now = i(); b.replaceChildren(icon(now.icon, 16), now.label); });
+      looks.push(() => { const now = i(); b.style.display = now ? "" : "none"; if (now) b.replaceChildren(icon(now.icon, 16), now.label); });
       return b;
     }
     if (i.note) {

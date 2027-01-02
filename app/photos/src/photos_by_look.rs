@@ -1,7 +1,8 @@
 //! The look at the library behind the window (docs/design/photos-search.md):
 //! the one runner of Photos. It looks at each photo's tile for what it
 //! shows, the newest first, then takes a few pictures out of each video, and
-//! then gives People its turn (photos_people_look.rs). What it learns is an
+//! then gives the text in them (photos_reader.rs) and People
+//! (photos_people_look.rs) their turns. What it learns is an
 //! index in storage, sealed as the photos are, which the person's other
 //! devices read: each photo is looked at once. It rests as long as it works,
 //! gives way while the window asks for pictures, and ends with the lock.
@@ -41,11 +42,11 @@ fn every() -> Duration { if crate::e2e_look::AS_IN_THE_APP.load(Ordering::SeqCst
 /// What was learned is kept at least this often
 const KEPT: Duration = Duration::from_secs(20);
 /// The window asked for no picture for so long: the person looks at none come in
-const QUIET: Duration = Duration::from_millis(400);
+pub(crate) const QUIET: Duration = Duration::from_millis(400);
 /// People's turn is this long before new photos are asked after again
 pub(crate) const PEOPLE: Duration = Duration::from_secs(60);
 /// So many new photos one device looks at without asking who looks: a few at once cost nothing twice
-const FEW: usize = 64;
+pub(crate) const FEW: usize = 64;
 /// How long a device says it looks, each time
 const SAID: u64 = 10 * 60;
 /// Below this much battery nothing is looked at, in percent
@@ -144,7 +145,9 @@ pub(crate) fn turn(s: &Sitting, here: &Here) -> Result<bool, String> {
     }
     // (the person's own come first)
     let family = if more { Ok(()) } else { crate::photos_family_find::pass(s, on(d)) };
+    let text = if more { Ok(()) } else { crate::photos_reader::turn(s) };
     people(s)?;
+    text?;
     family?;
     Ok(more)
 }
@@ -223,7 +226,7 @@ struct Who { by: String, until: u64 }
 
 /// Whether this device is the one that looks, and says so. Another's word holds until its time is over, and a device
 /// whose clock is wrong for no longer than that either
-fn mine(device: &Device) -> Result<bool, String> {
+pub(crate) fn mine(device: &Device) -> Result<bool, String> {
     let (me, now) = (device_mark(device)?, commonty_app_device::device::now());
     let mut is = false;
     Store(device).update(WHO, |_, _, mine| Some(mine.to_vec()), &mut |was| {

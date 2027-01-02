@@ -18,7 +18,7 @@ type Id = [u8; 32];
 type Short = (String, [i32; 8], Vec<u16>, u8);
 
 /// What was read in one photo; no lines where there was no text
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     /// the model that read it
     by: String,
@@ -161,6 +161,20 @@ impl Words {
         plan
     }
 
+    /// Their text is out of memory at once; that there was some stays known, for `leaving`
+    pub fn let_go(&mut self, lib: &Library) -> bool {
+        let mut some = false;
+        for (_, o) in self.all.iter_mut().filter(|(id, _)| !lib.get(id).is_some_and(readable)) {
+            some = true;
+            o.kept = Kept::default();
+            o.low = Vec::new();
+        }
+        some
+    }
+
+    /// Whether any text of it is in memory
+    pub fn holds(&self, id: &Id) -> bool { self.all.get(id).is_some_and(|o| !o.kept.lines.is_empty()) }
+
     /// What was stored, as it now is there
     pub fn take(&mut self, saved: Saved) { for (name, month) in saved.0 { self.month(&name, month); } }
 
@@ -277,6 +291,8 @@ mod tests {
             assert!(w.text(i).is_none() && !w.say(i, "secret") && w.line(i, &["secret".into()]).is_none());
         }
         assert!(w.wanting(&lib, "m2").is_empty());
+        // nor held in memory, while what is stored is still known to be there
+        assert!(w.let_go(&lib) && !w.holds(&[1; 32]) && !w.leaving(&lib).is_empty());
         // hidden while it was being read
         put(&mut w, &b, &lib, "m", vec![late]);
         let gone = w.leaving(&lib).save(&b).unwrap();

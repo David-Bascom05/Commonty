@@ -516,7 +516,6 @@ pub fn session_token(device: &Device) -> Result<String, String> { opened(device)
 pub(crate) fn zoomed(device: &Device) -> Result<Arc<Zoomed<commonty_photos_render::Deep>>, String> { opened(device).map(|o| o.deep) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
 pub(crate) fn with_looks<T>(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<T, String>) -> Result<T, String> { opened(device).and_then(|o| f(&o.lib, &o.parts.of::<crate::photos_similar::Looks>())) }
-pub(crate) fn words_of(device: &Device) -> Result<Arc<crate::photos_words::Held>, String> { opened(device).map(|o| o.parts.of()) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -1229,9 +1228,10 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if what == "words" {
-            // the text read in it, each line with its place (photos_words.rs)
+            // the text read in it, each line with its place (photos_words.rs); of many, the line a search found each by
+            if action["ids"].is_array() { return Ok(crate::photos_words::said(self, &p, &checked(&p.read(), action, shown)?, action["find"].as_str().unwrap_or_default())); }
             let i = p.read().get(&id(action)?, shown).ok_or("no such photo")?.clone();
-            return Ok(crate::photos_words::of(self, &i, action["find"].as_str()));
+            return Ok(crate::photos_words::asked(self, &i, action));
         }
         if what == "shot" {
             // how it was taken, as its details are looked at: read from the

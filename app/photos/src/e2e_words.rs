@@ -92,6 +92,9 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     let v = ask(json!({ "do": "words", "id": receipt, "find": "example" }));
     assert_eq!((v["lines"][0]["found"].as_bool(), v["lines"][1]["found"].as_bool()), (None, Some(true)));
     assert_eq!(v["lines"][1]["fits"][0]["kind"], "link");
+    // on the results: the line each was found by, and nothing of one found by something else
+    let v = ask(json!({ "do": "words", "ids": [receipt, letter], "find": "total" }));
+    assert!(v["said"][receipt].as_str().unwrap().to_lowercase().contains("total") && v["said"][letter].is_null(), "{v}");
     let of = |i: &str, g: &Grant| program(Request::PhotosText { id: i.into() }, g);
     let v = of(letter, &Grant::all()).unwrap();
     // a picture's words are handed on as somebody else's
@@ -115,10 +118,11 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     // not found with Hidden open either, where its own screen gives none
     d.photos_open_hidden(&pin()).unwrap();
     assert!(found("garden").is_empty() && ask(json!({ "do": "words", "id": secret }))["lines"].is_null());
+    assert_eq!(ask(json!({ "do": "words", "ids": [secret], "find": "garden" }))["said"], json!({}));
     d.photos_close_hidden().unwrap();
     // and gone from storage: shown again, both are wanted anew
     soon("their text stays in storage", || {
-        let held = crate::photos::words_of(&d).unwrap();
+        let held = crate::photos_words::words_of(&d).unwrap();
         let (w, lib) = (held.read(), crate::photos::library_of(&d).unwrap());
         let lib = lib.read();
         w.as_ref().unwrap().leaving(lib.library()).is_empty()
@@ -145,6 +149,7 @@ fn photos_text_is_found_and_given_and_leaves_with_its_photo() {
     assert!(wanting(&d, MODEL).is_err() && picture(&d, &id(letter)).is_err() && d.photos(&json!({ "do": "words", "id": letter })).is_err());
     d.unlock(pin().as_ref().map(|s| s.as_str())).unwrap();
     assert_eq!(found("turned"), [letter], "there after a lock");
+    assert_eq!(ask(json!({ "do": "words", "id": letter }))["edit"]["turns"], 1, "with the edit its places are in");
     forget(&d).unwrap();
     assert!(found("turned").is_empty() && files(&d) == 0);
 }

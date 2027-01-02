@@ -11,6 +11,10 @@ import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
 import { pickEmoji } from "../../shared/emoji/picker.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
+import { openFit } from "../../fits.js";
+import { readings } from "../../shared/reading/open.js";
+import { translating } from "../../kit/translate.js";
+import { blocksOf } from "../../kit/blocks.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
 import { kindOf } from "../../shared/file/kinds.js";
@@ -28,6 +32,8 @@ import { elsewhere } from "../../one-search.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
+const words = translating(invoke);
+const reading = readings(invoke, { words, open: openFit, search: (query) => go("mail", { query }) });
 function park() {
   $("frames").append(frame);
   $("mail-html").srcdoc = "";
@@ -143,6 +149,7 @@ export const mail = {
     screen = { open: null, message: null, picked: new Set(), entries: [], ahead: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
+    words.ready();
 
     // the command bar
     // until the person says, a small window has none (mail.css)
@@ -939,7 +946,7 @@ function look(m, a) {
   const step = (d) => { if (all[at + d]) { at += d; show(); } };
   const prev = barButton("Previous", "back", () => step(-1)), next = barButton("Next", "back", () => step(1));
   prev.classList.add("prev"); next.classList.add("next");
-  const v = fileViewer({ back: shutFile, before: all.length > 1 ? [prev, next] : [] });
+  const v = fileViewer({ back: shutFile, before: all.length > 1 ? [prev, next] : [], words, reading });
   const show = () => {
     prev.disabled = at === 0; next.disabled = at === all.length - 1;
     v.show({ ...had(m, all[at]), note: all.length > 1 ? `${at + 1} of ${all.length}` : "" });
@@ -1087,7 +1094,7 @@ function drawMessage() {
       el("span", { className: "names" },
         el("span", { className: "line" }, el("b", { text: e.sent ? `To ${e.to}` : name }), ...badges),
         el("span", { className: "route", text: route })),
-      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent && !PRINTS ? [] : [about(e)])),
+      el("span", { className: "time", text: moment(e.received) }), star.button(e, () => starred(entryFor(e.id) ?? e)), ...(e.sent && !PRINTS && !words.can ? [] : [about(e)])),
   ];
   // a display name dressed as another address: the real one, first
   if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${within(e.snoozed)}` }));
@@ -1128,7 +1135,7 @@ function drawMessage() {
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
-      ...paper(e),
+      ...translated(), ...paper(e),
       ...(e.sent ? [] : [{ label: "The sender", icon: "person", onpick: () => aboutMenu(r.querySelector(".phone-acts"), e) }]),
       ...(trashed(e) ? [] : [{ label: "Delete", icon: "trash", onpick: () => throwAway(e) }]),
     ], { label: "More", align: "end" }));
@@ -1170,9 +1177,17 @@ const PRINTS = !/Android/.test(navigator.userAgent);
 const paper = (e) => (PRINTS ? [{ label: "Print", icon: "print", onpick: () => print(e) }] : []);
 const print = (e) => mailDo({ do: "print", id: e.id, pictures: Boolean(screen.message?.picturesShown && screen.message.entry.id === e.id), when: new Date(e.received * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) }).catch(fail);
 
+// the open message in the person's own language: a drawn one by its text, for
+// nothing outside its frame reads in there
+function translated() {
+  const m = screen.message, at = screen.reader.querySelector(".reader-in > :is(.html-body, .text-body)");
+  const item = m && words.item(() => at, m.html === null ? {} : { text: blocksOf(m.html) });
+  return item ? [item] : [];
+}
+
 // print it, and what is done about who sent it. On a phone it stands in the one menu there
 function about(e) {
-  const more = el("c-iconbutton", { className: "about", icon: "more", label: e.sent ? "More" : "More about the sender", onclick: () => aboutMenu(more, e, paper(e)) });
+  const more = el("c-iconbutton", { className: "about", icon: "more", label: e.sent ? "More" : "More about the sender", onclick: () => aboutMenu(more, e, [...translated(), ...paper(e)]) });
   return more;
 }
 async function aboutMenu(anchor, e, first = []) {

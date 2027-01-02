@@ -60,6 +60,7 @@ impl RequestSet {
             ("photos.similar", Read),
             ("photos.compare", Read),
             ("photos.propose", Change),
+            ("translate.text", Read),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),

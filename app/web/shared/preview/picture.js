@@ -21,6 +21,7 @@ adopt("preview-picture", `
 .pv-pic .swipe::before { content: ""; position: absolute; left: 21px; top: 0; bottom: 0; width: 2px; background: var(--navy); }
 .pv-pic .swipe::after { content: ""; position: absolute; left: 11px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: var(--navy); box-shadow: 0 0 0 2px #fff; }
 .pv-pic .swipe:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pv-pic .pv-laid { position: absolute; pointer-events: none; touch-action: none; }
 .pv-fade { width: 150px; }
 @media (max-width: 640px) { .pv-pic { height: min(62vh, 460px); } .pv-fade { width: 110px; } }
 :is(.pv.change, .pv.fill) .pv-pic { height: 100%; min-height: 0; }
@@ -125,6 +126,10 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
       divider.ariaValueNow = String(Math.round(share * 100));
     } else if (way === "over") { const f = (fade.value ?? 50) / 100; back(pics.old, areas[0]); back(pics.now, areas[0]); paint(pics.old, areas[0], 1); if (f > 0) paint(pics.now, areas[0], f); }
     else { const p = pics.now ?? pics.old; back(p, areas[0]); paint(p, areas[0]); }
+    if (laid) {
+      const p = pics.now ?? pics.old;
+      laid.style.cssText = `left:${w / 2 - at.x * at.k}px;top:${h / 2 - at.y * at.k}px;width:${p.w * at.k}px;height:${p.h * at.k}px`;
+    }
     still = !moving;
     if (still && both().some((p) => p.slices)) sharpen();
   }
@@ -179,6 +184,19 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     else return;
     e.preventDefault();
   });
+  // what lies on the one picture, moved with it: its text (shared/reading). A
+  // wheel or a finger on that is the picture's all the same
+  let laid = null;
+  function onIt() {
+    if (!laid) {
+      laid = el("div", { className: "pv-laid" });
+      laid.addEventListener("wheel", (e) => { e.preventDefault(); canvas.dispatchEvent(new WheelEvent("wheel", e)); }, { passive: false });
+      laid.addEventListener("pointerdown", (e) => canvas.dispatchEvent(new PointerEvent("pointerdown", e)));
+      canvas.after(laid);
+      stir();
+    }
+    return laid;
+  }
   const cutAt = (v) => { share = Math.min(1, Math.max(0, v)); stir(); };
   divider.addEventListener("pointerdown", (e) => divider.setPointerCapture(e.pointerId));
   divider.addEventListener("pointermove", (e) => { if (divider.hasPointerCapture(e.pointerId)) cutAt(local(e)[0] / place().w); });
@@ -227,7 +245,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
       el("c-iconbutton", { icon: "full", label: "Fit", size: "small", onclick: fit }));
     const { old, now } = pics;
     size.textContent = old && now && said(old) !== said(now) ? `${said(old)} → ${said(now)}` : said(now ?? old);
-    root.view = { camera: () => at, fit, closer, get still() { return still; } };
+    root.view = { onIt: old && now || (now ?? old).images ? null : onIt, camera: () => at, fit, closer, get still() { return still; } };
     offer(old && now ? [["beside", "Side by side"], ["swipe", "Swipe"], ["over", "Overlay"]] : [["now", !of.change ? "Picture" : of.old ? "Before" : "After"]]);
   }
 

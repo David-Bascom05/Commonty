@@ -7,24 +7,26 @@
 mod mic;
 #[cfg(target_os = "android")]
 mod selftest;
-pub mod models;
 pub mod talk;
-mod typed;
 mod unsaid;
 pub mod voice;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::{OfSitting, Sitting};
+/// The model files, which every app's text has too (app/translation)
+pub use commonty_app_translation::files as models;
+use commonty_app_translation::one::One;
+use commonty_app_translation::{other, typed, work};
 use commonty_storage::kept;
 use commonty_translate::tongues::TONGUES;
 use commonty_translate::{Engine, Error, Event, Lang, Talk, Tongue};
-use models::{Fetch, Manifest, Stopped};
+use models::{Download, Manifest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use voice::{Out, Voice};
@@ -96,43 +98,6 @@ impl Default for Choices {
 /// Text sizes on offer, smallest first
 pub const TEXT_SIZES: u8 = 4;
 
-#[derive(Default)]
-struct Download {
-    running: AtomicBool,
-    /// picked files being copied in and checked
-    adding: AtomicBool,
-    cancel: AtomicBool,
-    got: AtomicU64,
-    /// what was here when it began to wait for the network
-    stuck: AtomicU64,
-    problem: Mutex<Option<String>>,
-}
-
-impl Download {
-    // a while later the network is tried again; false once it was cancelled
-    fn again(&self) -> bool {
-        let end = Instant::now() + AGAIN;
-        while Instant::now() < end {
-            if self.cancel.load(Ordering::SeqCst) {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        !self.cancel.load(Ordering::SeqCst)
-    }
-}
-
-/// How long a download waits before it looks for the network again
-const AGAIN: Duration = Duration::from_secs(3);
-
-/// The engine with its models read. Work behind the window holds it too, until
-/// `_wanted` goes: that gives the memory back, and whoever lets go of the
-/// engine waits for nothing
-struct Loaded {
-    engine: Arc<Engine>,
-    _wanted: Sender<()>,
-}
-
 /// One sitting's translator (`of`): a lock drops it, words and all
 pub struct Translate {
     dir: PathBuf,
@@ -140,8 +105,8 @@ pub struct Translate {
     host: Box<dyn Host>,
     load: Load,
     /// kept after a stop, so the next start does not wait; given back when
-    /// the screen is left, and on a lock
-    engine: Mutex<Option<Loaded>>,
+    /// the screen is left, and on a lock. The whole app's (`sharing`)
+    engine: Arc<One>,
     /// ends when the running talk's events are all in `talk`
     drained: Mutex<Option<Receiver<()>>>,
     /// one start at a time
@@ -185,7 +150,7 @@ impl Translate {
             manifest,
             host,
             load,
-            engine: Mutex::default(),
+            engine: Arc::default(),
             drained: Mutex::default(),
             starting: Mutex::default(),
             stopping: Mutex::default(),
@@ -201,6 +166,14 @@ impl Translate {
             held: AtomicBool::new(false),
             download: Arc::default(),
         }
+    }
+
+    /// With the engine and the download of every app's text, which has the
+    /// same files: one engine in memory, and one download at a time
+    pub fn sharing(mut self, (engine, download): (Arc<One>, Arc<Download>)) -> Translate {
+        self.engine = engine;
+        self.download = download;
+        self
     }
 
     fn models(&self) -> PathBuf {
@@ -239,25 +212,12 @@ impl Translate {
     }
 
     fn engine(&self) -> Option<Arc<Engine>> {
-        lock(&self.engine).as_ref().map(|l| l.engine.clone())
+        self.engine.engine().filter(|e| e.hears())
     }
 
     // the models read, which takes seconds, and kept
     fn loaded(&self) -> Result<Arc<Engine>, String> {
-        if let Some(engine) = self.engine() {
-            return Ok(engine);
-        }
-        let engine = Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?);
-        let (wanted, let_go) = std::sync::mpsc::channel::<()>();
-        let held = engine.clone();
-        if !self.host.behind(Box::new(move || {
-            let _ = let_go.recv();
-            drop(held);
-        })) {
-            return Err("locked".into());
-        }
-        *lock(&self.engine) = Some(Loaded { engine: engine.clone(), _wanted: wanted });
-        Ok(engine)
+        self.engine.load(true, &|| (self.load)(&self.models()).map(Into::into), &|work| self.host.behind(work))
     }
 
     /// The microphone's sound, 16 kHz mono
@@ -327,22 +287,7 @@ impl Translate {
 
     // the typed text's pieces, one after another, until none is left
     fn write_all(&self) {
-        loop {
-            let Some(next) = lock(&self.typed).next() else { break };
-            let made = self.write_engine().and_then(|engine| {
-                engine.write(next.to, &next.text, &mut |made| lock(&self.typed).drafted(next.of, made)).map_err(|e| {
-                    // the next one reads the models again; a talk that began has them
-                    if e != Error::Busy {
-                        self.unload();
-                    }
-                    e.to_string()
-                })
-            });
-            match made {
-                Ok(made) => lock(&self.typed).made(&next, made),
-                Err(e) => lock(&self.typed).failed(next.of, e),
-            }
-        }
+        work(&self.typed, &|| self.write_engine(), &|| self.unload());
         if self.left.swap(false, Ordering::SeqCst) && !self.running() {
             self.unload();
         }
@@ -469,7 +414,7 @@ impl Translate {
                     self.host.mic_stop();
                 }
                 // it took the models with it
-                lock(&self.engine).take_if(|l| std::ptr::eq(Arc::as_ptr(&l.engine), of.as_ptr()));
+                self.engine.lost(of);
                 if mine {
                     self.hush();
                 }
@@ -630,8 +575,8 @@ impl Translate {
 
     // the models' memory given back, without keeping anyone waiting
     fn unload(&self) {
-        if let Some(loaded) = lock(&self.engine).take() {
-            loaded.engine.abandon();
+        if self.engine().is_some() {
+            self.engine.unload();
         }
     }
 
@@ -693,18 +638,7 @@ impl Translate {
         let began = self.aside(|me| {
             let metered = || !me.choices().mobile_data && me.host.metered();
             let dir = me.models();
-            let fetch = Fetch { manifest: &me.manifest, dir: &dir, cancel: &me.download.cancel, got: &me.download.got, metered: &metered };
-            loop {
-                let ended = fetch.run().err();
-                me.download.stuck.store(me.download.got.load(Ordering::SeqCst), Ordering::SeqCst);
-                *lock(&me.download.problem) = ended.as_ref().and_then(Stopped::words);
-                if !ended.is_some_and(|e| e.waits()) || !me.download.again() {
-                    break;
-                }
-            }
-            if me.download.cancel.load(Ordering::SeqCst) {
-                *lock(&me.download.problem) = None;
-            }
+            me.download.run(&me.manifest, &dir, &metered);
             if !me.over.load(Ordering::SeqCst) {
                 let _ = std::fs::remove_file(me.unfinished());
             }
@@ -894,13 +828,6 @@ impl Translate {
     }
 }
 
-fn other(lang: Lang) -> Lang {
-    match lang {
-        Lang::En => Lang::Zh,
-        Lang::Zh => Lang::En,
-    }
-}
-
 /// The translator in the device's memory: gone with its sitting
 #[derive(Default)]
 struct Mine(Option<Arc<Translate>>);
@@ -963,5 +890,6 @@ pub use selftest::run as phone_test;
 #[cfg(target_os = "android")]
 pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String> {
     let sitting = device.this_sitting().ok_or("locked")?;
-    of(&sitting, || mic::translator(dir, device.clone())).ok_or_else(|| "locked".into())
+    let shared = commonty_app_translation::of(device)?.shared();
+    of(&sitting, || mic::translator(dir, device.clone(), shared)).ok_or_else(|| "locked".into())
 }

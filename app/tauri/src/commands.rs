@@ -1137,6 +1137,10 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     })
 }
 
+/// What fits a part of a text read in a picture, pressed by the person (docs/design/photos-text.md)
+#[tauri::command(async)]
+pub fn open_fit(app: tauri::AppHandle, device: State<'_, Device>, asked: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| crate::fits_open::open(&app, &asked)) }
+
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)
@@ -1594,6 +1598,25 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
 pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     use crate::backups::BackupsExt;
     device.backups(&app, &action)
+})}
+
+/// Reading the text in an open picture, for every app (app/reading)
+#[tauri::command(async)]
+pub fn reading(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let reader = commonty_app_reading::of(&device)?;
+    // a page of an open PDF that has no words of its own: a scan
+    if action["do"] == "page" {
+        return reader.shown(&action, || crate::pdf::page(&device, &action));
+    }
+    reader.handle(&action)
+})}
+
+/// Translating a text, for every app (app/translation)
+#[tauri::command(async)]
+pub fn translation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    commonty_app_translation::of(&device)?.handle(&action)
 })}
 
 /// The live translator (app/translate), on a phone so far

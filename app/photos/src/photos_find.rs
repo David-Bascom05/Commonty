@@ -1,9 +1,9 @@
 //! Photos in the one search (docs/design/search.md): what its own search
 //! finds (photos_search.rs), by day, place, album, camera and kind, then what
-//! looks like the words (photos_by_look.rs), and the chips that narrow it. Hidden and Trash are never in it.
+//! the text in a photo says (photos_words.rs), then what looks like the words (photos_by_look.rs), and the chips that narrow it. Hidden and Trash are never in it.
 use crate::photos::{library_of, used_here};
 use crate::photos_search::{self, MONTHS, Query};
-use commonty_app_device::find::{Ask, Chip, Finder, Found, Hit, How, narrowing};
+use commonty_app_device::find::{Ask, Chip, Finder, Found, Hit, How, Line, narrowing};
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use serde_json::json;
@@ -62,10 +62,12 @@ impl Finder for Photos {
 
 impl Photos {
     fn found(&self, ask: &Ask, now: crate::when::Now, named: &HashMap<String, Vec<String>>, days: Option<&Query>, like: impl FnOnce() -> Vec<(Id, f32)>) -> Result<Found, String> {
-        let (held, towns) = (crate::photos_words::open(ask.device()), crate::towns::towns(ask.device()));
+        let towns = crate::towns::towns(ask.device());
+        // (before the library is held: it is read from storage)
+        let texts = (!ask.words.is_empty()).then(|| crate::photos_words::open(ask.device()));
         let p = library_of(ask.device())?;
         let lib = p.read();
-        let words = held.read();
+        let texts = texts.as_ref().map(|t| t.read());
         let (mut albums, query) = (lib.albums_shown(false), Query::of(&ask.words, now).names(self.names));
         if let Some(given) = &self.albums { albums.retain(|(id, _, _)| given.contains(id)); }
         let of = photos_search::albums_of(&albums);
@@ -78,22 +80,25 @@ impl Photos {
             let is = if ask.chips.is_empty() { Vec::new() } else { chips_of(i, town, albums, people) };
             ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)).then_some((town, albums, people))
         };
-        // by what is known of it, the larger town near it, or the text read in it
-        let named_so = |i: &Item, town: Option<&str>, albums: &[&str], people: &[String]| {
-            let read = |w: &str| crate::photos_words::says(&words, i, w);
+        // by what is known of it or the larger town near it, or else by the text read in it
+        let named_so = |i: &Item, town: Option<&str>, albums: &[&str], people: &[String], read: &dyn Fn(&str) -> bool| {
             let near = || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon));
             query.finds_or(i, town, albums, people, read) || near().is_some_and(|t| query.finds_or(i, Some(&t.name), albums, people, read))
         };
-        let mut found = Vec::new();
+        let (mut found, mut said) = (Vec::new(), Vec::new());
         for (n, i) in lib.timeline().into_iter().filter(|i| !i.hidden).enumerate() {
             if n % 4096 == 0 && ask.ended() { return Ok(Found::default()); }
-            if let Some((town, albums, people)) = known(i).filter(|(t, a, p)| ask.words.is_empty() || named_so(i, *t, a, p)) {
-                found.push((i, town, chips_of(i, town, albums, people)));
-            }
+            let Some((town, albums, people)) = known(i) else { continue };
+            let says = |w: &str| texts.as_ref().is_some_and(|t| crate::photos_words::says(t, i, w));
+            let to = if ask.words.is_empty() || named_so(i, town, albums, people, &|_| false) { &mut found }
+                else if named_so(i, town, albums, people, &says) { &mut said } else { continue };
+            to.push((i, town, chips_of(i, town, albums, people)));
         }
-        found.sort_by(|a, b| b.0.taken.cmp(&a.0.taken).then(a.0.id.cmp(&b.0.id)));
+        for by in [&mut found, &mut said] { by.sort_by(|a, b| b.0.taken.cmp(&a.0.taken).then(a.0.id.cmp(&b.0.id))); }
         // what only looks like the words comes under what is called so, the nearest first
         let names = found.len();
+        found.extend(said);
+        let read = found.len();
         if !ask.words.is_empty() && !ask.ended() {
             let by_name: std::collections::HashSet<Id> = found.iter().map(|f| f.0.id).collect();
             for (id, _) in like().into_iter().filter(|(id, _)| !by_name.contains(id)) {
@@ -111,7 +116,8 @@ impl Photos {
             Hit {
                 title: i.caption.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| i.name.clone()),
                 under: town.map_or_else(|| on.clone(), |t| format!("{t}, {on}")),
-                at: Some(i.taken), how: if n < names { How::Named } else { How::Looks }, line: None,
+                at: Some(i.taken), how: if n < names { How::Named } else if n < read { How::Said } else { How::Looks },
+                line: (names..read).contains(&n).then(|| crate::photos_words::line(texts.as_ref()?, i, &ask.words)).flatten().map(|line| Line { line, ..Line::default() }),
                 picture: lib.has_tile(&i.id).then(|| id.clone()),
                 open: ("photo".into(), json!({ "id": id, "view": "timeline", "month": commonty_photos_core::library::entry(i).month(), "media": i.media })),
                 id,

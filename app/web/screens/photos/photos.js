@@ -35,6 +35,7 @@ import { saver } from "./many.js";
 import "./corrections.js";
 import { underMouse } from "./moment.js";
 import { photo } from "./viewer.js";
+import { foundBy } from "./phototext.js";
 import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
 import { squares as grid } from "./squares.js";
@@ -853,6 +854,7 @@ export const photos = {
         }));
         if (e.film) b.dataset.film = JSON.stringify(e.film); else delete b.dataset.film;
       }
+      foundBy(view, rowEl).catch((e) => console.info("photos: what the text says", e));
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
     }

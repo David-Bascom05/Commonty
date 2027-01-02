@@ -1220,6 +1220,18 @@ in
     cat log
     mv log $out
   '';
+  # the text read in a photo, taken and used (tests/window/photos-words.mjs)
+  photos-words-window = inBrowser "photos-words-window" [ ] ''
+    node ${./window}/photos-words.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the text in an open picture or a scanned page of any app (tests/window/reading.mjs)
+  reading-window = inBrowser "reading-window" [ ] ''
+    node ${./window}/reading.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # People: the page, a name, somebody taken out, and "Same person?"
   # (tests/window/photos-people.mjs)
   photos-people-window = inBrowser "photos-people-window" [ ] ''
@@ -1305,6 +1317,13 @@ in
   # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
   editor-window = inBrowser "editor-window" [ ] ''
     node ${./window}/editor.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Translate as every app has it, in a real Chromium, on a desktop and a phone
+  # (tests/window/translate.mjs)
+  translate-window = inBrowser "translate-window" [ ] ''
+    node ${./window}/translate.mjs ${../app/web} "$chromium" > log
     cat log
     mv log $out
   '';

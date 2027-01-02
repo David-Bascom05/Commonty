@@ -159,6 +159,10 @@ impl Translator for Native {
     fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         self.asked(&to.request(), source, "", true, made)
     }
+
+    fn write_from(&mut self, from: &Tongue, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        self.asked(&to.request_from(from), source, "", true, made)
+    }
 }
 
 impl Native {

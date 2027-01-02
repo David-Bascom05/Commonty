@@ -19,6 +19,7 @@ crate: impl<'a> Picture<'a> :: pub fn of(width: usize, height: usize, rgb: &'a[u
 crate: pub mod find
 crate: pub mod fits
 crate: pub mod letters
+crate: pub mod models
 crate: pub mod order
 crate: pub mod reader
 crate: pub mod straight
@@ -55,6 +56,17 @@ crate::letters: impl Letters
 crate::letters: impl Letters :: pub fn len(&self) -> usize
 crate::letters: impl Letters :: pub fn line(&self, said: &[f32], strips: usize) -> Option<(String, Vec<f32>, f32)>
 crate::letters: impl Letters :: pub fn read(settings: &str) -> Result<Letters, String>
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub finds: ModelFile
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub id: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub letters: ModelFile
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub licence: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub name: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub reads: ModelFile
+crate::models: impl Model
+crate::models: impl Model :: pub fn files(&self) -> [&ModelFile; 3]
+crate::models: impl Model :: pub fn hash(&self) -> &str
+crate::models: pub fn all() -> Vec<Model>
 crate::order: pub fn order(boxes: &[Box]) -> Vec<usize>
 crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look
 crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look :: pub closer: Option<usize>

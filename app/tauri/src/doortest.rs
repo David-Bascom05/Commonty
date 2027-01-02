@@ -273,6 +273,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("scan_code", json!({})),
         ("opened_code", json!({})),
         ("opened_note", json!({})),
+        ("open_fit", json!({ "asked": { "kind": "link", "value": "https://example.org" } })),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -490,6 +491,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("reading", &["able", "picture", "page", "stop"]),
+        ("translation", &["able", "ask", "more", "stop", "cancel", "mobile", "remove"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {

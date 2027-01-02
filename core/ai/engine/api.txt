@@ -64,6 +64,7 @@ crate: impl Llama :: pub fn give_start(&mut self, bytes: &[u8])
 crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>
 crate: impl Llama :: pub fn read(&mut self, messages: &[(&str, &str)], max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error>
 crate: impl Llama :: pub fn take_start(&mut self) -> Option<Vec<u8>>
+crate: impl Llama :: pub fn write(&mut self, before: &str, words: &str, after: &str, max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Ended, Error>
 crate: impl Teller<'_>
 crate: impl Vad
 crate: impl Vad :: pub fn open(path: &Path, threads: usize) -> Result<Vad, Error>

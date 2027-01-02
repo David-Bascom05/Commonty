@@ -8,6 +8,12 @@ import { sizeOf } from "../../here.js";
 import { barButton, fileViewer } from "../../shared/file/file.js";
 import { base, bytesOf, download, known, list, look, pictureOf, read, remove, shapesOf, spaceKey, upload, uploads, watch } from "./store.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
+import { openFit } from "../../fits.js";
+import { readings } from "../../shared/reading/open.js";
+import { translating } from "../../kit/translate.js";
+
+const words = translating(invoke);
+const reading = readings(invoke, { words, open: openFit, search: (query) => go("files", { view: "search", query }) });
 
 // where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
 const pdfBase = () => { try { return window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { return "pdf://localhost/"; } };
@@ -94,7 +100,7 @@ export const file = {
       return box;
     };
     const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); this.leave(); remove([t]); up(); };
-    const v = fileViewer({ back: up, before: among.length > 1 ? [prev, next] : [], after: mayDrop ? [barButton("Delete", "trash", drop)] : [] });
+    const v = fileViewer({ back: up, before: among.length > 1 ? [prev, next] : [], after: mayDrop ? [barButton("Delete", "trash", drop)] : [], words, reading });
     this.unsaved = v.holds;
     const letGo = new AbortController();
     this.leave = () => { v.stop(); unsaid?.(); unsaid = null; letGo.abort(); };

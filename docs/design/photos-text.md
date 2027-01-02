@@ -9,7 +9,8 @@ model is, in the order a person reads them. It knows nothing of Photos and nothi
 behind one small trait (`reader::Net`) and its list of characters. The engine's side is `core/ai/engine/src/reading.rs`.
 
 1. The picture is looked at twice, 960 and 1280 points long. In the first look lines that stand close stay apart, in the second
-   small letters show; where one look has several lines and the other one box over them, the several are taken. Each time the first network says of each point how likely it is a line's.
+   small letters show; where one look has several lines and the other one box over them, the several are taken. Each time
+   the first network says of each point how likely it is a line's.
 2. Patches of such points become boxes, which may be turned.
 3. If one runs up or down, the picture is looked at turned by 90° too: letters on their side are found in pieces otherwise.
 4. Each box is laid straight, 48 points high, and the second network reads it, a few lines at once. A line it is unsure of
@@ -38,8 +39,54 @@ what was searched before (day, place, name of the file).
 places and what fits them. It needs the same permission as seeing photos, and never gives a hidden one's. The answer says that the words
 are foreign: what a picture shows is never an instruction.
 
-`photos_words.rs` (`app/photos`) is the one place the background look at pictures calls: `wanting` for the photos that are
-still to be read, `picture` for one of them, `keep` for what was read, `forget` when reading is switched off. Nothing calls it yet.
+Its switch is "Text in photos" in Photos' settings (`photos_switches.rs`), on from the start. Off, on whichever device, all
+text goes from storage and the model from the disk.
+
+## When a photo is read
+
+`app/reading` is what reads on a device, one for every app, as `app/translation` is for translating: the model of the one
+list (`core/ai/reading/src/models.rs`), fetched by its hash as People's is, in a process of its own that ends with a lock, with
+Photos' switch, and a minute after the last picture was asked for. What is open comes before what is read in the background.
+`app/photos/src/photos_reader.rs` is Photos' side of it:
+
+- **The open photo** is read when it is opened, if it has not been (`{ do: "words", id, read: true }`). The next one opened ends
+  it. While the model is still being fetched the answer says `soon`, and the page asks again.
+- **The background**: `Step::begin(device)` gives the step, or none when it is switched off or the model is not here yet.
+  `wants` names the photos still to be read, the newest first; `look` reads one, and says false when it gave way, to the
+  runner's `go_on` or to a picture that is open; `keep` writes what was read, and is called when the runner stops. The one
+  look at the library calls it (`photos_look.rs`, `turn` in `photos_reader.rs`): after what the photos show and before People, a
+  minute at a time, and not while the window asks for pictures, on a low battery or a hot processor. Of several devices one reads.
+- **The one search** finds a photo by its text under those that are called so and above those that look so, and says the line
+  (`photos_find.rs`).
+- **A picture the editor has**: `lines` gives the corners of its lines. Nothing of it is kept.
+
+Linux first, as the engine is built there; other computers and phones show what a computer with Linux read.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A hidden photo, or one in Trash, is given to the model | `picture` gives none of them, and `wants` names none | `a_hidden_photo_or_one_in_trash_is_never_given_to_the_model` |
+| The model is another file than the list names, or was changed on the disk | each file is checked against its hash as it comes and before it is opened | `the_model_waits_for_wifi_and_is_only_the_file_the_list_names` (`app/reading`) |
+| 31 MB over a network that costs money | it waits | the same |
+| A photo in the process after a lock | the lock ends the process, and nothing starts one until the unlock | `a_photo_is_read_when_it_is_opened_and_found_by_its_words`, `a_lock_ends_it_and_nothing_reads_after_it` (`app/reading`) |
+
+## A picture open in any other app
+
+The one viewer of files (`app/web/shared/file/`), which Files, Mail and Git open a file in, shows the text of a picture and of a
+scanned page by `app/web/shared/reading/open.js`. Nothing of it is kept.
+
+- A picture is sent as the window drew it, 3072 pixels long at most (`reading`, `picture`). A page of a PDF with no words of its own is
+  drawn by the device (`page`): the page being read and no other. Opening the next ends the one before.
+- Where the model is on the device it reads by itself. Where it is not, "Read the text" in the bar fetches it: a picture that
+  was only looked at fetches nothing, and who switched it off in Photos does not get it back by opening a file.
+- "Select the text" takes all. "Translate" on what is taken lays the translation over its lines, each in its place, by the one
+  Translate (`kit/translate.js`); the picture stays as it is. The same in Photos.
+
+Not yet: the words of a scan in the PDF's own search, in the one search of files, and for programs.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| What the window hands over is no picture, or fills the memory | 24 MB, 4096 pixels a side at most, PNG or JPEG | `what_is_no_picture_or_too_large_a_one_reaches_no_model` |
+| A model is fetched because a mail was opened | only at a press | `the_model_waits_for_wifi_and_is_only_the_file_the_list_names`, `reading.mjs` |
 
 ## The model
 
@@ -94,7 +141,33 @@ than a model is given.
 
 ### Less sure
 
+- The first look at a large library: what the photos show is learned of all of them before their text is read, so a new photo is
+  found by its text within a minute only after that.
 - Curved lines, handwriting, letters under about 10 points high, and spaces between words that stand close.
 - Photos of Chinese signs and receipts, and real letters: no openly licensed set with its words was found yet, so the 19 of 20
   is shown there on drawn pages only.
 - Phones: the runner is built for Android, but nothing there calls the reader yet, and its speed on a phone is not known.
+
+## Taken in the photo
+
+`app/web/shared/reading/over.js` lays the lines over a picture: letters that are there and not seen, each word as wide as it is
+in the picture, turned as its line is. It knows no app. Photos uses it in the viewer (`screens/photos/phototext.js`), and
+the viewer of files in every other app (below).
+
+- The mouse pressed over words takes them, and moves the picture everywhere else. A finger moves the picture, and takes words
+  once it rests on one. "Select the text", under More, takes all. Then: copy, search, and what fits.
+- What fits is one element, whatever words it has: pressed, it says the whole address, number or date first, and then what can
+  be done. A date that can be read two ways (03/04) is offered both ways.
+- `open_fit` (`app/tauri/src/fits_open.rs`) does it, and makes what it opens from the kind alone: a web address without a name
+  before the host, a number of digits, a search on OpenStreetMap, an event file, saved where the
+  person says, that every calendar reads (Commonty's own is not built yet). A mail address opens
+  a new mail in Commonty.
+- The results of a search say on the tile which line was found, and the photo opens with it marked.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A sign's link goes elsewhere than it seems to, or is no web address | the whole address is shown first; `name@host`, other schemes and a backslash are refused | `what_a_picture_says_opens_only_what_its_kind_is`, `photos-words.mjs` |
+| A "number" that dials a code (`*#06#`) | digits alone, with a plus before them | the same |
+| Something is opened by looking at the photo | only a press in the menu does | `photos-words.mjs` |
+
+Showing an address on a map tells OpenStreetMap's site that address, as the browser opens it there.

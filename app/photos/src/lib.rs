@@ -132,6 +132,7 @@ pub mod photos_days;
 pub mod photos_select;
 pub mod photos_similar;
 pub mod photos_switches;
+pub mod photos_reader;
 pub mod photos_talk;
 pub mod photos_towns;
 pub mod photos_words;

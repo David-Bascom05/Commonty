@@ -636,6 +636,7 @@ crate::words: impl Words :: pub fn forget(&mut self, b: &dyn Blobs) -> Result<()
 crate::words: impl Words :: pub fn has(&self, i: &Item, by: &str) -> bool
 crate::words: impl Words :: pub fn holds(&self, id: &Id) -> bool
 crate::words: impl Words :: pub fn leaving(&self, lib: &Library) -> Plan
+crate::words: impl Words :: pub fn let_go(&mut self, lib: &Library) -> bool
 crate::words: impl Words :: pub fn line(&self, i: &Item, words: &[String]) -> Option<Found<'_>>
 crate::words: impl Words :: pub fn lines<'a>(&'a self, i: &Item, word: &'a str) -> impl Iterator<Item = usize> + 'a
 crate::words: impl Words :: pub fn open(b: &dyn Blobs) -> Result<Words, String>

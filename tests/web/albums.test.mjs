@@ -8,6 +8,7 @@ import { register } from "node:module";
 // every module the two screens and the picking import is a stand-in that reads `globalThis.page`
 const stands = {
   "kit/handheld.js": `export const handheld = () => false;`,
+  "kit/style.js": `export const adopt = () => {};`,
   "kit/dom.js": `export const el = (...a) => globalThis.page.el(...a); export const icon = () => null;`,
   "kit/button.js": ``, "kit/tabs.js": ``, "kit/field.js": ``, "kit/iconbutton.js": ``, "photos/parts.js": ``,
   "kit/menu.js": `export const menuButton = (host, items) => { host.items = items; return host; };`,
@@ -23,6 +24,7 @@ const stands = {
     export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const ARCHIVED = 16; export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "web/fits.js": `export const openFit = () => {};`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/people.js": `export const peopleIn = () => null;`,
   "photos/search.js": `export const searched = {};`,
@@ -44,7 +46,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|share)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|share|phototext)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };

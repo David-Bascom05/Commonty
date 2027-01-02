@@ -21,6 +21,7 @@ commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-ai-reading = { path = "../../core/ai/reading" }
 commonty-ai-faces = { path = "../../core/ai/faces" }
+commonty-app-reading = { path = "../reading" }
 commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-people = { path = "../../core/photos/people" }
 commonty-looks = { path = "../../core/looks" }
@@ -58,6 +59,7 @@ commonty-photos-look = { path = "../../core/photos/look" }
 commonty-ai-device = { path = "../../core/ai/device" }
 
 [dev-dependencies]
+commonty-app-reading = { path = "../reading", features = ["stand-in"] }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-looks = { path = "../looks", features = ["testing"] }
 commonty-looks = { path = "../../core/looks", features = ["testing"] }

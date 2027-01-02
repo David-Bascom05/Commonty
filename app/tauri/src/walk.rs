@@ -97,6 +97,8 @@ struct World {
     /// storage and does not let go
     files_apps: bool,
     sync_holds: bool,
+    /// the language every app's Translate writes
+    reads: Option<String>,
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
@@ -162,6 +164,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     empty: false,
     files_apps: false,
     sync_holds: false,
+    reads: None,
     no_account: false,
     guest: false,
     password: true,
@@ -237,7 +240,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "reads": w.reads, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10, "recoveryTest": w.recovery_test.clone() })),
@@ -437,6 +440,7 @@ fn opened(id: &str) -> Result<Value, String> {
 }
 
 pub(crate) fn files_apps() -> bool { world().files_apps }
+pub(crate) fn reads() -> String { world().reads.clone().unwrap_or_else(|| "en".into()) }
 pub(crate) fn held_by_a_sync() {
     while world().sync_holds { std::thread::sleep(std::time::Duration::from_millis(20)); }
 }
@@ -507,7 +511,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
-        "translate" => true,
+        "translate" | "translation" | "reading" => true,
         "list_things" | "find" | "findable" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
@@ -636,6 +640,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "translate" => crate::walk_translate::translate(&args["action"]),
+        // as a device on which nothing reads
+        "reading" => Ok(json!({ "can": false, "lines": null })),
+        "translation" => crate::walk_translate::translation(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
@@ -668,6 +675,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" | "opened_note" => Ok(Value::Null),
+        "open_fit" => crate::fits_open::walked(&args["asked"]),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
@@ -1680,6 +1688,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         return Ok(json!({}));
     }
+    if name == "reads" {
+        world().reads = value.as_str().map(Into::into);
+        return Ok(status_now()["settings"].clone());
+    }
     if name == "filesApps" {
         world().files_apps = value == true;
         return Ok(status_now()["settings"].clone());
@@ -2179,6 +2191,9 @@ fn desktop() -> Vec<Step> {
         s("MailBlock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Block sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('orders@store.example is blocked'))"),
         s("MailUnblock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Unblock sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('is no longer blocked'))"),
         s("MailPictures", "__w.click('.mail-pictures button', 'Show pictures')", "=!document.querySelector('.mail-pictures') && document.querySelector('#mail-html').srcdoc.includes('data:image/png;base64,')"),
+        // the message in the person's own language, in its place, and the original again (kit/translate.js)
+        s("MailTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }); __w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Translate'), 500)", "=document.querySelector('.reader .c-tr-text')?.textContent.startsWith('[nl] ') && !document.querySelector('.c-tr-bar .c-spin') && !document.querySelector('.html-body').checkVisibility() && document.querySelector('.c-tr-bar').checkVisibility()"),
+        s("MailOriginal", "__w.click('.c-tr-bar c-button button', 'Show original')", "=!document.querySelector('.c-tr') && document.querySelector('.html-body iframe').checkVisibility()"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
@@ -3302,7 +3317,7 @@ fn desktop() -> Vec<Step> {
         // a formula typed into an empty cell: its result, in the look of what it adds up; and taken back
         s("FileSheetSum", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const o = document.querySelector('.pv-sheet .over'), key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); o.focus(); for (let i = 0; i < 5; i++) key('ArrowRight'); await wait(600); key('='); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '=sum(c2:c3)'; t.dispatchEvent(new Event('input', { bubbles: true })); key('Enter'); await wait(500); o.focus(); key('ArrowUp'); })()", "=document.querySelector('.pv-line .name').textContent === 'H2' && document.querySelector('.pv-line textarea').value === '=SUM(C2:C3)' && document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && !document.querySelector('.pv-line-said').textContent"),
         s("FileSheetSumUndone", "document.querySelector('.pv-tools button[aria-label=Undo]').click()", "=!document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && document.querySelector('.pv-tools c-button button').disabled"),
-        s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Save,Delete'"),
+        s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Translate,Save,Delete'"),
         s("FileSaving", "document.querySelector('.fv-bar button[aria-label=Save]').click()", "=document.querySelector('.fv-save [role=status]')?.textContent.startsWith('Saving, ')"),
         s("FileSavingStop", "__w.click('.fv-save c-button button', 'Stop')", "=document.querySelector('.fv-save')?.offsetHeight === 0"),
         // a page's file: the same viewer and bar, without what is the page's to do
@@ -3535,6 +3550,8 @@ fn desktop() -> Vec<Step> {
         // what the files say inside: the line in the list, and the file opened there
         s("FilesInside", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'ladder'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Lake house plan.md' && document.querySelector('.fs-row .found-line').textContent.includes('Ask Ravi for the long ladder') && document.querySelector('.fs-row .found-line b').textContent === 'ladder' && document.querySelector('.fs-foot').textContent === '3 files not read yet' && document.querySelectorAll('.fs-row').length === 1"),
         s("FilesInsideOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-page.md') && (!CSS.highlights || [...CSS.highlights.get('found') ?? []].map(String).join() === 'ladder')"),
+        s("FilesTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }).then(() => document.querySelector('.fv-bar [aria-label=Translate]').click())", "=document.querySelector('.fv-stage .c-tr .fv-page.md')?.innerText.includes('[nl] ') && !document.querySelector('.c-tr-bar .c-spin') && document.querySelector('.fv-bar [aria-label=\"Show original\"]')?.ariaPressed === 'true'"),
+        s("FilesOriginal", "document.querySelector('.fv-bar [aria-label=\"Show original\"]').click()", "=!document.querySelector('.c-tr') && document.querySelector('.fv-page.md').checkVisibility() && document.querySelector('.fv-bar [aria-label=Translate]')"),
         s("FilesInsideSheet", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'tall wide'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Budget.xlsx' && document.querySelector('.found-line .at').textContent === 'Merged, row 2'"),
         s("FilesInsideSheetOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pv-sheets [role=tab][aria-selected=true]')?.textContent === 'Merged' && document.querySelector('.pv-sheet .found')?.offsetHeight > 0"),
         s("FilesInsideTable", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'february'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Summer/Budget 2027.csv'"),
@@ -3840,6 +3857,8 @@ fn desktop() -> Vec<Step> {
           "=window.__done && window.__asked.join() === 'Delete everything?,Cancel,true,Delete everything?,Cancel,true,Delete everything?,Cancel,true' && document.querySelectorAll('.monty-note').length === 2"),
         s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-empty')].some((r) => r.textContent.includes('Nothing yet'))"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('c-sidenav [aria-selected=true] .label')?.textContent === 'This device' && !!document.querySelector('c-toggle')"),
+        // the one language every app's Translate writes, said once
+        s("SettingsLanguage", "const pick = [...document.querySelectorAll('.settings c-select select')].find((x) => x.ariaLabel === 'Translate into'); pick.value = 'es'; pick.dispatchEvent(new Event('change', { bubbles: true }))", "=[...document.querySelectorAll('.settings c-select select')].find((x) => x.ariaLabel === 'Translate into')?.value === 'es'"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent
         s("CrashReportsOff", "", "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports'); return r && r.querySelector('c-toggle button')?.ariaChecked === 'false' && r.querySelector('.meta')?.textContent.startsWith('After a crash, sends') && !document.querySelector('.crash-ask'); })()"),
@@ -4079,6 +4098,9 @@ fn desktop() -> Vec<Step> {
         s("MontyEventDone", "(() => { const p = document.querySelector('#monty .m-does select'); p.value = 'new'; p.dispatchEvent(new Event('change', { bubbles: true })); __w.click('#monty .m-does c-button button', 'Make it'); })()", "=[...document.querySelectorAll('#monty .m-line')].at(-1)?.textContent === 'Made the event \u{201c}Dentist\u{201d}.'"),
         s("MontyEventOpen", "__w.click('#monty .m-log c-button button', 'Open')", "=document.querySelector('.pmain')?.textContent.includes('15:30 Dentist')"),
         s("MontyEventNo", "__ask('dentist on friday at half past three'); setTimeout(() => { __w.click('#monty .m-does c-button button', 'Cancel'); import('./app.js').then(async ({ invoke }) => { const ask = (action) => invoke('pages', { action }); for (const n of (await ask({ do: 'open' })).tree.filter((n) => ['Packing list', 'Calendar'].includes(n.title))) await ask({ do: 'delete_page', page: n.id }); window.__gone = true; }); }, 1500)", "=window.__gone && [...document.querySelectorAll('#monty .m-line')].at(-1)?.textContent === 'Okay, not doing that.' && !document.querySelector('#monty .m-does')"),
+        // a text of theirs is put into another language on this device, after the press
+        s("MontyTranslate", "window.__TAURI__.core.invoke('translation', { action: { do: 'ask', lines: ['One'], to: 'es' } }).then(() => __ask('translate into Spanish: The tap drips'))", "=(() => { const c = document.querySelector('#monty .m-does'); return c?.querySelector('b').textContent === 'Translate' && c.querySelector('p').textContent === 'Into Espa\u{f1}ol' && c.querySelector('.m-text').textContent === 'The tap drips\\nCall Ann'; })()"),
+        s("MontyTranslated", "__w.click('#monty .m-does c-button button', 'Translate')", "=[...document.querySelectorAll('#monty .m-line')].at(-1)?.textContent === '[es] The tap drips\\n[es] Call Ann' && !document.querySelector('#monty .m-does')"),
         s("MontyAwayUp", "__ask('how long does an egg take?')", "=[...document.querySelectorAll('#monty .m-line')].at(-1).textContent === 'Your plan is used up for now' && [...document.querySelectorAll('#monty c-button')].some((b) => b.textContent === 'Ask Qwen3.5 2B · this device')"),
         // a choice that can't be read: he asks, and nobody is asked for him
         s("MontyUnread", "import('./screens/ai/state.js').then((m) => m.ask({ do: 'set', monty: 'unread' })).then(() => __ask('how long does an egg take?'))", "=[...document.querySelectorAll('#monty .m-line')].at(-1).textContent === \"Your choice of who answers can't be read now. Pick one\" && document.querySelector('#monty .m-with').hidden && ['Ask claude-', 'Ask Qwen3.5 2B · this device'].every((t) => [...document.querySelectorAll('#monty c-button')].some((b) => b.textContent.startsWith(t)))"),
@@ -4633,6 +4655,8 @@ fn desktop() -> Vec<Step> {
         still("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]", "Pages is on Home before it is used, as every app is"),
         s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .leaf .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead .pgname > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily,acme'"),
         s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 5 && document.querySelector('.pages-screen .pline .pinside')?.textContent === 'Reno plan' && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
+        s("PagesTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }); __w.click('.pmenu-open'); setTimeout(() => __w.click('.pmenu-item', 'Translate'), 200)", "=document.querySelector('.pages-screen .c-tr .blocks')?.innerText.includes('[nl] ') && !document.querySelector('.c-tr [contenteditable]') && !document.querySelector('.c-tr-bar .c-spin')"),
+        s("PagesOriginal", "__w.click('.pmenu-open'); setTimeout(() => __w.click('.pmenu-item', 'Show original'), 200)", "=!document.querySelector('.c-tr') && document.querySelectorAll('.pages-screen .blk').length === window.__n && !document.querySelector('.pages-screen').innerText.includes('[nl]')"),
         // another device goes on in the open page: without the cursor in it, with it, at a key, and with a block of its own
         s("PagesCame", "document.activeElement?.blur(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line, on the phone')"),
         s("PagesCameCursor", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent.startsWith('First line')); t.focus(); getSelection().collapse(t.firstChild, 10); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'The First line, on the phone' }, { do: 'set_text', block: 'w2', text: 'The First line here, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First line here, on the phone') && document.activeElement.textContent.startsWith('The First') && getSelection().anchorOffset === 14 && getSelection().isCollapsed"),

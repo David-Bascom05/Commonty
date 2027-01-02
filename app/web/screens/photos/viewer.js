@@ -27,6 +27,7 @@ import { opensMenu } from "./rightclick.js";
 import { trouble } from "./trouble.js";
 import { smallMap, letSmallGo } from "./smallmap.js";
 import { many } from "./many.js";
+import "./phototext.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is

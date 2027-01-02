@@ -65,6 +65,7 @@ LAYERS = {
     # Excel's files changed cell by cell (docs/design/sheets-edit.md)
     "core/sheets": CORE,
     "core/cli": CORE,
+    "core/translate": CORE,
     "core/vmm": CORE,
     # the model runtime and the engine: Dictation and AI stand on them, and boxes will
     "core/ai": CORE,
@@ -78,6 +79,10 @@ LAYERS = {
     "app/authn": DEVICE,
     "app/agent": DEVICE,
     "app/updater": DEVICE,
+    # a text in, its translation out, for every app (docs/design/translator-app.md)
+    "app/translation": DEVICE,
+    # a picture in, its lines of text out, for every app (docs/design/photos-text.md)
+    "app/reading": DEVICE,
     "app/org": DEVICE,
     # what looks at pictures, for every app that has some (docs/design/photos-search.md)
     "app/looks": DEVICE,
@@ -112,7 +117,6 @@ LAYERS = {
     "core/photos": "photos",
     "core/projects": "projects",
     "core/voice": "dictation",
-    "core/translate": "translate",
 }
 
 

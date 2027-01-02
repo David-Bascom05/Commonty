@@ -81,8 +81,8 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = tested members.commonty-ai-runtime; }
   { name = "ai"; path = tested members.commonty-ai; }
   { name = "engine"; path = tested members.commonty-ai-engine; }
-  { name = "faces"; path = tested members.commonty-ai-faces; }
   { name = "reading"; path = tested members.commonty-ai-reading; }
+  { name = "faces"; path = tested members.commonty-ai-faces; }
   { name = "device"; path = tested members.commonty-ai-device; }
   { name = "box"; path = tested members.commonty-ai-box; }
   { name = "voice"; path = tested members.commonty-voice; }

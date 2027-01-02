@@ -1614,6 +1614,7 @@ dependencies = [
 name = "commonty-ai-reading"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-runtime",
  "serde",
  "serde_json",
 ]
@@ -1667,8 +1668,11 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-reading",
  "commonty-app-translate",
+ "commonty-app-translation",
  "commonty-app-updater",
+ "commonty-calendar",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
@@ -1710,6 +1714,7 @@ dependencies = [
  "gtk",
  "hex",
  "image",
+ "jiff 1.1.0",
  "minisign",
  "num-bigint 0.5.1",
  "objc2-app-kit",
@@ -2269,6 +2274,7 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-app-looks",
  "commonty-app-org",
+ "commonty-app-reading",
  "commonty-feed",
  "commonty-fonts",
  "commonty-looks",
@@ -2333,14 +2339,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-reading"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-device",
+ "commonty-ai-reading",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "image",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-app-translate"
 version = "0.1.0"
 dependencies = [
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-translation",
  "commonty-storage",
  "commonty-translate",
  "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translation"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "commonty-translate",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
