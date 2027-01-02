@@ -35,8 +35,13 @@ crate::auto: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Seen :: pub to:
 crate::auto: pub fn corrected(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8, lens: Option<f64>) -> Option<Found>
 crate::auto: pub fn levelled(seen: &[Seen], size: (f64, f64), flip: bool, turns: u8) -> Option<f64>
 crate::copies: pub fn alone(i: &mut Item)
+crate::copies: pub fn beside(i: &Item) -> Vec<&str>
+crate::copies: pub fn contents(i: &Item) -> impl Iterator<Item = &str>
 crate::copies: pub fn copy(of: &Item, id: [u8; 32]) -> Item
+crate::copies: pub fn file_of(i: &Map<String, Value>) -> Value
 crate::copies: pub fn original_of(i: &Item) -> Option<[u8; 32]>
+crate::copies: pub fn settled(i: &Item, content: &str) -> Option<Item>
+crate::copies: pub fn with_file(i: &mut Map<String, Value>, won: &Value, lost: Option<&Value>, before: [&Map<String, Value>; 2])
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
 crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>

@@ -48,7 +48,7 @@ crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub tint: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub vibrance: f32
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub whites: f32
-crate::adjust: #[derive(Default)] pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>)
+crate::adjust: #[derive(Default)] pub struct Kept(Mutex<Option<Measured>>)
 crate::adjust: impl Adjust
 crate::adjust: impl Adjust :: pub fn draw(&self, p: &mut Picture)
 crate::adjust: impl Adjust :: pub fn kept(s: &Set, small: &Picture, kept: &Kept) -> Self

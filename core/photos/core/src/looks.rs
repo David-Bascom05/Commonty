@@ -181,7 +181,7 @@ pub const LOOKS: &[Given] = &[
     Given { group: "Black and white", name: "Mono", set: &[A("saturation", -100.0), A("contrast", 8.0)] },
     Given { group: "Black and white", name: "Noir", set: &[A("saturation", -100.0), A("contrast", 32.0), A("blacks", -14.0), A("clarity", 12.0), Grain(22.0, 30.0)] },
     Given { group: "Black and white", name: "Silver", set: &[A("saturation", -100.0), Curve("light", &[(0.0, 0.05), (0.5, 0.53), (1.0, 0.97)]), Mix("orange", [0.0, 0.0, 10.0]), Mix("blue", [0.0, 0.0, -16.0]), Grain(12.0, 20.0)] },
-    Given { group: "Black and white", name: "Sepia", set: &[A("saturation", -62.0), Curve("red", &[(0.0, 0.03), (0.5, 0.62), (1.0, 1.0)]), Curve("green", &[(0.0, 0.01), (0.5, 0.49), (1.0, 0.94)]), Curve("blue", &[(0.0, 0.0), (0.5, 0.28), (1.0, 0.66)]), Mix("red", [20.0, -35.0, 0.0]), Mix("green", [0.0, -60.0, 0.0]), Mix("aqua", [0.0, -100.0, 0.0]), Mix("blue", [0.0, -100.0, 0.0]), Mix("purple", [0.0, -100.0, 0.0]), Mix("magenta", [0.0, -100.0, 0.0])] },
+    Given { group: "Black and white", name: "Sepia", set: &[A("saturation", -100.0), Curve("red", &[(0.0, 0.02), (0.5, 0.55), (1.0, 1.0)]), Curve("green", &[(0.0, 0.01), (0.5, 0.505), (1.0, 0.97)]), Curve("blue", &[(0.0, 0.0), (0.5, 0.43), (1.0, 0.88)])] },
     Given { group: "Food", name: "Fresh", set: &[A("exposure", 0.2), A("vibrance", 20.0), A("clarity", 8.0), Mix("green", [4.0, 10.0, 6.0]), Mix("red", [0.0, 8.0, 0.0])] },
     Given { group: "Food", name: "Cosy", set: &[A("temperature", 12.0), A("exposure", 0.15), A("vibrance", 14.0), A("shadows", 12.0), Mix("orange", [0.0, 6.0, 6.0])] },
     Given { group: "Night", name: "Night", set: &[A("shadows", 18.0), A("highlights", -28.0), A("blacks", -10.0), A("noise", 20.0), A("vibrance", 12.0)] },
