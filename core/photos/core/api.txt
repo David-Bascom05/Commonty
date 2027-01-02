@@ -6,6 +6,7 @@ crate: pub mod auto
 crate: pub mod clean
 crate: pub mod closed
 crate: pub mod copies
+crate: pub mod corrected
 crate: pub mod dates
 crate: pub mod exif
 crate: pub mod export
@@ -123,6 +124,11 @@ crate::copies: pub fn file_of(i: &Map<String, Value>) -> Value
 crate::copies: pub fn original_of(i: &Item) -> Option<[u8; 32]>
 crate::copies: pub fn settled(i: &Item, content: &str) -> Option<Item>
 crate::copies: pub fn with_file(i: &mut Map<String, Value>, won: &Value, lost: Option<&Value>, before: [&Map<String, Value>; 2])
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a>
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a> :: pub date: Option<Date>
+crate::corrected: #[derive(Clone, Copy, Debug, Default)] pub struct Told<'a> :: pub place: Option<Option<&'a Place>>
+crate::corrected: impl Tiff
+crate::corrected: pub fn jpeg(file: &[u8], told: &Told) -> Option<Vec<u8>>
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure :: About = 5
 crate::dates: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Sure :: Day = 1

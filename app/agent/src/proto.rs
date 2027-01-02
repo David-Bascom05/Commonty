@@ -1727,8 +1727,8 @@ impl Request {
             PhotosText { id } => photo_ids(std::slice::from_ref(id)),
             PhotosGet { id, what } => {
                 photo_ids(std::slice::from_ref(id))?;
-                if !matches!(what.as_str(), "original" | "edited" | "screen" | "grid") {
-                    return Err("what is original, edited, screen or grid".into());
+                if !matches!(what.as_str(), "original" | "edited" | "corrected" | "screen" | "grid") {
+                    return Err("what is original, edited, corrected, screen or grid".into());
                 }
                 Ok(())
             }

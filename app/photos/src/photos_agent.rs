@@ -378,7 +378,7 @@ impl PhotosAgentExt for Device {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
-                if matches!(what.as_str(), "original" | "edited") {
+                if matches!(what.as_str(), "original" | "edited" | "corrected") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read();
@@ -390,12 +390,13 @@ impl PhotosAgentExt for Device {
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match &whole {
+                            _ if what == "corrected" => crate::photos_copy::copy(&item, &original)?,
                             Some(r) => crate::photos::edited_file(self, &item, &original, r)?,
                             None => original,
                         }
                     }
                 };
-                let name = if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
+                let name = if what == "corrected" { crate::photos_copy::name(&item) } else if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
                 let size = bytes.len();
                 Ok(Reply::Then(json!({ "size": size, "name": name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
             }

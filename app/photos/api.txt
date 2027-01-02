@@ -13,6 +13,7 @@ crate: pub mod photos_clean
 crate: pub mod photos_collage
 crate: pub mod photos_compare
 crate: pub mod photos_crop
+crate: pub mod photos_copy
 crate: pub mod photos_dates
 crate: pub mod photos_days
 crate: pub mod photos_dates_agent
@@ -278,6 +279,9 @@ crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
 crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
 crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>
 crate::photos_cutout: pub fn window(d: &Device, a: &Value, open: bool) -> Result<Value, String>
+crate::photos_copy: pub fn copy(i: &Item, original: &[u8]) -> Result<Vec<u8>, String>
+crate::photos_copy: pub fn in_file(i: &Item, near: &dyn Fn(f64, f64) -> Option<String>) -> Value
+crate::photos_copy: pub fn name(i: &Item) -> String
 crate::photos_dates: impl OfSitting for Undos
 crate::photos_dates: pub fn changes(asked: &Value, items: &[&Item]) -> Result<Vec<Change>, String>
 crate::photos_dates: pub fn named(towns: &Towns, lat: f64, lon: f64) -> Option<&str>

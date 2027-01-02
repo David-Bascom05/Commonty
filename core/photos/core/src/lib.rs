@@ -7,6 +7,7 @@ pub mod auto;
 pub mod clean;
 pub mod closed;
 pub mod copies;
+pub mod corrected;
 pub mod dates;
 pub mod given;
 pub mod masks;

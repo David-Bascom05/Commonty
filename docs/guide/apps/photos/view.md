@@ -81,6 +81,8 @@ To see every photo by itself, open the menu at the top right, then Photos settin
 3. If you edited the photo, choose **With your edits** or **Original, without them**.
 4. Pick where to save it.
 
+A photo whose date or place you corrected still has the old ones in its file. To save it with the new ones, open its details and click **Save a corrected copy**. This works for JPEG photos.
+
 With your edits it is saved as a new JPEG. A phone saves files of up to 100 MB: save a longer video on a computer.
 
 ## Keep photos on this device
