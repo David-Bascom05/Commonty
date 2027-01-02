@@ -28,6 +28,7 @@ import "./archive.js";
 import { lines, dayName, today } from "./days.js";
 import { rail } from "./rail.js";
 import { andSimilar, countOn } from "./series.js";
+import { columns, photoAt, rowOf, zooms } from "./sizes.js";
 import { saver } from "./many.js";
 import "./corrections.js";
 import { photo } from "./viewer.js";
@@ -400,8 +401,7 @@ export function warm() {
   warmedAt = performance.now();
   invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }).then((o) => {
     if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-    const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
-    const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
+    const cols = columns(innerWidth, innerWidth < 600), rows = Math.ceil((innerHeight * cols) / innerWidth) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
     const first = noted(o.first?.entries ?? []).slice(0, cols * rows);
     for (const e of first) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
@@ -641,7 +641,7 @@ export const photos = {
     function build() {
       builtFor = sizer.clientWidth;
       const w = sizer.clientWidth;
-      cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
+      cols = columns(w, phoneish());
       tile = Math.floor((w - GAP * (cols - 1)) / cols);
       layout = [];
       let y = memories?.high() ?? 0;
@@ -692,6 +692,19 @@ export const photos = {
       build();
     }) : null;
     const phoneish = () => scroller.clientWidth < 600;
+    // the other size of tile: the photo under the hand stays under it, or with
+    // the keys the one in the middle
+    zooms(scroller, { phone: phoneish, change: (x, y) => {
+      if (!layout.length) return;
+      const box = scroller.getBoundingClientRect(), down = (y ?? box.top + box.height / 2) - box.top, top = scroller.scrollTop + down;
+      const held = photoAt(layout, find(top), (x ?? box.left) - box.left, top, tile, GAP), focus = walk.held();
+      build();
+      const r = held && rowOf(layout, held);
+      if (r) scroller.scrollTop = Math.max(0, r.top + held.part * tile - down);
+      if (focus) walk.hold(focus);
+      clearTimeout(settle);
+      settle = setTimeout(onScreen, 80);
+    } });
 
     // how many photos the layout has on the screen now, drawn or not (the walk)
     window.__photos.due = () => layout.reduce((n, r) => n + (r.kind === "row" && r.top + tile > scroller.scrollTop && r.top < scroller.scrollTop + scroller.clientHeight ? r.n : 0), 0);

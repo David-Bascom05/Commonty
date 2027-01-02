@@ -636,6 +636,45 @@ parts.hands = async () => {
 
 // the one the strip is at, its details not read yet
 const HERE = "window.__dev.all.findIndex((e) => e.id === document.querySelector('.ph-when b')?.dataset.id)";
+// Two sizes of tile, and the photo under the hand stays under it
+parts.sizes = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 4000, years: 2 }), x = Math.round(size.width * 0.6), y = 420;
+    const across = "(() => { const r = [...document.querySelectorAll('.ph-row')].map((r) => r.children.length); return Math.max(...r); })()";
+    const under = `document.elementFromPoint(${x}, ${y})?.closest('.ph-tile')?.dataset.id ?? null`;
+    const [large, small] = size.coarse ? [2, 3] : [Math.floor((await p.run("document.querySelector('.ph-sizer').clientWidth")) / 180), Math.floor((await p.run("document.querySelector('.ph-sizer').clientWidth")) / 110)];
+    await p.settles(`${across} === ${size.coarse ? small : large}`, `first as it suits the window (${size.width})`);
+    // somewhere in the middle, with a photo under the hand
+    await p.run(`(async () => { const s = document.querySelector('.ph-scroll'); s.scrollTop = 9000; for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 30)); if (${under}) break; s.scrollTop += 25; } })()`);
+    const id = await p.run(under);
+    hold(id, "a photo is under the hand");
+    const turn = (by) => (size.coarse ? p.pinch([x, y], by > 0 ? 200 : 80, by > 0 ? 80 : 200)
+      : p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by, modifiers: 2 }));
+    if (size.coarse) { await turn(-120); await p.settles(`${across} === ${large}`, "fingers apart: larger"); }
+    else { await turn(120); await p.settles(`${across} === ${small}`, "Ctrl and the wheel: smaller"); }
+    await p.settles(`(() => { const t = document.querySelector('.ph-tile[data-id="${id}"]')?.getBoundingClientRect(); return Boolean(t) && t.top <= ${y} + 1 && t.bottom >= ${y} - 1; })()`, "the photo under the hand is still at its height");
+    await p.settles("[...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).every((t) => t.querySelector('canvas, img'))", "its pictures are there");
+    await p.picture("sizes");
+    hold(!await p.run("document.querySelector('.ph-viewer') || document.querySelector('.ph-tile.picked')"), "nothing opened, nothing taken");
+    if (!size.coarse) {
+      await new Promise((r) => setTimeout(r, 300));
+      const at = await p.run("document.querySelector('.ph-scroll').scrollTop");
+      await turn(120);
+      hold(await p.run(`${across} === ${small} && document.querySelector('.ph-scroll').scrollTop === ${at}`), "there is none smaller");
+      // the keys, and the photo with the focus keeps it
+      await p.run(`document.querySelector('.ph-tile[data-id="${id}"]').focus()`);
+      await p.key("+");
+      await p.settles(`${across} === ${large} && document.activeElement?.dataset.id === "${id}"`, "+ is larger, and the focus stays");
+      await p.key("-");
+      await p.settles(`${across} === ${small}`, "- is smaller");
+      // and it is kept for the next time
+      await p.run("document.querySelectorAll('.ph-nav button')[2].click()");
+      await p.settles(`document.querySelector('h1')?.textContent === 'Favourites' && ${across} === ${small}`, "the other views are as small");
+    }
+    await p.close();
+  }
+};
+
 // The small photos along the foot of an open one: the one shown in the middle,
 // a press goes to one, a drag and the wheel run along them, and none when the
 // bars are gone

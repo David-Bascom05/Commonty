@@ -228,3 +228,15 @@ photos.restore     ids           only what it moved to Trash itself since the un
 - With whom, and what becomes of it, stand in one box before anything happens:
   the album moves there, and what of its description, cover and order it has
   stays behind. One button, Share (`sharebox.js`).
+
+## Two sizes of tile
+
+- About 180 and about 110 pixels. First the large on a computer and the small
+  on a phone. Ctrl and the wheel, a pinch, and the keys + and - go from one to
+  the other; the photo under the hand stays at its height (`sizes.js`).
+- Kept on this device alone: it is about this screen. The page shows nothing
+  of it.
+- One change for each turn of the wheel and each pinch. The window itself is
+  not zoomed by a pinch on the grid.
+- The sidebar is 200 pixels wide.
+- Import is still in the sidebar: a tour of Monty's points there.
