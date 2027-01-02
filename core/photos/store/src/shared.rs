@@ -73,7 +73,8 @@ impl Shared {
             if !Arc::ptr_eq(&before, &self.read()) { continue; }
             let mut next = before.as_ref().clone();
             next.turn += 1;
-            let note = next.take(look).unwrap_or(false).then(|| next.note());
+            let alone = look.alone();
+            let note = next.take(look).unwrap_or(false).then(|| next.note_of(alone));
             *self.now.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
             // written down with no change kept waiting: a later note wins
             drop(change);

@@ -155,7 +155,9 @@ impl Local {
 
 /// The library's record as it stands, to be written down (`keep`) with the
 /// library let go: written whole, 20,000 photos take a tenth of a second.
-pub struct Note { n: u64, local: Local, disk: Arc<Disk>, written: Arc<Written> }
+/// `alone`: all that is new in it are these entries, and they are written alone
+/// while they are few.
+pub struct Note { n: u64, local: Local, alone: Option<Vec<Item>>, disk: Arc<Disk>, written: Arc<Written> }
 
 // What is on this device's disk: the record as a whole, and the entries
 // changed since, which are written alone and at once
@@ -167,6 +169,15 @@ impl Note {
         let mut whole = self.written.whole.lock().unwrap_or_else(|e| e.into_inner());
         // a later one is there
         if self.n <= *whole { return Ok(()); }
+        if let Some(items) = self.alone {
+            let mut since = self.written.since.lock().unwrap_or_else(|e| e.into_inner());
+            for i in items {
+                let id = hex::encode(i.id);
+                // one changed here after this note was taken stays
+                if since.get(&id).is_none_or(|(n, _)| *n < self.n) { since.insert(id, (self.n, i)); }
+            }
+            if since.len() <= MOST_SINCE { return put_since(&self.disk, &since); }
+        }
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)?;
         *whole = self.n;
         let mut since = self.written.since.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,6 +200,8 @@ pub struct Look {
     // packs that changed, with what they hold when it is not known whether
     // this device's copy is the same
     changed: Vec<(String, Option<Vec<[u8; 32]>>)>,
+    // entries read again
+    came: Vec<[u8; 32]>,
     unread: usize,
 }
 
@@ -555,6 +568,16 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
 }
 
 impl Look {
+    /// The entries that came, when nothing else is new and each was
+    /// read here before. How far storage was read is not written with them: after a
+    /// stop they are read once more
+    pub(crate) fn alone(&self) -> Option<Vec<[u8; 32]>> {
+        let (was, lib) = (&self.was.0, &self.lib);
+        let same = self.packs.is(&self.was.1) && was.albums == lib.albums && was.trash_days == lib.trash_days
+            && was.items.len() == lib.items.len() && self.came.iter().all(|i| was.get(i).is_some() && self.was.2.contains_key(&format!("photos/e/{}", hex::encode(i))));
+        same.then(|| self.came.clone())
+    }
+
     /// Storage as it is now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
         let mut unread = 0;
@@ -578,7 +601,7 @@ impl Look {
                 if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
-            if let Some(item) = best { self.lib.take(item); }
+            if let Some(item) = best { self.came.push(item.id); self.lib.take(item); }
         }
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
@@ -708,9 +731,12 @@ impl Photos {
     fn save(&mut self) -> Result<(), String> { self.note().keep() }
 
     /// The record as it is now, for `Note::keep`.
-    pub fn note(&mut self) -> Note {
+    pub fn note(&mut self) -> Note { self.note_of(None) }
+    /// After a look was taken, with its `alone`.
+    pub(crate) fn note_of(&mut self, alone: Option<Vec<[u8; 32]>>) -> Note {
+        let alone = alone.map(|ids| ids.iter().filter_map(|i| self.lib.get(i).cloned()).collect());
         let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
-        Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, disk: self.disk.clone(), written: self.written.clone() }
+        Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, alone, disk: self.disk.clone(), written: self.written.clone() }
     }
 
     // one entry changed: it alone is written down, at once (a photo just
@@ -757,7 +783,8 @@ impl Photos {
     /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
         let look = self.look().read(b)?;
-        if self.take(look).unwrap_or(false) { self.save()?; }
+        let alone = look.alone();
+        if self.take(look).unwrap_or(false) { self.note_of(alone).keep()?; }
         Ok(())
     }
 
@@ -765,7 +792,7 @@ impl Photos {
     /// `Look::read` holding nothing, then `take`.
     pub fn look(&self) -> Look {
         let was = (self.lib.clone(), self.packs.clone(), self.stamps.clone());
-        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), unread: 0 }
+        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), came: Vec::new(), unread: 0 }
     }
 
     /// Whether anything was new; none when the library changed since `look`,
