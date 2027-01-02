@@ -139,6 +139,14 @@ none is downloaded for the person. `core/photos/types/src/system/` asks the syst
 | Android | AImageDecoder | Android 11. On 9 and 10 HEIC is not read |
 | Linux | the ffmpeg the person has, in its sandbox | any ffmpeg with HEVC in it, as Debian's and Ubuntu's |
 
+On a Windows without them an open HEIC photo says "Needs Microsoft's HEVC extension", in
+its place where it has no picture and in its details. Pressed, it opens the extension's
+page in Microsoft's Store, and in the browser where the Store does not open
+(`HEVC_STORE`; the window names no address). Whether it is lacking is found by reading a
+small HEIC of ours (`needs_hevc`), so that a damaged photo never says it. Photos that
+came without a picture get one once the extension is there: till then none of them is
+noted as tried (`photos_mend.rs`).
+
 Linux, what else is possible: the decoder in the graphics chip (VA-API), for which the
 chip's maker has or has not paid, and which many systems leave out; GNOME's own loaders
 (glycin), which load libheif where a distribution has it. Either could come behind the

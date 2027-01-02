@@ -81,6 +81,7 @@ impl PhotosMendExt for Device {
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
         let ids: Vec<[u8; 32]> = p.read().pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
+        let lacks = commonty_photos_render::needs_hevc();
         let mut made = 0usize;
         for (n, id) in ids.into_iter().enumerate() {
             if self.photos_unlocked().is_err() { return; }
@@ -90,8 +91,8 @@ impl PhotosMendExt for Device {
                 let Some(item) = lib.get(&id, true) else { continue };
                 let want = (item.width, item.height);
                 let heic = item.kind == "heic";
-                // (a video waits for a computer that can)
-                if !heic && !commonty_storage_ffmpeg::still::available() { continue; }
+                // (each waits for a computer that can, and is not said to be tried)
+                if if heic { lacks } else { !commonty_storage_ffmpeg::still::available() } { continue; }
                 match lib.frame_source(&b, &id) { Ok((s, t)) => (s, t, want, heic), Err(e) => { eprintln!("photos: frames stopped: {e}"); return; } }
             };
             let frame = if heic { commonty_photos_render::make(&src).ok().map(|r| r.screen) } else { commonty_storage_ffmpeg::still::frame_of(src, total) }.filter(|j| shaped_like(j, want));

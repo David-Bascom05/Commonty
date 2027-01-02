@@ -1029,6 +1029,7 @@ impl PhotosExt for Device {
             let original = commonty_photos_store::library::read_original(&b, &at)?;
             let mut said = json!(commonty_photos_core::exif::shot(&original));
             said["raw"] = json!(p.read().get(&i, shown).and_then(|x| crate::photos_types::raw_shows(x, &original)));
+            said["needs"] = json!(p.read().get(&i, shown).and_then(crate::photos_types::needs));
             return Ok(said);
         }
         if what == "deepDone" {

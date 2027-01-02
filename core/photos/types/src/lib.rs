@@ -25,7 +25,7 @@ mod common;
 mod raw;
 mod apple;
 mod system;
-pub use system::WRITES_HEIC;
+pub use system::{needs_hevc, WRITES_HEIC};
 mod tiff;
 mod write;
 

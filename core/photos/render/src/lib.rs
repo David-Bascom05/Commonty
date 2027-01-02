@@ -17,7 +17,7 @@ pub mod light;
 pub mod stages;
 mod taken;
 mod text;
-pub use commonty_photos_types::can_develop;
+pub use commonty_photos_types::{can_develop, needs_hevc};
 pub use copy::{copy, format, Copy};
 pub use deep::Deep;
 pub use edit::{drawn, edited, edited_of, source};

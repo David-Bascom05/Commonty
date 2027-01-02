@@ -10,6 +10,7 @@ import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place, raw } from "./facts.js";
+import { lacks, lacking } from "./lacking.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
@@ -190,6 +191,7 @@ export const photo = {
         phase(had ? "ready" : "decoded");
         if (list[at] !== e) return;
         if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+        if (!img) lacking(e.id).then((what) => { if (what && list[at] === e) eye.empty(what); });
       });
       const next = [i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id);
       fitAhead(next);
@@ -213,7 +215,7 @@ export const photo = {
           looked?.disconnect();
           invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
             if (list[at] !== e) return;
-            const more = [row("Lens", lens(s)), row("Exposure", exposure(s)), row("RAW", raw(s))].filter(Boolean);
+            const more = [lacks(s), row("Lens", lens(s)), row("Exposure", exposure(s)), row("RAW", raw(s))].filter(Boolean);
             (camera ?? taken)?.after(...more);
           }, () => { /* the original is out of reach: the rest of the details stand */ });
         });

@@ -8,7 +8,7 @@ crate: pub const MOST_PIXELS: u64
 crate: pub use gain::
 crate: pub use open::
 crate: pub use profile::
-crate: pub use system::WRITES_HEIC
+crate: pub use system::
 crate: pub use write::
 crate::avif: impl Colours
 crate::avif: impl Planes
@@ -72,6 +72,7 @@ crate::profile: impl Space
 crate::profile: impl Space :: pub const ALL: [Space; 4]
 crate::profile: impl Space :: pub fn icc(self) -> Result<Vec<u8>, String>
 crate::system: pub const WRITES_HEIC: bool
+crate::system: pub fn needs_hevc() -> bool
 crate::tiff: impl Numbers
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format
 crate::write: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Format :: Avif(u8)
