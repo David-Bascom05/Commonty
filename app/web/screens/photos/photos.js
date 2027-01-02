@@ -385,7 +385,7 @@ function hiddenAsk(nav) {
   const show = el("button", { type: "button", className: "ph-btn primary", text: "Unlock", onclick: async () => {
     show.disabled = true;
     try {
-      await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
+      await invoke("photos", { action: { do: "openHidden" }, pin: status.needsPin ? take("hidden-pin") : null });
       hiddenOpen = true;
       go("photos", { view: "hidden" });
     } catch (e) { fail(e); show.disabled = false; }
@@ -393,10 +393,12 @@ function hiddenAsk(nav) {
   const ask = el("section", { className: "ph-ask", role: "dialog", ariaModal: "true", ariaLabelledby: "hidden-title" },
     el("span", { className: "ph-ask-lock" }, icon("lock", 22)),
     el("h2", { id: "hidden-title", text: "Hidden photos" }),
-    el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
+    status.needsPin ? el("c-pin", { id: "hidden-pin", label: "Device PIN" }) : null, show);
   ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
-  // a device whose check needs no PIN typed here opens at once
-  invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
+  // a device whose check needs no PIN typed here (a phone asks itself) opens
+  // at once; the button is for asking again
+  show.disabled = !status.needsPin;
+  invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => { show.disabled = false; });
   setTimeout(() => ask.querySelector("c-pin")?.focus(), 0);
   return el("div", { className: "ph-page ph-hidden-ask" }, nav, el("main", { className: "ph-main ph-locked" }, veil(60), ask));
 }
