@@ -676,7 +676,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: tone === "stays" ? 86_400_000 : ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: tone.ms ?? (tone === "stays" ? 86_400_000 : ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000) }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }

@@ -181,20 +181,23 @@ export class Terminal {
     const top = Math.floor(this.view.scrollTop / this.row);
     const first = Math.max(0, top - NEAR), last = Math.min(count, top + Math.ceil(this.view.clientHeight / this.row) + 1 + NEAR);
     const wanted = r.gone + base, free = [];
-    for (const [n, row] of this.drawn) if (n < wanted + first || n >= wanted + last) { free.push(row); this.drawn.delete(n); }
+    for (const [n, row] of this.drawn) if (n < wanted + first || n >= wanted + last) { free.push(row); row.el.remove(); this.drawn.delete(n); }
+    // on the page in the order they are on the screen: a screen reader reads
+    // them so, wherever each is drawn
+    let before = this.input;
     for (let i = first; i < last; i++) {
       const n = wanted + i, line = r.line(base + i);
       let row = this.drawn.get(n);
       if (!row) {
         row = free.pop() ?? { el: el("div", { className: "line" }), is: null, top: -1 };
-        if (!row.el.isConnected) this.tall.append(row.el);
         this.drawn.set(n, row);
       }
+      if (before.nextSibling !== row.el) before.after(row.el);
+      before = row.el;
       if (row.top !== i) { row.top = i; row.el.style.top = `${i * this.row}px`; }
       const [from, to] = this.pickedOn(n, line), is = `${line.rev} ${from} ${to}`;
       if (row.is !== is) { row.is = is; row.el.replaceChildren(...pieces(line, r.cols, from, to).map((p) => this.piece(p))); }
     }
-    for (const row of free) row.el.remove();
     this.cursor(count);
   }
 

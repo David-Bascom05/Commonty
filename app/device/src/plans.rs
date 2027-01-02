@@ -109,8 +109,12 @@ pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8
         return Ok(b[from..to].to_vec());
     }
     if let Some(p) = get_now(device, name) {
-        if let Ok(b) = p.range(offset, len) { return Ok(b); }
-        changed(&device.dir, name);
+        match p.range(offset, len) {
+            Ok(b) => return Ok(b),
+            // the plan is good: no box was asked
+            Err(e) if e.not_asked() => return Err(e.to_string()),
+            Err(_) => changed(&device.dir, name),
+        }
     }
     // by the read copy, so a sync that has the client is not waited for
     let plan = match device.read_copy().ok().and_then(|c| c.plan(name).ok()) {
