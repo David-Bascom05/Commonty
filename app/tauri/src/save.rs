@@ -11,12 +11,11 @@ pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write
     let name = commonty_app_core::message::safe_file_name(name);
     #[cfg(not(target_os = "android"))]
     {
-        use tauri::Manager;
+        use crate::places::Places;
         use tauri_plugin_dialog::DialogExt;
         let mut dialog = app.dialog().file().set_title("Save").set_file_name(&name);
         if let Some(dir) = crate::page_export::begins(app) { dialog = dialog.set_directory(dir); }
-        if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }
-        let Some(place) = dialog.blocking_save_file() else { return Ok(json!({ "saved": false })) };
+        let Some(place) = dialog.over(app).blocking_save_file() else { return Ok(json!({ "saved": false })) };
         let place = place.into_path().map_err(|e| format!("Nothing can be saved in that place: {e}"))?;
         write(&place, make)
     }
@@ -37,11 +36,9 @@ pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write
 /// The files the person picks, each with its name; none when they closed the dialog
 #[cfg(not(target_os = "android"))]
 pub fn pick(app: &tauri::AppHandle, title: &str) -> Result<Vec<(String, std::path::PathBuf)>, String> {
-    use tauri::Manager;
+    use crate::places::Places;
     use tauri_plugin_dialog::DialogExt;
-    let mut dialog = app.dialog().file().set_title(title);
-    if let Some(w) = app.get_webview_window("main") { dialog = dialog.set_parent(&w); }
-    dialog.blocking_pick_files().unwrap_or_default().into_iter().map(|p| {
+    app.dialog().file().set_title(title).over(app).blocking_pick_files().unwrap_or_default().into_iter().map(|p| {
         let p = p.into_path().map_err(|e| format!("That file cannot be read: {e}"))?;
         let name = p.file_name().and_then(|n| n.to_str()).ok_or("That file's name cannot be read")?.to_string();
         Ok((name, p))

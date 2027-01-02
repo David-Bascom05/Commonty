@@ -313,6 +313,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-ios" = rec {
+      packageId = "commonty-app-ios";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-ios";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-keystore" = rec {
       packageId = "commonty-app-keystore";
       build = internal.buildRustCrateWithFeatures {
@@ -7310,6 +7320,11 @@ rec {
             packageId = "commonty-app-core";
           }
           {
+            name = "commonty-app-ios";
+            packageId = "commonty-app-ios";
+            target = { target, features }: ("ios" == target."os" or null);
+          }
+          {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
           }
@@ -7865,6 +7880,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-app-ios" = rec {
+        crateName = "commonty-app-ios";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/ios; };
+        libName = "commonty_app_ios";
 
       };
       "commonty-app-keystore" = rec {

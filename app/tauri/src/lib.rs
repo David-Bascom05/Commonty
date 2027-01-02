@@ -34,6 +34,8 @@ mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(not(target_os = "android"))]
+mod places;
 #[cfg(desktop)]
 mod print;
 mod smoke;
@@ -409,8 +411,9 @@ pub fn run() {
         }
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
-    // every test mode, said once: no address fleet.json pins (signin.rs)
-    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+    // every test mode, said once: no address fleet.json pins (signin.rs).
+    // A build for the iPhone's simulator is a test, however it is opened
+    if cfg!(all(target_os = "ios", target_abi = "sim")) || std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
         commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
@@ -535,9 +538,24 @@ pub fn run() {
         });
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_web_content_process_terminate(webprocess::ended);
+    // A simulator on a virtual Mac, GitHub's: its graphics driver ends at a
+    // WebGL drawing (the map Photos makes ready), and nothing of the page is
+    // drawn after. Asked for by what drives it (tests/iphone/simulator.py)
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    let builder = if std::env::var_os("COMMONTY_TEST_NO_WEBGL").is_some() {
+        eprintln!("test: the page is given no WebGL, so no map and no model is drawn");
+        let none = "const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return /webgl/.test(kind) ? null : get.call(this, kind, ...more); };";
+        builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("no-webgl").js_init_script(none).build())
+    } else {
+        builder
+    };
     builder
         .setup(move |app| {
             titlebar::buttons();
+            #[cfg(target_os = "ios")]
+            commonty_app_device::ios::place_page();
             let dir = match own {
                 Some(d) => d,
                 None => app.path().app_data_dir()?,

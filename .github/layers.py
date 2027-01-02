@@ -72,6 +72,7 @@ LAYERS = {
     "app/core": DEVICE,
     "app/device": DEVICE,
     "app/keystore": DEVICE,
+    "app/ios": DEVICE,  # the iPhone's own parts, in Swift, and the door to them
     "app/authn": DEVICE,
     "app/agent": DEVICE,
     "app/updater": DEVICE,

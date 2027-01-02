@@ -37,6 +37,8 @@ fn url() -> Option<String> {
 fn platform() -> &'static str {
     if cfg!(target_os = "android") {
         "android"
+    } else if cfg!(target_os = "ios") {
+        "ios"
     } else if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(windows) {
@@ -92,7 +94,7 @@ fn os() -> String {
     format!("Android {v}")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn os() -> String {
     let mut buf = [0u8; 64];
     let mut len: libc::size_t = buf.len();
@@ -100,7 +102,7 @@ fn os() -> String {
         libc::sysctlbyname(c"kern.osproductversion".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
     } == 0;
     let v = if ok { String::from_utf8_lossy(&buf[..len.saturating_sub(1).min(63)]).to_string() } else { String::new() };
-    format!("macOS {v}")
+    format!("{} {v}", if cfg!(target_os = "ios") { "iOS" } else { "macOS" })
 }
 
 #[cfg(windows)]

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What the system reads of the app; build.py adds the version, the icons and
+     which system it is built for. No team and no signing identity is named -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>org.commonty.app</string>
+  <key>CFBundleName</key><string>Commonty</string>
+  <key>CFBundleDisplayName</key><string>Commonty</string>
+  <key>CFBundleExecutable</key><string>commonty-app</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>UILaunchScreen</key><dict/>
+  <!-- the page has one look, a light one: the clock over it is dark -->
+  <key>UIUserInterfaceStyle</key><string>Light</string>
+  <key>UIDeviceFamily</key><array><integer>1</integer></array>
+  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+</dict>
+</plist>

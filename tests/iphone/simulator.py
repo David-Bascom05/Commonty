@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""The iPhone app in Apple's simulator, on a Mac with Xcode: installed, opened,
+then walked through its screens with made-up data (app/tauri/src/walk.rs), a
+picture of each step kept.
+  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures>
+A simulator of its own is made for the run and deleted after it. What only a
+real iPhone can show is not tested here: the Secure Enclave, backup while the
+phone is locked, battery use."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+APP_ID = "org.commonty.app"
+PHONE = "iPhone 17"
+# the first start of a new simulator is slow; the walk ends by itself before this
+OPENS, WALKS = 300, 2400
+
+
+def simctl(*args, **how):
+    return subprocess.run(["xcrun", "simctl", *map(str, args)], check=True, text=True, timeout=300, **how)
+
+
+def newest(listed):
+    """The newest iOS this Mac has a simulator of, and a phone it can be"""
+    runtimes = [r for r in listed["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+    if not runtimes:
+        raise SystemExit("this Mac has no simulator for iOS")
+    runtime = max(runtimes, key=lambda r: [int(n) for n in r["version"].split(".")])
+    phones = [d for d in runtime["supportedDeviceTypes"] if d["productFamily"] == "iPhone"]
+    phone = next((d for d in phones if d["name"] == PHONE), phones[-1])
+    return runtime, phone
+
+
+class Phone:
+    def __init__(self, pictures):
+        self.began, self.looked = time.time(), False
+        runtime, phone = newest(json.loads(simctl("list", "runtimes", "--json", capture_output=True).stdout))
+        self.pictures = Path(pictures)
+        self.pictures.mkdir(parents=True, exist_ok=True)
+        self.id = simctl("create", "commonty-test", phone["identifier"], runtime["identifier"], capture_output=True).stdout.strip()
+        print(f"simulator: {phone['name']}, iOS {runtime['version']}", flush=True)
+        simctl("bootstatus", self.id, "-b", stdout=subprocess.DEVNULL)
+        self.calm()
+
+    def calm(self, most=420):
+        """A simulator just made goes on setting itself up, and a screen's
+        steps then wait minutes: the app opens once pictures come quickly"""
+        began, quick = time.monotonic(), 0
+        while quick < 5 and time.monotonic() - began < most:
+            at = time.monotonic()
+            self.picture("calm")
+            quick = quick + 1 if time.monotonic() - at < 1.5 else 0
+            time.sleep(2)
+        (self.pictures / "calm.png").unlink(missing_ok=True)
+        print(f"the simulator {'is calm' if quick == 5 else 'is still busy'} after {time.monotonic() - began:.0f} s", flush=True)
+
+    def gone(self):
+        subprocess.run(["xcrun", "simctl", "shutdown", self.id], check=False, timeout=120)
+        subprocess.run(["xcrun", "simctl", "delete", self.id], check=False, timeout=120)
+
+    def picture(self, name):
+        simctl("io", self.id, "screenshot", "--type=png", self.pictures / f"{name}.png", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def look_at_page(self):
+        """Once: what the page's own process is doing, into the pictures'
+        folder. A simulator's processes are this Mac's own, so its tools see them"""
+        if self.looked:
+            return
+        self.looked = True
+        into = self.pictures / "page"
+        into.mkdir(exist_ok=True)
+        ps = subprocess.run(["ps", "-axo", "pid=,rss=,%cpu=,etime=,comm="], capture_output=True, text=True, timeout=30).stdout
+        web = [l for l in ps.splitlines() if "com.apple.WebKit." in l or l.endswith("/commonty-app")]
+        (into / "processes.txt").write_text("\n".join(web) + "\n")
+        for l in web:
+            pid, name = l.split()[0], Path(l.split(None, 4)[4]).name
+            for tool in (["sample", pid, "3"], ["vmmap", "-summary", pid]):
+                done = subprocess.run(tool, capture_output=True, text=True, errors="replace", timeout=120)
+                (into / f"{name}-{pid}-{tool[0]}.txt").write_text(done.stdout + done.stderr)
+        self.log("page/log.txt")
+
+    def log(self, name):
+        """The simulator's log of the last minutes, of the app, its page and who ends them"""
+        done = subprocess.run(["xcrun", "simctl", "spawn", self.id, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
+                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app"}'],
+                              capture_output=True, text=True, errors="replace", timeout=180)
+        (self.pictures / name).write_text(done.stdout[-8_000_000:] + done.stderr)
+
+    def crashes(self):
+        """The crash reports made since the simulator was: a page's process that ended leaves one"""
+        for r in (Path.home() / "Library/Logs/DiagnosticReports").rglob("*.ips"):
+            if r.stat().st_mtime > self.began:
+                shutil.copy(r, self.pictures)
+                print(f"a crash report: {r.name}", flush=True)
+
+    def run(self, *args, most, each=lambda line: None, env=None):
+        """The app started with these arguments until it ends: what it wrote.
+        A picture it asks for (walk.rs, `shot`) is taken while it waits"""
+        data = Path(simctl("get_app_container", self.id, APP_ID, "data", capture_output=True).stdout.strip())
+        wanted = data / "tmp/walk-shot"
+        said = []
+        p = subprocess.Popen(["xcrun", "simctl", "launch", "--console", "--terminate-running-process", self.id, APP_ID, *args], text=True, errors="replace",
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {f"SIMCTL_CHILD_{k}": v for k, v in ({"COMMONTY_TEST_NO_WEBGL": "1"} | (env or {})).items()})
+
+        def read():
+            for line in p.stdout:
+                said.append(line.rstrip("\n"))
+                print(line, end="", flush=True)
+                if "the page stopped answering" in line or "web process terminated" in line:
+                    self.look_at_page()
+                each(line)
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        end = time.monotonic() + most
+        while p.poll() is None and time.monotonic() < end:
+            if wanted.exists():
+                self.picture(wanted.read_text())
+                wanted.unlink()
+            time.sleep(0.05)
+        if p.poll() is None:
+            self.picture("stopped")
+            subprocess.run(["xcrun", "simctl", "terminate", self.id, APP_ID], check=False, timeout=60)
+            p.kill()
+            raise SystemExit(f"{' '.join(args)}: not ended after {most} s")
+        reader.join(600)  # it may be looking at the page
+        return said
+
+
+def main(app, pictures):
+    phone = Phone(pictures)
+    try:
+        simctl("install", phone.id, app)
+        # what the system says of it too (a library it has not, an exception of
+        # Apple's code) goes to what it writes
+        if not any(l.startswith("smoke: the page loaded") for l in phone.run("--smoke", most=OPENS, env={"OS_ACTIVITY_DT_MODE": "YES"})):
+            phone.picture("not-opened")
+            phone.log("not-opened.txt")
+            time.sleep(20)  # a crash report takes a moment
+            raise SystemExit("the app did not open")
+        # as a person opens it: the screen it begins with, from the real device
+        simctl("launch", "--terminate-running-process", phone.id, APP_ID)
+        time.sleep(8)
+        phone.picture("opened")
+        said = phone.run("--walk", most=WALKS, env={"WALK_SHOT": "1"} | {k: v for k, v in os.environ.items() if k.startswith("WALK_")})
+        until = os.environ.get("WALK_UNTIL")
+        held = (lambda l: l == f"walk: stopped after {until} (WALK_UNTIL)") if until else (lambda l: l.endswith(" screens, no errors"))
+        if not any(l.startswith("walk: ") and held(l) for l in said):
+            raise SystemExit("the walk did not pass")
+    finally:
+        phone.crashes()
+        phone.gone()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(*sys.argv[1:])

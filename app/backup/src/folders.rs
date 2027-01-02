@@ -205,13 +205,13 @@ fn changed_at(f: &std::fs::File) -> i64 {
 fn xattrs(p: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return vec![] };
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let list = |buf: *mut libc::c_char, n: usize| unsafe { libc::listxattr(path.as_ptr(), buf, n, libc::XATTR_NOFOLLOW) };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let list = |buf: *mut libc::c_char, n: usize| unsafe { libc::llistxattr(path.as_ptr(), buf, n) };
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let get = |name: *const libc::c_char, buf: *mut libc::c_void, n: usize| unsafe { libc::getxattr(path.as_ptr(), name, buf, n, 0, libc::XATTR_NOFOLLOW) };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let get = |name: *const libc::c_char, buf: *mut libc::c_void, n: usize| unsafe { libc::lgetxattr(path.as_ptr(), name, buf, n) };
     let n = list(std::ptr::null_mut(), 0);
     if n <= 0 {

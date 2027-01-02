@@ -18,7 +18,7 @@ const MOST_FRAME: usize = 200;
 /// The longest number a message keeps: an index or a length, never a
 /// phone number or an amount
 const MOST_DIGITS: usize = 6;
-pub const PLATFORMS: &[&str] = &["linux", "windows", "macos", "android"];
+pub const PLATFORMS: &[&str] = &["linux", "windows", "macos", "android", "ios"];
 pub const ARCHES: &[&str] = &["x86_64", "aarch64", "x86", "arm"];
 pub const KINDS: &[&str] = &["panic", "crash", "java"];
 /// The one file a native crash writes, renamed to wait at the next start
@@ -554,7 +554,7 @@ mod tests {
         assert!(bad(|r| r.v = 2));
         assert!(bad(|r| r.app = "0.13".into()));
         assert!(bad(|r| r.commit = "main".into()));
-        assert!(bad(|r| r.platform = "ios".into()));
+        assert!(bad(|r| r.platform = "beos".into()));
         assert!(bad(|r| r.kind = "usage".into()));
         assert!(bad(|r| r.os = "Ubuntu\nann-laptop".into()));
         assert!(bad(|r| r.message = "open /home/ann/x".into()));

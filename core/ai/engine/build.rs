@@ -25,7 +25,7 @@ fn main() {
     let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
     let (os, windows_ms) = (target("OS"), target("ENV") == "msvc");
     // the phone's app has no engine: Dictation's Android part is not built yet (lib.rs, `native!`)
-    if os == "android" {
+    if os == "android" || os == "ios" {
         return;
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());

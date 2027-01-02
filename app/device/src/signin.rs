@@ -375,7 +375,7 @@ pub fn qr(code: &str) -> Vec<String> {
 /// What this device is, to tell the person approving it
 pub fn device_kind() -> commonty_storage::adding::Kind {
     use commonty_storage::adding::Kind;
-    if cfg!(target_os = "android") {
+    if cfg!(mobile) {
         Kind::Phone
     } else if cfg!(target_os = "macos") {
         Kind::Mac
@@ -398,7 +398,9 @@ pub fn device_name() -> String {
         .map(|h| h.trim().to_string())
         .filter(|h| !h.is_empty() && h.len() <= 40 && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
     host.unwrap_or_else(|| {
-        if cfg!(target_os = "android") {
+        if cfg!(target_os = "ios") {
+            "iPhone".into()
+        } else if cfg!(target_os = "android") {
             "phone".into()
         } else if cfg!(target_os = "macos") {
             "Mac".into()

@@ -712,6 +712,12 @@ pub fn read(pid: u32) -> Option<Proc> {
     Some(Proc { pid, ppid: info.pbi_ppid, start, exe, mine })
 }
 
+// an iPhone has no other programs that could ask, and tells of none
+#[cfg(target_os = "ios")]
+pub fn read(_pid: u32) -> Option<Proc> {
+    None
+}
+
 #[cfg(windows)]
 pub fn read(pid: u32) -> Option<Proc> {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};

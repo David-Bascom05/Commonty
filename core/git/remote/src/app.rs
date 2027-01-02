@@ -534,7 +534,7 @@ impl Ops {
         Ops { dir: dir.to_path_buf() }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn init(&self) -> Result<(), String> {
         let o = std::process::Command::new("git")
             .args(["init", "-q", "--bare"])
@@ -547,13 +547,13 @@ impl Ops {
         Ok(())
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn init(&self) -> Result<(), String> {
         crate::gixops::init_bare(&self.dir)
     }
 
     fn index_pack(&self, pack: &[u8]) -> Result<(), String> {
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             crate::gixops::index_pack(&self.dir, pack)
         } else {
             Git::at(&self.dir).index_pack(pack)
@@ -561,7 +561,7 @@ impl Ops {
     }
 
     fn has(&self, oid: &str) -> bool {
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             crate::gixops::has(&self.dir, oid)
         } else {
             Git::at(&self.dir).has(oid)
@@ -569,7 +569,7 @@ impl Ops {
     }
 
     fn set_refs(&self, want: &BTreeMap<String, String>) -> Result<bool, String> {
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             crate::gixops::set_refs(&self.dir, want)
         } else {
             Git::at(&self.dir).set_refs(want)
@@ -1869,7 +1869,7 @@ impl Local {
                 let mut h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 // a pull request whose branch moved gets its new revision
                 // (the author's own fork's, too, on the original's page)
-                if !cfg!(target_os = "android") && crate::collabapp::revise(c, self, &h, &repo, number).unwrap_or(false) {
+                if !cfg!(any(target_os = "android", target_os = "ios")) && crate::collabapp::revise(c, self, &h, &repo, number).unwrap_or(false) {
                     h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 }
                 let names = crate::collabapp::names(c, self, Some(&h));

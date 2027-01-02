@@ -10,6 +10,8 @@ use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, Noted, SignIn, S
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::{Manager, State};
+#[cfg(not(target_os = "android"))]
+use crate::places::Places;
 use zeroize::Zeroizing;
 
 // Every command but those a locked window may call answers only in the
@@ -203,10 +205,10 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
         #[cfg(not(target_os = "android"))]
         {
             use tauri_plugin_dialog::DialogExt;
-            let Some(dir) = app.dialog().file().set_title("Where to save everything").blocking_pick_folder() else {
+            let Some(dir) = app.dialog().file().set_title("Where to save everything").folder()? else {
                 return Ok(Step::default());
             };
-            let (to, files) = device.export_to(&dir.into_path().map_err(|e| e.to_string())?)?;
+            let (to, files) = device.export_to(&dir)?;
             return Ok(Step {
                 done: true,
                 pending: Some(format!("{files} file{} saved in {}", if files == 1 { "" } else { "s" }, to.display())),
@@ -352,11 +354,10 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         }
         #[cfg(not(target_os = "android"))]
         Mail::SaveAll { id } => {
-            let Some(place) = app.dialog().file().set_title("Where to save the attachments").blocking_pick_folder() else {
+            let Some(place) = app.dialog().file().set_title("Where to save the attachments").folder()? else {
                 return Ok(serde_json::json!({ "files": 0 }));
             };
-            let into = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
-            Ok(serde_json::json!({ "files": device.save_attachments(id, &into)? }))
+            Ok(serde_json::json!({ "files": device.save_attachments(id, &place)? }))
         }
         #[cfg(desktop)]
         Mail::Print { id, when, pictures } => {
@@ -586,8 +587,9 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         device.unlocked_here()?;
         use tauri_plugin_dialog::DialogExt;
         let d = app.dialog().file();
-        let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
-        let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let paths = if action["folder"] == true { d.set_title("Add mod folders").folders()? } else {
+            d.set_title("Add mods").blocking_pick_files().unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?
+        };
         return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
     }
     // a world from another host, the zip the person picks
@@ -900,8 +902,8 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("download") if action["ids"].is_array() => {
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
-            let Some(to) = app.dialog().file().set_title("Save the photos").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
-            let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
+            let Some(to) = app.dialog().file().set_title("Save the photos").folder()? else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = device.photos_download_start(&action, to)?;
             Ok(serde_json::json!({ "saved": true, "count": count }))
         }
         #[cfg(not(target_os = "android"))]
@@ -952,8 +954,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("backupAdd") => {
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
-            let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
-            device.photos_backup_add(picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+            device.photos_backup_add(app.dialog().file().set_title("Folders to back up").folders()?)
         }
         Some("backupNow") => {
             device.photos_unlocked()?;
@@ -971,13 +972,14 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             let what = action["what"].as_str().unwrap_or_default().to_string();
             let d = app.dialog().file();
+            let file = |d: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>| d.blocking_pick_file().and_then(|p| p.into_path().ok()).into_iter().collect();
             let picked: Vec<std::path::PathBuf> = match what.as_str() {
-                "folders" => d.set_title("Folders with the Ente originals").blocking_pick_folders().unwrap_or_default(),
-                "takeout" => d.set_title("The Takeout folder").blocking_pick_folder().into_iter().collect(),
-                "records" => d.set_title("Ente's records (results.jsonl)").blocking_pick_file().into_iter().collect(),
-                "dump" => d.set_title("Ente's database dump").blocking_pick_file().into_iter().collect(),
+                "folders" => d.set_title("Folders with the Ente originals").folders()?,
+                "takeout" => d.set_title("The Takeout folder").folder()?.into_iter().collect(),
+                "records" => file(d.set_title("Ente's records (results.jsonl)")),
+                "dump" => file(d.set_title("Ente's database dump")),
                 _ => return Err("pick folders, takeout, records or dump".into()),
-            }.into_iter().filter_map(|p| p.into_path().ok()).collect();
+            };
             Ok(device.photos_import_picked(&what, picked))
         }
         Some("importStart") => {
@@ -1008,8 +1010,9 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             device.music_unlocked()?;
             let began = device.sitting();
             let d = app.dialog().file().set_title(if action["folders"].as_bool().unwrap_or(false) { "A music folder" } else { "Songs" });
-            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(false) { d.blocking_pick_folders().unwrap_or_default() } else { d.blocking_pick_files().unwrap_or_default() }
-                .into_iter().filter_map(|p| p.into_path().ok()).collect();
+            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(false) { d.folders()? } else {
+                d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect()
+            };
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
@@ -1030,9 +1033,9 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             use tauri_plugin_dialog::DialogExt;
             device.music_unlocked()?;
             let began = device.sitting();
-            let picked = app.dialog().file().set_title("A music folder").blocking_pick_folders().unwrap_or_default();
+            let picked = app.dialog().file().set_title("A music folder").folders()?;
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_folders_add(picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+            device.music_folders_add(picked)
         }
         #[cfg(target_os = "android")]
         Some("playlistPick") => {
@@ -1355,8 +1358,9 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.movies_unlocked()?;
             let show = action["show"].as_bool().unwrap_or(false);
             let d = app.dialog().file().set_title(if show { "A show's folder" } else { "Films" });
-            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(show) { d.blocking_pick_folders().unwrap_or_default() } else { d.blocking_pick_files().unwrap_or_default() }
-                .into_iter().filter_map(|p| p.into_path().ok()).collect();
+            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(show) { d.folders()? } else {
+                d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect()
+            };
             device.movies_import_picked(picked, show)
         }
         // files dropped on the window (lib.rs keeps their paths)
@@ -1771,8 +1775,10 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
             use tauri_plugin_dialog::DialogExt;
             if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to, space.as_deref()); }
             let d = app.dialog().file().set_title("Upload");
-            let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
-            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to, space.as_deref());
+            let picked = if *folders { d.folders()? } else {
+                d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect()
+            };
+            return device.upload(picked, to, space.as_deref());
         }
         #[cfg(target_os = "android")]
         {
@@ -1795,8 +1801,8 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
                     Some(p) => device.download_as(n, path(p)?),
                     None => device.uploads(),
                 },
-                _ => match app.dialog().file().set_title("Download to").blocking_pick_folder() {
-                    Some(p) => device.download_into(names, &path(p)?),
+                _ => match app.dialog().file().set_title("Download to").folder()? {
+                    Some(p) => device.download_into(names, &p),
                     None => device.uploads(),
                 },
             };

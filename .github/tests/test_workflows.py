@@ -178,6 +178,8 @@ class Workflows(unittest.TestCase):
             text = path.read_text()
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
                 on_main = "github.ref == 'refs/heads/main'" if path.name in ("kept.yml", "passed.yml") else "needs.changes.outputs.mode == 'cache'"
+                # the iPhone branches' own, which GitHub gives no other branch (test_the_iphone_s_run_is_its_branches_alone)
+                on_main = "startsWith(github.ref, 'refs/heads/claude/iphone-')" if path.name == "iphone.yml" else on_main
                 self.assertIn(on_main, match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
                 # inputs.macs is main's alone (test_main_s_mac_runs_by_itself_after_a_merge)
@@ -185,6 +187,23 @@ class Workflows(unittest.TestCase):
                                                "${{ needs.changes.outputs.mode == 'cache' || inputs.macs == true }}"), path.name)
             self.assertEqual(text.count("          save: true\n"), text.count("          keep: "), path.name)
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
+
+    def test_the_iphone_s_run_is_its_branches_alone(self):
+        text = (WORKFLOWS / "iphone.yml").read_text()
+        on = triggers(text)
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", on), ["push", "workflow_dispatch"])
+        self.assertIn('    branches: ["claude/iphone-*"]\n', on)
+        # its cache: no key of another workflow's, read or written, and one for each Cargo.lock
+        self.assertEqual(text.count("          key: ${{ steps.key.outputs.key }}\n"), 2)
+        self.assertIn('run: echo "key=iphone-', text)
+        self.assertEqual(re.findall(r"restore-keys: (.*)", text), ["iphone-"])
+        self.assertEqual(text.count("actions/cache/save@"), 1)
+        # one Mac at a time, and no part of what a merge waits for
+        self.assertEqual(len(re.findall(r"runs-on: macos", text)), 1)
+        self.assertIn("    concurrency:\n      group: iphone-mac\n", jobs(text)["simulator"])
+        self.assertNotIn("iphone", (GITHUB / "queue.py").read_text())
+        # no Apple account: nothing signs, and no secret is named
+        self.assertNotRegex(text, r"secrets\.|TEAM|APPLE_|notarytool")
 
     def test_what_ships_reads_no_cache_and_a_tag_starts_nothing(self):
         for name in ("release.yml", "package.yml"):

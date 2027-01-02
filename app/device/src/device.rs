@@ -851,7 +851,7 @@ impl Device {
             offline: unlocked && self.online.offline(),
             clock_wrong: unlocked && commonty_storage_net::remote::clock_off().is_some(),
             can_scan: cfg!(target_os = "android"),
-            git_read_only: cfg!(target_os = "android"),
+            git_read_only: cfg!(mobile),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
             apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| commonty_app_core::apps::fits(a, phone_memory())).map(|a| a.to_string()).collect() },

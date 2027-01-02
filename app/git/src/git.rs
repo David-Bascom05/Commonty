@@ -377,7 +377,7 @@ impl GitExt for Device {
         self.git_in(self.settings().space.as_deref(), action)
     }
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
-        if cfg!(target_os = "android") && changes(&action) {
+        if cfg!(mobile) && changes(&action) {
             return Err("Git only reads on a phone".into());
         }
         if let Some(record) = space {
@@ -511,7 +511,7 @@ impl GitExt for Device {
             }
             drop(one);
             // a phone only reads
-            if let Some(r) = repo.as_ref().filter(|_| !cfg!(target_os = "android")) {
+            if let Some(r) = repo.as_ref().filter(|_| !cfg!(mobile)) {
                 if let Err(e) = front(d, &local, r) {
                     eprintln!("git: {r}: its front not kept: {e}");
                 }

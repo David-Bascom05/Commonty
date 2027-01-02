@@ -1,10 +1,18 @@
 //! Notifications shown (docs/design/notifications.md): the board of
 //! app/shared/notify, on this system's own notifications, and a press of one
 //! brings the window to what it is about
+#[cfg(not(target_os = "ios"))]
 use commonty_app_device::device::Device;
+#[cfg(not(target_os = "ios"))]
 use commonty_shared_notify::Board;
+#[cfg(not(target_os = "ios"))]
 use tauri::Manager;
 
+/// An iPhone shows none yet: what came is on the screens
+#[cfg(target_os = "ios")]
+pub fn begin(_: &tauri::AppHandle) {}
+
+#[cfg(not(target_os = "ios"))]
 pub fn begin(app: &tauri::AppHandle) {
     let device = app.state::<Device>();
     #[cfg(target_os = "android")]

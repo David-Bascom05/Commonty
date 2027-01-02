@@ -216,7 +216,7 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
 /// The walk's steps through the Organisations tab, an organisation's page, a person's page, adding
 /// a person and a grant, a team made and removed, the settings, a family,
 /// grants only, founding one, and the spaces (walk.rs puts them before Locked)
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // one somebody else added david to: Home says it waits, Settings asks, and a yes ends both
     ("OrgAdded", "__w.world({ orgAdded: true }).then(() => import('./space.js')).then((m) => m.loadSpaces()).then(() => __w.click('c-header .home'))",
@@ -308,7 +308,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 ];
 
 /// At phone width: an organisation's page, one column (before PhoneLocked)
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
     // from Settings' list, whichever app the steps before left open

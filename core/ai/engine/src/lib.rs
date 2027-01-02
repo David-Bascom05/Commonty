@@ -20,11 +20,11 @@ struct Raw {
 // never reached, since `cpu_supported` says no before a model is opened.
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         unsafe extern "C" {
             $(#[allow(clippy::too_many_arguments)] fn $name($($arg: $of),*) $(-> $back)?;)*
         }
-        $(#[cfg(target_os = "android")]
+        $(#[cfg(any(target_os = "android", target_os = "ios"))]
         #[allow(clippy::too_many_arguments)]
         unsafe fn $name($(_: $of),*) $(-> $back)? {
             unreachable!("the phone's app has no engine")
@@ -399,7 +399,7 @@ pub fn gpu_report() -> String {
 /// Whether this computer's processor can run the engine: it is built for the instruction sets of every x86-64 computer
 /// since 2013 (AVX2, FMA, F16C), and without them it would stop with an illegal instruction. Other kinds of processor are built for themselves.
 pub fn cpu_supported() -> Result<(), String> {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return Err("This phone cannot recognise speech itself yet.".into());
     }
     #[cfg(target_arch = "x86_64")]
