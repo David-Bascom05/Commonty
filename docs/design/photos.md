@@ -666,6 +666,14 @@ Decided with David, 2027-01-02, after using it on his phone.
 - On a phone the photo is above, centred, as large as the room allows, and no control ever covers
   it. Below it are the controls of one tool at a time and a row of tabs, in reach of a thumb. Cancel
   and Save are always in reach.
+- The layout, which David likes in Google Photos, in our own look: the top row has close at the left
+  and Save at the right; the photo has some air around it, for the crop's handles; under it a sideways
+  row of large cards, icon and word, for the tools of the picked tab; the row of tabs is at the foot.
+  Where a tool is a slider, its card picks what the one slider under the photo changes.
+- Looking at a photo is laid out to match: black, the photo from edge to edge and centred; above it
+  back, the date with its time, favourite and more; at the foot the actions, icon and word. A tap
+  hides both rows. A swipe up, or a tap on the date, raises the details as a sheet over the lower part,
+  the photo still in sight: date, caption, place with a small map, camera and file.
 - A tool is done when it has been used by touch at 412 x 867 and 360 x 740, as well as with a mouse.
 
 ### Saving an edit: the spec
