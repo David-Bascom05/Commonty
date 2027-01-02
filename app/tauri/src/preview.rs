@@ -119,12 +119,20 @@ pub fn fill(app: tauri::AppHandle) {
         let (device, at) = (app.state::<Device>(), home.join("filled"));
         // Ada's, which are in no library of the other's
         let (hers, list): (Vec<_>, Vec<_>) = list.into_iter().enumerate().partition(|(n, _)| n % 400 == 7);
-        let [hers, list] = [hers, list].map(|l| l.into_iter().map(|(_, v)| v).collect::<Vec<Value>>());
+        let [mut hers, list] = [hers, list].map(|l| l.into_iter().map(|(_, v)| v).collect::<Vec<Value>>());
         let from: usize = std::fs::read_to_string(&at).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         for (n, some) in list.chunks(AT_ONCE).enumerate().skip(from / AT_ONCE) {
             while device.this_sitting().is_none() { std::thread::sleep(std::time::Duration::from_secs(1)); }
             let ids = match put(&device, &world, some) { Ok(ids) => ids, Err(e) => { eprintln!("{FLAG}: {e}"); std::thread::sleep(std::time::Duration::from_secs(1)); continue; } };
-            if let Err(e) = crate::preview_family::share(&device, PIN, &ids, files_of(&world, &hers)) { eprintln!("{FLAG}: the shared album: {e}"); }
+            // beside the rest, which does not wait for it
+            if n == from / AT_ONCE {
+                let (app, world, hers) = (app.clone(), world.clone(), std::mem::take(&mut hers));
+                std::thread::spawn(move || {
+                    let said = crate::preview_family::share(&app.state::<Device>(), PIN, &ids, &|| files_of(&world, &hers));
+                    eprintln!("{FLAG}: the shared album: {}", said.err().unwrap_or("there".into()));
+                    crate::tell::changed(&app, &["photos"]);
+                });
+            }
             let done = (n + 1) * AT_ONCE;
             let _ = std::fs::write(&at, done.min(list.len()).to_string());
             crate::tell::changed(&app, &["photos"]);

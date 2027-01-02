@@ -73,11 +73,11 @@ pub fn device(dir: &Path, pin: &str) -> Result<Device, String> {
     } else {
         for d in &both { d.unlock_now(Some(pin), &|_| Ok(()))?; }
     }
-    // two boxes each, which both know: their ports are others at every start
+    // three boxes each, which both know: their ports are others at every start
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     let rt = RT.get_or_init(runtime);
     for (k, d) in both.iter().enumerate() {
-        for n in 1..=2u8 {
+        for n in 1..=3u8 {
             let key = SigningKey::from_bytes(&[20 + 10 * k as u8 + n; 32]);
             let gate = box_gate(key.verifying_key().to_bytes(), OWNER, Speaker::public(&names()), &url);
             let place = place_id(&key.verifying_key().to_bytes());
@@ -87,27 +87,57 @@ pub fn device(dir: &Path, pin: &str) -> Result<Device, String> {
             }
         }
     }
+    // (a box takes nothing signed in the second it started)
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     if first { std::fs::write(&made, b"").map_err(io)?; }
     let [you, ada] = both;
     let _ = ADA.set(ada);
     Ok(you)
 }
 
+// What a step gives once it can be done: a device just signed in still waits
+// for its shared keys
+fn until<T>(step: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    let mut last = step();
+    for _ in 0..60 {
+        if last.is_ok() { break; }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        last = step();
+    }
+    last
+}
+
 /// Once: a family, and an album of it with photos of both, liked and commented
-/// on by Ada. `yours`: photos in the library already; `hers`: files for hers
-pub fn share(you: &Device, pin: &str, yours: &[String], hers: Vec<(String, Vec<u8>, i64)>) -> Result<(), String> {
+/// on by Ada. `yours`: photos in the library already; `hers`: files for hers.
+/// What was made before it was broken off is taken as it is
+pub fn share(you: &Device, pin: &str, yours: &[String], hers: &dyn Fn() -> Vec<(String, Vec<u8>, i64)>) -> Result<(), String> {
     let Some(ada) = ADA.get() else { return Ok(()) };
-    let done = folder(&you.dir).join("shared");
+    let (done, at) = (folder(&you.dir).join("shared"), folder(&you.dir).join("family"));
     if done.exists() || yours.len() < 4 { return Ok(()); }
     let org = |v: Value| you.org(&serde_json::from_value::<Org>(v).map_err(|e| e.to_string())?);
-    let text = |v: &Value| v.as_str().map(String::from).ok_or("no id was given");
-    let family = text(&org(json!({ "do": "found", "name": "family", "kind": "family" }))?["id"])?;
-    org(json!({ "do": "add", "id": family, "username": "ada", "role": "member", "pin": pin }))?;
-    let album = text(&you.photos(&json!({ "do": "sharedNew", "org": family, "name": ALBUM }))?["album"])?;
-    let ask = |d: &Device, mut v: Value| { v["album"] = json!(album); d.photos(&v) };
+    let text = |v: &Value| v.as_str().map(String::from).ok_or("no id was given".to_string());
+    let family = match std::fs::read_to_string(&at) {
+        Ok(id) => id,
+        Err(_) => {
+            let id = text(&org(json!({ "do": "found", "name": "family", "kind": "family" }))?["id"])?;
+            std::fs::write(&at, &id).map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    let album = until(|| {
+        let all = you.photos(&json!({ "do": "sharedList" }))?;
+        match all.as_array().into_iter().flatten().find(|a| a["name"] == ALBUM) {
+            Some(a) => text(&a["album"]),
+            None => text(&you.photos(&json!({ "do": "sharedNew", "org": family, "name": ALBUM }))?["album"]),
+        }
+    })?;
+    until(|| org(json!({ "do": "add", "id": family, "username": "ada", "role": "member", "pin": pin })).map(drop).or_else(|e| if e.contains("is in already") { Ok(()) } else { Err(e) }))?;
+    // (each device's sync brings the other's keys on)
+    let on = |d: &Device, v: &Value| { let mut v = v.clone(); v["album"] = json!(album); d.photos(&v) };
+    let ask = |d: &Device, v: Value| until(|| on(d, &v).inspect_err(|_| for d in [you, ada] { let _ = on(d, &json!({ "do": "sharedSync" })); }));
     ask(you, json!({ "do": "sharedAdd", "ids": yours }))?;
     ask(ada, json!({ "do": "sharedSync" }))?;
-    let added = ada.photos_add(hers)?;
+    let added = ada.photos_add(hers())?;
     let ids: Vec<Value> = added.as_array().into_iter().flatten().map(|a| a["id"].clone()).filter(|i| !i.is_null()).collect();
     if !ids.is_empty() { ask(ada, json!({ "do": "sharedAdd", "ids": ids }))?; }
     for (n, words) in [(0, "This one goes on the wall"), (2, "I had forgotten about this!")] {
