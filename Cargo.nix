@@ -2208,9 +2208,9 @@ rec {
       };
       "ammonia" = rec {
         crateName = "ammonia";
-        version = "4.2.7";
+        version = "4.2.9";
         edition = "2021";
-        sha256 = "0mi1acjafckv2h8p5klz771jimmcwpcqbyk1vwx2ywslamnfis26";
+        sha256 = "0hy1kf4996fhyjygalq18g8s4dwf5d0zrg27j09ks5gzddghrlri";
         authors = [
           "Michael Howell <michael@notriddle.com>"
         ];
@@ -55538,9 +55538,9 @@ rec {
       };
       "zbus" = rec {
         crateName = "zbus";
-        version = "5.19.1";
+        version = "5.19.3";
         edition = "2024";
-        sha256 = "02rv4lrw6mcih6yn9bbb8n7kzi8f21r91vw4yap584nlkyqrk81d";
+        sha256 = "0nq86qan10xhvs2l8zhd1hwf09zz399jcwc63qpl5vrn76a1gzh2";
         authors = [
           "Zeeshan Ali Khan <zeeshanak@gnome.org>"
         ];
@@ -55707,9 +55707,9 @@ rec {
       };
       "zbus_macros" = rec {
         crateName = "zbus_macros";
-        version = "5.19.1";
+        version = "5.19.3";
         edition = "2024";
-        sha256 = "1nxba1icr9j2fmd27ax29w1kly6chhl2n5jdw974vq20ad31dj3d";
+        sha256 = "1ky7l88l41v4fvqdxbbvjmy0bbvbf6ac42ldylnl089aqgrahj9x";
         procMacro = true;
         authors = [
           "Marc-André Lureau <marcandre.lureau@redhat.com>"
@@ -56404,9 +56404,9 @@ rec {
       };
       "zvariant" = rec {
         crateName = "zvariant";
-        version = "5.15.1";
+        version = "5.15.3";
         edition = "2024";
-        sha256 = "1dzvl7la92pc8qyaw9pgfpxgqhy6rn285yscnsn03dm4srn6vgw0";
+        sha256 = "0yiavi1lbya852rm3ziwzzhagba1ilqa386cb86893r6nm9k0sc9";
         authors = [
           "Zeeshan Ali Khan <zeeshanak@gnome.org>"
         ];
@@ -56498,9 +56498,9 @@ rec {
       };
       "zvariant_utils" = rec {
         crateName = "zvariant_utils";
-        version = "4.2.0";
+        version = "4.2.2";
         edition = "2024";
-        sha256 = "18q80094ci64myzvcp0g2l3c6mnx7b3hsii8lfabc853c51jkl5s";
+        sha256 = "0yw4iadpphbhwh6s17issiasx7lfr14gamsn8xsj5wcibw3w7rfw";
         authors = [
           "Zeeshan Ali Khan <zeeshanak@gnome.org>"
           "turbocooler <turbocooler@cocaine.ninja>"

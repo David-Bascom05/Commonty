@@ -31,13 +31,12 @@ mail-config ai-config buckets-config games-guest ci-images cargo-nix shipped-fea
 tree-window docs-window
 photos-window photos-everyday-window photos-compare-window collage-window fonts-window fonts photos-dates-window photos-export-window photos-people-window tv-window previews-window tips-window editor-window extension-window kit-picker projects ai monty-window monty-w9-ui ci-windows-lean-capability
 popups-window
-accounts-worker friends-whole buckets control-worker control-way-back storage-released
+accounts-worker buckets control-worker control-way-back storage-released
 """.split()
 # built side by side, each part on a machine of its own (os.yml): cold, one
 # machine took an hour. Each of these builds our crates with features of its
 # own, so they share next to nothing. What is not named is in "rest"
 PARTS = {
-    "friends": ["friends-whole"],
     "workers": ["accounts-worker", "app-states", "buckets", "cargo-nix", "control-way-back", "control-worker", "projects"],
 }
 PARTS["rest"] = [n for n in CHECKS if n not in sum(PARTS.values(), [])]
