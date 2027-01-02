@@ -142,6 +142,38 @@ test("an album is kept from the recovery contact, and only where there is one", 
   } finally { delete globalThis.signedIn.account; }
 });
 
+test("a photo taken out of an album kept back is said to stay so, and is let in from the photo itself", async () => {
+  let page = await open({ ...empty, name: "Trip", entries: [photo("1"), photo("2")] }, { album: "trip" });
+  page.answers = { albumRemove: () => ({ ok: true, keptBack: true }) };
+  labelled(page, "Select").onclick();
+  const grid = page.root.all().find((e) => e.className.startsWith("ph-sq-grid"));
+  grid.fire("click", { target: grid.querySelector(".ph-pick") });
+  labelled(page, "Remove").onclick();
+  await settled();
+  assert.deepEqual(page.said, ["Removed. Still kept from your recovery contact"]);
+
+  const look = async (on) => {
+    page = start(empty);
+    page.months = { "2023-11": [photo("1")] };
+    page.answers = { keepBack: () => ({ on: page.asked.at(-1).on ?? on }) };
+    page.root = viewer.render({ id: "1", month: "2023-11", view: "timeline" });
+    await settled();
+    return page.viewer.actions.find((a) => a.ariaLabel === "Let recovery contact open it");
+  };
+  assert.equal((await look(true)).hidden, true, "nobody is their contact");
+  assert.ok(!page.asked.some((a) => a.do === "keepBack"));
+  globalThis.signedIn.account = { contact: { state: "ready" } };
+  try {
+    assert.equal((await look(false)).hidden, true);
+    const letIn = await look(true);
+    assert.equal(letIn.hidden, false);
+    letIn.onclick();
+    await settled();
+    assert.deepEqual(page.asked.filter((a) => a.do === "keepBack").at(-1), { do: "keepBack", id: "1", on: false });
+    assert.equal(letIn.hidden, true);
+  } finally { delete globalThis.signedIn.account; }
+});
+
 test("left while the photos picked for it are still being added", async () => {
   const page = await open(empty, { album: "new", fresh: true }, ["albumAdd"]);
   labelled(page, "Add photos").onclick();

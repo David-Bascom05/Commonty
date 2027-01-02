@@ -926,7 +926,8 @@ fn photos(args: &[String]) -> Result<(), String> {
             let ids = plain[1..].to_vec();
             let req = if what == "album-add" { Request::PhotosAlbumAdd { album, ids } } else { Request::PhotosAlbumRemove { album, ids } };
             req.check()?;
-            Client::connect(Service::Photos)?.call(&req)?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            if v["keptBack"] == true { say!("Still kept from your recovery contact"); }
             Ok(())
         }
         "album-keep-back" => {

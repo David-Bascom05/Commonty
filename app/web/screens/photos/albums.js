@@ -100,7 +100,7 @@ export const photoAlbums = {
     }).catch(fail);
     let undo = null;
     if (p?.deleted) {
-      undo = el("div", { className: "ph-undo", role: "status" }, el("span", { text: `${p.deleted.name} deleted${p.deleted.kept ? ". Its photos are no longer kept from your recovery contact" : ""}` }),
+      undo = el("div", { className: "ph-undo", role: "status" }, el("span", { text: `${p.deleted.name} deleted${p.deleted.kept ? ". Its photos stay kept from your recovery contact" : ""}` }),
         button("Undo", async () => {
           try { await ask({ do: "albumRestore", album: p.deleted.id }); undo.remove(); mine = await ask({ do: "albums" }); draw(); } catch (e) { fail(e); }
         }, { variant: "secondary" }));
@@ -333,7 +333,7 @@ export const photoAlbum = {
         const n = el("h2", { text: "0 selected" });
         const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
-          try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
+          try { const r = await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); if (r?.keptBack) toast("Removed. Still kept from your recovery contact"); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
           if (v === "download") download([...pick.chosen]);

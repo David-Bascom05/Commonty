@@ -6482,6 +6482,7 @@ fn photos(action: &Value) -> Result<Value, String> {
                     json!({ "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] })]).collect::<Vec<_>>()))
         }
         d @ ("album" | "albumNew" | "albumEdit" | "albumAdd" | "albumRemove" | "albumDelete" | "albumRestore" | "albumDiscard") => walk_album(d, action),
+        "keepBack" | "contactOriginals" => Ok(json!({ "on": action["on"] == true })),
         d if d.starts_with("shared") => shared_album(action),
         // the map: five photos in Boston, close enough to cluster, and one in London
         "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),

@@ -168,6 +168,16 @@ function kept(a, c) {
   return a.on ? "Being put in…" : "Being taken out…";
 }
 
+// a contact gets an edited photo as it shows; what was cut away or covered
+// only when this is on. Drawn once Photos has said how it stands
+function originals() {
+  const ask = (action) => invoke("photos", { action: { do: "contactOriginals", ...action } });
+  const t = el("c-toggle", { label: "Originals of edited photos", hidden: true });
+  ask().then((r) => { t.checked = Boolean(r.on); t.hidden = false; }, fail);
+  t.addEventListener("change", (e) => ask({ on: e.detail }).then((r) => { t.checked = Boolean(r.on); }, (x) => { t.checked = !e.detail; fail(x); }));
+  return el("c-row", { icon: "pen", title: "Originals of edited photos", meta: "Off: they see your edit, never what you cut away or covered.", end: t });
+}
+
 function apps(v) {
   const all = el("c-toggle", { label: "Recovery contact", checked: v.on });
   all.addEventListener("change", (e) => act({ do: "switch", on: e.detail }));
@@ -177,8 +187,8 @@ function apps(v) {
     t.addEventListener("change", (e) => act({ do: "app", app: a.app, on: e.detail }));
     const r = el("c-row", { icon: app.icon, title: app.name, meta: v.on ? kept(a, v.contact) : undefined, end: a.can && v.on ? t : undefined });
     r.dataset.app = a.app;
-    return r;
-  });
+    return a.app === "photos" && a.on && a.can && v.on ? [r, originals()] : r;
+  }).flat();
   return section("What they can open", rows(el("c-row", { icon: "recovery", title: "Let them open what is chosen here", end: all }), ...list));
 }
 

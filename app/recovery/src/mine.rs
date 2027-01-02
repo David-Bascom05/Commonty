@@ -163,13 +163,20 @@ fn keep(s: &Sitting, app: &str, on: &Switches, standing: &Standing) -> Result<Op
     let asked: Box<dyn App + '_> = match commonty_app_device::hooks::contact_app(d, app) {
         Some(a) if wanted && a.answers() => a,
         _ if wanted => return Ok(None),
-        _ => Box::new(Off(app)),
+        a => {
+            a.map_or(Ok(()), |a| a.nobody())?;
+            Box::new(Off(app))
+        }
     };
     // before the app looks at what it has: a sync that ends after it did
     // would make an old look seem new
     if d.view_age().is_none_or(|age| age > FRESH) {
         d.sync_soon();
         return Ok(Some(Now::Waiting("this device has not synced just now".into())));
+    }
+    // what it has to make comes first; the rest of it with the next sync
+    if wanted && asked.prepare()? {
+        s.memory(|k: &mut Known| k.changes += 1);
     }
     // it looks now, with no client held
     asked.things()?;
@@ -200,6 +207,9 @@ fn leave(s: &Sitting) -> Result<(), String> {
     let old: Vec<String> = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(FOLDER)).collect()))?;
     for n in old {
         d.saves(APP).delete(&n)?;
+    }
+    for a in apps().filter_map(|a| commonty_app_device::hooks::contact_app(d, a)) {
+        a.nobody()?;
     }
     s.memory(|k: &mut Known| k.forget());
     Ok(())

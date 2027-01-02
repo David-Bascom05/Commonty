@@ -37,6 +37,16 @@ pub trait App {
     fn answers(&self) -> bool;
     /// the folders its files lie in; a file anywhere else is refused
     fn folders(&self) -> Vec<String>;
+    /// asked before the rest when the app is in, with time to work: what it
+    /// has to make for a contact is made. Whether more is left for later;
+    /// what isn't made yet it says out of
+    fn prepare(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// the app is not in, or there is no contact: what it made is deleted
+    fn nobody(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// every thing it has, by its own names
     fn things(&self) -> Result<Vec<String>, String>;
     /// whether this very thing may go in

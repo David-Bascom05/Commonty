@@ -4,7 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
+import { invoke, go, fail, toast, when, status, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
@@ -137,6 +137,18 @@ export const photo = {
       keeper.classList.toggle("here", state === "kept");
       keeper.ariaLabel = keeper.title = { "": "Keep on this device", kept: "On this device. Stop keeping it" }[state] ?? `Coming to this device, ${Math.floor(pct)}%. Stop keeping it`;
     };
+    // kept from the recovery contact by itself, as it is once it left an album
+    // that is: here the person lets it in again
+    const letIn = act("Let recovery contact open it", "recovery", () => {
+      const e = list[at];
+      invoke("photos", { action: { do: "keepBack", id: e.id, on: false } }).then(() => { if (list[at] === e) letIn.hidden = true; toast("Your recovery contact may open it"); }, fail);
+    });
+    letIn.hidden = true;
+    const drawLetIn = (e) => {
+      letIn.hidden = true;
+      if (!status?.account?.contact || p.readOnly || hiddenView(view) || view === "trash") return;
+      invoke("photos", { action: { do: "keepBack", id: e.id } }).then((r) => { if (list[at] === e) letIn.hidden = !r.on; }, () => {}); // not known now: nothing is offered
+    };
     const unkept = here.watch(drawKept);
     here.read().catch(() => {}); // the button alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
@@ -150,6 +162,7 @@ export const photo = {
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
         ...(hiddenView(view) || view === "trash" ? [] : [keeper]),
+        letIn,
         act("Download", "download", (e) => save(e.currentTarget)),
         act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
         view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
@@ -182,6 +195,7 @@ export const photo = {
       const e = list[i];
       if (!e) return;
       drawKept();
+      drawLetIn(e);
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));

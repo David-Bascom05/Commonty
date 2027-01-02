@@ -29,7 +29,7 @@ const APP = `(() => {
     return list();
   };
   const answers = {
-    recovery, manage: () => ({ tvs: [] }), apps: () => ({ apps: {}, running: {} }), org: () => [], monty: () => ({ tucked: true }), photos: () => ({ ok: true }),
+    recovery, manage: () => ({ tvs: [] }), apps: () => ({ apps: {}, running: {} }), org: () => [], monty: () => ({ tucked: true }), photos: (a) => { if (a.do === "contactOriginals") { if ("on" in a) { w.asked.push(a); w.originals = a.on; } return { on: Boolean(w.originals) }; } return { ok: true }; },
     status: () => ({ setUp: true, unlocked: true, needsPin: true, username: "ann", mailDomain: "example.com", signIn: ["recovery"], settings: {}, notOnBoxes: [], uploads: { waiting: 0, error: null },
       apps: ["mail", "files", "photos", "passwords"], account: { username: "ann", vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }], contact: w.contact && { ...w.contact, name: undefined } } }),
   };
@@ -76,6 +76,13 @@ await Promise.all([[1280, 900], [390, 844]].map(async ([width, height]) => {
   await press("Choose", ".contact-form");
   hold(await last() === JSON.stringify({ do: "name", person: "5", days: 30, pin: "123456" }), `choosing asked ${await last()}`);
   await shot("invited");
+  // the originals of edited photos: a switch under Photos', off until it is pressed
+  const originals = "[...document.querySelectorAll('.contacts c-toggle')].find((t) => t.label === 'Originals of edited photos')";
+  hold(await p.run(`${originals}?.checkVisibility() && ${originals}.checked === false`), "originals of edited photos are not off");
+  await p.run(`${originals}.querySelector('button').click()`); await p.rest();
+  hold(await last() === JSON.stringify({ do: "contactOriginals", on: true }), `originals asked ${await last()}`);
+  hold(await p.run(`${originals}.checked`), "originals were let in, and the switch says no");
+  await p.run(`${originals}.querySelector('button').click()`); await p.rest();
   await p.run("document.querySelector('[data-app=files] c-toggle button').click()"); await p.rest();
   hold(await last() === JSON.stringify({ do: "app", app: "files", on: true }), `the switch asked ${await last()}`);
 
