@@ -114,7 +114,6 @@ HARMLESS = {
     "core/loopback/src/trust.rs": 2,
     "core/storage/ffmpeg/src/serve.rs": 2,
     "core/passwords/src/icons.rs": 1,
-    "core/photos/import/src/plan.rs": 2,
     "core/storage/net/src/bin/retention/custodian.rs": 2,
     "core/storage/net/src/bin/retention/snapshots.rs": 1,
     "core/storage/net/src/disks.rs": 1,
