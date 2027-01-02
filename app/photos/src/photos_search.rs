@@ -47,8 +47,8 @@ fn kinds(i: &Item) -> Vec<&'static str> {
 }
 
 // the type a file says it is of, and the end of its name: "jpeg", "jpg"
-fn types(i: &Item) -> [String; 2] {
-    [i.kind.rsplit('/').next().unwrap_or_default().to_lowercase(), i.name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase())]
+fn types(i: &Item) -> [&str; 2] {
+    [i.kind.rsplit('/').next().unwrap_or_default(), i.name.rsplit_once('.').map_or("", |(_, e)| e)]
 }
 
 fn parts(text: &str) -> impl Iterator<Item = &str> { text.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()) }
@@ -57,8 +57,18 @@ fn parts(text: &str) -> impl Iterator<Item = &str> { text.split(|c: char| !c.is_
 // in it ("x-t5") when it is there as it is
 fn says(text: &str, word: &str) -> bool {
     if text.is_empty() { return false; }
+    // asked of every photo at every key: most names need no copy in small letters
+    if text.is_ascii() {
+        if word.bytes().all(|b| b.is_ascii_alphanumeric()) { return parts(text).any(|p| begins(p, word)); }
+        return word.is_ascii() && text.as_bytes().windows(word.len().max(1)).any(|w| w.eq_ignore_ascii_case(word.as_bytes()));
+    }
     let low = text.to_lowercase();
     if word.chars().all(char::is_alphanumeric) { parts(&low).any(|p| p.starts_with(word)) } else { low.contains(word) }
+}
+
+// `word` is in small letters
+fn begins(text: &str, word: &str) -> bool {
+    if text.is_ascii() { text.len() >= word.len() && text.as_bytes()[..word.len()].eq_ignore_ascii_case(word.as_bytes()) } else { text.to_lowercase().starts_with(word) }
 }
 
 fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
@@ -66,7 +76,12 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 }
 
 /// What is looked for: every word of it is to hold for a photo
-pub struct Query { words: Vec<String>, has_month: bool }
+pub struct Query {
+    words: Vec<String>,
+    /// the months each word may mean
+    months: Vec<Vec<i64>>,
+    has_month: bool,
+}
 
 /// What is typed, without its days, months and years, and those as a search of their own: no picture looks like "2024"
 pub fn days_apart(typed: &str) -> (String, Option<Query>) {
@@ -82,21 +97,21 @@ pub fn days_apart(typed: &str) -> (String, Option<Query>) {
 impl Query {
     pub fn of(typed: &str) -> Query {
         let words: Vec<String> = typed.split_whitespace().take(32).map(|w| w.trim_matches(',').to_lowercase()).filter(|w| !w.is_empty()).collect();
-        let has_month = words.iter().any(|w| month_of(w).next().is_some());
-        Query { words, has_month }
+        let months: Vec<Vec<i64>> = words.iter().map(|w| month_of(w).collect()).collect();
+        Query { has_month: months.iter().any(|m| !m.is_empty()), words, months }
     }
 
     /// `town`: the one it was taken near; `albums`: those it is in; `people`: who is in it, by name
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String]) -> bool {
         let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
-        !self.words.is_empty() && self.words.iter().all(|w| {
+        !self.words.is_empty() && self.words.iter().zip(&self.months).all(|(w, months)| {
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
             if let Some(n) = number {
                 if w.len() == 4 && n == y { return true; }
                 // a number alone is no day: "24" is one beside "December"
                 if w.len() <= 2 && self.has_month && n == d { return true; }
             }
-            month_of(w).any(|n| n == m)
+            months.contains(&m)
                 || (w.len() >= 7 && w.as_bytes()[4] == b'-' && format!("{y:04}-{m:02}-{d:02}").starts_with(w.as_str()))
                 || town.is_some_and(|t| says(t, w))
                 || albums.iter().any(|a| says(a, w))
@@ -104,7 +119,7 @@ impl Query {
                 || i.camera.as_deref().is_some_and(|c| says(c, w))
                 || i.caption.as_deref().is_some_and(|c| says(c, w))
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
-                || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w.as_str())))
+                || (w.len() >= 3 && types(i).iter().any(|t| begins(t, w)))
                 || (w.len() >= 3 && says(&i.name, w))
         })
     }
@@ -181,6 +196,29 @@ mod tests {
         assert_eq!(of("May snow 2025-12"), ("snow".into(), Some("may 2025-12".into())));
         assert_eq!(of("7 dogs, maybe 1200"), ("7 dogs, maybe 1200".into(), None));
         assert_eq!(of("2024"), (String::new(), Some("2024".into())));
+    }
+
+    #[test]
+    fn a_text_says_a_word_the_same_with_and_without_its_copy() {
+        let slow = |t: &str, w: &str| !t.is_empty() && { let low = t.to_lowercase(); if w.chars().all(char::is_alphanumeric) { parts(&low).any(|p| p.starts_with(w)) } else { low.contains(w) } };
+        for t in ["", "IMG_2041.HEIC", "Apple iPhone 15", "X-T5", "Straße in Köln", "K\u{212a}elvin", "New York", "a", "\u{130}stanbul"] {
+            for w in ["img", "2041", "041", "x-t5", "-t", "iphone", "1", "kö", "straße", "york", "new y", "k", "kelvin", "kk", "i", "img_2041.heic.more"] {
+                assert_eq!(says(t, w), slow(t, w), "{t:?} {w:?}");
+                assert_eq!(begins(t, w), t.to_lowercase().starts_with(w), "{t:?} {w:?}");
+            }
+        }
+    }
+
+    // cargo test --release -p commonty-app-photos --lib how_long_names_take -- --ignored --nocapture
+    #[test]
+    #[ignore = "prints how long 100,000 photos take"]
+    fn how_long_names_take() {
+        let all: Vec<Item> = (0..100_000i64).map(|n| item((n % 251) as u8, T - n * 15_000, serde_json::json!({ "name": format!("IMG_{n}.jpg") }))).collect();
+        for q in ["im", "dog on a beach", "img 99"] {
+            let (query, began) = (Query::of(q), std::time::Instant::now());
+            let n = all.iter().filter(|i| query.finds(i, None, &[], &[])).count();
+            eprintln!("{q:?}: {n} in {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+        }
     }
 
     #[test]
