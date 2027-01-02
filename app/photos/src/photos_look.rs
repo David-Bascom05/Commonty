@@ -236,6 +236,7 @@ fn device_mark(device: &Device) -> Result<String, String> {
 fn calm(s: &Sitting, heat: &mut Heat) -> Result<(), String> {
     let p = parts(s.device())?.of::<Glances>();
     while s.now() && !p.quiet(QUIET) { rest(s, QUIET / 4); }
+    if !heat.plugged() { return Err(UNPLUGGED.into()); }
     if battery().is_some_and(|b| b.percent.is_some_and(|p| p < LOW)) { return Err("the battery is low".into()); }
     if heat.rose() { rest(s, COOL); }
     if s.now() { Ok(()) } else { Err("locked".into()) }
@@ -250,9 +251,32 @@ fn breathe(s: &Sitting, worked: Duration) {
 
 /// How often the processor had to slow down since it was last asked, as Linux counts it
 #[derive(Default)]
-struct Heat { at: Option<Instant>, n: Option<u64> }
+struct Heat { at: Option<Instant>, n: Option<u64>, phone: Option<(Instant, Phone)> }
+/// What a phone says of itself
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Phone { pub charging: bool, pub hot: bool }
+const UNPLUGGED: &str = "the phone is not charging";
+
+/// None: this is no phone. One that does not say does not charge
+#[cfg(target_os = "android")]
+fn phone() -> Option<Phone> { Some(commonty_app_device::android::power().map(|p| Phone { charging: p.charging, hot: p.hot }).unwrap_or_default()) }
+#[cfg(all(test, target_os = "linux"))]
+use crate::e2e_look::phone;
+#[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
+fn phone() -> Option<Phone> { None }
+
 impl Heat {
+    /// As the phone says it, asked every few seconds
+    fn phone(&mut self) -> Option<Phone> {
+        if let Some((_, p)) = self.phone.filter(|(t, _)| t.elapsed() < if cfg!(test) { Duration::ZERO } else { Duration::from_secs(5) }) { return Some(p); }
+        let now = phone()?;
+        self.phone = Some((Instant::now(), now));
+        Some(now)
+    }
+    /// A phone looks only while it charges
+    fn plugged(&mut self) -> bool { self.phone().is_none_or(|p| p.charging) }
     fn rose(&mut self) -> bool {
+        if let Some(p) = self.phone() { return p.hot; }
         if self.at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { return false; }
         self.at = Some(Instant::now());
         let now = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count").ok().and_then(|n| n.trim().parse().ok());
@@ -311,6 +335,8 @@ fn photos(s: &Sitting, here: &Here) -> Result<bool, String> {
     let all = wanted()?;
     if all.is_empty() { return Ok(false); }
     if !looks::here(d) { return looks::get(d, on, watch).map(|()| false); }
+    // (before the model is opened, and before it says to the others that it looks)
+    if !Heat::default().plugged() { return Ok(false); }
     if all.len() > FEW && !mine(d)? { return Ok(false); }
     let Some(eyes) = looks::eyes(s)? else { return Ok(false) };
     let (mut heat, mut learned, mut since) = (Heat::default(), Learned { s, here, rows: Vec::new(), since: Instant::now() }, Instant::now());
@@ -376,7 +402,7 @@ fn videos(s: &Sitting, here: &Here) -> Result<(), String> {
         let (lib, index) = (library_of(d)?.read(), here.index().ok_or("locked")?);
         newest(may(&lib).into_iter().filter(|i| i.media == 1 && i.duration_ms >= 2_000 && !index.has(&i.id, THROUGH)).collect())
     };
-    if all.is_empty() || !still::available() || !looks::here(d) || Dear::default().now() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
+    if all.is_empty() || !still::available() || !looks::here(d) || !Heat::default().plugged() || Dear::default().now() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
     let Some(eyes) = looks::eyes(s)? else { return Ok(()) };
     let (mut heat, mut learned, began) = (Heat::default(), Learned { s, here, rows: Vec::new(), since: Instant::now() }, Instant::now());
     for i in all {
@@ -413,7 +439,7 @@ fn people(s: &Sitting) -> Result<(), String> {
     let d = s.device();
     let Some(mut step) = Step::begin(d)? else { return Ok(()) };
     let all = step.wants(d)?;
-    if all.is_empty() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
+    if all.is_empty() || !Heat::default().plugged() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
     let Some(mut eyes) = crate::photos_people_model::eyes(d, &step.model.clone())? else { return Ok(()) };
     let (mut heat, mut dear, began) = (Heat::default(), Dear::default(), Instant::now());
     let mut told = Ok(());
@@ -467,6 +493,6 @@ pub(crate) fn state(device: &Device) -> Result<Value, String> {
         }
     }
     let (wifi, failed) = match looks::why(device) { looks::Why::Nothing => (false, None), looks::Why::Wifi => (true, None), looks::Why::Failed(e) => (false, Some(e)) };
-    Ok(json!({ "on": on, "looks": looks::LOOKS, "here": looks::here(device), "seen": done, "of": of, "wifi": wifi, "failed": failed,
+    Ok(json!({ "on": on, "looks": looks::can(), "here": looks::here(device), "charge": !Heat::default().plugged(), "seen": done, "of": of, "wifi": wifi, "failed": failed,
         "getting": looks::getting(device).map(|(got, size)| json!({ "got": got, "size": size })) }))
 }

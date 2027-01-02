@@ -236,6 +236,12 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- PP-OCRv6 small, the weights that read text in pictures (PaddlePaddle,
+  Apache-2.0 for code and weights, 31 MB): not in the repository, fetched by
+  commit and hash (`core/ai/models.nix`) and run on the same ggml by
+  `src/net.rs`, with no runtime added ([measured](../design/photos-text.md)).
+  The engine's test of it reads a picture with `png` (MIT or Apache-2.0),
+  which was in the tree already.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

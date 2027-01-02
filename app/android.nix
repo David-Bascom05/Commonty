@@ -260,7 +260,7 @@ let
     pkgs.stdenv.mkDerivation {
       pname = "commonty-ai-engine-android-test";
       inherit version cargoDeps;
-      src = rustPkgs.cargoSource (import ./sources.nix ++ engine ++ [ ../core/ai/engine/tests ]);
+      src = rustPkgs.cargoSource (import ./sources.nix ++ engine ++ [ ../core/ai/engine/tests ../core/ai/faces/tests ]);
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
@@ -272,13 +272,16 @@ let
         COMMONTY_TEST_FACE_POINTS = models.facePoints;
         COMMONTY_TEST_SFACE = models.sface;
         COMMONTY_TEST_AURAFACE = models.auraface;
+        COMMONTY_TEST_TEXT_FINDS = models.textFinds;
+        COMMONTY_TEST_TEXT_READS = models.textReads;
         # a program with the phone's own libraries in it, as there is no phone here to load them from
         CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = "-C target-feature=+crt-static";
         CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER = "${pkgs.qemu-user}/bin/qemu-aarch64";
       };
       buildPhase = ''
         ${setup "arm64-v8a"}
-        cargo test --offline --frozen --target aarch64-linux-android -p commonty-ai-engine --test net
+        cargo test --offline --frozen --target aarch64-linux-android -p commonty-ai-engine -p commonty-ai-faces --test net --test models
+        cargo test --offline --frozen --target aarch64-linux-android -p commonty-looks --features testing --lib
       '';
       installPhase = "touch $out";
     };

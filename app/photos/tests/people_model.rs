@@ -13,7 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::testing::{alone, PIN};
 use commonty_app_photos::photos::PhotosExt;
 use commonty_app_photos::photos_people_look::{Blind, Step};
-use commonty_app_photos::photos_people_model::{eyes, give};
+use commonty_app_photos::photos_people_model::{eyes, give, within};
 use commonty_shared_take::picked::Picked;
 use common::engine::{as_engine, engine_out};
 use serde_json::{json, Value};
@@ -98,6 +98,25 @@ fn a_file_of_ones_own_looks_and_a_lock_ends_it_with_the_picture() {
     h.d.unlock(Some(PIN)).unwrap();
     assert!(matches!(on.look(p.w, p.h, &p.bytes), Err(Blind::Gone(_))), "nor does what began before it");
     assert_eq!(eyes(&h.d, &id).unwrap().unwrap().look(p.w, p.h, &p.bytes).unwrap().len(), 2);
+}
+
+// Threat: what looks within the app (a phone) goes on with a picture after a lock, or opens a file nobody vouches for
+#[test]
+fn what_looks_within_the_app_ends_with_the_lock_and_opens_no_file_of_ones_own() {
+    let h = here();
+    let sface = models::by_id("sface").unwrap().file;
+    put(&h.dir.path().join("models/people"), &sface, &common::sface());
+    let p = common::light();
+    let mut on = within(&h.d, &sface.sha256).unwrap().unwrap();
+    assert_eq!(on.look(p.w, p.h, &p.bytes).unwrap().len(), 1);
+    assert_eq!(on.id(), sface.sha256);
+    h.d.lock(Why::Asked);
+    assert!(matches!(on.look(p.w, p.h, &p.bytes), Err(Blind::Gone(_))));
+    h.d.unlock(Some(PIN)).unwrap();
+    assert!(matches!(on.look(p.w, p.h, &p.bytes), Err(Blind::Gone(_))));
+    assert_eq!(within(&h.d, &sface.sha256).unwrap().unwrap().look(p.w, p.h, &p.bytes).unwrap().len(), 1);
+    let s = give(&h.d, &h.file("mine.onnx", &mine(&[("by", "me")]))).unwrap();
+    assert!(within(&h.d, s["chosen"].as_str().unwrap()).unwrap().is_none());
 }
 
 // Threat: a file that is no model, or a broken one

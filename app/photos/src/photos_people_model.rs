@@ -1,10 +1,12 @@
 //! The model that tells People's faces apart, on this device: its files
 //! fetched by hash, the person's own one taken in, and its process, which
-//! looks (docs/design/photos-people.md). Linux first: another device shows
-//! what this one found, and says so in Settings.
+//! looks (docs/design/photos-people.md). Linux and 64-bit phones; another
+//! device shows what these found, and says so in Settings. On a phone there
+//! is no other process to be had, so it looks within the app, and only with a
+//! model of Commonty's list.
 use crate::photos::{library_of, parts, Store as Blobs};
 use crate::photos_parts::Part;
-use crate::photos_people_look::Eyes;
+use crate::photos_people_look::{Blind, Eyes};
 use commonty_ai_faces::models;
 use commonty_ai_runtime::bring::{bring, lacking, Not};
 use commonty_ai_runtime::fetch::{Fetch, Https};
@@ -21,6 +23,17 @@ use std::time::{Duration, Instant};
 const SPARE: u64 = 500_000_000;
 /// How long what the system said of the network is taken as so
 const NETWORK_FOR: Duration = Duration::from_secs(10);
+/// A phone looks within the app
+const WITHIN: bool = cfg!(all(target_os = "android", target_pointer_width = "64"));
+/// Whether this device can look
+fn can() -> bool {
+    #[cfg(target_os = "android")]
+    if commonty_app_device::android::is_tv() || !commonty_app_device::android::memory().is_some_and(|m| m >= MEMORY) { return false; }
+    cfg!(target_os = "linux") || WITHIN
+}
+/// A phone with less is asked for too much: the default model takes half a gigabyte of it
+#[cfg(target_os = "android")]
+const MEMORY: u64 = 3_500_000_000;
 
 #[derive(Clone, Default, PartialEq)]
 enum Why {
@@ -35,6 +48,8 @@ enum Why {
 pub(crate) struct Here {
     #[cfg(target_os = "linux")]
     worker: commonty_ai_device::worker::Worker,
+    /// of what looks within the app: raised, it ends
+    stop: Mutex<Arc<AtomicBool>>,
     /// one download at a time
     getting: AtomicBool,
     /// raised by the lock, the switch and another choice: what came since an older count ends
@@ -48,6 +63,7 @@ impl Default for Here {
         Here {
             #[cfg(target_os = "linux")]
             worker: commonty_ai_device::worker::Worker::new(commonty_ai_device::worker::this_program()),
+            stop: Mutex::default(),
             getting: AtomicBool::new(false),
             turn: AtomicU64::new(0),
             got: AtomicU64::new(0),
@@ -59,6 +75,7 @@ impl Default for Here {
 impl Here {
     fn end(&self) {
         self.turn.fetch_add(1, Ordering::SeqCst);
+        std::mem::take(&mut *self.stop.lock().unwrap_or_else(PoisonError::into_inner)).store(true, Ordering::SeqCst);
         #[cfg(target_os = "linux")]
         self.worker.end();
     }
@@ -174,47 +191,86 @@ pub(crate) fn forget(device: &Device) -> Result<(), String> {
 }
 
 /// What looks for `model`, ready, for the runner. None: not on this device, or not yet, and then it is being fetched
-#[cfg(target_os = "linux")]
 pub fn eyes(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String> {
+    if !can() { return Ok(None); }
     let m = people::model(&Blobs(device))?;
     tidy(device, m.as_ref())?;
     if !here(device, model)? {
         if listed(model).is_some() { get(device)?; }
         return Ok(None);
     }
+    if WITHIN { return within(device, model); }
+    #[cfg(target_os = "linux")]
+    return process::eyes(device, model).map(Some);
+    #[cfg(not(target_os = "linux"))]
+    Ok(None)
+}
+
+/// A file of the list, every byte of it checked against its hash
+fn checked(s: &Store, f: &ModelFile) -> Result<std::path::PathBuf, String> { s.checked(f).map_err(|e| e.to_string()) }
+
+/// As `eyes`, within the app: on a phone, and for its test
+pub fn within(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String> {
+    use commonty_ai_faces::Ready;
+    // a file of a person's own is opened in a process that is shut in, or not at all
+    let Some(m) = listed(model) else { return Ok(None) };
+    let stop = parts(device)?.of::<Here>().stop.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    // after the flag: a lock since then has raised it
     let sitting = device.this_sitting().ok_or("locked")?;
     let (a, b) = (shared(device)?, own(device)?);
-    let checked = |s: &Store, f: &ModelFile| s.checked(f).map_err(|e| e.to_string());
-    let files = commonty_ai_device::worker::FaceFiles {
-        id: model.into(),
-        finder: checked(&a, &models::finder())?,
-        points: checked(&a, &models::points())?,
-        numbers: checked(&b, &numbers(&b, model).ok_or("the model is gone")?)?,
-        known: listed(model).map(|m| (m.wants, m.likeness)),
-    };
-    let it = process::Process { at: parts(device)?.of::<Here>(), sitting, files };
-    it.ready()?;
-    Ok(Some(Box::new(it)))
+    let read = |s: &Store, f: &ModelFile| std::fs::read(checked(s, f)?).map_err(|e| e.to_string());
+    let threads = commonty_ai_runtime::cores().min(4);
+    let ready = Ready::open(model, &read(&a, &models::finder())?, &read(&a, &models::points())?, read(&b, &m.file)?, Some((m.wants, m.likeness)), threads, stop.clone())?;
+    Ok(Some(Box::new(Within { ready, stop, sitting })))
 }
-#[cfg(not(target_os = "linux"))]
-pub fn eyes(_: &Device, _: &str) -> Result<Option<Box<dyn Eyes>>, String> { Ok(None) }
+
+/// What looks within the app
+struct Within {
+    ready: commonty_ai_faces::Ready,
+    stop: Arc<AtomicBool>,
+    sitting: commonty_app_device::sitting::Sitting,
+}
+
+impl Eyes for Within {
+    fn id(&self) -> &str { commonty_ai_faces::Faces::id(&self.ready) }
+    fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<commonty_ai_faces::Face>, Blind> {
+        let over = || self.stop.load(Ordering::SeqCst) || !self.sitting.now();
+        if over() { return Err(Blind::Gone("ended".into())); }
+        let p = commonty_ai_faces::Picture::new(w, h, rgb).map_err(Blind::Photo)?;
+        commonty_ai_faces::Faces::look(&mut self.ready, &p).map_err(|e| if self.stop.load(Ordering::SeqCst) { Blind::Gone(e) } else { Blind::Photo(e) })
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod process {
     use super::*;
-    use crate::photos_people_look::Blind;
     use commonty_ai_device::worker::{FaceFiles, Turn};
     use commonty_ai_faces::Face;
     use commonty_app_device::sitting::Sitting;
 
-    pub struct Process {
-        pub at: Arc<Here>,
-        pub sitting: Sitting,
-        pub files: FaceFiles,
+    pub fn eyes(device: &Device, model: &str) -> Result<Box<dyn Eyes>, String> {
+        let sitting = device.this_sitting().ok_or("locked")?;
+        let (a, b) = (shared(device)?, own(device)?);
+        let files = FaceFiles {
+            id: model.into(),
+            finder: checked(&a, &models::finder())?,
+            points: checked(&a, &models::points())?,
+            numbers: checked(&b, &numbers(&b, model).ok_or("the model is gone")?)?,
+            known: listed(model).map(|m| (m.wants, m.likeness)),
+        };
+        let it = Process { at: parts(device)?.of::<Here>(), sitting, files };
+        it.ready()?;
+        Ok(Box::new(it))
+    }
+
+    struct Process {
+        at: Arc<Here>,
+        sitting: Sitting,
+        files: FaceFiles,
     }
 
     impl Process {
-        pub fn ready(&self) -> Result<Turn<'_>, String> {
+        fn ready(&self) -> Result<Turn<'_>, String> {
             // the turn first: a lock after it ends it, whatever it is doing
             let turn = self.at.worker.turn();
             if !self.sitting.now() { return Err("locked".into()); }
@@ -256,7 +312,6 @@ pub fn give(device: &Device, file: &commonty_shared_take::picked::Picked) -> Res
         // (small, and asked for)
         bring(&a, &[models::finder(), models::points()], &Https::default(), &|| sitting.now(), &mut |_| ()).map_err(|e| match e { Not::Now => "locked".into(), Not::Failed(e) => e.to_string() })?;
         b.receive(&it, &mut file.open().map_err(wrong)?, &mut |_| ()).map_err(|e| e.to_string())?;
-        let checked = |s: &Store, f: &ModelFile| s.checked(f).map_err(|e| e.to_string());
         let files = commonty_ai_device::worker::FaceFiles { id: sha256.clone(), finder: checked(&a, &models::finder())?, points: checked(&a, &models::points())?, numbers: checked(&b, &it)?, known: None };
         let at = parts(device)?.of::<Here>();
         // the turn first: a lock after it ends it
@@ -279,7 +334,7 @@ pub fn give(device: &Device, file: &commonty_shared_take::picked::Picked) -> Res
     chosen(device)
 }
 #[cfg(not(target_os = "linux"))]
-pub fn give(_: &Device, _: &commonty_shared_take::picked::Picked) -> Result<Value, String> { Err("A model of your own works on Linux first".into()) }
+pub fn give(_: &Device, _: &commonty_shared_take::picked::Picked) -> Result<Value, String> { Err("A model of your own needs a computer with Linux".into()) }
 
 fn choose(device: &Device, id: &str) -> Result<Value, String> {
     let b = Blobs(device);
@@ -295,8 +350,7 @@ fn chosen(device: &Device) -> Result<Value, String> {
     at.end();
     at.why(Why::Nothing);
     tidy(device, people::model(&Blobs(device))?.as_ref())?;
-    #[cfg(target_os = "linux")]
-    get(device)?;
+    if can() { get(device)?; }
     state(device)
 }
 
@@ -318,7 +372,7 @@ fn state(device: &Device) -> Result<Value, String> {
     }
     Ok(json!({
         "on": crate::photos_switches::on(device, crate::photos_people::KEY),
-        "looks": cfg!(target_os = "linux"), "chosen": id, "models": all, "here": here, "seen": seen, "of": of,
+        "looks": can(), "own": cfg!(target_os = "linux"), "chosen": id, "models": all, "here": here, "seen": seen, "of": of,
         "getting": at.getting.load(Ordering::SeqCst).then(|| json!({ "got": at.got.load(Ordering::SeqCst), "size": size(&id).unwrap_or(0) + models::finder().size + models::points().size })),
         "wifi": why == Why::Wifi, "failed": if let Why::Failed(e) = &why { Some(e) } else { None },
     }))

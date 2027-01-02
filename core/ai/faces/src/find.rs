@@ -5,7 +5,10 @@ use crate::{own, Face, Faces, Likeness, Place};
 use commonty_ai_engine::graph::Graph;
 use commonty_ai_engine::net::{Net, Out};
 use commonty_ai_engine::onnx;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
+const STOPPED: &str = "stopped";
 /// The longest side of what the finder is shown: more finds smaller faces, and takes as much longer
 const SHOWN: usize = 640;
 const SURE: f32 = 0.5;
@@ -129,6 +132,7 @@ const ROUNDS: usize = 5;
 /// Where faces are, with their points. It compares nobody, and has no model that could
 pub struct Finder {
     threads: u32,
+    stop: Arc<AtomicBool>,
     finder: Graph,
     /// made for the shape of picture last seen: turned pictures come mixed with others
     shapes: Vec<((usize, usize), Net)>,
@@ -138,7 +142,13 @@ pub struct Finder {
 impl Finder {
     /// From the files' bytes, each checked against its hash
     pub fn open(finder: &[u8], points: &[u8], threads: u32) -> Result<Finder, String> {
-        Ok(Finder { threads, finder: onnx::read(finder)?, shapes: Vec::new(), points: Net::open(&onnx::read(points)?, [1, MESH, MESH, 3], threads)? })
+        Finder::until(finder, points, threads, Arc::default())
+    }
+
+    /// As `open`; a look ends with an error soon after `stop` is raised
+    pub fn until(finder: &[u8], points: &[u8], threads: u32, stop: Arc<AtomicBool>) -> Result<Finder, String> {
+        let points = Net::open(onnx::read(points)?, [1, MESH, MESH, 3], threads, stop.clone())?.of_one_size();
+        Ok(Finder { threads, stop, finder: onnx::read(finder)?, shapes: Vec::new(), points })
     }
 
     pub fn look(&mut self, picture: &Picture, points: Points) -> Result<Vec<Found>, String> {
@@ -169,7 +179,7 @@ impl Finder {
             let last = self.shapes.remove(i);
             self.shapes.push(last);
         } else {
-            let net = Net::open(&self.finder, [1, 3, shape.1, shape.0], self.threads)?;
+            let net = Net::open(self.finder.clone(), [1, 3, shape.1, shape.0], self.threads, self.stop.clone())?;
             if self.shapes.len() == 4 {
                 self.shapes.remove(0);
             }
@@ -178,7 +188,7 @@ impl Finder {
         let mut input = vec![0.0; 3 * shape.0 * shape.1];
         let map = Map { a: scale, b: 0.0, x: 0.0, y: 0.0 };
         halves.cut(map, shape.0, shape.1, |c, i, v| input[c * shape.0 * shape.1 + i] = (v - 127.5) / 128.0);
-        let out = self.shapes.last_mut().ok_or("no finder")?.1.run(&input)?;
+        let out = self.shapes.last_mut().ok_or("no finder")?.1.run(&input)?.ok_or(STOPPED)?;
         let mut found = boxes(&out, shape.0, shape.1)?;
         for b in &mut found {
             for v in [&mut b.l, &mut b.t, &mut b.r, &mut b.b] {
@@ -197,7 +207,7 @@ impl Finder {
             let map = Map::about(x, y, scale, turn, MESH as f32 / 2.0);
             let mut input = vec![0.0; MESH * MESH * 3];
             halves.cut(map, MESH, MESH, |c, i, v| input[i * 3 + c] = v / 255.0);
-            let out = self.points.run(&input)?;
+            let out = self.points.run(&input)?.ok_or(STOPPED)?;
             let [(_, _, points), (_, _, there), ..] = out.as_slice() else { return Err("points of another kind".into()) };
             let (points, [there]) = (points.as_chunks::<3>().0, there.as_slice()) else { return Err("points of another kind".into()) };
             if points.len() != 478 || there.is_nan() || *there < 0.0 || points.iter().flatten().any(|v| !v.is_finite()) {
@@ -235,17 +245,20 @@ pub struct Ready {
 
 impl Ready {
     /// From the files' bytes, each of them checked against its hash, or a person's own. `id`: that file's hash.
-    /// `known`: what a model of Commonty's list wants and means; None: a person's own, which is asked itself
-    pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String> {
-        let finder = Finder::open(finder, points, threads)?;
-        let file = onnx::read(numbers)?;
+    /// `known`: what a model of Commonty's list wants and means; None: a person's own, which is asked itself.
+    /// A look ends with an error soon after `stop` is raised
+    pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: Vec<u8>, known: Option<(Wants, Likeness)>, threads: u32, stop: Arc<AtomicBool>) -> Result<Ready, String> {
+        let finder = Finder::until(finder, points, threads, stop.clone())?;
+        let file = onnx::read(&numbers)?;
+        // (as large as the model)
+        drop(numbers);
         let (wants, likeness) = match known {
             Some((w, l)) => (w, Some(l)),
             None => (own::wants(&file), own::likeness(&file.said)),
         };
-        let mut numbers = Net::open(&file, [1, 3, STRAIGHT, STRAIGHT], threads)?;
+        let mut numbers = Net::open(file, [1, 3, STRAIGHT, STRAIGHT], threads, stop)?.of_one_size();
         // what it makes of a grey square: one row of numbers, and not too many
-        let grey = numbers.run(&vec![(127.0 - wants.less) / wants.over; 3 * STRAIGHT * STRAIGHT])?;
+        let grey = numbers.run(&vec![(127.0 - wants.less) / wants.over; 3 * STRAIGHT * STRAIGHT])?.ok_or(STOPPED)?;
         match grey.as_slice() {
             [(_, shape, _)] if (32..=2048).contains(&shape.iter().product::<usize>()) => {}
             _ => return Err("this model does not turn a face into numbers".into()),
@@ -258,7 +271,7 @@ impl Ready {
         let (n, w) = (STRAIGHT * STRAIGHT, self.wants);
         let mut input = vec![0.0; 3 * n];
         halves.cut(map, STRAIGHT, STRAIGHT, |c, i, v| input[if w.red_first { c } else { 2 - c } * n + i] = (v - w.less) / w.over);
-        let out = self.numbers.run(&input)?;
+        let out = self.numbers.run(&input)?.ok_or(STOPPED)?;
         let mut v = out.into_iter().next().ok_or("no numbers")?.2;
         let long = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         if !long.is_finite() || long < 1e-6 {

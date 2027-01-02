@@ -1,7 +1,9 @@
 // The two networks that put a picture and words in one space (docs/design/photos.md, Search by what is in a photo): SigLIP 2's, as
 // core/looks/convert.py writes them. Both are the same plain encoder; the picture's ends in a layer that gathers its patches into
 // one vector, the words' in the last of its places. The graph is made once and computed again for each picture or line.
+#ifndef COMMONTY_NETS_ONLY
 #include "shim_dev.h"
+#endif
 #include "shim_log.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -208,7 +210,11 @@ ce_looks * ce_looks_open(const char * path, int use_gpu, int threads) {
     l->pool = ggml_threadpool_new(&tp);
     ggml_backend_cpu_set_n_threads(l->cpu, threads);
     if (l->pool) ggml_backend_cpu_set_threadpool(l->cpu, l->pool);
+#ifdef COMMONTY_NETS_ONLY
+    (void) use_gpu;
+#else
     if (ggml_backend_dev_t d = use_gpu ? ce_pick_gpu(nullptr, nullptr) : nullptr) l->gpu = ggml_backend_dev_init(d, nullptr);
+#endif
     if (!l->build() || !l->load()) return nullptr;
     ggml_backend_t all[2] = { l->gpu ? l->gpu : l->cpu, l->cpu };
     l->sched = ggml_backend_sched_new(all, nullptr, l->gpu ? 2 : 1, 4096, false, true);

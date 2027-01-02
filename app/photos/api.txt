@@ -294,21 +294,18 @@ crate::photos_people_look: pub struct Step :: pub model: String
 crate::photos_people_look: pub trait Eyes
 crate::photos_people_look: pub trait Eyes :: fn id(&self) -> &str
 crate::photos_people_look: pub trait Eyes :: fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, Blind>
-crate::photos_people_model: #[cfg(not(target_os = "linux"))] pub fn eyes(_: &Device, _: &str) -> Result<Option<Box<dyn Eyes>>, String>
 crate::photos_people_model: #[cfg(not(target_os = "linux"))] pub fn give(_: &Device, _: &commonty_shared_take::picked::Picked) -> Result<Value, String>
-crate::photos_people_model: #[cfg(target_os = "linux")] pub fn eyes(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String>
 crate::photos_people_model: #[cfg(target_os = "linux")] pub fn give(device: &Device, file: &commonty_shared_take::picked::Picked) -> Result<Value, String>
 crate::photos_people_model: impl Default for Here
+crate::photos_people_model: impl Eyes for Within
 crate::photos_people_model: impl Here
 crate::photos_people_model: impl Part for Here
+crate::photos_people_model: pub fn eyes(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String>
+crate::photos_people_model: pub fn within(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String>
 crate::photos_people_model::process: impl Drop for Process
 crate::photos_people_model::process: impl Eyes for Process
 crate::photos_people_model::process: impl Process
-crate::photos_people_model::process: impl Process :: pub fn ready(&self) -> Result<Turn<'_>, String>
-crate::photos_people_model::process: pub struct Process
-crate::photos_people_model::process: pub struct Process :: pub at: Arc<Here>
-crate::photos_people_model::process: pub struct Process :: pub files: FaceFiles
-crate::photos_people_model::process: pub struct Process :: pub sitting: Sitting
+crate::photos_people_model::process: pub fn eyes(device: &Device, model: &str) -> Result<Box<dyn Eyes>, String>
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone

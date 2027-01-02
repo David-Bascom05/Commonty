@@ -5,7 +5,7 @@ description: See all photos of one person, give names, and search by them.
 
 Photos puts the photos of one person together by itself. You give the names. Only your own devices see them.
 
-Commonty Photos uses AuraFace to tell faces apart. A computer with Linux looks through your photos; your other devices show what it found.
+Commonty Photos uses AuraFace to tell faces apart. An Android phone or a computer with Linux looks through your photos; your other devices show what it found.
 
 ## Give a name
 
@@ -35,7 +35,7 @@ Open the person, click **More**, then **Hide from People**. The photos stay wher
 ## Use another model, or none
 
 1. Open **Photos**, then **Settings**.
-2. Under **People**, pick another model. **Your own file…** takes an ONNX file that compares faces.
+2. Under **People**, pick another model. On a computer with Linux, **Your own file…** takes an ONNX file that compares faces.
 
 Your names stay. To stop looking for people, turn off **People** under **Done by itself**. Your names stay then too.
 

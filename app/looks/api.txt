@@ -10,7 +10,8 @@ crate: #[derive(Clone, Debug, PartialEq)] pub enum Blind :: Gone(String)
 crate: #[derive(Clone, Debug, PartialEq)] pub enum Blind :: This(String)
 crate: impl Drop for Held
 crate: impl OfSitting for Held
-crate: pub const LOOKS: bool
+crate: pub const APART: bool
+crate: pub fn can() -> bool
 crate: pub fn eyes(s: &Sitting) -> Result<Option<Eyes>, String>
 crate: pub fn files() -> Files
 crate: pub fn get(device: &Device, wanted: fn(&Device) -> bool, after: fn(&Device)) -> Result<(), String>

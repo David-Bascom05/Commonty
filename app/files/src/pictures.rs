@@ -54,7 +54,8 @@ pub(crate) fn pass(s: &Sitting, again: &dyn Fn() -> bool) -> Result<(), String> 
     let d = s.device();
     let list = listed(s)?;
     kept::tidy::<Pictures>(d, &|id| !list.contains_key(id));
-    if !looks::here(d) {
+    // (anybody may have sent them)
+    if !looks::here(d) || !looks::APART {
         return Ok(());
     }
     let Some(shelf) = shelf::of::<Pictures>(d) else { return Err("no place for what the pictures show".into()) };
