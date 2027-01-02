@@ -163,6 +163,12 @@ impl One {
     pub fn how(&self, group: &str, name: &str) -> How { self.set.iter().find(|s| s.0.group == group && s.0.name == name).map_or(How::default(), |s| s.1) }
     /// A slider without sides.
     pub fn at(&self, group: &str, name: &str) -> f32 { self.much(group, name).left }
+    /// The same settings on somebody in another picture of a film, every one
+    /// of them at `k` of its strength. Its places are still the first picture's.
+    pub fn on(&self, person: u32, found: Person, k: f32) -> One {
+        let set = self.set.iter().map(|(s, h)| (*s, How { much: Much { left: h.much.left * k, right: h.much.right * k }, ..*h })).collect();
+        One { person, found, set, ..self.clone() }
+    }
     pub fn any(&self, group: &str) -> bool { self.set.iter().any(|s| s.0.group == group && s.1.much.any()) }
 }
 

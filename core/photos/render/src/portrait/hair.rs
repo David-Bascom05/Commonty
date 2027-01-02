@@ -203,7 +203,7 @@ pub fn beard(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     let b = s.brightness();
     let sharp = Plane::filled(p.w, p.h, &line).with(&p.grown(&LIPS, 0.04), |a, b| a * (1.0 - b)).each(|v| v + 1e-4);
     let (soft, tone) = (b.blur_in(&sharp, 0.03 * e), bright(skin.tone.map(|t| t.0)));
-    let rough = b.with(&b.blur_in(&sharp, 0.02 * e), |a, b| (a - b).powi(2)).blur_in(&sharp, 0.06 * e).each(f32::sqrt);
+    let rough = b.with(&b.blur_in(&sharp, 0.02 * e), |a, b| (a - b).powi(2)).blur_in(&sharp, 0.06 * e).root();
     let usual = middle((0..rough.v.len()).filter(|&i| skin.face.v[i] > 0.9).map(|i| rough.v[i]).collect()).0;
     // where it grows it is darker than the cheeks and much rougher
     let grows = Plane { w: p.w, h: p.h, v: (0..area.v.len()).map(|i| area.v[i] * rise(0.10, 0.45, tone - soft.v[i]) * rise(0.05 + 1.5 * usual, 0.09 + 2.5 * usual, rough.v[i])).collect() }.blur(0.03 * e).with(&area, |a, b| a.min(b));

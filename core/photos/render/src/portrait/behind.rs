@@ -13,8 +13,8 @@ const FAR: i32 = 110;
 
 /// For each cell of `hole` how far from it lies the one it is copied from, in
 /// cells. `look`: the photo, in numbers as even as the eye's; `free`: what may
-/// be copied. The same photo is always filled alike.
-pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)> {
+/// be copied; `there`: what else of it is known, and not to be copied. The same photo is always filled alike.
+pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool], there: &[bool]) -> Vec<(i32, i32)> {
     let (wi, hi) = (w as i32, h as i32);
     let mut out = vec![(0, 0); hole.len()];
     let mut known: Vec<bool> = (0..hole.len()).map(|i| free[i] && !hole[i]).collect();
@@ -23,6 +23,7 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     // where a whole patch may be copied from
     let mut sum = vec![0u32; (w + 1) * (h + 1)];
     for y in 0..h { for x in 0..w { sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + sum[(y + 1) * (w + 1) + x] - sum[y * (w + 1) + x] + u32::from(known[y * w + x]); } }
+    for (i, t) in there.iter().enumerate() { if *t { known[i] = true; sure[i] = 1.0; } }
     let whole = |x: i32, y: i32| {
         if x < HALF || y < HALF || x + HALF >= wi || y + HALF >= hi { return false; }
         let at = |x: i32, y: i32| sum[y as usize * (w + 1) + x as usize];
@@ -121,7 +122,7 @@ mod tests {
         let free: Vec<bool> = (0..w * h).map(|i| (i % w) < 104 || i / w < 10).collect();
         let mut look: Vec<[f32; 3]> = real.iter().zip(&free).map(|(c, f)| if *f { *c } else { [0.9, 0.1, 0.1] }).collect();
         for (i, is) in hole.iter().enumerate() { if *is { look[i] = [0.9, 0.1, 0.1]; } }
-        behind(&mut look, (w, h), &hole, &free);
+        behind(&mut look, (w, h), &hole, &free, &[]);
         let wrong = (0..w * h).filter(|&i| hole[i] && (i % w) < 100 && (0..3).any(|c| (look[i][c] - real[i][c]).abs() > 0.02)).count();
         let all = (0..w * h).filter(|&i| hole[i] && (i % w) < 100).count();
         assert!(wrong * 15 < all, "{wrong} of {all}");
@@ -136,7 +137,7 @@ mod tests {
         let hole: Vec<bool> = (0..w * h).map(|i| (60..75).contains(&(i % w)) && (20..70).contains(&(i / w))).collect();
         let free: Vec<bool> = (0..w * h).map(|i| i % w < 80).collect();
         for (i, f) in free.iter().enumerate() { if !f { look[i][1] = 0.3; } }
-        let from = behind(&mut look, (w, h), &hole, &free);
+        let from = behind(&mut look, (w, h), &hole, &free, &[]);
         for (i, o) in from.iter().enumerate() { if hole[i] { assert!((i % w) as i32 + o.0 < 80, "{i} {o:?}"); } }
     }
 }

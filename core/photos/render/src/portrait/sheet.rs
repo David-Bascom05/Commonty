@@ -72,6 +72,8 @@ impl Plane {
     pub fn new(w: usize, h: usize) -> Self { Self { w, h, v: vec![0.0; w * h] } }
     pub fn with(&self, other: &Plane, f: impl Fn(f32, f32) -> f32) -> Plane { Plane { w: self.w, h: self.h, v: self.v.iter().zip(&other.v).map(|(a, b)| f(*a, *b)).collect() } }
     pub fn each(&self, f: impl Fn(f32) -> f32) -> Plane { Plane { w: self.w, h: self.h, v: self.v.iter().map(|a| f(*a)).collect() } }
+    /// Its square root: a blur of nothing can be a hair under it, as numbers are rounded.
+    pub fn root(&self) -> Plane { self.each(|v| v.max(0.0).sqrt()) }
     /// Blurred as by a bell of that width (its deviation, in cells).
     pub fn blur(&self, cells: f32) -> Plane {
         // a wide one needs no fine cells
@@ -348,6 +350,15 @@ mod tests {
             let l = together(apart(p));
             for c in 0..3 { assert!((l[c].exp() - EPS - p[c]).abs() < 1e-4, "{p:?} {l:?}"); }
         }
+    }
+
+    #[test]
+    fn the_root_of_a_blur_is_a_number_everywhere() {
+        // some lines of it, and nothing in the rest
+        let p = Plane { w: 200, h: 9, v: (0..1800).map(|i| if i % 200 < 40 { (i as f32 * 0.37).sin().powi(2) } else { 0.0 }).collect() };
+        let soft = p.blur(1.5);
+        assert!(soft.v.iter().any(|v| *v < 0.0), "the way it blurs leaves nothing under 0: is the guard still needed?");
+        assert!(soft.root().v.iter().all(|v| v.is_finite()));
     }
 
     #[test]

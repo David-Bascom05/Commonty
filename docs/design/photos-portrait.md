@@ -212,6 +212,15 @@ copied from a photo.
 - **Ready shapes** (`core/photos/core/src/portrait_shapes.rs`): five for the body, four
   for the face, with a strength. One sets those sliders and is nothing more, so each
   is moved on by hand.
+- **On a film** (`core/photos/portrait/src/follow.rs`, `core/photos/render/src/portrait/
+  film.rs`, `before.rs`): every second picture is looked at, and the first after a
+  cut. Somebody goes from one picture to the next by where they are and how large;
+  nobody's face is compared, so whoever leaves and comes back is somebody new, and
+  has only what was set for everybody. Each picture is given what the ones just
+  before and after it say too; an eye that shuts is shut in time. Spots and the
+  conceal brush go along on the face. A tool comes and goes with somebody over four
+  pictures. What was seen behind somebody, or filled, is kept while the camera can be
+  followed, by hand too. Keep and Push are a photo's alone.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
@@ -219,7 +228,8 @@ copied from a photo.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
 Not yet: hair coloured by a brush; a person's own looks;
-the points of a face moved by hand; a shape of one's own kept; video.
+the points of a face moved by hand; a shape of one's own kept; films in the app (they are
+drawn, and not yet saved).
 
 ## Makeup, per skin tone
 
@@ -285,6 +295,15 @@ the person's and are the wall's now, those not as the wall is, in per cent:
   runs along it: short pieces of a line can stand there. It is worse on dark tones
   here, as the neck is then as brown as the door's frame beside it. Where skin and
   wall have the same colour the outline is the model's own, and softer.
+- On a film. How much what is said of a face jumps from one picture to the next, with
+  the real models on a made-up face, in per cent of its size: still 0.17 and 0.38
+  (tones 2 and 9), followed 0.05 and 0.09; moving 0.36 and 0.47, followed 0.26 and
+  0.28. What comes free behind a swaying head that is made smaller, against each
+  picture filled by itself: wrong 9.5 to 3.0 per cent of it (camera still) and 7.1 to
+  3.6 (by hand), jumping from picture to picture 12.1 to 0.5 and 11.0 to 3.1, on tone
+  2; tone 9 is alike. On a still face most tools change no more from picture to
+  picture than the camera's own noise does; dark makeup on light skin up to twice as
+  much. Only made-up films were tried.
 - The body's tools were tried on one made-up body standing, seen from the front, in a
   shirt and trousers: not on somebody sitting, from the side, or in a skirt or coat.
 - Somebody else in the photo is never copied from if they are set too; one nobody set

@@ -5,6 +5,7 @@
 //! device.
 pub(crate) mod ask;
 mod eyes;
+mod before;
 mod behind;
 mod bends;
 mod body;
@@ -17,6 +18,7 @@ mod sheet;
 mod skin;
 mod worn;
 pub use ask::look_of;
+pub mod film;
 pub use worn::worn;
 
 use crate::{light::Picture, stages::See};
@@ -31,12 +33,14 @@ const COARSE: f32 = 64.0;
 
 pub(crate) fn draw(p: &mut Picture, see: &See) -> Result<(), String> {
     let Some(tool) = see.recipe.tool("portrait") else { return Ok(()) };
-    let set = Portrait::of(tool)?;
+    whole_of(p, &Portrait::of(tool)?, None);
+    Ok(())
+}
+fn whole_of(p: &mut Picture, set: &Portrait, mut before: Option<&mut Vec<before::Before>>) {
     let keep = held(&set.hold, p.width as f32, p.height as f32);
     for one in &set.people { tone(p, one, &keep); muscle(p, one, &keep); hair(p, one, &keep); face(p, one, &keep); }
     // bent last: every tool above goes by where things were found
-    for (i, one) in set.people.iter().enumerate() { bent(p, one, &[&set.people[..i], &set.people[i + 1..]].concat(), &keep); }
-    Ok(())
+    for (i, one) in set.people.iter().enumerate() { bent(p, one, &[&set.people[..i], &set.people[i + 1..]].concat(), &keep, before.as_mut().map(|b| { if b.len() <= i { b.resize_with(i + 1, Default::default); } &mut b[i] })); }
 }
 
 // how much a pixel may change: nothing where a brush held it
@@ -121,7 +125,7 @@ fn muscle(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) 
 }
 
 // a person's shape: the background stays as it is
-fn bent(p: &mut Picture, one: &One, others: &[One], keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+fn bent(p: &mut Picture, one: &One, others: &[One], keep: &(impl Fn(f32, f32) -> f32 + Sync), before: Option<&mut before::Before>) {
     let size = (p.width, p.height);
     let mut field = shape::Field::default();
     let head = one.found.face.as_ref().and_then(|f| Head::of(f, size));
@@ -135,7 +139,7 @@ fn bent(p: &mut Picture, one: &One, others: &[One], keep: &(impl Fn(f32, f32) ->
     let whole = || { let (l, g) = whole(one, size); let more = (g.0 - l.0) * 0.06; ((l.0 - more, l.1 - more), (g.0 + more, g.1 + more)) };
     let area = match &head { Some(h) if of_face && frame.is_none() && one.push.is_empty() => h.room(1.6, 2.2, 1.9), _ => whole() };
     let eyes = head.map(|h| h.eyes).or(frame.map(|f| f.long * 0.13)).unwrap_or((area.1.0 - area.0.0) * 0.03);
-    shape::bend(p, one, others, &field, area, eyes, keep);
+    shape::bend(p, one, others, &field, (area, eyes), keep, before);
 }
 
 // the head's hair, and the hairs on the rest of the body
