@@ -129,7 +129,7 @@ impl Glances {
     /// grid's order whether there is one, and its colours. Never Hidden's.
     pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String> {
         if matches!(view, View::Hidden | View::HiddenTrash) { return Err("no such picture".into()); }
-        let all = lib.listed(view, false);
+        let all: Vec<_> = crate::photos_days::of(lib, view, false).0.iter().map(|e| (e.month(), e.id)).collect();
         let mut months: Vec<(u32, u32)> = Vec::new();
         for (m, _) in &all { match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) } }
         let mut packs = held(&self.packs);
@@ -198,8 +198,8 @@ mod tests {
         assert_eq!(months, grid.iter().map(|m| (m.month, m.count)).collect::<Vec<_>>());
         assert_eq!(has, [true; 3]);
         // each place's colours are its own photo's
-        let order: Vec<_> = grid.iter().flat_map(|m| lib.month(View::Timeline, m.month, false)).map(|e| e.id).collect();
-        assert_eq!(order, lib.listed(View::Timeline, false).iter().map(|x| x.1).collect::<Vec<_>>());
+        let order: Vec<_> = grid.iter().flat_map(|m| crate::photos_days::month(&lib, View::Timeline, m.month, false)).map(|e| e.id).collect();
+        assert_eq!(order, crate::photos_days::of(&lib, View::Timeline, false).0.iter().map(|e| e.id).collect::<Vec<_>>());
         for (i, id) in order.iter().enumerate() {
             let own = commonty_photos_render::glance(&lib.image(&b, commonty_photos_core::pack::Size::Grid, id, false).unwrap()).unwrap();
             assert_eq!(v[4 + 8 * months.len() + 49 * i + 1..][..48], own);
@@ -246,6 +246,7 @@ mod tests {
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
+        two.read().flush_kept(); // the packs are written behind the pass
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
     }

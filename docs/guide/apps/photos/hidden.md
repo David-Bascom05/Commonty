@@ -6,7 +6,9 @@ description: Keep some photos out of the timeline, behind your PIN or fingerprin
 ## Hide one
 
 1. Open the photo.
-2. Click **Hide**.
+2. Click **Hide**. The next photo opens.
+
+Click **Undo** to take it back at once.
 
 ## See hidden photos
 

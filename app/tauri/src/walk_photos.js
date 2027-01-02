@@ -429,12 +429,10 @@ window.__hands = (() => {
     async bar(kind) {
       await place();
       const sc = $(".ph-scroll"), r = sc.getBoundingClientRect(), long = sc.scrollHeight, x = r.right - 4;
-      const thumb = () => r.top + (sc.scrollTop / (long - sc.clientHeight)) * (r.height - Math.max(20, (r.height * sc.clientHeight) / long)) + 8;
+      const thumb = () => { const h = $(".ph-hand").getBoundingClientRect(); return h.top + h.height / 2; };
       sc.scrollTop = 0; await wait(600);
-      // the share of the screen's photos that are drawn: a month's heading or
-      // two may take a row, never more
-      const full = Math.floor(sc.clientWidth / 184) * Math.floor(sc.clientHeight / 200);
-      const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(full, seen.length); };
+      // the share of the photos due on the screen that are drawn
+      const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(1, window.__photos.due(), seen.length); };
       // every 4 px of the bar are screens of photos
       const way = { normal: { by: 1, every: 0.033, n: 90 }, fast: { by: 6, every: 0.016, n: 70 }, jump: { by: 380, every: 0.05, n: 1 } }[kind];
       // how the pictures come, whatever the machine's speed: `alone`, the
