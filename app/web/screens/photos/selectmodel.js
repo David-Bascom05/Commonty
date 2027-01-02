@@ -12,7 +12,7 @@ export const told = (s) => s.getting ? `Downloading, ${Math.floor(Math.min(1, s.
 
 export function selectModel({ card, ask, fail }) {
   const pick = el("c-select", { label: "Model for selecting", bare: true, size: "small" }), line = el("p", { role: "status", className: "ph-looked" });
-  const at = card("Selecting", el("div", { className: "ph-line" }, el("span", { text: "Model for selecting" }), pick), line);
+  const at = card("Selecting", el("div", { className: "ph-line ph-model" }, el("span", { text: "Model for selecting" }), pick), line);
   at.classList.add("wide");
   at.hidden = true;
   let now = null, later = 0;

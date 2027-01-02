@@ -299,7 +299,7 @@
 .ph-folders { display: flex; flex-direction: column; }
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
-.rows > .ph-line { min-height: 64px; box-sizing: border-box; padding: 12px 20px; }
+.ph-model { min-height: 64px; box-sizing: border-box; padding: 12px 20px; }
 .ph-line > span { flex: 1; }
 .ph-switches .part { padding-left: 52px; }
 .ph-looked { margin: 0; padding: 12px 20px; color: var(--ink-3); font-size: var(--t-sm); }
