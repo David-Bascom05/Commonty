@@ -60,6 +60,7 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
         if let Some(entries)=rootfs::names(&root,".retained-v1/pins")? {
             for entry in entries {
                 let pin=commonty_storage::pin_ledger::open(&root,&root.join(".retained-v1/pins").join(&entry))?.ok_or_else(||bad("pin ledger vanished during custody migration"))?;
+                if ended(&closed(&root)?,pin.name()){continue;}
                 let digest:[u8;32]=hex::decode(pin.digest()).map_err(bad)?.try_into().map_err(|_|bad("invalid migrated commitment digest"))?;
                 let envelope=commonty_storage::boxes::PieceStore::get(&DirStore::reading_local(&root)?,pin.name())?;
                 if blake3::hash(&envelope).as_bytes()!=&digest{return Err(bad("migrated commitment bytes mismatch"));}
@@ -98,6 +99,9 @@ fn dispatch(cfg:&BoxConfig,request:Request)->io::Result<Vec<u8>> {
     if !allowed{return Err(bad("unregistered receipt custody root"));}
     let key=key(&root)?;
     if read_bounded(journal(&root).join("initialized"))?!=key.verifying_key().as_bytes(){return Err(bad("root custody initialization mismatch"));}
+    if let Operation::Latch{namespace:name}|Operation::Protection{namespace:name}|Operation::Receipt{name,..}|Operation::Expiry{name}=&request.operation {
+        if ended(&closed(&root)?,&format!("{name}/")){return Err(bad("the account is closed"));}
+    }
     match request.operation {
         Operation::Identity=>Ok(key.verifying_key().to_bytes().to_vec()),
         Operation::Latch{namespace}=>{
@@ -162,6 +166,10 @@ pub fn serve(cfg:&BoxConfig)->io::Result<()> {
     std::thread::spawn(move||loop{if let Err(error)=collect_time_requests(&worker_cfg){eprintln!("root time collection held: {error}");}
         if let Err(error)=lock().and_then(|_lock|publish_usage(&worker_cfg)){eprintln!("custody accounting publication held: {error}");}
         if let Err(error)=drain_checkpoint_gc(&worker_cfg){eprintln!("checkpoint compaction held: {error}");}std::thread::sleep(std::time::Duration::from_secs(60));});
+    if let Some(log)=cfg.users_log_in(&custody_dir()).map_err(bad)? {
+        let cfg=cfg.clone();
+        commonty_storage_net::closed::watch(log,move|ended|if let Err(error)=close_ended(&cfg,ended,&||Box::new(commonty_storage_net::closed::Roughtime)){eprintln!("closed: {error}");});
+    }
     let socket=cfg.retention_custodian_socket.as_ref().ok_or_else(||bad("custodian socket is required"))?;
     if socket.exists(){commonty_storage::nofollow::remove_file(socket)?;}
     let listener=UnixListener::bind(socket)?;fs::set_permissions(socket,fs::Permissions::from_mode(0o660))?;
@@ -752,7 +760,9 @@ pub fn prepare_release(cfg:&BoxConfig,root:&Path,old:&Path,new:&Path,pace:&mut d
 }
 pub fn release_prepared(cfg:&BoxConfig,root:&Path,check:&ReleaseCheck)->io::Result<bool>{
     if generation(&journal(root))?!=check.generation{return Err(io::Error::new(io::ErrorKind::WouldBlock,"root ledger generation changed before release"));}
+    let closed=closed(root)?;
     for ((name,digest),covered) in &check.missing {
+        if ended(&closed,name){continue;}
         match covered {Some(true)=>return Ok(false),Some(false)=>(),None=>if elapsed(cfg,root,&version_record(name,digest))?.is_none(){return Ok(false);}}
     }Ok(true)
 }
@@ -1013,7 +1023,7 @@ impl commonty_storage::retention_lifecycle::SnapshotMemo for RootMemo {
 }
 pub fn snapshot_verifier(root:&Path,bindings:Vec<MemoBinding>)->io::Result<commonty_storage::retention_lifecycle::SnapshotVerifier>{
     let key=blake3::derive_key("commonty private immutable snapshot checkpoint key v1",key(root)?.as_bytes());
-    Ok(commonty_storage::retention_lifecycle::SnapshotVerifier::with_memo(Box::new(RootMemo{state:journal(root),key,bindings,pending:vec![],verified_bytes:0})))
+    Ok(commonty_storage::retention_lifecycle::SnapshotVerifier::with_memo(Box::new(RootMemo{state:journal(root),key,bindings,pending:vec![],verified_bytes:0})).with_closed(closed(root)?))
 }
 
 pub fn queue_checkpoint_gc(root:&Path,view:&Path)->io::Result<()> {
@@ -1036,6 +1046,67 @@ pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
                 if count==0{if index.referenced(&checkpoint_view(&view))?{break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
             }
         }
+    }Ok(())
+}
+
+/// Accounts whose end this root checked itself: the users log, and its own 90
+/// days of signed time (net's closed.rs), never the daemon's word.
+fn closed(root:&Path)->io::Result<std::collections::BTreeSet<[u8;32]>> {
+    let entries=match fs::read_dir(journal(root).join("closed")){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(Default::default()),Err(e)=>return Err(e)};
+    let mut all=std::collections::BTreeSet::new();
+    // a write cut short left another name: no account's, and nothing goes by it
+    for entry in entries {if let Some(owner)=hex::decode(entry?.file_name().to_string_lossy().as_ref()).ok().and_then(|k|k.try_into().ok()){all.insert(owner);}}
+    Ok(all)
+}
+fn ended(closed:&std::collections::BTreeSet<[u8;32]>,name:&str)->bool {closed.iter().any(|owner|commonty_storage::boxes::belongs(name,owner))}
+/// One that ended: written down first, and then what this root holds for it
+/// goes. Root lock must be held. Called again after a cut, it finishes.
+fn close(root:&Path,owner:&[u8;32])->io::Result<usize> {
+    use commonty_storage::{nofollow,reference_index::{path,ReferenceIndex}};
+    let state=journal(root);
+    atomic_write(&state,&format!("closed/{}",hex::encode(owner)),b"",None)?;
+    fs::File::open(state.join("closed"))?.sync_all()?;fs::File::open(&state)?.sync_all()?;
+    let space=commonty_storage::boxes::owner_prefix(owner);let mut gone=0;
+    let mut commits=Vec::new();
+    for name in rootfs::names(&state,"commits")?.unwrap_or_default() {
+        let record=load(&state.join("commits").join(name))?.record;
+        if record.name.starts_with(&space){commits.push(record.name);}
+    }
+    // a cut between the two generations leaves the first: nothing is released until the second
+    if !commits.is_empty() || state.join("commit-generation").exists() && generation(&state).is_err() {
+        bootstrap_root_index(&state)?;
+        let mut nonce=[0u8;32];getrandom::getrandom(&mut nonce).map_err(bad)?;write_generation(&state,false,&nonce)?;
+        for name in &commits {
+            let key=blake3::hash(name.as_bytes()).to_hex().to_string();
+            for name in [format!(".retained-v1/expiry-proofs/{key}"),format!(".retained-v1/protection-proofs/{key}")] {rootfs::remove(root,&name)?;}
+            match fs::remove_dir_all(pages_of(&state,name)){Err(e) if e.kind()!=io::ErrorKind::NotFound=>return Err(e),_=>()}
+            for name in [expiry_path(name),committed_path(name)] {match nofollow::remove_file(state.join(name)){Ok(())=>gone+=1,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
+            ReferenceIndex::open(&path(&state),true)?.remove(&key)?;
+        }
+        if state.join("commits").is_dir(){fs::File::open(state.join("commits"))?.sync_all()?;ReferenceIndex::open(&path(&state),true)?.mark_current(&state.join("commits"))?;}
+        write_generation(&state,true,&nonce)?;
+    }
+    let latch=blake3::hash(space.trim_end_matches('/').as_bytes()).to_hex().to_string();
+    rootfs::remove(root,&format!(".retained-v1/protection-proofs/{latch}"))?;
+    match nofollow::remove_file(state.join(format!("namespaces/{}",blake3::hash(space.as_bytes()).to_hex()))){Ok(())=>gone+=1,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+    // and the 90 days counted for what of it was replaced or deleted
+    for slot in rootfs::names(&state,"clocks")?.unwrap_or_default() {
+        let slot=state.join("clocks").join(slot);let id=String::from_utf8(read_bounded(&slot)?).map_err(bad)?;
+        let record:serde_json::Value=serde_json::from_slice(&commonty_storage::time_evidence::load(&state,&id)?.record).map_err(bad)?;
+        if commonty_storage::retention_rpc::record_namespace(&record).is_none_or(|n|n!=space.trim_end_matches('/')){continue;}
+        nofollow::remove_file(slot)?;gone+=1;
+        match fs::remove_dir_all(state.join(format!(".retained-v1/retirements/{id}"))){Err(e) if e.kind()!=io::ErrorKind::NotFound=>return Err(e),_=>()}
+    }
+    fs::File::open(&state)?.sync_all()?;
+    Ok(gone)
+}
+/// What ended by the log, on every disk, as `time` says its 90 days are over
+pub fn close_ended(cfg:&BoxConfig,ended:&[commonty_storage_net::closed::Closed],time:&dyn Fn()->Box<dyn commonty_storage_net::closed::TimeSource>)->io::Result<()> {
+    for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
+        if !root.exists(){continue;}
+        let root=fs::canonicalize(root)?;
+        let closures=commonty_storage_net::closed::Closures::load(&journal(&root),cfg.retention_time_policy.clone().unwrap_or_else(commonty_storage::time_evidence::Policy::public_default),time())?;
+        closures.pass_with(ended,&mut |owner|{let _lock=lock()?;close(&root,owner)})?;
     }Ok(())
 }
 
@@ -1180,6 +1251,47 @@ mod tests {
         atomic_write(&journal(root.path()),&committed_path(&name),b"held",None).unwrap();
         check_namespace(root.path(),&name,&bytes).unwrap();
         assert!(!take(&first,4).2,"and the newer set still stands");
+    }
+    // A closed account's snapshots and the root's own records of it go, by the
+    // log and the signed time this root checked; nobody else's do
+    #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    fn a_closed_account_holds_no_snapshot_back_once_its_end_and_ninety_days_are_seen() {
+        use commonty_storage::time_evidence::{fake,Evidence,Policy};
+        use commonty_storage_net::closed::{Closed,TimeSource,CLOSE_SECONDS};
+        struct Clock(u64);
+        impl TimeSource for Clock {fn evidence(&self,_:&Policy,nonce:&[u8;32])->io::Result<Evidence>{Ok(fake::evidence(61,nonce,self.0))}}
+        let root=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();
+        let mut cfg=config(root.path());cfg.retention_time_policy=Some(fake::policy(61));
+        DirStore::create_local(root.path()).unwrap();prepare(&cfg).unwrap();
+        let old_store=DirStore::create_local(old.path()).unwrap();DirStore::create_local(new.path()).unwrap();
+        let (gone,stays)=([7u8;32],[8u8;32]);
+        let held=|owner:&[u8;32]|{
+            let space=commonty_storage::boxes::owner_prefix(owner);let piece=format!("{space}pieces/ab/x");
+            old_store.put(&piece,&[owner[0];100]).unwrap();
+            let commit=format!("{space}recovery/commits/{}",hex::encode([owner[0];32]));
+            save_commitment(root.path(),Commitment{name:commit.clone(),digest:[owner[0];32],dependencies:vec![(piece,*blake3::hash(&[owner[0];100]).as_bytes())],retired_membership:None,envelope:b"sealed".to_vec()}).unwrap();
+            set_latch(root.path(),&space).unwrap();commit
+        };
+        let views=||[old.path(),new.path()].into_iter().zip(1..).map(|(view,guid)|MemoBinding{view:view.into(),dataset_guid:1,snapshot_guid:guid,ledger_generation:vec![],capture_generation:vec![]}).collect();
+        let commit=held(&gone);
+        let safe=||release_safe(&cfg,root.path(),old.path(),new.path()).unwrap();
+        let pass=|expired:bool,at:u64|close_ended(&cfg,&[Closed{storage:gone,index:4,expired}],&||Box::new(Clock(at))).unwrap();
+        assert!(!safe());
+        pass(false,1_000_000);
+        pass(false,2_000_000+CLOSE_SECONDS);assert!(!safe(),"closed, and may still be restored");
+        pass(true,1_000_000+CLOSE_SECONDS);assert!(!safe(),"ended, and ninety days not over");
+        pass(true,1_000_002+CLOSE_SECONDS);assert!(safe());
+        assert!(commonty_storage::retention_lifecycle::snapshot_release_safe_paced(old.path(),new.path(),&[fake::policy(61)],&mut snapshot_verifier(root.path(),views()).unwrap(),&mut |_|{}).unwrap());
+        // nothing of it left here, and nothing taken for it again
+        let state=journal(root.path());
+        for dir in ["commits","commit-pages","namespaces","clocks"] {assert_eq!(fs::read_dir(state.join(dir)).map_or(0,Iterator::count),0,"{dir}");}
+        let asked=dispatch(&cfg,Request{root:root.path().into(),operation:Operation::Receipt{name:commit,epoch:1}}).unwrap_err();
+        assert!(asked.to_string().contains("closed"),"{asked}");
+        // another account's stay, and so does the snapshot that alone has them
+        held(&stays);
+        pass(true,9_000_000+CLOSE_SECONDS);assert!(!safe());
+        assert!(!commonty_storage::retention_lifecycle::snapshot_release_safe_paced(old.path(),new.path(),&[fake::policy(61)],&mut snapshot_verifier(root.path(),views()).unwrap(),&mut |_|{}).unwrap());
     }
     #[test]
     fn root_latch_receipt_survives_daemon_policy_loss_and_is_namespace_bound() {

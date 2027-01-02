@@ -171,6 +171,12 @@ A signed, admitted successor starts retirement of its named predecessor commits.
 Before releasing their pins, the authority durably records retirement tombstones
 that prevent replay from reviving an already-expired commitment.
 
+With a commit goes what it alone had a use for: its certificates, which prove
+nothing without it, and the chunks of lists that no other commit and no
+certificate names. No device deletes these, so the authority does as it releases
+the commit's pins, and each is held for an interval of its own. A shared space's
+stay.
+
 Network time collection happens outside the store lock. Before unlinking, the
 authority reacquires that lock and rechecks the exact journal identity, live
 references, all recovery pins and authenticated elapsed time. A concurrent write,

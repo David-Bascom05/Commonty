@@ -311,3 +311,136 @@ fn full_boxes_keep_what_they_have_and_a_save_waits_for_room() {
     assert_eq!(c.waiting_uploads(), 0);
     assert!(c.get("unwanted").is_err());
 }
+
+// A closed account on a box that runs for others too (closing.rs): all that is
+// kept of it goes, pinned or waiting for its ninety days, and the others' files,
+// commits and ninety days go on as they were
+#[test]
+fn a_closed_accounts_space_is_freed_and_the_others_keep_theirs() {
+    use commonty_storage::retention_rpc::Usage;
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &["one", "two", "three"]);
+    let person = |name: &str| {
+        let (mut c, _) = Client::init(&t.path().join(name), name).unwrap();
+        // each in a space of their own, as the piece server gives it
+        let owner = c.account().owner;
+        for (i, b) in all.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &b.home, &format!("box{i}"), std::sync::Arc::new(commonty_storage::boxes::Scoped::new(b.store.clone(), &owner)));
+        }
+        c.set_recovery_time_policy(&commonty_storage::time_evidence::fake::policy(7)).unwrap();
+        for round in 0..4u8 {
+            for i in 0..5u8 { c.put(&format!("f{i}"), &vec![i ^ (round << 4); 30_000]).unwrap(); }
+            if round > 1 { c.delete("f4").unwrap(); }
+            assert_eq!(wrong(&c.sync().unwrap()), None);
+            assert!(c.commit_recovery().unwrap().established);
+        }
+        c
+    };
+    let (mut stays, gone) = (person("stays"), person("gone"));
+    let owner = gone.account().owner;
+    let space = |k: [u8; 32]| format!("o/{}", hex::encode(k));
+    let used = |b: &house::House, k: [u8; 32]| -> Usage {
+        loop {
+            match b.authority.retained_usage() {
+                Ok(rows) => return rows.get(&space(k)).cloned().unwrap_or_default(),
+                Err(e) => { assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}"); std::thread::sleep(std::time::Duration::from_millis(5)); },
+            }
+        }
+    };
+    let start = 1_900_000_000;
+    for b in &all {
+        b.clean_up(start);
+        let his = used(b, owner);
+        let kept = || -> Vec<_> {
+            let mut all: Vec<_> = b.authority.retained_versions().unwrap().into_iter().map(|v| (v.name, v.digest)).filter(|v| !v.0.starts_with(&space(owner))).collect();
+            all.sort();
+            all
+        };
+        let hers = kept();
+        assert!(his.payload_bytes > 100_000 && his.metadata_bytes > 0);
+        let before = b.bytes();
+        commonty_storage::closing::erase(&b.authority, &owner, &mut || ()).unwrap();
+        assert!(before - b.bytes() > his.payload_bytes, "{} of {} freed", before - b.bytes(), his.payload_bytes);
+        let left = b.authority.retained_versions().unwrap().into_iter().filter(|v| v.name.starts_with(&space(owner))).count();
+        assert_eq!((left, used(b, owner).payload_bytes), (0, 0));
+        assert!(hers.len() > 20 && kept() == hers);
+        for (name, digest) in hers { b.authority.read_retained(&name, &digest).unwrap(); }
+        let said = b.clean_up(start + 1).warnings;
+        assert!(said.is_empty(), "{said:?}");
+    }
+    stays.put("after", b"after").unwrap();
+    assert_eq!(wrong(&stays.sync().unwrap()), None);
+    assert!(stays.commit_recovery().unwrap().current_protected);
+    for _ in 0..50 {
+        let v = stays.verify_recovery_ciphertext().unwrap();
+        if v.success { break; }
+        assert!(v.pending, "{v:?}");
+    }
+    for b in &all {
+        let s = b.clean_up(start + 91 * house::DAY);
+        assert!(s.reclaimed > 0 && s.warnings.is_empty(), "{s:?}");
+    }
+    assert_eq!(stays.get("f3").unwrap(), vec![3 ^ (3 << 4); 30_000]);
+}
+
+// every chunk a commit or a certificate names
+fn lists(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+    match v {
+        serde_json::Value::Object(o) => {
+            if let (Some(serde_json::Value::String(d)), true) = (o.get("digest"), o.contains_key("len")) { out.insert(format!("recovery/metadata/{d}")); }
+            o.values().for_each(|v| lists(v, out));
+        },
+        serde_json::Value::Array(a) => a.iter().for_each(|v| lists(v, out)),
+        _ => (),
+    }
+}
+
+// What a commit alone had a use for goes with it: after years a box keeps of
+// the protection's own only what the last commit names
+#[test]
+fn a_commits_chunks_and_certificates_go_with_it() {
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &["one", "two", "three"]);
+    let (mut c, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut c, &all);
+    let start = 1_900_000_000;
+    for round in 0..3u64 {
+        for i in 0..12 {
+            c.put(&format!("f{i}"), format!("{round} {i}").as_bytes()).unwrap();
+            assert_eq!(wrong(&c.sync().unwrap()), None);
+        }
+        assert!(c.commit_recovery().unwrap().current_protected);
+        for quarter in 0..3 {
+            for b in &all {
+                b.tend(start + (round * 3 + quarter) * 91 * DAY);
+            }
+        }
+        for b in &all {
+            let kept = |kind: &str| -> Vec<String> { b.authority.retained_versions().unwrap().into_iter().map(|v| v.name).filter(|n| n.starts_with(kind)).collect() };
+            let (commits, certificates) = (kept("recovery/commits/"), kept("recovery/certificates/"));
+            assert!(commits.len() == 1 && (1..=2).contains(&certificates.len()), "round {round}: {commits:?} {certificates:?}");
+            assert_eq!(std::fs::read_dir(b.root.join(".retained-v1/certificates")).unwrap().count(), certificates.len());
+            let mut named = std::collections::BTreeSet::new();
+            for n in commits.iter().chain(&certificates) {
+                lists(&serde_json::from_slice(&b.authority.get(n).unwrap()).unwrap(), &mut named);
+            }
+            let chunks: std::collections::BTreeSet<String> = kept("recovery/metadata/").into_iter().collect();
+            assert!(!chunks.is_empty());
+            assert_eq!(chunks, named, "round {round}");
+        }
+    }
+    // and all of it comes back with the key and any two disks
+    for lost in 0..3 {
+        let disks: Vec<_> = all.iter().enumerate().filter(|(i, _)| *i != lost).map(|(_, b)| b.root.clone()).collect();
+        assert_eq!(recovery::export(&disks, &Keys::from_recovery(&key).unwrap(), &t.path().join(format!("out{lost}"))).unwrap(), 36, "every version of each");
+    }
+    // nor does the device miss them: a save after it, and one after a restart
+    c.put("after", b"after").unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    drop(c);
+    let mut c = Client::open(&t.path().join("laptop")).unwrap();
+    attach(&mut c, &all);
+    c.put("again", b"again").unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    assert!(c.commit_recovery().unwrap().current_protected);
+}

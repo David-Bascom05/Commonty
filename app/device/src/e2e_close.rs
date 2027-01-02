@@ -28,7 +28,7 @@ use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::Keys;
 use commonty_storage::time_evidence::{fake, Evidence, Policy};
-use commonty_storage_net::closed::{Closures, TimeSource};
+use commonty_storage_net::closed::{erase_ended, Closures, TimeSource};
 use commonty_storage_net::config::place_id;
 use commonty_storage_net::remote::{spec, Route};
 use commonty_storage_net::removed::{RootGate, UsersLog};
@@ -144,12 +144,14 @@ impl World {
     }
 
     // each box's repair round, as far as closed accounts go (Repairer::erase_closed)
-    // on how many boxes an erasure was due: done, or with home-loss protection
-    // refused, as retention holds the space
+    // and on how many it erased something. With home-loss protection the piece
+    // server erases nothing and the retention service does, by the same log and
+    // its own count of the days
     fn rounds(&self) -> usize {
-        self.disks.iter().filter(|(data, log, c)| match c.pass(&DirStore::open(data).unwrap(), &log.closures().unwrap()) {
-            Ok(n) => { assert!(n == 0 || !PROTECTED, "nothing is erased under retention"); n > 0 }
-            Err(e) => { assert!(PROTECTED && e.to_string().contains("retention blocks"), "{e}"); true }
+        self.disks.iter().filter(|(data, log, c)| {
+            let (store, ended) = (DirStore::open(data).unwrap(), log.closures().unwrap());
+            let n = if PROTECTED { erase_ended(&store, &ended, fake::policy(TIME), Box::new(Signed(self.signed.clone()))) } else { c.pass(&store, &ended) };
+            n.unwrap() > 0
         }).count()
     }
 
@@ -268,11 +270,10 @@ fn closed_restored_closed_again_then_erased_when_due_with_the_name_kept() {
     w.signed.store(anchored + CLOSE_SECONDS - DAY, Ordering::SeqCst);
     assert_eq!(w.rounds(), 0);
     assert_eq!(w.space_on_every_box(&storage), vec![true, true]);
-    // and once the operators agree it is due on every box: it goes there,
-    // or with home-loss protection stays while retention holds it
+    // and once the operators agree it is due on every box: it goes there
     w.signed.store(anchored + CLOSE_SECONDS + 2, Ordering::SeqCst);
     assert_eq!(w.rounds(), 2);
-    assert_eq!(w.space_on_every_box(&storage), vec![PROTECTED, PROTECTED]);
+    assert_eq!(w.space_on_every_box(&storage), vec![false, false]);
     assert_eq!(w.space_on_every_box(&david), vec![true, true]);
     assert_eq!(laptop.view("david.txt").unwrap().text.as_deref(), Some("david's"));
 

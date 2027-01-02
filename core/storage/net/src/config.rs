@@ -307,6 +307,11 @@ impl BoxConfig {
     }
 
     pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error> {
+        self.users_log_in(self.state())
+    }
+
+    /// The same for a program that keeps its own state at `dir`
+    pub fn users_log_in(&self, dir: &std::path::Path) -> Result<Option<crate::removed::UsersLog>, Error> {
         match (&self.users, &self.users_owner) {
             (None, None) => Ok(None),
             (Some(url), Some(owner)) => {
@@ -317,7 +322,7 @@ impl BoxConfig {
                         "a box reading the users service needs admin_keys, to check its log".into(),
                     ));
                 }
-                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every).clock_kept_in(self.state().join("clock-seen"))))
+                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every).clock_kept_in(dir.join("clock-seen"))))
             }
             _ => Err(Error::Refused(
                 "users and users_owner come together: the service and the fleet's key there".into(),

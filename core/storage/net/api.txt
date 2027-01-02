@@ -182,6 +182,7 @@ crate::book_asks: impl Asks :: pub fn next(&self) -> Option<u64>
 crate::book_asks: impl Asks :: pub fn round(&self, boxes: &[Key]) -> Vec<Key>
 crate::book_asks: pub const AT_ONCE: usize
 crate::book_asks: pub const PAUSES: [u64; 6]
+crate::closed: #[cfg(target_os = "linux")] pub fn erase_ended(store: &commonty_storage::boxes::DirStore, ended: &[Closed], policy: Policy, time: Box<dyn TimeSource>) -> io::Result<usize>
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub expired: bool
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub index: u64
@@ -190,9 +191,11 @@ crate::closed: impl Closures
 crate::closed: impl Closures :: pub fn erased(&self, storage: &Key, index: u64) -> bool
 crate::closed: impl Closures :: pub fn load(data: &Path, policy: Policy, time: Box<dyn TimeSource>) -> io::Result<Closures>
 crate::closed: impl Closures :: pub fn pass(&self, store: &dyn PieceStore, closed: &[Closed]) -> io::Result<usize>
+crate::closed: impl Closures :: pub fn pass_with(&self, closed: &[Closed], erase: &mut dyn FnMut(&Key) -> io::Result<usize>) -> io::Result<usize>
 crate::closed: impl Closures :: pub fn started(&self, storage: &Key, index: u64) -> bool
 crate::closed: impl TimeSource for Roughtime
 crate::closed: pub const FILE: &str
+crate::closed: pub fn watch(log: crate::removed::UsersLog, pass: impl Fn(&[Closed]) + Send + 'static)
 crate::closed: pub struct Closures
 crate::closed: pub struct Roughtime
 crate::closed: pub trait TimeSource: Send + Sync
@@ -279,6 +282,7 @@ crate::config: impl BoxConfig :: pub fn store(&self, read_only: bool) -> io::Res
 crate::config: impl BoxConfig :: pub fn time_policy(&self) -> commonty_storage::time_evidence::Policy
 crate::config: impl BoxConfig :: pub fn tv_gate(&self) -> Result<Option<crate::tv::TvGate>, Error>
 crate::config: impl BoxConfig :: pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error>
+crate::config: impl BoxConfig :: pub fn users_log_in(&self, dir: &std::path::Path) -> Result<Option<crate::removed::UsersLog>, Error>
 crate::config: impl BoxConfig :: pub fn worker_key(&self) -> Result<Option<Key>, Error>
 crate::config: impl Peer
 crate::config: impl Peer :: pub fn key(&self) -> Result<Key, Error>
@@ -887,6 +891,7 @@ crate::removed: impl UsersLog :: pub fn clock(mut self, clock: fn() -> u64) -> U
 crate::removed: impl UsersLog :: pub fn clock_kept_in(mut self, file: PathBuf) -> UsersLog
 crate::removed: impl UsersLog :: pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String>
 crate::removed: impl UsersLog :: pub fn early_floor(mut self, floor: Duration) -> UsersLog
+crate::removed: impl UsersLog :: pub fn ended(&self) -> Result<Vec<crate::closed::Closed>, String>
 crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog
 crate::removed: impl UsersLog :: pub fn members(&self) -> Result<Vec<(Key, Key)>, String>
 crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog

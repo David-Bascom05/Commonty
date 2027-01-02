@@ -108,7 +108,7 @@ impl Cache {
     fn begin(&self)->io::Result<()>{if self.db.is_autocommit(){self.db.execute_batch("BEGIN").map_err(sql)?;}Ok(())}
     fn commit(&self)->io::Result<()>{if !self.db.is_autocommit(){self.db.execute_batch("COMMIT").map_err(sql)?;}Ok(())}
 }
-fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Result<(String,bool,bool)> {
+pub(crate) fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Result<(String,bool,bool)> {
     if custody {
         let relative=path.strip_prefix(root).map_err(bad)?.to_string_lossy();let mut owner="system".to_string();
         if m.is_file() && ["commits/","namespaces/","completed/"].iter().any(|p|relative.starts_with(p)){owner=record_namespace(&serde_json::from_slice(&read_bounded(path)?).map_err(bad)?).unwrap_or(owner);}
@@ -124,7 +124,7 @@ fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Resul
         payload=relative.starts_with(".retained-v1/names/") && m.is_file() && path.file_name().is_some_and(|n|n.len()==64);
     } else if (relative.starts_with(".retained-v1/pins/") || relative.starts_with(".retained-v1/pin-pages/")) && m.is_file() {
         if let Some(name)=crate::pin_ledger::commitment_of(root,&relative)?{owner=namespace(&name);}
-    } else if relative.starts_with(".retained-v1/policies/") && m.is_file(){owner=namespace(&read_string(path)?);
+    } else if ["policies/","certified/","successors/"].iter().any(|d|relative.starts_with(&format!(".retained-v1/{d}"))) && m.is_file(){owner=namespace(&read_string(path)?);
     } else if let Some(rest)=relative.strip_prefix(".retained-v1/accounts/").or_else(||relative.strip_prefix(".retained-v1/assignments/")).or_else(||relative.strip_prefix(".retained-v1/bootstrap-anchors/")) {
         if let Some(account)=rest.split('/').next(){owner=format!("o/{account}");}
     } else if let Some(rest)=relative.strip_prefix(".retained-v1/retirements/") {
@@ -376,7 +376,7 @@ fn user_bytes_slice(store:&DirStore)->io::Result<u64>{
     Ok(bytes)
 }
 
-fn index_files(root:&Path)->[PathBuf;1]{[crate::reference_index::path(root)]}
+fn index_files(root:&Path)->[PathBuf;2]{[crate::reference_index::path(root),crate::retention_lifecycle::cited(root)]}
 fn index_size(path:&Path)->io::Result<u64>{crate::reference_index::size(path)}
 fn attribute_index(root:&Path,mut rows:BTreeMap<String,Usage>)->io::Result<BTreeMap<String,Usage>> {
     for path in index_files(root){if !path.join("root").exists(){continue;}

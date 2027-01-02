@@ -567,7 +567,7 @@ pub struct DirStore {
     mutations: Mutex<()>,
     writable: bool,
     remote: Option<crate::retention_rpc::Client>,
-    retention_policy: crate::time_evidence::Policy,
+    pub(crate) retention_policy: crate::time_evidence::Policy,
     pub(crate) receipt_custodian: Option<PathBuf>,
     pub(crate) shared_trust: Option<crate::shared_recovery::SharedTrust>,
     pub faults: Option<Arc<Faults>>,
@@ -1135,6 +1135,7 @@ impl PieceStore for DirStore {
             let _disk_lock = mutation_lock(&self.root)?;
             self.checked_name(name)?;
             crate::retention::admit_certificate(self, name, bytes)?;
+            crate::retention_lifecycle::note_certified(&self.root, name, bytes)?;
         }
         self.put(name, bytes)?;
         crate::retention::publish_assignment(self, name, bytes)?;
@@ -1920,6 +1921,13 @@ impl PieceStore for MemStore {
         }
         Err(std::io::ErrorKind::Unsupported.into())
     }
+}
+
+/// Whether `name` is in `owner`'s space, or was sent for it and waits for a
+/// record
+pub fn belongs(name: &str, owner: &[u8; 32]) -> bool {
+    let space = owner_prefix(owner);
+    name.starts_with(&space) || name.strip_prefix("incoming/").is_some_and(|n| n.starts_with(&space.replace('/', "_")))
 }
 
 // "o/<owner hex>/": where an owner's blobs live on a box that keeps many

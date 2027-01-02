@@ -622,7 +622,9 @@ impl Repairer {
     // ordered log as extensions cannot be followed by an accepted extension.
     // Closed accounts (closed.rs): noted when first seen, erased from this
     // disk once the log holds the expiry and signed time says 90 days passed
+    // (with home-loss protection the retention service's to do)
     pub fn erase_closed(&self) -> usize {
+        if commonty_storage::protection::ON { return 0 }
         let (Some(users), Some(c)) = (&self.users, &self.closures) else { return 0 };
         let closed = match users.closures() {
             Ok(v) => v,
@@ -646,6 +648,7 @@ impl Repairer {
     }
 
     pub fn erase_removed(&self) -> usize {
+        if commonty_storage::protection::ON { return 0 }
         let Some(users) = &self.users else { return 0 };
         let decisions = match users.purges() {
             Ok(v) => v,
