@@ -13,12 +13,16 @@ commonty photos export backup-folder --all
 commonty photos albums
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
+commonty photos edit <id> --exposure 0.5
+commonty photos edit <id> --straighten auto --shape 4:5
+commonty photos edit <id> --guide upright:0.21,0.90,0.24,0.10 --preview look.jpg
 commonty photos trash <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--to`, `--search`, `--photos`, `--videos` and `--favourites`.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
+- `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
 - `trash` asks you in the app first.
 
 `list` shows each photo's id, and `albums` shows each album's.
