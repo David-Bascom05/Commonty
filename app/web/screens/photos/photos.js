@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap } from "./map.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { addedText } from "./added.js";
 import { asking as asks } from "./asking.js";
 
@@ -432,9 +433,11 @@ export const photos = {
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: async () => {
-      try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
-    } }) : null;
+    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => confirmPopup({
+      title: "Empty Trash?", text: "Every photo in Trash is deleted for good. This can't be undone.", yes: "Delete for good",
+      onyes: async () => {
+        try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
+      } }) }) : null;
     const count = el("span", { className: "ph-count" });
     const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
     // quiet word on the page when the device is slow or could not answer:
@@ -858,7 +861,11 @@ export const photo = {
       act("Edit", "code", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
       act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
       view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-        : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+        : act("Move to Trash", "trash", () => {
+          const { id } = list[at];
+          confirmPopup({ title: "Move to Trash?", text: "You can restore it from Trash.", yes: "Move to Trash",
+            onyes: () => change("trash", { id }).then(() => go("photos", { view })) });
+        }),
     );
     async function details(e) {
       let d;
