@@ -11,6 +11,10 @@ crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32,
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>
 crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
+crate: pub mod ask
+crate: pub mod light
+crate: pub mod put
+crate: pub mod stages
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -19,11 +23,31 @@ crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
+crate: pub use cutout::
 crate: pub use deep::Deep
-crate: pub use edit::edited
+crate: pub use edit::
+crate: pub use image::RgbImage
+crate: pub use remove::
+crate: pub use stages::Photo
 crate: pub use text::
+crate::ask: pub const ASKS: &[Ask]
+crate::ask: pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> Result<Map<String, Value>, String>
+crate::ask: pub struct Ask
+crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> Result<Value, String>
+crate::ask: pub struct Ask :: pub name: &'static str
+crate::ask: pub trait Seen
+crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
+crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
+crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
+crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
+crate::ask: pub trait Seen :: fn sticker(&self, _of: &str) -> Result<(), String>
+crate::cutout: pub const MOST_SIDE: u32
+crate::cutout: pub const NOTHING: &str
+crate::cutout: pub fn cut(img: &RgbImage, cover: &GrayImage, line: Option<([u8; 4], f32)>) -> RgbaImage
+crate::cutout: pub fn cutout(picture: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, mask: &Mask, outline: Option<&str>, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
+crate::deep: impl Deep :: pub fn edited_with(original: &[u8], recipe: &Recipe, kept: &dyn commonty_photos_pieces::Kept) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn piece(&self, level: usize, column: u32, row: u32) -> Result<Vec<u8>, String>
 crate::deep: impl Deep :: pub fn pixels(&self, column: u32, row: u32, look: &Recipe) -> Result<(u32, u32, Vec<u8>), String>
@@ -32,8 +56,50 @@ crate::deep: pub const LEVELS: usize
 crate::deep: pub const PIECE: u32
 crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
+crate::edit: pub const NEWER: &str
+crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String>
+crate::edit: pub fn drawn_on(mut img: RgbImage, recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String>
+crate::edit: pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String>
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
+crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
+crate::edit: pub fn edited_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub width: u32
+crate::light: impl Curve
+crate::light: impl Picture
+crate::light: impl Picture :: pub fn each(&mut self, f: impl Fn([f32; 3]) -> [f32; 3] + Sync)
+crate::light: impl Picture :: pub fn of(img: &RgbImage) -> Self
+crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
+crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
+crate::light: pub fn luminance(p: [f32; 3]) -> f32
+crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::put: pub fn piece(p: &Put) -> Result<Piece, String>
+crate::remove: pub const WORKED_ON: u32
+crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
+crate::remove: pub fn marked(img: &image::RgbImage, mask: &select::Mask) -> Result<Vec<u8>, String>
+crate::remove: pub fn worked_on(img: &image::RgbImage) -> Result<select::Picture, String>
+crate::stages: impl Photo
+crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
+crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
+crate::stages: impl Photo :: pub fn of(img: &RgbImage, whole: (u32, u32)) -> Self
+crate::stages: impl Photo :: pub fn taken(taken: Picture, whole: (u32, u32)) -> Self
+crate::stages: impl See<'_>
+crate::stages: impl See<'_> :: pub fn amount(&self, tool: &str) -> f32
+crate::stages: pub const MEASURED: u32
+crate::stages: pub const STAGES: &[Stage]
+crate::stages: pub fn any(r: &Recipe) -> bool
+crate::stages: pub struct Photo
+crate::stages: pub struct See<'a>
+crate::stages: pub struct See<'a> :: pub recipe: &'a Recipe
+crate::stages: pub struct See<'a> :: pub scale: f32
+crate::stages: pub struct See<'a> :: pub small: &'a Picture
+crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
+crate::stages: pub struct Stage
+crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
+crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>

@@ -150,6 +150,9 @@ KEEPS = {
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
+    "core/photos/collage/src/size.rs": (["ALL"], "no: public data built into the app, the sizes a page can have"),
+    "core/photos/collage/src/template.rs": (["ALL"], "no: public data built into the app, the templates"),
+    "core/photos/pieces/src/set.rs": (["ALL"], "no: public data built into the app, the drawn stickers"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
@@ -242,7 +245,7 @@ WRITES = {
     "app/photos/src/photos.rs": (1, 10, "no: a photo saved where the person picked; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_filing.rs": (0, 1, "no: which of a phone's uploads are in the library; without it they are looked at again"),
     "app/photos/src/photos_locked.rs": (2, 1, "no: a lock file, and how far a locked phone's backup is: its photos stay on the phone; which uploads were given up is told again"),
-    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
+    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy; a collage made in one is in the window until storage has it, and refused and told if not"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),
     "app/passwords/src/passwords.rs": (1, 4, "no: an attachment brought back from the storage's own history; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),

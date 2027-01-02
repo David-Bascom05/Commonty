@@ -1581,6 +1581,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-fonts",
  "commonty-games-core",
  "commonty-git",
  "commonty-loopback",
@@ -1768,6 +1769,7 @@ dependencies = [
  "commonty-buckets-files",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-fonts",
  "commonty-held",
  "commonty-network",
  "commonty-shared-notify",
@@ -2141,15 +2143,21 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
  "commonty-app-org",
  "commonty-feed",
+ "commonty-fonts",
+ "commonty-photos-collage",
  "commonty-photos-core",
  "commonty-photos-import",
+ "commonty-photos-look",
+ "commonty-photos-pieces",
  "commonty-photos-render",
+ "commonty-photos-select",
  "commonty-photos-store",
  "commonty-shared-take",
  "commonty-storage",
@@ -2544,6 +2552,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-fonts"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "hex",
+ "rustybuzz",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3065,6 +3083,7 @@ dependencies = [
 name = "commonty-pdf"
 version = "0.1.0"
 dependencies = [
+ "commonty-fonts",
  "flate2",
  "image",
  "png",
@@ -3108,6 +3127,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-collage"
+version = "0.1.0"
+dependencies = [
+ "commonty-fonts",
+ "commonty-photos-core",
+ "commonty-photos-pieces",
+ "fast_image_resize",
+ "image",
+ "jpeg-encoder",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
@@ -3138,6 +3171,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-look"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-photos-monty"
 version = "0.1.0"
 dependencies = [
@@ -3147,18 +3191,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-pieces"
+version = "0.1.0"
+dependencies = [
+ "commonty-fonts",
+ "fast_image_resize",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-photos-remove"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "commonty-fonts",
  "commonty-photos-core",
+ "commonty-photos-pieces",
+ "commonty-photos-remove",
+ "commonty-photos-select",
  "fast_image_resize",
  "hex",
  "image",
  "jpeg-encoder",
  "rustybuzz",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "commonty-photos-select"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3172,7 +3255,9 @@ dependencies = [
  "commonty-accounts-testing",
  "commonty-accounts-worker",
  "commonty-photos-codecs",
+ "commonty-photos-collage",
  "commonty-photos-core",
+ "commonty-photos-pieces",
  "commonty-photos-render",
  "commonty-storage",
  "commonty-storage-media",
