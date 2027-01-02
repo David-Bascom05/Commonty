@@ -10,7 +10,6 @@ use image::{Rgb, RgbImage};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-#[allow(dead_code)]
 #[path = "common/mod.rs"]
 mod common;
 use common::World;

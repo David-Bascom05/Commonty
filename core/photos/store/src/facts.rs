@@ -414,9 +414,12 @@ fn first(db: &Db, view: View, open: bool, closed: impl FnOnce() -> Arc<Closed> +
     Default::default()
 }
 
+/// A group: its number, the one on top, and the place of each that is there
+type Group<'a> = (usize, &'a Id, Vec<(&'a Id, usize)>);
+
 // each group with the place of those that are there, the one on top first: in
 // one pass over `all`, whose ids are in order
-fn grouped<'a>(closed: &'a Closed, all: &[&RecordId]) -> Vec<(usize, &'a Id, Vec<(&'a Id, usize)>)> {
+fn grouped<'a>(closed: &'a Closed, all: &[&RecordId]) -> Vec<Group<'a>> {
     let tops: Vec<&Id> = closed.tops().collect();
     let mut who: Vec<(RecordId, usize, usize)> = tops.iter().enumerate().flat_map(|(g, t)| closed.of(t).into_iter().flatten().enumerate().map(move |(n, i)| (record(i), g, n))).collect();
     who.sort_unstable();

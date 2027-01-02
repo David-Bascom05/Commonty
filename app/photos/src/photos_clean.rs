@@ -157,7 +157,7 @@ mod tests {
         }).collect();
         let ids: Vec<Id> = d.photos_add(files).unwrap().as_array().unwrap().iter().map(|a| fingerprint::parse(a["id"].as_str().unwrap()).unwrap()).collect();
         for (n, id) in ids.iter().enumerate() {
-            library_of(&d).unwrap().write().change(&Store(&d), id, 1_800_000_000, |l| { f(n, l.items.get_mut(&id).unwrap()); Ok(()) }).unwrap();
+            library_of(&d).unwrap().write().change(&Store(&d), id, 1_800_000_000, |l| { f(n, l.items.get_mut(id).unwrap()); Ok(()) }).unwrap();
         }
         d.shared_cache_put("albums", &json!([])).unwrap();
         Here { d, ids, _tmp: tmp }

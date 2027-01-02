@@ -2,7 +2,7 @@ use super::*;
 use std::sync::Mutex;
 
 #[path = "../../tests/common/mod.rs"]
-mod common;
+pub(super) mod common;
 use common::{device, jpeg, Mem};
 
 fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name.into(), bytes, from: Some("test".into()), modified, given: Given::default() } }

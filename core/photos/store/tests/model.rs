@@ -303,7 +303,6 @@ impl World {
         let files = Files { b: &self.b, home, boxes: [&self.boxes[0], &self.boxes[1]], away };
         let done = work(p, &files, at);
         let killed = dead();
-        drop(files);
         if killed {
             // new ones have names nobody foresaw
             self.again_new(d, at, may, &before);
@@ -320,7 +319,6 @@ impl World {
                 let Device { p, home, .. } = &mut self.devices[d];
                 let files = Files { b: &self.b, home, boxes: [&self.boxes[0], &self.boxes[1]], away: Mutex::new(Rng(0)) };
                 p.refresh(&files).unwrap();
-                drop(files);
                 let new = self.new_ones(d, &before);
                 self.came(d, at, new.into_iter().chain(may).collect());
             }

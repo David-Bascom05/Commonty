@@ -1,8 +1,7 @@
 //! What a person feels, at 10, 10,000 and 100,000 photos: the first list, a
 //! favourite, and what is sent of it (docs/design/photos-records.md, Speed).
 use super::*;
-#[path = "../../tests/common/mod.rs"]
-mod common;
+use super::tests::common;
 use common::{Mem, World};
 use commonty_photos_core::recipe::Recipe;
 use commonty_storage::boxes::PieceStore;
