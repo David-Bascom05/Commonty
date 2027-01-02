@@ -99,9 +99,10 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     busy = false;
     if (done) start(false); else draw();
   }
-  // `less`: our own that are under More too
+  // `less`: our own that are under More too. Where the page is narrow the
+  // others' are there as well: Move to Trash stood outside the bar
   function others(less = []) {
-    const all = actsFor(view()), own = all.filter((a) => a.bar && !handheld()), rest = all.filter((a) => !own.includes(a));
+    const all = actsFor(view()), own = all.filter((a) => a.bar && !handheld() && scroller.clientWidth > 540), rest = all.filter((a) => !own.includes(a));
     const buttons = own.map((a) => Object.assign(act("", "more", () => added(a)), { act: a }));
     if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
