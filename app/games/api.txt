@@ -86,6 +86,7 @@ crate::games: pub trait Source: Send + Sync :: fn change_invites(&self, name: &s
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn dropped(&self) -> Vec<std::path::PathBuf>
 crate::games: pub trait Source: Send + Sync :: fn here(&self) -> Option<u64>
+crate::games: pub trait Source: Send + Sync :: fn hosting(&self, name: &str) -> Option<[u8; 32]>
 crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>
 crate::games: pub trait Source: Send + Sync :: fn invites(&self, thing: &str) -> Option<Value>
 crate::games: pub trait Source: Send + Sync :: fn keep(&self, bytes: &[u8])

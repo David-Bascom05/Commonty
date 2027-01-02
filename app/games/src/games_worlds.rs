@@ -1032,6 +1032,7 @@ mod tests {
     }
 
     impl Source for Store {
+        fn hosting(&self, _: &str) -> Option<[u8; 32]> { None }
         fn me(&self) -> Result<(String, [u8; 32]), String> {
             Err("no".into())
         }
