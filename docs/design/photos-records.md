@@ -142,6 +142,7 @@ before. So when a settled checkpoint covers the deletion and the logs are read u
 agreements, every device had read the deletion, and whatever it wrote without knowing of
 it is here. No device can then still hold a wish to keep the photo that nobody knows of.
 That is certain, and no clock has a part in it.
+(Both are proven of a model: `proofs/model/Photos/Devices.lean`.)
 
 Photos does not *wait* for it. It can take 180 days with one device in a drawer, and a
 device long away holds nothing up (decided 2027-01-01). So there are two steps:

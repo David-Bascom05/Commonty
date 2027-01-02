@@ -5,7 +5,7 @@
 use commonty_photos_core::fingerprint;
 use commonty_photos_core::index::{self, Entry, Media};
 use commonty_photos_core::kept::{self, Codec, Kind, STORED};
-use commonty_photos_core::library::{Item, Keep, Library, View, DAY};
+use commonty_photos_core::library::{Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size};
 use commonty_photos_core::recipe::{Rect, Recipe};
 
@@ -132,7 +132,7 @@ fn an_upload_reuses_stored_bytes_only_when_read_back_identical() {
 }
 
 #[test]
-fn entries_are_never_merged_and_only_trash_ever_leaves() {
+fn entries_are_never_merged_and_trash_keeps_them_whole() {
     let mut lib = Library::default();
     lib.add(item(1, 0)).unwrap();
     assert!(lib.add(item(1, 5)).is_err(), "an id is taken once");
@@ -141,12 +141,9 @@ fn entries_are_never_merged_and_only_trash_ever_leaves() {
     lib.album_new("a", "Trip", 0).unwrap();
     lib.album_add("a", &[[1; 32], [2; 32]]).unwrap();
     lib.trash(&[1; 32], 100).unwrap();
-    assert!(lib.purge(100 + DAY, false).is_empty(), "Trash keeps its days");
-    let gone = lib.purge(100 + i64::from(lib.trash_days) * DAY, false);
-    assert_eq!(gone.iter().map(|i| i.id).collect::<Vec<_>>(), [[1; 32]]);
-    assert_eq!(lib.albums["a"].items, [[2; 32]]);
-    // the shared bytes are still referred to by the other entry
-    assert!(lib.unreferenced(&[gone[0].content.clone()]).is_empty());
+    lib.trash(&[1; 32], 900).unwrap();
+    assert_eq!(lib.get(&[1; 32]).unwrap().trashed, Some(100), "its days go on from the first");
+    assert_eq!(lib.albums["a"].items, [[1; 32], [2; 32]], "put back, it is in its albums again");
 }
 
 #[test]

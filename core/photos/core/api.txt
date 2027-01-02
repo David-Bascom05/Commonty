@@ -579,7 +579,6 @@ crate::library: impl Library :: pub fn identical_to(&self, id: &[u8; 32]) -> Vec
 crate::library: impl Library :: pub fn index(&self, view: View) -> (Vec<u8>, Vec<(u32, Vec<u8>)>)
 crate::library: impl Library :: pub fn place(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>) -> Keep
 crate::library: impl Library :: pub fn place_with(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>, taken: impl Fn(&str) -> bool) -> Keep
-crate::library: impl Library :: pub fn purge(&mut self, now: i64, all: bool) -> Vec<Item>
 crate::library: impl Library :: pub fn raw_seen(&mut self, id: &[u8; 32], kind: &str, size: (u32, u32), camera: Option<String>, own: Option<(i64, Option<i16>)>) -> Result<bool, String>
 crate::library: impl Library :: pub fn redate(&mut self, id: &[u8; 32], own: Option<(i64, Option<i16>)>) -> Result<bool, String>
 crate::library: impl Library :: pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String>
@@ -587,7 +586,6 @@ crate::library: impl Library :: pub fn set_details(&mut self, id: &[u8; 32], fro
 crate::library: impl Library :: pub fn set_trash_days(&mut self, days: u32) -> Result<(), String>
 crate::library: impl Library :: pub fn take(&mut self, mut item: Item)
 crate::library: impl Library :: pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String>
-crate::library: impl Library :: pub fn unreferenced(&self, contents: &[String]) -> Vec<String>
 crate::library: impl View
 crate::library: impl View :: pub fn holds(self, hidden: bool, favourite: bool, trashed: bool, archived: bool) -> bool
 crate::library: pub const DAY: i64

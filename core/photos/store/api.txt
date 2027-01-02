@@ -133,9 +133,6 @@ crate::giving: pub fn gave(b: &dyn Blobs, album: &str, ids: &[Id]) -> Result<(),
 crate::giving: pub fn given(b: &dyn Blobs, album: &str) -> Result<BTreeSet<String>, String>
 crate::giving: pub fn lets(lib: &Library, c: &Choice) -> Vec<Id>
 crate::giving: pub fn marked(id: &Id) -> String
-crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
-crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
-crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::letting: #[derive(Clone)] pub struct Letting
 crate::letting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Old

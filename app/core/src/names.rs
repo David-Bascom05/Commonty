@@ -25,6 +25,8 @@ pub const KEEPS: &[(&str, &[&str])] = &[
     ("git", &["git/**"]),
     (
         "photos",
+        // (a, ad, e, gone, marks, settings and state are of apps before its
+        // records: read by nothing now, and still its own, not a person's files)
         &[
             "photos/state",
             "photos/settings",

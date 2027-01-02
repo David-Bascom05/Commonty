@@ -310,30 +310,6 @@ impl Library {
         Ok(())
     }
 
-    /// The entries that leave Trash for good now: their time is up, or `all`
-    /// (emptying it). Only entries in Trash ever leave; they leave every
-    /// album. Their stored bytes are not touched here: see `unreferenced`.
-    pub fn purge(&mut self, now: i64, all: bool) -> Vec<Item> {
-        let keep = i64::from(self.trash_days) * DAY;
-        let gone: Vec<[u8; 32]> = self.items.values()
-            .filter(|i| i.trashed.is_some_and(|t| all || now.saturating_sub(t) >= keep))
-            .map(|i| i.id).collect();
-        let out: Vec<Item> = gone.iter().filter_map(|k| self.items.remove(k)).collect();
-        for a in self.albums.values_mut() { a.items.retain(|id| !out.iter().any(|i| i.id == *id)); }
-        out
-    }
-
-    /// Of these stored originals, the ones no entry refers to, counted from
-    /// the entries now (an entry in Trash still refers). Call it on the
-    /// library as saved, just before freeing; free only what it returns.
-    pub fn unreferenced(&self, contents: &[String]) -> Vec<String> {
-        let used: std::collections::BTreeSet<&str> = self.items.values().map(|i| i.content.as_str()).collect();
-        let mut out: Vec<String> = contents.iter().filter(|c| !c.is_empty() && !used.contains(c.as_str())).cloned().collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
     pub fn album_new(&mut self, id: &str, name: &str, now: i64) -> Result<(), String> {
         if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
         if self.albums.contains_key(id) { return Err("that album is there already".into()); }
@@ -468,68 +444,26 @@ mod tests {
     }
 
     #[test]
-    fn deleting_one_of_two_duplicates_keeps_the_other_and_its_bytes() {
-        let mut w = World::new();
-        w.upload(1, [7; 32], b"same photo", 1);
-        w.upload(2, [7; 32], b"same photo", 2);
-        w.lib.trash(&[1; 32], 0).unwrap();
-        let gone = w.lib.purge(0, true);
-        assert_eq!(gone.len(), 1);
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
-        assert!(w.lib.unreferenced(&contents).is_empty(), "the other still refers to the bytes");
-        assert_eq!(w.original(2).unwrap(), b"same photo");
-        // in Trash still counts as referring
-        w.lib.trash(&[2; 32], 0).unwrap();
-        assert!(w.lib.unreferenced(&contents).is_empty());
-    }
-
-    #[test]
-    fn a_crash_anywhere_in_freeing_keeps_every_original_still_referred_to() {
-        let mut w = World::new();
-        for i in 1..=4u8 { w.upload(i, [i; 32], &[i; 5], i64::from(i)); }
-        w.upload(5, [1; 32], &[1; 5], 9);
-        w.lib.trash(&[1; 32], 0).unwrap();
-        w.lib.trash(&[3; 32], 0).unwrap();
-        let saved = w.lib.clone();
-        let gone = w.lib.purge(0, true);
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
-        // crash before the purged library is saved: the old one, every original there
-        for i in saved.items.values() { assert!(w.stored.contains_key(&i.content)); }
-        // saved, then freeing stops after any number of deletes
-        let free = w.lib.unreferenced(&contents);
-        assert_eq!(free.len(), 1, "photo 1's bytes are still photo 5's");
-        for stop in 0..=free.len() {
-            let mut stored = w.stored.clone();
-            for c in &free[..stop] { stored.remove(c); }
-            for i in w.lib.items.values() { assert!(stored.contains_key(&i.content), "entry lost its original"); }
-        }
-    }
-
-    #[test]
-    fn views_and_trash_with_its_own_retention() {
+    fn views_trash_and_albums() {
         let mut l = Library::default();
         for i in 1..=4 { l.add(item(i, i64::from(i))).unwrap(); }
         l.favourite(&[1; 32], true).unwrap();
         l.hide(&[2; 32], true).unwrap();
         l.trash(&[3; 32], 1000).unwrap();
-        let ids = |v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
-        assert_eq!(ids(View::Timeline), [1, 4]);
-        assert_eq!(ids(View::Favourites), [1]);
-        assert_eq!(ids(View::Hidden), [2]);
-        assert_eq!(ids(View::Trash), [3]);
+        let ids = |l: &Library, v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
+        assert_eq!(ids(&l, View::Timeline), [1, 4]);
+        assert_eq!(ids(&l, View::Favourites), [1]);
+        assert_eq!(ids(&l, View::Hidden), [2]);
+        assert_eq!(ids(&l, View::Trash), [3]);
         l.album_new("a", "Beach", 0).unwrap();
         l.album_add("a", &[[3; 32], [4; 32]]).unwrap();
         l.album_remove("a", &[[4; 32]]).unwrap();
         assert!(l.get(&[4; 32]).is_some(), "out of an album is not deleted");
         assert!(l.set_trash_days(0).is_err());
         l.set_trash_days(7).unwrap();
-        assert!(l.purge(1000 + 6 * DAY, false).is_empty());
-        assert_eq!(l.purge(1000 + 7 * DAY, false).iter().map(|i| i.id).collect::<Vec<_>>(), [[3; 32]]);
-        assert!(l.albums["a"].items.is_empty());
         l.trash(&[4; 32], 5).unwrap();
         l.restore(&[4; 32]).unwrap();
-        l.trash(&[1; 32], 5).unwrap();
-        assert_eq!(l.purge(6, true).len(), 1, "emptying Trash takes it at once");
+        assert_eq!(ids(&l, View::Trash), [3]);
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<Library>(&json).unwrap(), l);
     }
