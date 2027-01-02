@@ -1,4 +1,4 @@
-/* Home: a greeting, the big search, the apps; and search results */
+/* Home: a greeting, the big search, the apps; and a row of what a search found */
 
 .home-page { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 110px 20px 40px; gap: 40px; }
 .home-page .home-check:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; max-width: 100%; }
@@ -35,9 +35,6 @@
 .home-page .tile .icon { width: 40px; height: 40px; }
 .home-page .count { position: absolute; top: -6px; right: -6px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--amber); color: var(--navy); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid var(--ground); }
 
-.results { flex: 1; padding: 32px 56px; display: flex; flex-direction: column; gap: 22px; }
-.results h1 { font-size: 24px; font-weight: 700; }
-.results h2 { font-size: 16px; font-weight: 700; }
 .hit { display: grid; grid-template-columns: 24px minmax(0, 1fr) 120px; gap: 14px; align-items: center; width: 100%; padding: 0 20px; height: 56px; border: 0; background: none; text-align: left; color: var(--ink); font: 15px var(--sans); cursor: pointer; }
 .hit + .hit { border-top: 1px solid var(--line-soft); }
 .hit.said { height: 72px; grid-template-rows: 1fr 1fr; row-gap: 2px; }
@@ -57,7 +54,6 @@
   .home-page .apps { gap: 20px 14px; margin-top: 8px; }
   .home-page .app { padding: 0; font-size: 14px; gap: 10px; }
   .home-page .tile { width: 76px; height: 76px; border-radius: 22px; }
-  .results { padding: 20px 16px; }
   .hit { grid-template-columns: 24px minmax(0, 1fr) auto; padding: 0 16px; }
   .hit.person { height: auto; min-height: 56px; padding-block: 8px; }
   .hit.person .what { flex-direction: column; gap: 2px; }
