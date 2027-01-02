@@ -110,14 +110,10 @@ by_words() {
   dump | grep -F -- "\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
     awk '$3 > $1 && $4 > $2 && $3 < 1080 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }' | head -1
 }
-# one of the bar's at the foot, or of what is under its More
-foot_to() {
+# the button with these words
+tap_words() {
   local at
-  most=60 until_ok "the bar's More" there_is More || { dump >&2; return 1; }
-  at=$(by_words More)
-  # shellcheck disable=SC2086
-  $adb shell input tap $at
-  most=30 until_ok "$1 under More" there_is "$1" || { dump >&2; return 1; }
+  most=60 until_ok "$1" there_is "$1" || { dump >&2; return 1; }
   at=$(by_words "$1")
   # shellcheck disable=SC2086
   $adb shell input tap $at
@@ -125,9 +121,10 @@ foot_to() {
 there_is() { [ -n "$(by_words "$1")" ]; }
 open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 1
   # shellcheck disable=SC2086
-  $adb shell input tap $at; says '"Albums"'; }
+  $adb shell input tap $at; says '"Add photos"'; }
 most=60 until_ok "Photos opened" open_photos || { dump >&2; log >&2; exit 1; }
-foot_to 'Backup'
+# an empty library's own way there
+tap_words 'Back up this phone'
 expect "Backup from this phone" "the backup's page" 30
 # a WebView of before 2024 calls a switch a toggle button
 switch() { local kind=Switch; [ -z "$(middle ToggleButton "\"$1\"")" ] || kind=ToggleButton; touch_at $kind "\"$1\""; }
